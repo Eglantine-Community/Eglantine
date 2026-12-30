@@ -9,6 +9,7 @@ GridView {
     id: view
 
     property Item tooltipHost: null
+    required property QtObject startupReveal
     readonly property int cardMargin: 8
     readonly property int iconSize: library.iconSize
     readonly property int artworkWidth: library.cartridge ? Math.round(iconSize * 232 / 324) : iconSize
@@ -57,14 +58,6 @@ GridView {
         }
     }
 
-    add: Transition {
-        NumberAnimation {
-            property: "opacity"
-            from: 0
-            to: 1
-            duration: 220
-        }
-    }
     displaced: Transition {
         NumberAnimation {
             properties: "x,y"
@@ -113,6 +106,8 @@ GridView {
         objectName: "GameCard"
         width: view.cellWidth
         height: view.cellHeight
+        opacity: view.startupReveal.opacityAt(index)
+        enabled: opacity > 0
 
         MouseArea {
             id: cellMouse

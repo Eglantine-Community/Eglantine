@@ -16,6 +16,7 @@ private slots:
     void treeRowsFollowExpansion();
     void treeRowsFilterAndCount();
     void flatRowsFilter();
+    void publishSortedScanOnce();
     void placeholderLoadsAndRequestsDirectory();
 
 private:

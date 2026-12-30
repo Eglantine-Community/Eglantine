@@ -18,8 +18,39 @@ Rectangle {
 
     Component.onCompleted: activeView.forceActiveFocus()
 
+    NumberAnimation {
+        id: reveal
+        property real elapsed: 0
+        readonly property int fade: 160
+        readonly property int maxDelay: 480
+        readonly property int slotsOnScreen: root.mode === 1
+            ? gridView.columns * Math.ceil(gridView.height / gridView.cellHeight)
+            : Math.ceil(treeView.height / treeView.sectionRowHeight)
+        readonly property real stagger: Math.min(32, maxDelay / Math.max(1, slotsOnScreen - 1))
+
+        target: reveal
+        property: "elapsed"
+        from: 0
+        to: maxDelay + fade
+        duration: maxDelay + fade
+
+        function opacityAt(index) {
+            if (!running)
+                return 1
+            const delay = Math.min(index * stagger, maxDelay)
+            return Math.max(0, Math.min(1, (elapsed - delay) / fade))
+        }
+    }
+
     Connections {
         target: library
+
+        function onPopulatingChanged() {
+            if (library.populating)
+                reveal.stop()
+            else if (root.mode !== 2)
+                reveal.restart()
+        }
 
         function onCurrentRowRequested(row) {
             const view = root.activeView;
@@ -101,6 +132,7 @@ Rectangle {
 
             GameTreeView {
                 id: treeView
+                startupReveal: reveal
                 objectName: "gameTree"
                 anchors.fill: parent
                 tooltipHost: root
@@ -117,6 +149,7 @@ Rectangle {
 
             GameGridView {
                 id: gridView
+                startupReveal: reveal
                 objectName: "gameGrid"
                 anchors.fill: parent
                 tooltipHost: root
@@ -143,6 +176,20 @@ Rectangle {
                         duration: 180
                         easing.type: Easing.OutCubic
                     }
+                }
+            }
+
+            Text {
+                anchors.centerIn: parent
+                visible: library.populating && root.mode !== 2 && !scanDelay.running
+                text: qsTranslate("GameCarousel", "Scanning games...")
+                color: root.mode === 0 ? theme.text : theme.windowText
+                font.pixelSize: theme.fontSize
+
+                Timer {
+                    id: scanDelay
+                    interval: 200
+                    running: library.populating
                 }
             }
         }

@@ -9,6 +9,7 @@ ListView {
     id: view
 
     property Item tooltipHost: null
+    required property QtObject startupReveal
     readonly property int cardMarginX: 8
     readonly property int cardMarginY: 3
     readonly property int cardPadding: 10
@@ -70,16 +71,6 @@ ListView {
         const target = Math.max(24, height - (contentHeight - item.height));
         if (item.height !== target) {
             item.height = target;
-        }
-    }
-
-    add: Transition {
-        enabled: library.populating
-        NumberAnimation {
-            property: "opacity"
-            from: 0
-            to: 1
-            duration: 220
         }
     }
 
@@ -152,6 +143,8 @@ ListView {
 
         width: view.width
         height: game ? view.gameRowHeight : view.sectionRowHeight
+        opacity: view.startupReveal.opacityAt(index)
+        enabled: opacity > 0
 
         MouseArea {
             id: rowMouse

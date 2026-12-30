@@ -494,6 +494,8 @@ bool GameList::IsPopulating() const {
 
 void GameList::OnPopulate() {
     populating = true;
+    tree_rows->SetPopulating(true);
+    flat_rows->SetPopulating(true);
     emit populatingChanged();
     emit PopulatingStarted();
     emit ShowList(true);
@@ -1878,6 +1880,9 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
 
     slice(to_add, [watcher](const QStringList& chunk) { watcher->addPaths(chunk); });
 
+    ApplySort();
+    tree_rows->SetPopulating(false);
+    flat_rows->SetPopulating(false);
     populating = false;
     emit populatingChanged();
 
@@ -1887,9 +1892,6 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
         HideGameDetails();
     }
 
-    ApplySort();
-    tree_rows->Rebuild();
-    flat_rows->Rebuild();
     emit resultsChanged();
     if (TotalResults() > 0) {
         SetFilterFocus();
