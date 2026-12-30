@@ -148,6 +148,13 @@
         (t (throw-unimpl "Invalid Ampere ATOMG operation")))
       (write-r dest result))))
 
+(defir-sm86 ATOMG_CAS (atomg-cas)
+  (let* (((offset u64) (u64 (s64 (SignExtend24 (bits 40 24)))))
+         ((address ir-u64) (AddSignedOffset64 ir (pack-u64-gpr (sm86-ra)) offset)))
+    (write-r (sm86-rd)
+             (as-u32 (ir-global-atomic-compare-exchange address (read-r (bits 32 8))
+                                                        (read-r (bits 64 8)))))))
+
 (defir-sm86 RED (red)
   (let* (((type-v u32) (bits 73 3))
          ((op-v u32) (bits 87 3))

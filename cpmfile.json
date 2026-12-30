@@ -354,7 +354,8 @@
             "0006-nvsass-shader-recompiler.patch",
             "0007-nvsass-ir-emission.patch",
             "0008-btil-isolate-windows-bool-macro.patch",
-            "0009-ctil-clang-msvc-linker.patch"
+            "0009-ctil-clang-msvc-linker.patch",
+            "0010-nvsass-global-compare-exchange.patch"
         ],
         "repo": "scarletnx/xspe",
         "version": "6f99783ce80ee6a765ff1608460987b2a04a1653"

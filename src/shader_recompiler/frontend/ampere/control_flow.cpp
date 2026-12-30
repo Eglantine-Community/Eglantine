@@ -1525,6 +1525,15 @@ struct AmpereBranchTableInfo {
         }
         return true;
     }
+    case 0x3a9: {
+        const u32 address = insn.Bits(24, 8);
+        const s32 offset = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
+        if ((insn.words[2] & ~0xffU) != 0x001ee100U || (address & 1U) || address >= 254U ||
+            offset < -0x80000 || offset > 0x7ffff) {
+            return fail("native global compare-exchange mode");
+        }
+        return true;
+    }
     case 0x9a8: {
         const u32 u_raw = insn.Bits(64, 6);
         const s32 offset = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
@@ -2425,6 +2434,7 @@ bool IsDirectTier2Opcode(u32 opcode) noexcept {
     case Sm86::Opcode::LDG_NOU: case Sm86::Opcode::LDG:
     case Sm86::Opcode::STG_NOU: case Sm86::Opcode::STG:
     case Sm86::Opcode::ATOMG_NOU: case Sm86::Opcode::ATOMG:
+    case Sm86::Opcode::ATOMG_CAS:
     case Sm86::Opcode::RED:
     case Sm86::Opcode::STS_NOU: case Sm86::Opcode::LDS: case Sm86::Opcode::STS:
     case Sm86::Opcode::ATOMS_NOU: case Sm86::Opcode::ATOMS_POPC_INC:
