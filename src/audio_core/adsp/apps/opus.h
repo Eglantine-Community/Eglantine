@@ -9,11 +9,13 @@
 
 #pragma once
 
+#include <array>
 #include <memory>
 #include <mutex>
 #include <opus.h>
 #include <opus_multistream.h>
 #include <thread>
+#include <type_traits>
 
 #include "audio_core/adsp/mailbox.h"
 #include "common/common_funcs.h"
