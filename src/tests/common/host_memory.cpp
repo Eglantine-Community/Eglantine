@@ -333,6 +333,41 @@ TEST_CASE("HostMemory: backing is views of BackingViewSize back to back; ranges 
 #endif
 
 #ifdef __linux__
+TEST_CASE("HostMemory: clearing a granule respects overlapping and repeated pins",
+          "[common][host-memory][backing-pins]") {
+    HostMemory memory(1_MiB, 64_MiB);
+    u8* const base = memory.BackingBasePointer();
+    REQUIRE(base != nullptr);
+    const auto clear = [&] {
+        for (size_t i = 0; i < 3; ++i) {
+            base[i * 64_KiB] = 7;
+        }
+        memory.MarkDirty(0, 192_KiB);
+        memory.ClearBackingRegion(0, 192_KiB, 0);
+    };
+    clear();
+    if (!memory.IsBackingHole(0, 192_KiB)) {
+        SKIP("host backing does not support punching holes");
+    }
+    REQUIRE(memory.PinHostRange(base + 60_KiB, 8_KiB));
+    REQUIRE(memory.PinHostRange(base + 64_KiB, 64_KiB));
+    REQUIRE(memory.PinHostRange(base + 64_KiB, 64_KiB));
+    clear();
+    CHECK_FALSE(memory.IsBackingHole(0, 64_KiB));
+    CHECK_FALSE(memory.IsBackingHole(64_KiB, 64_KiB));
+    CHECK(memory.IsBackingHole(128_KiB, 64_KiB));
+    CHECK(base[0] == 0);
+    CHECK(base[64_KiB] == 0);
+    memory.UnpinHostRange(base + 60_KiB, 8_KiB);
+    memory.UnpinHostRange(base + 64_KiB, 64_KiB);
+    clear();
+    CHECK(memory.IsBackingHole(0, 64_KiB));
+    CHECK_FALSE(memory.IsBackingHole(64_KiB, 64_KiB));
+    memory.UnpinHostRange(base + 64_KiB, 64_KiB);
+    clear();
+    CHECK(memory.IsBackingHole(0, 192_KiB));
+}
+
 TEST_CASE("HostMemory: pinned host ranges are not punched", "[common]") {
     constexpr size_t BackingSize = 1_MiB;
     constexpr size_t VirtualSize = 64_MiB;

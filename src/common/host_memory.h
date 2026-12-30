@@ -126,7 +126,7 @@ private:
     class PinState;
     void PinBackingRange(size_t physical_offset, size_t length);
     void UnpinBackingRange(size_t physical_offset, size_t length);
-    [[nodiscard]] bool IsBackingPinned(size_t begin, size_t end);
+    [[nodiscard]] bool IsBackingPinnedLocked(size_t begin, size_t end);
 
     std::unique_ptr<PinState> pin_state;
 };

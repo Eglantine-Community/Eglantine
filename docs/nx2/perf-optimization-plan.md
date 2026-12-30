@@ -611,6 +611,10 @@ importing adjacent pages. A failed attempt returns its capacity. The guest
 backing remains pinned until the Vulkan buffer and device memory retire.
 The `[host-import-budget]` tests cover admission, fallback and retirement,
 including a Linux backing-store release while the GPU timeline is held.
+On Linux, clearing a dirty 64 KiB granule holds the pin lock from the
+overlap check through the hole punch. This prevents an import from pinning
+the backing between those operations. Overlapping and repeated pins keep
+the granule mapped until the last pin is released, as `[backing-pins]` checks.
 
 Each scene ran in mirror, bounded, bounded, mirror order with a fresh copy
 of the same warm cache for every run. ScarletNX AOT compiled between

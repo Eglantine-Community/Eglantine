@@ -748,7 +748,6 @@ public:
     std::map<std::pair<size_t, size_t>, u32> counts;
     std::map<size_t, size_t> merged;
     bool dirty{false};
-    std::atomic<bool> has_pins{false};
 };
 
 HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
@@ -1042,7 +1041,6 @@ void HostMemory::PinBackingRange(size_t physical_offset, size_t length) {
     std::scoped_lock lock{pin_state->mutex};
     ++pin_state->counts[{physical_offset, physical_offset + length}];
     pin_state->dirty = true;
-    pin_state->has_pins.store(true, std::memory_order_release);
 }
 
 void HostMemory::UnpinBackingRange(size_t physical_offset, size_t length) {
@@ -1062,16 +1060,13 @@ void HostMemory::UnpinBackingRange(size_t physical_offset, size_t length) {
     if (pin_state->counts.empty()) {
         pin_state->merged.clear();
         pin_state->dirty = false;
-        pin_state->has_pins.store(false, std::memory_order_release);
     }
 }
 
-bool HostMemory::IsBackingPinned(size_t begin, size_t end) {
-    if (pin_state == nullptr || !pin_state->has_pins.load(std::memory_order_acquire) ||
-        begin >= end) {
+bool HostMemory::IsBackingPinnedLocked(size_t begin, size_t end) {
+    if (pin_state->counts.empty()) {
         return false;
     }
-    std::scoped_lock lock{pin_state->mutex};
     if (pin_state->dirty) {
         pin_state->merged.clear();
         for (const auto& [range, count] : pin_state->counts) {
@@ -1125,9 +1120,11 @@ void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 f
             const bool whole = offset == granule_begin && clear_end == granule_end;
             bool cleared = false;
 #ifdef __linux__
-            cleared = whole && punch && impl &&
-                      !IsBackingPinned(granule_begin, granule_end) &&
-                      impl->PunchHole(granule_begin, granule_end - granule_begin);
+            if (whole && punch && impl) {
+                std::scoped_lock lock{pin_state->mutex};
+                cleared = !IsBackingPinnedLocked(granule_begin, granule_end) &&
+                          impl->PunchHole(granule_begin, granule_end - granule_begin);
+            }
 #endif
             if (!cleared) {
                 std::memset(backing_base + offset, 0, clear_end - offset);
