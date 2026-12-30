@@ -108,7 +108,7 @@ Item {
             readonly property real availableWidth: Math.max(0, flick.width - root.margin * 2)
             x: (flick.width - width) / 2
             y: root.margin
-            width: Math.max(0, flick.width - root.margin * 2)
+            width: Math.min(availableWidth, 920)
             spacing: 10
         }
 
