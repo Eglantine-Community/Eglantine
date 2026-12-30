@@ -246,6 +246,18 @@ The Qt application is built to:
 
 The optional SDL command-line frontend (`YUZU_CMD`, enabled by default on non-Android builds) is output as `eden-cli` in the same `build/bin` directory.
 
+## Faster cold builds on Linux
+
+On Linux, builds without a C++ compiler launcher precompile frequently used
+standard library, third-party and project headers separately for each
+selected target. The core shares kernel and IPC declarations, and the Qt
+frontend shares widget and configuration headers.
+
+Editing a precompiled header or one of its dependencies rebuilds all sources
+that use it in that target. Sources with different exception settings compile
+separately. Set `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON` to disable precompiled
+headers across the build, including bundled dependencies.
+
 Native Linux Ninja builds use the configured Clang C compiler and Ninja
 for the `ctil1` host tool under `<build>/ctil-ninja`. The host tool builds
 with up to four jobs during configuration.

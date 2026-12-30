@@ -156,6 +156,11 @@ if(YUZU_STATIC_ROOM)
     return()
 endif()
 
+set(EMULATOR_PRECOMPILE_HEADERS OFF)
+if (LINUX AND NOT CMAKE_CXX_COMPILER_LAUNCHER AND NOT CMAKE_DISABLE_PRECOMPILE_HEADERS)
+    set(EMULATOR_PRECOMPILE_HEADERS ON)
+endif()
+
 add_subdirectory(core)
 add_subdirectory(audio_core)
 add_subdirectory(video_core)
@@ -200,6 +205,10 @@ if (ENABLE_QT AND CMAKE_GENERATOR STREQUAL "Ninja")
     if (TARGET yuzu-cmd)
         set_target_properties(yuzu-cmd PROPERTIES AUTOGEN_ORIGIN_DEPENDS OFF)
     endif()
+endif()
+
+if (EMULATOR_PRECOMPILE_HEADERS)
+    include(PrecompiledHeaders)
 endif()
 
 include(GenerateDepHashes)
