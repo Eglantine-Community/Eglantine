@@ -11792,7 +11792,7 @@
         "src/yuzu/hardware_warning_dialog.h"
       ],
       "owners": [],
-      "source_hash": "bc328a1edd0d654873c9992328c77ac033cc9d3f80794eca47dfe219dc82bc16"
+      "source_hash": "14dea0683b9957b20e46d94f7c77753fa38376d5127ff6202d323684f82d576a"
     },
     "src/yuzu/hardware_warning_dialog.h": {
       "summary": "hardware warning dialog desktop frontend declarations. Types: HardwareWarningDialog.",
