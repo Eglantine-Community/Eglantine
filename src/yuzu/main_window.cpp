@@ -3144,7 +3144,7 @@ bool MainWindow::PrepareLoadROM(Service::AM::FrontendAppletParameters params,
         nullptr,
     });
 
-    if (!QtCommon::Content::CheckGameFirmware(params.program_id))
+    if (!QtCommon::Content::CheckGameFirmware(params.program_id)) {
         return false;
     }
 
@@ -3258,7 +3258,7 @@ void MainWindow::FinishBootLoad() {
                                        "How to access log files</a>."));
             break;
         case Core::SystemResultStatus::ErrorNotInitialized:
-            QMessageBox::critical(
+            QmlMessageBox::critical(
                 this, tr("Not enough memory"),
                 tr("The memory of the emulated console could not be allocated. Close other "
                    "programs, or enlarge the paging file of the system, and try again."));
@@ -4439,8 +4439,8 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
 
 void MainWindow::OnGameListDumpExeFS(u64 program_id, const std::string& game_path) {
     const auto failed = [this] {
-        QMessageBox::warning(this, tr("ExeFS Extraction Failed!"),
-                             tr("There was an error copying the ExeFS files."));
+        QmlMessageBox::warning(this, tr("ExeFS Extraction Failed!"),
+                               tr("There was an error copying the ExeFS files."));
     };
 
     const auto loader = Loader::GetLoader(
@@ -4480,8 +4480,8 @@ void MainWindow::OnGameListDumpExeFS(u64 program_id, const std::string& game_pat
         return;
     }
 
-    QMessageBox::information(this, tr("ExeFS Extraction Succeeded!"),
-                             tr("The operation completed successfully."));
+    QmlMessageBox::information(this, tr("ExeFS Extraction Succeeded!"),
+                               tr("The operation completed successfully."));
     QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(path)));
 }
 

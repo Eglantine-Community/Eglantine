@@ -124,7 +124,6 @@ add_executable(yuzu
     qml/MenuPopup.qml
     qml/SliderPopup.qml
     qml/StatusBar.qml
-    qml/RyujinxLink.qml
     qml/SetPlayTime.qml
     qml/TesterBuild.qml
     qml/AddBranch.qml
@@ -375,7 +374,6 @@ add_executable(yuzu
     deps_dialog.cpp deps_dialog.h
 
     data_dialog.h data_dialog.cpp
-    ryujinx_dialog.h ryujinx_dialog.cpp
     main_window.h main_window.cpp main_window_ui.h
     hardware_warning.h hardware_warning.cpp
     hardware_warning_dialog.h hardware_warning_dialog.cpp
@@ -769,8 +767,6 @@ if (YUZU_QT_UI_TESTS)
         install_dialog.h
         nx_metadata_dialog.cpp
         nx_metadata_dialog.h
-        ryujinx_dialog.cpp
-        ryujinx_dialog.h
         configuration/configure_mouse_panning.cpp
         configuration/configure_mouse_panning.h
         configuration/configure_tas.cpp

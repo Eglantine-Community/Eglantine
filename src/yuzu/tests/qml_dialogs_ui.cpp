@@ -40,7 +40,6 @@
 #include "yuzu/install_dialog.h"
 #include "yuzu/multiplayer/lobby_model.h"
 #include "yuzu/nx_metadata_dialog.h"
-#include "yuzu/ryujinx_dialog.h"
 #include "yuzu/set_play_time_dialog.h"
 #include "yuzu/util/icon_choice_dialog.h"
 #include "yuzu/util/limitable_input_dialog.h"
@@ -191,30 +190,6 @@ void QmlDialogsUiTest::dependenciesListsEveryDependency() {
     QVERIFY(list != nullptr);
     QCOMPARE(list->property("count").toInt(), static_cast<int>(dependencies.size()));
     SaveScreenshot(&dialog, QStringLiteral("dependencies.png"));
-}
-
-void QmlDialogsUiTest::ryujinxLinkCancelLeavesSavesAlone() {
-    QTemporaryDir root;
-    QVERIFY(root.isValid());
-    const std::filesystem::path eden = root.filePath(QStringLiteral("eden")).toStdString();
-    const std::filesystem::path ryu = root.filePath(QStringLiteral("ryujinx")).toStdString();
-    std::filesystem::create_directories(eden);
-    std::filesystem::create_directories(ryu);
-
-    RyujinxDialog dialog{eden, ryu};
-    dialog.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
-    RequireLoaded(dialog);
-    QCOMPARE(dialog.windowTitle(), QStringLiteral("Ryujinx Link"));
-    QQuickItem* root_item = dialog.View()->rootObject();
-    QVERIFY(FindItem(root_item, QStringLiteral("fromEdenButton")));
-    QVERIFY(FindItem(root_item, QStringLiteral("fromRyujinxButton")));
-    SaveScreenshot(&dialog, QStringLiteral("ryujinx-link.png"));
-    QTest::keyClick(&dialog, Qt::Key_Escape);
-    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
-    QVERIFY(std::filesystem::is_directory(eden));
-    QVERIFY(std::filesystem::is_directory(ryu));
-    QVERIFY(!std::filesystem::is_symlink(ryu));
 }
 
 void QmlDialogsUiTest::touchscreenAdvancedRestoresAndApplies() {

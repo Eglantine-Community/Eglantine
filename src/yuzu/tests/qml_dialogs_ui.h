@@ -70,7 +70,6 @@ private slots:
     void setPlayTimeEscapeRejects();
     void aboutShowsBuildAndAccepts();
     void dependenciesListsEveryDependency();
-    void ryujinxLinkCancelLeavesSavesAlone();
     void touchscreenAdvancedRestoresAndApplies();
     void tasDialogLoadsAndApplies();
     void mousePanningClampsAndRestoresDefaults();
