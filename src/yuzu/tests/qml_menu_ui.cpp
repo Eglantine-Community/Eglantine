@@ -555,8 +555,6 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
         SettingsTheme page_theme;
         page_theme.Update(dialog.palette());
         auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, true);
-        frame->SetFooterNote(
-            QStringLiteral("Some settings are only available when a game is not running."));
 
         auto* sample_page = new QQuickWidget(&dialog);
         sample_page->setResizeMode(QQuickWidget::SizeRootObjectToView);
@@ -637,7 +635,7 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
         }
 
         frame->SetCategories(std::move(categories));
-        dialog.resize(1120, 720);
+        dialog.resize(1260, 720);
         dialog.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
         QTest::qWait(30);
@@ -646,6 +644,11 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
         auto* tab_bar = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsTabBar"));
         QVERIFY(sidebar != nullptr && sidebar->rootObject() != nullptr);
         QVERIFY(tab_bar != nullptr && tab_bar->rootObject() != nullptr);
+        QCOMPARE(sidebar->width(), 260);
+        QCOMPARE(sidebar->geometry().bottom(), dialog.rect().bottom());
+        auto* actions = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsFooter"));
+        QVERIFY(actions != nullptr);
+        QVERIFY(actions->geometry().left() > sidebar->geometry().right());
         auto* profile_footer =
             FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileFooter"));
         QVERIFY(profile_footer != nullptr);
@@ -734,8 +737,6 @@ void QmlMenuUiTest::settingsFramePerGameHeaderAndDetails() {
         }
         sidebar_icons->Set(QStringLiteral("icon"), icon_img);
         frame->SetGameHeader(&game_header, sidebar_icons);
-        frame->SetFooterNote(
-            QStringLiteral("Some settings are only available when a game is not running."));
 
         auto* details_page = new QQuickWidget(&dialog);
         details_page->setResizeMode(QQuickWidget::SizeRootObjectToView);
@@ -820,8 +821,6 @@ void QmlMenuUiTest::settingsSidebarProfileSwitcher() {
     profile_page->setObjectName(QStringLiteral("profileManagerPage"));
     auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, false, &profile,
                                                          profile_page);
-    frame->SetFooterNote(
-        QStringLiteral("Some settings are only available when a game is not running."));
 
     std::vector<ConfigurationShared::SettingsFrame::Category> categories;
     categories.push_back({QStringLiteral("General"),

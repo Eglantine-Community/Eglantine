@@ -27,6 +27,15 @@ Rectangle {
             anchors.margins: theme.spacing
             spacing: theme.spacing
 
+            Loader {
+                objectName: "settingsSearchField"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 28
+                active: frame.searchVisible
+                visible: active
+                source: "qrc:/qml/SettingsSearchField.qml"
+            }
+
             Item {
                 id: gameHeaderBox
                 visible: frame.gameHeader !== null
@@ -171,9 +180,9 @@ Rectangle {
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            spacing: 9
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 4
+                            spacing: 6
 
                             Image {
                                 visible: Boolean(wrapper.modelData.icon)
@@ -249,11 +258,11 @@ Rectangle {
                         anchors.rightMargin: 4
                         anchors.topMargin: 8
                         anchors.bottomMargin: 8
-                        spacing: theme.spacing
+                        spacing: theme.smallSpacing
 
                         Rectangle {
-                            Layout.preferredWidth: 36
-                            Layout.preferredHeight: 36
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
                             Layout.alignment: Qt.AlignVCenter
                             radius: width / 2
                             color: theme.base

@@ -4,10 +4,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-Rectangle {
-    id: root
-
-    color: theme.alternateBase
+Item {
 
     RowLayout {
         anchors.fill: parent
@@ -15,13 +12,8 @@ Rectangle {
         anchors.rightMargin: 12
         spacing: theme.spacing
 
-        Text {
-            objectName: "settingsFooterNote"
+        Item {
             Layout.fillWidth: true
-            text: frame.footerNote
-            color: theme.placeholderText
-            font.pixelSize: theme.fontSize
-            elide: Text.ElideRight
         }
 
         SettingsButton {

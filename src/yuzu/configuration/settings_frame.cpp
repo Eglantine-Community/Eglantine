@@ -74,7 +74,7 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     } else {
         sidebar = MakeView(QStringLiteral("qrc:/qml/SettingsSidebar.qml"), -1);
         sidebar->setObjectName(QStringLiteral("settingsSidebar"));
-        sidebar->setFixedWidth(204);
+        sidebar->setFixedWidth(SidebarWidth);
         body->addWidget(sidebar);
     }
 
@@ -87,12 +87,12 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     stack = new QStackedWidget(dialog);
     stack->setObjectName(QStringLiteral("settingsPages"));
     right->addWidget(stack, 1);
+    footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 40);
+    footer->setObjectName(QStringLiteral("settingsFooter"));
+    right->addWidget(footer);
     body->addLayout(right, 1);
     root->addLayout(body, 1);
 
-    footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 40);
-    footer->setObjectName(QStringLiteral("settingsFooter"));
-    root->addWidget(footer);
     if (search != nullptr) {
         search_results = MakeView(QStringLiteral("qrc:/qml/SettingsSearchResults.qml"), 0);
         search_results->setObjectName(QStringLiteral("settingsSearchResults"));
@@ -158,7 +158,7 @@ void SettingsFrame::SetGameHeader(QObject* header, QQuickImageProvider* icon_pro
     }
     game_header = header;
     if (sidebar != nullptr) {
-        sidebar->setFixedWidth(game_header != nullptr ? 236 : 204);
+        sidebar->setFixedWidth(game_header != nullptr ? 236 : SidebarWidth);
     }
     emit gameHeaderChanged();
 }
@@ -179,7 +179,7 @@ void SettingsFrame::UpdateSearchPopup() {
     const int width = std::min(qCeil(root->implicitWidth()), dialog->width() - 2 * margin);
     const int height = std::min(qCeil(root->implicitHeight()), dialog->height() - 2 * margin);
     const QRect field = SearchFieldRect();
-    const int x = field.isValid() ? field.right() + 1 - width : dialog->width() - width - 2 * margin;
+    const int x = field.isValid() ? field.left() : dialog->width() - width - 2 * margin;
     const int y = field.isValid() ? field.bottom() + 1 + SettingsTheme::smallSpacing() : tab_bar->height();
     search_results->setGeometry(std::clamp(x, margin, dialog->width() - width - margin),
                                 std::clamp(y, margin, dialog->height() - height - margin),
@@ -260,11 +260,6 @@ void SettingsFrame::SetCategories(std::vector<Category> categories) {
     ShowCurrent();
 }
 
-void SettingsFrame::SetFooterNote(const QString& note) {
-    footer_note = note;
-    emit structureChanged();
-}
-
 void SettingsFrame::ShowCurrent() {
     if (current_category >= 0 && current_category < static_cast<int>(remembered_tabs.size())) {
         remembered_tabs[static_cast<size_t>(current_category)] = current_tab;
@@ -315,7 +310,7 @@ QWidget* SettingsFrame::CurrentPage() const {
 }
 
 QRect SettingsFrame::SearchFieldRect() const {
-    QQuickItem* root = tab_bar->rootObject();
+    QQuickItem* root = sidebar != nullptr ? sidebar->rootObject() : nullptr;
     if (root == nullptr) {
         return {};
     }
@@ -324,7 +319,7 @@ QRect SettingsFrame::SearchFieldRect() const {
         return {};
     }
     const QRectF local = field->mapRectToScene(QRectF{0, 0, field->width(), field->height()});
-    const QPoint origin = tab_bar->mapTo(dialog, local.topLeft().toPoint());
+    const QPoint origin = sidebar->mapTo(dialog, local.topLeft().toPoint());
     return QRect{origin, local.size().toSize()};
 }
 

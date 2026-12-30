@@ -35,13 +35,15 @@ class SettingsFrame : public QObject {
     Q_PROPERTY(QString currentCategoryName READ currentCategoryName NOTIFY currentChanged)
     Q_PROPERTY(int currentCategory READ currentCategory NOTIFY currentChanged)
     Q_PROPERTY(int currentTab READ currentTab NOTIFY currentChanged)
-    Q_PROPERTY(QString footerNote READ footerNote NOTIFY structureChanged)
     Q_PROPERTY(bool applyVisible READ applyVisible CONSTANT)
     Q_PROPERTY(bool searchVisible READ searchVisible CONSTANT)
     Q_PROPERTY(QObject* gameHeader READ gameHeader NOTIFY gameHeaderChanged)
     Q_PROPERTY(QObject* profileManager READ profileManager NOTIFY profileManagerChanged)
 
 public:
+    static constexpr int SidebarWidth = 260;
+    static constexpr int DefaultWidth = SidebarWidth + 920 + 2 * 14;
+
     struct Tab {
         QString name;
         QWidget* page{};
@@ -59,7 +61,6 @@ public:
     ~SettingsFrame() override;
 
     void SetCategories(std::vector<Category> categories);
-    void SetFooterNote(const QString& note);
     void SetGameHeader(QObject* header, QQuickImageProvider* icon_provider);
     void SetProfileManager(ProfileSidebarSource* manager, QWidget* profile_page = nullptr);
     void Select(int category, int tab);
@@ -83,9 +84,6 @@ public:
     }
     [[nodiscard]] int currentTab() const {
         return current_tab;
-    }
-    [[nodiscard]] QString footerNote() const {
-        return footer_note;
     }
     [[nodiscard]] bool applyVisible() const {
         return apply_visible;
@@ -144,7 +142,6 @@ private:
     std::unordered_map<QWidget*, QWidget*> containers;
     std::vector<Category> category_list;
     std::vector<int> remembered_tabs;
-    QString footer_note;
     int current_category{};
     int current_tab{};
 };

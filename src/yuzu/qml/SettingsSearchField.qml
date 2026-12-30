@@ -23,8 +23,8 @@ Rectangle {
     TextInput {
         id: input
         anchors.fill: parent
-        anchors.leftMargin: 10
-        anchors.rightMargin: clearButton.visible ? 28 : 10
+        anchors.leftMargin: 5
+        anchors.rightMargin: clearButton.visible ? 28 : 5
         verticalAlignment: TextInput.AlignVCenter
         color: theme.text
         selectionColor: theme.highlight
@@ -57,9 +57,9 @@ Rectangle {
 
     Text {
         anchors.left: parent.left
-        anchors.leftMargin: 10
+        anchors.leftMargin: 5
         anchors.right: parent.right
-        anchors.rightMargin: 28
+        anchors.rightMargin: 5
         anchors.verticalCenter: parent.verticalCenter
         visible: input.text.length === 0
         elide: Text.ElideRight

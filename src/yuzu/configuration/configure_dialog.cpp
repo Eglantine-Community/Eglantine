@@ -109,7 +109,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     frame = new ConfigurationShared::SettingsFrame(
         this, nullptr, search.get(), system.IsPoweredOn(), profile_tab->SidebarSource(),
         profile_tab.get());
-    frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this,
             &ConfigureDialog::HandleApplyButtonClicked);
     connect(frame, &ConfigurationShared::SettingsFrame::pageHovered, this,
@@ -136,7 +135,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     setWindowTitle(tr("Eglantine Configuration"));
     frame->Select(0, 0);
     const QSize available = screen()->availableGeometry().size() - QSize{48, 64};
-    resize(sizeHint().expandedTo(QSize{1280, 860}).boundedTo(available));
+    resize(QSize{ConfigurationShared::SettingsFrame::DefaultWidth, 860}.boundedTo(available));
 }
 
 ConfigureDialog::~ConfigureDialog() {
@@ -237,7 +236,6 @@ void ConfigureDialog::RetranslateUI() {
         return;
     }
     setWindowTitle(tr("Eglantine Configuration"));
-    frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     frame->Retranslate();
     PopulateSelectionList();
 }

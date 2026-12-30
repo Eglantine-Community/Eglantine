@@ -130,7 +130,6 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
         new ConfigurationShared::SettingsFrame(this, nullptr, search.get(), system.IsPoweredOn());
     sidebar_icon_store = new ImageStoreProvider;
     frame->SetGameHeader(this, sidebar_icon_store);
-    frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this,
             &ConfigurePerGame::HandleApplyButtonClicked);
     connect(frame, &ConfigurationShared::SettingsFrame::currentChanged, this,
@@ -372,7 +371,6 @@ void ConfigurePerGame::RetranslateUI() {
         return;
     }
     setWindowTitle(tr("Properties"));
-    frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     frame->Retranslate();
     AddTabs();
 }

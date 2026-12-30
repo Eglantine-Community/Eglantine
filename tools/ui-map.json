@@ -1137,7 +1137,6 @@
       "Q_PROPERTY(QObject* gameHeader READ gameHeader NOTIFY gameHeaderChanged)",
       "Q_PROPERTY(QObject* profileManager READ profileManager NOTIFY profileManagerChanged)",
       "Q_PROPERTY(QString currentCategoryName READ currentCategoryName NOTIFY currentChanged)",
-      "Q_PROPERTY(QString footerNote READ footerNote NOTIFY structureChanged)",
       "Q_PROPERTY(QStringList categories READ categories NOTIFY structureChanged)",
       "Q_PROPERTY(QStringList tabs READ tabs NOTIFY currentChanged)",
       "Q_PROPERTY(QVariantList categoryItems READ categoryItems NOTIFY structureChanged)",
@@ -6881,14 +6880,12 @@
       "objectName: \"configureAcceptButton\"",
       "objectName: \"configureApplyButton\"",
       "objectName: \"configureCancelButton\"",
-      "objectName: \"settingsFooterNote\"",
       "onClicked: frame.accept()",
       "onClicked: frame.apply()",
       "onClicked: frame.reject()",
       "qsTr(\"Apply\")",
       "qsTr(\"Cancel\")",
       "qsTr(\"OK\")",
-      "text: frame.footerNote",
       "text: qsTr(\"Apply\")",
       "text: qsTr(\"Cancel\")",
       "text: qsTr(\"OK\")"
@@ -6901,7 +6898,6 @@
       "Keys.onRightPressed: frame.selectTab(Math.min(count - 1, frame.currentTab + 1))",
       "control: TapHandler",
       "control: TapHandler",
-      "objectName: \"settingsSearchField\"",
       "objectName: \"settingsSingleTitle\"",
       "objectName: \"settingsTabs\"",
       "objectName: \"tab_\" + index",
@@ -6912,7 +6908,6 @@
       "onTapped: root.scrollBy(-140)",
       "onTapped: root.scrollBy(140)",
       "onWheel: function(event) { const delta = event.angleDelta.y !== 0 ? -event.angleDelta.y : -event.angleDelta.x; if (root.overflows && delta !== 0) { root.scrollBy(delta > 0 ? 72 : -72); event.accepted = true; } }",
-      "source: \"qrc:/qml/SettingsSearchField.qml\"",
       "text: frame.tabs.length === 1 ? frame.tabs[0] : frame.currentCategoryName",
       "text: tab.modelData"
     ],
@@ -6971,6 +6966,7 @@
       "objectName: \"settingsProfileFooter\"",
       "objectName: \"settingsProfileName\"",
       "objectName: \"settingsProfileSubtitle\"",
+      "objectName: \"settingsSearchField\"",
       "onActivated: { frame.selectCategory(wrapper.index); list.forceActiveFocus(); }",
       "onClicked: frame.showProfileSwitcher()",
       "onCountChanged: positionViewAtIndex(frame.currentCategory, ListView.Contain)",
@@ -6978,6 +6974,7 @@
       "qsTr(\"No profile\")",
       "qsTr(\"Switch user\")",
       "qsTr(\"Switch user\")",
+      "source: \"qrc:/qml/SettingsSearchField.qml\"",
       "text: frame.gameHeader ? frame.gameHeader.gameName : \"\"",
       "text: frame.profileManager",
       "text: qsTr(\"Switch user\")",
@@ -9529,14 +9526,13 @@
     "src/yuzu/configuration/configure_dialog.cpp": {
       "summary": "configure dialog desktop frontend implementation. Types: ConfigureDialog.",
       "keywords": [
-        "Eglantine Configuration",
-        "Some settings are only available when a game is not running."
+        "Eglantine Configuration"
       ],
       "related": [
         "src/yuzu/configuration/configure_dialog.h"
       ],
       "owners": [],
-      "source_hash": "96d400384ca9c230037db135f09d294c5c0973d780fe2b1000e059da3cd740ce"
+      "source_hash": "20ba3fa7ade03db70fa934060536787a315425b7e8eea67cc91ca01fdb7cef4a"
     },
     "src/yuzu/configuration/configure_dialog.h": {
       "summary": "configure dialog desktop frontend declarations. Types: ConfigureDialog.",
@@ -10278,7 +10274,6 @@
         "Game Name",
         "Properties",
         "Size",
-        "Some settings are only available when a game is not running.",
         "Title ID",
         "Version"
       ],
@@ -10287,7 +10282,7 @@
         "src/yuzu/qml/PerGameInfo.qml"
       ],
       "owners": [],
-      "source_hash": "4f9c8f997adb98b06b59bfe46e9baf1db17c96b55b2f04c31908a32225f58d61"
+      "source_hash": "35b8790c53dead008d22b0ff09e5848ce57f4634794e07fbd27b8c637ece43df"
     },
     "src/yuzu/configuration/configure_per_game.h": {
       "summary": "configure per game desktop frontend declarations. Types: ConfigurePerGame.",
@@ -11217,7 +11212,7 @@
         "src/yuzu/qml/SettingsSidebar.qml"
       ],
       "owners": [],
-      "source_hash": "dd07bb71e20367fad060f943ee255caff04c273c38ef01f3055a68e6d1e09d83"
+      "source_hash": "5bab2da4a01ee897fbcc5e867c6fecc5dd89bdfd632e9b19ef85c8eab292b291"
     },
     "src/yuzu/configuration/settings_frame.h": {
       "summary": "settings frame desktop frontend declarations. Types: Category, SettingsFrame, Tab.",
@@ -11226,7 +11221,7 @@
         "src/yuzu/configuration/settings_frame.cpp"
       ],
       "owners": [],
-      "source_hash": "2faff76007d234b64a565aea1c32d6bc4ca7d286e596d137cf595484ede14367"
+      "source_hash": "bf851434bd3d33fc2b883d1b81eeb75beed7642ecef29537cb7e60601e49cc0e"
     },
     "src/yuzu/configuration/settings_pages.lisp": {
       "summary": "settings pages frontend definitions and metadata.",
@@ -16408,7 +16403,7 @@
       "source_hash": "254f337c5c531cf6c330f92b05000a86f73f032ec31486d52cc2788ec5363a7f"
     },
     "src/yuzu/qml/SettingsFooter.qml": {
-      "summary": "Settings Footer Qt Quick UI component (Rectangle). Controls: SettingsButton.",
+      "summary": "Settings Footer Qt Quick UI component (Item). Controls: SettingsButton.",
       "keywords": [
         "Apply",
         "Cancel",
@@ -16423,7 +16418,7 @@
       "owners": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
-      "source_hash": "13a18542cf3fcd9e8a1cf0a574d8227e8ae245346cbc585b7386bd15bf6f2a2e"
+      "source_hash": "f76d0e558deb675075234151e75bb45e4d045ee278e2f90a4446c9f6415e283f"
     },
     "src/yuzu/qml/SettingsFrameTabs.qml": {
       "summary": "Settings Frame Tabs Qt Quick UI component (Rectangle). Controls: TapHandler.",
@@ -16431,14 +16426,13 @@
       "related": [
         "src/yuzu/configuration/settings_frame.cpp",
         "src/yuzu/qml/SettingsNavigationHandler.qml",
-        "src/yuzu/qml/SettingsSearchField.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
-      "source_hash": "2f123b6236d9423709eb229e060674fe3850d7e7fa29d0eeda016dbd2a5c6188"
+      "source_hash": "893e67ebb34ddb07ae37f8ecb28d0c7cfee50573d499dc2f10250b536ddf7dec"
     },
     "src/yuzu/qml/SettingsNavigationHandler.qml": {
       "summary": "Settings Navigation Handler Qt Quick UI component (TapHandler). Controls: TapHandler.",
@@ -16508,7 +16502,7 @@
         "src/yuzu/configuration/configure_updates.cpp",
         "src/yuzu/configuration/configure_web.cpp"
       ],
-      "source_hash": "97c77a25362b4c133f4c2ba688d05fdbc2a6c439e08da64bb0492b719a439aac"
+      "source_hash": "6993fdfe0325ac50073570825c8bbb92a3f30496cbd9f00e6a08be2f93d246da"
     },
     "src/yuzu/qml/SettingsProgressBar.qml": {
       "summary": "Settings Progress Bar Qt Quick UI component (C.ProgressBar).",
@@ -16557,13 +16551,13 @@
         "×"
       ],
       "related": [
-        "src/yuzu/qml/SettingsFrameTabs.qml",
+        "src/yuzu/qml/SettingsSidebar.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
-      "source_hash": "62b23f945617a85c5d4719e6f3a2d03f4f4930f294b46e132f05274b059e8753"
+      "source_hash": "1d6f8a1f866cd5bceff0f6a1bccca04c8575eb2f23cfdccb1b3fdeede57bdffb"
     },
     "src/yuzu/qml/SettingsSearchResults.qml": {
       "summary": "Settings Search Results Qt Quick UI component (Item). Controls: MouseArea.",
@@ -16588,13 +16582,14 @@
       "related": [
         "src/yuzu/configuration/settings_frame.cpp",
         "src/yuzu/qml/SettingsNavigationHandler.qml",
+        "src/yuzu/qml/SettingsSearchField.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
-      "source_hash": "1f67515b011442894a1f45737b348c17a6345897f64e38c30d1fcd25797d78de"
+      "source_hash": "188c05ffcfc22c4a7f50e7fc836b34c95e9d7a74742771959483fdb001c0ccad"
     },
     "src/yuzu/qml/SettingsSlider.qml": {
       "summary": "Settings Slider Qt Quick UI component (C.Slider). Controls: Slider.",
@@ -17357,7 +17352,7 @@
         "src/yuzu/tests/qml_menu_ui.h"
       ],
       "owners": [],
-      "source_hash": "a0054a6da0ca3dac57bff8020890b86ddf47760eed9a89880ece3b83d9c6ba0b"
+      "source_hash": "b4af54ebe856ee686ff1014d2969d94b5bae3ea0eafd0a7c9d5a4546ff0ad44f"
     },
     "src/yuzu/tests/qml_menu_ui.h": {
       "summary": "qml menu ui desktop UI test declarations.",

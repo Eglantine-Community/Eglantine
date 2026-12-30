@@ -106,7 +106,7 @@ Item {
         Column {
             id: contentColumn
             readonly property real availableWidth: Math.max(0, flick.width - root.margin * 2)
-            x: (flick.width - width) / 2
+            x: root.margin
             y: root.margin
             width: Math.min(availableWidth, 920)
             spacing: 10
