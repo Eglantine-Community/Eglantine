@@ -44,7 +44,7 @@ C.Slider {
             height: width
             radius: width / 2
             color: root.visualFocus ? "transparent" : theme.highlight
-            border.color: theme.highlight
+            border.color: theme.focus
             border.width: root.visualFocus ? 1 : 0
             opacity: root.visualFocus ? 1 : root.pressed ? 0.32 : root.hovered ? 0.18 : 0
             Behavior on opacity { NumberAnimation { duration: 100 } }

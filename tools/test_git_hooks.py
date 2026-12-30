@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import json
 import os
 import shutil
 import subprocess
@@ -137,8 +138,62 @@ class GitHooksTest(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
 
     def stub_checks(self):
-        for name in ("comment-lint.py", "stack-lint.py", "formal-coverage.py", "knowledge.py"):
+        for name in ("comment-lint.py", "stack-lint.py", "formal-coverage.py", "knowledge.py",
+                     "ui_map.py"):
             (self.repo / "tools" / name).write_text("import sys\nsys.exit(0)\n")
+
+    def test_pre_commit_blocks_staged_ui_map_drift(self):
+        self.stub_checks()
+        (self.repo / "tools/ui_map.py").write_text(
+            "import sys\n"
+            "print('args:', ' '.join(sys.argv[1:]))\n"
+            "sys.exit(1)\n")
+        result = self.run_command("sh", "hooks/pre-commit", env=self.env, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("args: check --staged", result.stdout)
+        self.assertIn("staged desktop UI routing", result.stdout)
+
+    def test_pre_commit_ui_map_uses_staged_not_unstaged_changes(self):
+        self.stub_checks()
+        for name in ("knowledge.py", "ui_map.py"):
+            shutil.copy(ROOT / "tools" / name, self.repo / "tools" / name)
+        shutil.copytree(ROOT / "tools/codegen", self.repo / "tools/codegen")
+        emu_map = ".claude/skills/verify-eglantine-nvn/features/emulated-gpu.md"
+        (self.repo / "tools/knowledge-allow.json").write_text(json.dumps({"exceptions": [{
+            "check": "emu-map", "file": emu_map, "value": emu_map, "reason": "fixture"
+        }]}))
+        files = {
+            "src/yuzu/qml/Example.qml": 'Button { text: "Staged" }',
+            "src/yuzu/configuration/settings_pages.lisp":
+                '(defcategory "General" :pages (general))\n',
+            "src/yuzu/main_window.lisp": '(defaction "open" :text "Open")\n',
+            "docs/developer/ui-map.mdx": '## Checked category routing\n'
+                                         '| Global | General | General |\n',
+            "docs/_sidebars.json": json.dumps({"docsSidebar": ["developer/ui-map", "developer/ui-file-index"]}),
+        }
+        for name, text in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.run_command("python3", "-I", "tools/ui_map.py", "update")
+        self.run_command("git", "add", ".")
+        (self.repo / "src/yuzu/qml/Example.qml").write_text('Button { text: "Unstaged" }')
+        worktree = self.run_command("python3", "-I", "tools/knowledge.py", "check", check=False)
+        self.assertNotEqual(worktree.returncode, 0)
+        self.assertIn('text: "Unstaged"', worktree.stderr)
+        staged_manifest = self.run_command("git", "show", ":tools/ui-map.json").stdout
+        staged_index = self.run_command("git", "show", ":docs/developer/ui-file-index.mdx").stdout
+        self.run_command("python3", "-I", "tools/ui_map.py", "update", "--staged")
+        self.assertEqual((self.repo / "tools/ui-map.json").read_text(), staged_manifest)
+        self.assertEqual((self.repo / "docs/developer/ui-file-index.mdx").read_text(), staged_index)
+        self.assertEqual(self.run_command("git", "show", ":tools/ui-map.json").stdout,
+                         staged_manifest)
+        result = self.run_command("sh", "hooks/pre-commit", env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.run_command("git", "add", "src/yuzu/qml/Example.qml")
+        result = self.run_command("sh", "hooks/pre-commit", env=self.env, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('text: "Unstaged"', result.stderr)
 
     def prepare_local_catalogue(self):
         tool = self.repo / "tools" / "nx2" / "catalog.py"

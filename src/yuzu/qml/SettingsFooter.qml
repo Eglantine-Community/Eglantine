@@ -7,22 +7,12 @@ import QtQuick.Layouts
 Rectangle {
     id: root
 
-    color: theme.window
-
-    Rectangle {
-        anchors.fill: parent
-        anchors.leftMargin: 8
-        anchors.rightMargin: 8
-        anchors.topMargin: 4
-        anchors.bottomMargin: 4
-        radius: theme.controlRadius
-        color: theme.alternateBase
-    }
+    color: theme.alternateBase
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: 22
-        anchors.rightMargin: 16
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
         spacing: theme.spacing
 
         Text {
