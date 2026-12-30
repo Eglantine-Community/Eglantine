@@ -830,23 +830,46 @@ def measure(capture_module, client, pid, out, case, name, variant, args, deadlin
     gpu = "VTX-HLE" if variant["gpu"] == "hle" else "Emulated GPU"
     label = f"{status['title']} / {case['id']} / {name} ({gpu})"
     measurement_started = time.monotonic()
-    if args.background:
-        capture = capture_module.start_background_capture(out, pid)
-    else:
-        capture = capture_module.start_capture(pid, out, out / "run.mp4", label, timeout + 3,
-                                               fps=args.video_fps, corner=args.overlay_corner)
+    tracy = None
+    tracy_log = None
+    if getattr(args, "tracy_capture", None):
+        tracy_log = (out / "tracy-capture.log").open("wb")
+        tracy = subprocess.Popen([str(args.tracy_capture), "-o", str(out / "run.tracy"),
+                                  "-a", "127.0.0.1"], stdout=tracy_log,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
     try:
+        if args.background:
+            capture = capture_module.start_background_capture(out, pid)
+        else:
+            capture = capture_module.start_capture(pid, out, out / "run.mp4", label, timeout + 3,
+                                                   fps=args.video_fps, corner=args.overlay_corner)
         try:
-            metadata["input"] = replay(client, case["measure"], remaining(deadline, timeout))
-        except EmulatorError:
             try:
-                capture.stop()
-            except (OSError, RuntimeError):
-                pass
-            raise
-        samples = capture.stop()
+                metadata["input"] = replay(client, case["measure"], remaining(deadline, timeout))
+            except EmulatorError:
+                try:
+                    capture.stop()
+                except (OSError, RuntimeError):
+                    pass
+                raise
+            samples = capture.stop()
+        finally:
+            capture.abort()
     finally:
-        capture.abort()
+        if tracy is not None:
+            if tracy.poll() is None:
+                os.killpg(tracy.pid, signal.SIGINT)
+            try:
+                tracy.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(tracy.pid, signal.SIGKILL)
+                tracy.wait()
+                raise RuntimeError("Tracy capture did not flush within 30 seconds")
+            finally:
+                tracy_log.close()
+            require(tracy.returncode == 0 and (out / "run.tracy").stat().st_size > 0,
+                    f"Tracy capture failed; see {out / 'tracy-capture.log'}")
+            metadata["tracy_capture"] = "run.tracy"
     write_csv(out / "samples.csv", samples,
               ("elapsed_seconds", "monotonic_seconds", "presents", "game_fps",
                "speed_percent", "frametime_ms"))
@@ -860,6 +883,13 @@ def measure(capture_module, client, pid, out, case, name, variant, args, deadlin
         "samples": len(samples),
         "frame_limit": frame_limit,
     }
+    try:
+        status_text = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+        peak_kib = next(int(line.split()[1]) for line in status_text.splitlines()
+                        if line.startswith("VmHWM:"))
+        metadata["result"]["peak_rss_mib"] = peak_kib / 1024
+    except (OSError, StopIteration, ValueError):
+        metadata["result"]["peak_rss_mib"] = None
     binary_sha256 = getattr(args, "binary_sha256", None)
     if binary_sha256:
         metadata["result"]["binary_sha256"] = binary_sha256
@@ -1132,6 +1162,8 @@ def main():
     parser.add_argument("--overlay-corner", choices=OVERLAY_CORNERS, default="top-left")
     parser.add_argument("--background", action="store_true",
                         help="run hidden without window recording; metrics only, no video")
+    parser.add_argument("--tracy-capture", type=Path,
+                        help="matching Tracy v0.12.2 capture executable; save run.tracy per trial")
     parser.add_argument("--capped", action="store_true",
                         help="force the 60 fps speed limiter and Standard speed mode (pacing checks)")
     parser.add_argument("--dry-run", action="store_true", help="validate and show the trial plan")
@@ -1193,6 +1225,10 @@ def main():
         args.output = args.output.resolve()
         args.binary = args.binary.resolve()
         require(args.binary.is_file() and os.access(args.binary, os.X_OK), f"missing executable: {args.binary}")
+        if args.tracy_capture:
+            args.tracy_capture = args.tracy_capture.resolve()
+            require(args.tracy_capture.is_file() and os.access(args.tracy_capture, os.X_OK),
+                    f"missing Tracy capture executable: {args.tracy_capture}")
         config_home = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
         for name in ("keys", "nand"):
             require((args.data_dir / name).is_dir(), f"missing {name} directory in {args.data_dir}")

@@ -18,6 +18,7 @@
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/profiling.h"
 #include "common/settings.h"
 #include "core/arm/scarletnx/scarletnx_api.h"
 #include "core/arm/scarletnx/scarletnx_aot_profile.h"
@@ -725,6 +726,8 @@ void ScarletNxProcess::CountDispatchMiss(const Function& function) {
 }
 
 void ScarletNxProcess::Resolve(u64 pc) {
+    EGLANTINE_PROFILE_SCOPE("ScarletNX JIT resolve");
+    EGLANTINE_PROFILE_TAG(pc);
     using Profile = ScarletNxProfile;
     Profile::ResolveSample sample{m_profile.get()};
     const auto generation = CodeGeneration();
@@ -849,6 +852,7 @@ void ScarletNxProcess::Resolve(u64 pc) {
 }
 
 void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
+    EGLANTINE_PROFILE_SCOPE("ScarletNX JIT invalidation");
     std::scoped_lock lk{m_mutex};
     m_code_generation.fetch_add(1, std::memory_order_acq_rel);
     for (auto& [window, modules] : m_windows) {

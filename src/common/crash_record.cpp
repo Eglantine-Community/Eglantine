@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,6 +28,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
 #include <tlhelp32.h>
 #else
 #include <csignal>
@@ -73,6 +76,23 @@ std::array<std::array<PathChar, MaxPath>, 2> record_paths{};
 std::atomic<int> active_path{0};
 std::atomic<bool> enabled{};
 std::atomic<int> written_kind{0};
+#ifdef EGLANTINE_CRASH_PROFILE
+constexpr size_t ProfileCapacity = 65536;
+struct ProfileEntry {
+    std::atomic<u64> sequence{};
+    std::atomic<u64> time_ns{};
+    std::atomic<const char*> name{};
+    std::atomic<u32> thread{};
+    std::atomic<u8> kind{};
+    std::atomic<u64> frame{};
+    std::atomic<double> value{};
+};
+std::unique_ptr<ProfileEntry[]> profile_entries;
+std::atomic<ProfileEntry*> profile_data{};
+std::atomic<u64> profile_next{};
+std::atomic<u32> profile_thread_next{};
+std::atomic<u64> profile_frame_next{};
+#endif
 std::atomic<u32> session_sequence{};
 std::atomic<const std::string*> context{};
 thread_local bool memory_error{};
@@ -118,8 +138,8 @@ public:
         std::array<char, 16> text;
         size_t at = text.size();
         const bool negative = value < 0;
-        unsigned int magnitude = negative ? 0u - static_cast<unsigned int>(value)
-                                          : static_cast<unsigned int>(value);
+        unsigned int magnitude =
+            negative ? 0u - static_cast<unsigned int>(value) : static_cast<unsigned int>(value);
         do {
             text[--at] = static_cast<char>('0' + magnitude % 10);
             magnitude /= 10;
@@ -140,6 +160,15 @@ public:
         text[--at] = 'x';
         text[--at] = '0';
         return *this << std::string_view{text.data() + at, text.size() - at};
+    }
+
+    File& Double(double value) {
+        std::array<char, 64> text;
+        const auto [end, error] = std::to_chars(text.data(), text.data() + text.size(), value);
+        if (error == std::errc{}) {
+            *this << std::string_view{text.data(), static_cast<size_t>(end - text.data())};
+        }
+        return *this;
     }
 
     void Flush() {
@@ -196,8 +225,7 @@ Module ModuleAt(const void* address) {
     if (dladdr(address, &info) != 0 && info.dli_fname != nullptr) {
         module.base = reinterpret_cast<std::uintptr_t>(info.dli_fbase);
         const std::string_view name = FileName(info.dli_fname);
-        std::memcpy(module.path.data(), name.data(),
-                    std::min(name.size(), module.path.size() - 1));
+        std::memcpy(module.path.data(), name.data(), std::min(name.size(), module.path.size() - 1));
     }
 #endif
     return module;
@@ -206,8 +234,7 @@ Module ModuleAt(const void* address) {
 bool ShouldWrite(Kind kind) {
     int expected = written_kind.load(std::memory_order_acquire);
     for (;;) {
-        if (expected != 0 &&
-            !(expected == static_cast<int>(Kind::Freeze) && kind == Kind::Crash)) {
+        if (expected != 0 && !(expected == static_cast<int>(Kind::Freeze) && kind == Kind::Crash)) {
             return false;
         }
         if (written_kind.compare_exchange_weak(expected, static_cast<int>(kind),
@@ -272,10 +299,8 @@ void OnCaptureSignal(int, siginfo_t*, void*) {
             }
         }
         slot.name.back() = 0;
-        const int count =
-            backtrace(slot.frames.data(), static_cast<int>(slot.frames.size()));
-        slot.count.store(count > 0 ? static_cast<size_t>(count) : 0,
-                         std::memory_order_relaxed);
+        const int count = backtrace(slot.frames.data(), static_cast<int>(slot.frames.size()));
+        slot.count.store(count > 0 ? static_cast<size_t>(count) : 0, std::memory_order_relaxed);
         slot.state.store(2, std::memory_order_release);
         break;
     }
@@ -299,8 +324,7 @@ std::vector<CapturedThread> CaptureOtherThreads() {
         }
         char* end = nullptr;
         const long tid = std::strtol(entry->d_name, &end, 10);
-        if (end == entry->d_name || (end != nullptr && *end != '\0') || tid <= 0 ||
-            tid == self) {
+        if (end == entry->d_name || (end != nullptr && *end != '\0') || tid <= 0 || tid == self) {
             continue;
         }
         ThreadCaptureSlot& slot = thread_capture_slots[used];
@@ -335,8 +359,7 @@ std::vector<CapturedThread> CaptureOtherThreads() {
         }
         CapturedThread item;
         item.name = slot.name;
-        item.count = std::min(slot.count.load(std::memory_order_relaxed),
-                              MaxThreadFrames);
+        item.count = std::min(slot.count.load(std::memory_order_relaxed), MaxThreadFrames);
         std::copy_n(slot.frames.begin(), item.count, item.frames.begin());
         slot.state.store(0, std::memory_order_release);
         captured.push_back(item);
@@ -366,9 +389,9 @@ std::vector<CapturedThread> CaptureOtherThreads() {
             if (captured.size() >= MaxExtraThreads) {
                 break;
             }
-            const HANDLE thread = OpenThread(
-                THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION,
-                FALSE, entry.th32ThreadID);
+            const HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
+                                                 THREAD_QUERY_LIMITED_INFORMATION,
+                                             FALSE, entry.th32ThreadID);
             if (thread == nullptr) {
                 continue;
             }
@@ -379,8 +402,7 @@ std::vector<CapturedThread> CaptureOtherThreads() {
                     size_t at = 0;
                     for (; description[at] != 0 && at + 1 < item.name.size(); ++at) {
                         const wchar_t c = description[at];
-                        item.name[at] =
-                            c >= 0x20 && c < 0x7f ? static_cast<char>(c) : '_';
+                        item.name[at] = c >= 0x20 && c < 0x7f ? static_cast<char>(c) : '_';
                     }
                     item.name[at] = 0;
                     LocalFree(description);
@@ -407,8 +429,7 @@ std::vector<CapturedThread> CaptureOtherThreads() {
                         PVOID handler_data = nullptr;
                         ULONG64 establisher_frame = 0;
                         RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function,
-                                         &context, &handler_data, &establisher_frame,
-                                         nullptr);
+                                         &context, &handler_data, &establisher_frame, nullptr);
                     } else {
                         uintptr_t return_address = 0;
                         if (!ReadProcessMemory(
@@ -656,13 +677,13 @@ void InstallHandlers() {
         void* frame = nullptr;
         backtrace(&frame, 1);
         for (const auto& [number, name] : Signals) {
-            struct sigaction action {};
+            struct sigaction action{};
             action.sa_sigaction = OnSignal;
             action.sa_flags = SA_SIGINFO | SA_ONSTACK;
             sigemptyset(&action.sa_mask);
             sigaction(number, &action, nullptr);
         }
-        struct sigaction capture {};
+        struct sigaction capture{};
         capture.sa_sigaction = OnCaptureSignal;
         capture.sa_flags = SA_SIGINFO | SA_RESTART;
         sigemptyset(&capture.sa_mask);
@@ -678,8 +699,7 @@ void Enable(const std::filesystem::path& directory) {
     std::error_code error;
     std::filesystem::create_directories(directory, error);
 #ifndef _WIN32
-    std::filesystem::permissions(directory,
-                                 std::filesystem::perms::owner_all,
+    std::filesystem::permissions(directory, std::filesystem::perms::owner_all,
                                  std::filesystem::perm_options::replace, error);
 #endif
     enabled.store(false, std::memory_order_release);
@@ -700,10 +720,75 @@ void Enable(const std::filesystem::path& directory) {
     active_path.store(slot, std::memory_order_release);
     written_kind.store(0, std::memory_order_release);
     enabled.store(true, std::memory_order_release);
+#ifdef EGLANTINE_CRASH_PROFILE
+    if (const char* setting = std::getenv("EGLANTINE_CRASH_PROFILE");
+        setting != nullptr && std::string_view{setting} == "1") {
+        if (!profile_entries) {
+            profile_entries.reset(new (std::nothrow) ProfileEntry[ProfileCapacity]);
+        }
+        profile_data.store(profile_entries.get(), std::memory_order_release);
+    }
+#endif
 }
 
 void Disable() {
     enabled.store(false, std::memory_order_release);
+#ifdef EGLANTINE_CRASH_PROFILE
+    profile_data.store(nullptr, std::memory_order_release);
+#endif
+}
+
+#ifdef EGLANTINE_CRASH_PROFILE
+static void RecordProfile(const char* name, u8 kind, double value = 0.0) noexcept {
+    ProfileEntry* const data = profile_data.load(std::memory_order_relaxed);
+    if (data == nullptr) {
+        return;
+    }
+    thread_local const u32 thread = profile_thread_next.fetch_add(1, std::memory_order_relaxed) + 1;
+    const u64 sequence = profile_next.fetch_add(1, std::memory_order_relaxed) + 1;
+    ProfileEntry& entry = data[(sequence - 1) % ProfileCapacity];
+    entry.sequence.store(0, std::memory_order_relaxed);
+    entry.time_ns.store(static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             std::chrono::steady_clock::now().time_since_epoch())
+                                             .count()),
+                        std::memory_order_relaxed);
+    entry.name.store(name, std::memory_order_relaxed);
+    entry.thread.store(thread, std::memory_order_relaxed);
+    entry.kind.store(kind, std::memory_order_relaxed);
+    entry.frame.store(profile_frame_next.load(std::memory_order_relaxed),
+                      std::memory_order_relaxed);
+    entry.value.store(value, std::memory_order_relaxed);
+    entry.sequence.store(sequence, std::memory_order_release);
+}
+#endif
+
+void ProfileEvent(const char* name, bool entering) noexcept {
+#ifdef EGLANTINE_CRASH_PROFILE
+    RecordProfile(name, entering ? 0 : 1);
+#else
+    static_cast<void>(name);
+    static_cast<void>(entering);
+#endif
+}
+
+void ProfileFrame(const char* name) noexcept {
+#ifdef EGLANTINE_CRASH_PROFILE
+    if (profile_data.load(std::memory_order_relaxed) != nullptr) {
+        profile_frame_next.fetch_add(1, std::memory_order_relaxed);
+        RecordProfile(name, 2);
+    }
+#else
+    static_cast<void>(name);
+#endif
+}
+
+void ProfileCounter(const char* name, double value) noexcept {
+#ifdef EGLANTINE_CRASH_PROFILE
+    RecordProfile(name, 3, value);
+#else
+    static_cast<void>(name);
+    static_cast<void>(value);
+#endif
 }
 
 void Clear() {
@@ -763,11 +848,10 @@ void Write(const Failure& failure) {
             break;
         }
     }
-    constexpr PathChar suffix[] = {static_cast<PathChar>('.'), static_cast<PathChar>('l'),
-                                   static_cast<PathChar>('o'), static_cast<PathChar>('g'),
-                                   static_cast<PathChar>('.'), static_cast<PathChar>('t'),
-                                   static_cast<PathChar>('x'), static_cast<PathChar>('t'),
-                                   static_cast<PathChar>('\0')};
+    constexpr PathChar suffix[] = {
+        static_cast<PathChar>('.'), static_cast<PathChar>('l'), static_cast<PathChar>('o'),
+        static_cast<PathChar>('g'), static_cast<PathChar>('.'), static_cast<PathChar>('t'),
+        static_cast<PathChar>('x'), static_cast<PathChar>('t'), static_cast<PathChar>('\0')};
     if (stem_length + sizeof(suffix) / sizeof(PathChar) <= MaxPath) {
         std::copy_n(record_path.begin(), stem_length, log_path.begin());
         std::copy_n(suffix, sizeof(suffix) / sizeof(PathChar), log_path.begin() + stem_length);
@@ -783,8 +867,9 @@ void Write(const Failure& failure) {
     if (failure.thread == nullptr || failure.thread[0] == '\0') {
         CurrentThreadName(thread_name);
     }
-    const char* const thread =
-        failure.thread != nullptr && failure.thread[0] != '\0' ? failure.thread : thread_name.data();
+    const char* const thread = failure.thread != nullptr && failure.thread[0] != '\0'
+                                   ? failure.thread
+                                   : thread_name.data();
     file << "kind " << KindName(kind) << "\ncode " << (failure.code != nullptr ? failure.code : "")
          << "\nwhere " << (failure.where != nullptr ? failure.where : "") << "\nthread " << thread
          << "\n";
@@ -811,15 +896,13 @@ void Write(const Failure& failure) {
         file << "presented\n";
     }
     file.Flush();
-    const std::uintptr_t main =
-        ModuleAt(reinterpret_cast<const void*>(&Enable)).base;
+    const std::uintptr_t main = ModuleAt(reinterpret_cast<const void*>(&Enable)).base;
     const auto write_frames = [&](std::span<void* const> frames, size_t maximum) {
         for (void* const frame : frames.first(std::min(frames.size(), maximum))) {
             const Module module = ModuleAt(frame);
             if (module.base == 0) {
-                file << (reinterpret_cast<std::uintptr_t>(frame) < 0x10000
-                             ? "frame other 0x0\n"
-                             : "frame guest 0x0\n");
+                file << (reinterpret_cast<std::uintptr_t>(frame) < 0x10000 ? "frame other 0x0\n"
+                                                                           : "frame guest 0x0\n");
                 continue;
             }
             file << "frame "
@@ -844,6 +927,45 @@ void Write(const Failure& failure) {
         file << "\n";
         write_frames(stack.frames, MaxThreadFrames);
     }
+#ifdef EGLANTINE_CRASH_PROFILE
+    if (ProfileEntry* const data = profile_data.load(std::memory_order_acquire)) {
+        const u64 end = profile_next.load(std::memory_order_acquire);
+        const u64 begin = end > ProfileCapacity ? end - ProfileCapacity : 0;
+        const u64 current_frame = profile_frame_next.load(std::memory_order_acquire);
+        const u64 oldest_frame = current_frame > 60 ? current_frame - 59 : 0;
+        for (u64 index = begin; index < end; ++index) {
+            ProfileEntry& entry = data[index % ProfileCapacity];
+            const u64 sequence = entry.sequence.load(std::memory_order_acquire);
+            if (sequence != index + 1) {
+                continue;
+            }
+            const u64 time_ns = entry.time_ns.load(std::memory_order_relaxed);
+            const char* const name = entry.name.load(std::memory_order_relaxed);
+            const u32 thread = entry.thread.load(std::memory_order_relaxed);
+            const u8 kind = entry.kind.load(std::memory_order_relaxed);
+            const u64 frame = entry.frame.load(std::memory_order_relaxed);
+            const double value = entry.value.load(std::memory_order_relaxed);
+            if (entry.sequence.load(std::memory_order_acquire) != sequence || name == nullptr) {
+                continue;
+            }
+            if (frame < oldest_frame) {
+                continue;
+            }
+            file << "profile ";
+            file.Hex(time_ns);
+            file << " ";
+            file.Int(static_cast<int>(thread));
+            if (kind == 3) {
+                file << " value ";
+                file.Double(value);
+                file << " ";
+            } else {
+                file << (kind == 2 ? " frame " : kind == 0 ? " begin " : " end ");
+            }
+            file << name << "\n";
+        }
+    }
+#endif
     file << "end\n";
 }
 
@@ -851,12 +973,12 @@ bool SetOutOfMemory(bool out_of_memory) {
     return std::exchange(memory_error, out_of_memory);
 }
 
-void WriteHere(Kind kind, std::source_location where, const char* code, int elapsed_s,
-               int still_s, bool ever_presented, const char* gpu_fault) {
+void WriteHere(Kind kind, std::source_location where, const char* code, int elapsed_s, int still_s,
+               bool ever_presented, const char* gpu_fault) {
     std::array<void*, MaxFrames> frames{};
 #ifdef _WIN32
-    const size_t count = RtlCaptureStackBackTrace(0, static_cast<DWORD>(MaxFrames), frames.data(),
-                                                  nullptr);
+    const size_t count =
+        RtlCaptureStackBackTrace(0, static_cast<DWORD>(MaxFrames), frames.data(), nullptr);
 #elif defined(EGLANTINE_CRASH_HAS_BACKTRACE)
     const auto count = static_cast<size_t>(backtrace(frames.data(), static_cast<int>(MaxFrames)));
 #else
@@ -877,8 +999,8 @@ void WriteFreeze(std::source_location where, const char* code, int elapsed_s, in
                  bool ever_presented) {
     std::array<void*, MaxFrames> frames{};
 #ifdef _WIN32
-    const size_t count = RtlCaptureStackBackTrace(0, static_cast<DWORD>(MaxFrames), frames.data(),
-                                                  nullptr);
+    const size_t count =
+        RtlCaptureStackBackTrace(0, static_cast<DWORD>(MaxFrames), frames.data(), nullptr);
 #elif defined(EGLANTINE_CRASH_HAS_BACKTRACE)
     const auto count = static_cast<size_t>(backtrace(frames.data(), static_cast<int>(MaxFrames)));
 #else

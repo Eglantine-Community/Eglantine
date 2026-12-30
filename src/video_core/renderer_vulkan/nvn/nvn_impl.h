@@ -548,6 +548,9 @@ struct InFlight {
     };
 
     u64 seq{};
+#ifdef EGLANTINE_TRACY
+    std::chrono::steady_clock::time_point profile_enqueued_at{};
+#endif
     bool submitted{false};
     std::atomic<bool> replay_processed{false};
     bool is_present{};

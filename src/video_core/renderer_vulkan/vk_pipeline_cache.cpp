@@ -41,6 +41,7 @@
 #include "common/host_memory.h"
 #include "common/literals.h"
 #include "common/memory_detect.h"
+#include "common/profiling.h"
 #include "common/scope_exit.h"
 #include "common/thread_worker.h"
 #include "core/core.h"
@@ -2918,7 +2919,9 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     ShaderPools& pools, const GraphicsPipelineCacheKey& key,
     std::span<Shader::Environment* const> envs, PipelineStatistics* statistics,
     bool build_in_parallel, bool native_turing, bool parallel_stages, bool new_pipeline) try {
+    EGLANTINE_PROFILE_SCOPE("Vulkan graphics shader and pipeline build");
     auto hash = key.Hash();
+    EGLANTINE_PROFILE_TAG(hash);
     LOG_DEBUG(Render_Vulkan, "{:#016x}", hash);
     size_t env_index{0};
     std::array<Shader::IR::Program, Maxwell::MaxShaderProgram> programs;
@@ -4052,7 +4055,10 @@ bool PipelineCache::WaitForGraphicsTranslation(const std::shared_future<void>& d
     bool ready{done.wait_for(std::chrono::seconds{0}) == std::future_status::ready};
     if (!ready && wait.count() > 0 && translating_graphics.size() <= num_translation_threads) {
         const auto begin = std::chrono::steady_clock::now();
-        ready = done.wait_for(wait) == std::future_status::ready;
+        {
+            EGLANTINE_PROFILE_WAIT("Vulkan graphics translation dependency");
+            ready = done.wait_for(wait) == std::future_status::ready;
+        }
         const auto spent{std::chrono::steady_clock::now() - begin};
         translation_frame_left -=
             std::min(translation_frame_left,
@@ -4201,7 +4207,9 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(ShaderPools& pool
                                                                Shader::Environment& env,
                                                                PipelineStatistics* statistics,
                                                                bool build_in_parallel) try {
+    EGLANTINE_PROFILE_SCOPE("Vulkan compute shader and pipeline build");
     auto hash = key.Hash();
+    EGLANTINE_PROFILE_TAG(hash);
     if (device.HasBrokenCompute()) {
         LOG_ERROR(Render_Vulkan, "Skipping {:#016x}", hash);
         return {.failure = "device has broken compute"};

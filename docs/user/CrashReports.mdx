@@ -37,6 +37,10 @@ your computer. The dialog also offers an optional **What were you doing?** descr
 you enter is sent as written and is not redacted, and the dialog warns that it can identify you.
 When a log was captured, **Include recent log** is checked by default; you can uncheck it or
 review the redacted text in **Show report details** before sending.
+In builds configured with `ENABLE_CRASH_PROFILE=ON`, setting
+`EGLANTINE_CRASH_PROFILE=1` also records recent CPU profiling boundaries locally.
+The optional **Include recent log** field then includes a bounded excerpt of
+zone names, timestamps and thread IDs. Uncheck it to exclude that history.
 
 ## Reporting a bug at any time
 

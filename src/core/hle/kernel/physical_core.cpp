@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <thread>
 #include "common/frame_stats.h"
+#include "common/profiling.h"
 #include "common/progress_counter.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -105,7 +106,11 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                                        system.CoreTiming().GetGlobalTimeNs().count());
                 const u64 cycles_before = slice ? system.CoreTiming().ExecutedCycles() : 0;
                 const s64 downcount_before = system.CoreTiming().GetDowncount();
-                hr = interface->RunThread(thread);
+                {
+                    EGLANTINE_PROFILE_SCOPE("Guest CPU execution slice");
+                    EGLANTINE_PROFILE_TAG(thread->GetThreadId());
+                    hr = interface->RunThread(thread);
+                }
                 if (slice) {
                     Kernel::Svc::ThreadContext context{};
                     interface->GetContext(context);

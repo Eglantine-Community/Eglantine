@@ -154,7 +154,8 @@ QString CrashReportModel::summary() const {
     }
     return tr("Nothing is sent unless you choose Send report. You can help fix this by sending a "
               "small report. It contains the failure, the game ID and version, changed settings, "
-              "a hardware and system summary, and optionally a redacted recent log. It does not "
+              "a hardware and system summary, and optionally a redacted recent log and profiling "
+              "event history when enabled. It does not "
               "add your name, user name, file paths, screenshots, saves, keys, or accounts, but "
               "optional free text you type is not redacted and can identify you.");
 }

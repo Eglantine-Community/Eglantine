@@ -16,6 +16,7 @@ add_executable(tests
     audio_core/renderer_hold.cpp
     audio_core/sink_restore.cpp
     common/test_shader_cache_isolation.cpp
+    common/crash_profile.cpp
     formal/explorer.h
     formal/frame_handoff.cpp
     visual/frame_check.cpp

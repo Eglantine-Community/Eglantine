@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 
 #include "common/logging.h"
+#include "common/profiling.h"
 #include "video_core/renderer_vulkan/nvn/nvn_costsplit.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_gpu_profile.h"
@@ -555,6 +556,10 @@ void Profiler::Complete(Flight& flight) {
         const u64 first = have_frame_first ? frame_first_begin : frame_flights.front().first_begin;
         const u64 last = frame_flights.back().last_end;
         const double span_ns = static_cast<double>((last - first) & mask) * period_ns;
+        EGLANTINE_PROFILE_VALUE("NVN GPU frame busy ms", busy_ns / 1e6);
+        EGLANTINE_PROFILE_VALUE("NVN GPU frame span ms", span_ns / 1e6);
+        EGLANTINE_PROFILE_VALUE("NVN GPU frame inter-submission gap ms",
+                                std::max(0.0, span_ns - busy_ns) / 1e6);
         for (Window* w : {&window, &total}) {
             w->frame_busy_ms.push_back(static_cast<float>(busy_ns / 1e6));
             w->frame_span_ms.push_back(static_cast<float>(span_ns / 1e6));

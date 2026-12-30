@@ -33,6 +33,12 @@
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
+#ifdef EGLANTINE_TRACY
+namespace tracy {
+class VkCtx;
+}
+#endif
+
 namespace VideoCommon {
 template <typename Trait>
 class QueryCacheBase;
@@ -597,6 +603,10 @@ private:
     std::unique_ptr<CommandChunk> chunk;
     std::function<void()> on_submit;
     std::unique_ptr<GpuPassTimer> pass_timer;
+#ifdef EGLANTINE_TRACY
+    tracy::VkCtx* tracy_vk_context{};
+    bool tracy_was_connected{};
+#endif
 
     State state;
     u64 recording_epoch = 0;

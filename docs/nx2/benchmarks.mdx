@@ -9,6 +9,16 @@ across a settings matrix. Its default variants are **Emulated GPU** and
 **NVN (VTX-HLE)**. Each trial starts a fresh `eden-cli` and checks the actual
 graphics path through the NX2 debug server. A fallback, failed checkpoint, or
 timed-out route is recorded as a failure and excluded from the comparison.
+For optional per-trial native Tracy captures, build the `capture` executable from
+the pinned Tracy v0.12.2 revision and pass `--tracy-capture <path>` to the runner.
+Each trial writes `run.tracy` and `tracy-capture.log` beside its metrics. Run the
+same suite once without the option to quantify profiling overhead; the existing
+summary compares frame-rate and frame-time metrics, and `result.json` includes
+the emulator process's peak resident memory from Linux `VmHWM`. Captures are for
+diagnosis. Compare paired runs with
+`python3 -I tools/nx2/tracy_overhead.py <baseline-output> <profiled-output>`.
+The benchmark runner requires Linux and cannot share its Tracy client
+connection with a live Tracy GUI session.
 
 For direct SDL input scripts, `EDEN_NX2_KEY_SCRIPT` accepts comma-separated
 entries in `seconds:scancode` or `f<frame>:scancode` form, or `@<file>` to read

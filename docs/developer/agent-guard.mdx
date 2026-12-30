@@ -38,7 +38,7 @@ Replace each `COMMAND` with:
 guard=\"$CLAUDE_PROJECT_DIR/tools/agent-guard.py\"; [ ! -f \"$guard\" ] || python3 -I \"$guard\" hook
 ```
 
-Agents without Claude Code hooks, and people, run the same checks by hand. This compares with the
+The agent guard is optional. Run it only when requested. It compares with the
 merge base of `origin/nx2-experimental` and exits with 1 when there is something to fix:
 
 ```sh

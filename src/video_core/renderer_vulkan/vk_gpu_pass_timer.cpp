@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 
 #include "common/logging.h"
+#include "common/profiling.h"
 #include "video_core/renderer_vulkan/vk_gpu_pass_timer.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
@@ -184,6 +185,11 @@ void GpuPassTimer::Report() {
                            static_cast<double>(bucket.count) / seconds);
     }
     const auto outside = buckets.find(OUTSIDE_KEY);
+    EGLANTINE_PROFILE_VALUE("Vulkan measured GPU ms/s", per_second(total));
+    EGLANTINE_PROFILE_VALUE("Vulkan pass GPU ms/s", per_second(inside));
+    EGLANTINE_PROFILE_VALUE("Vulkan outside-pass GPU ms/s",
+                            outside != buckets.end() ? per_second(outside->second.ticks) : 0.0);
+    EGLANTINE_PROFILE_VALUE("Vulkan timing dropped buffers", static_cast<s64>(dropped));
     LOG_INFO(Render_Vulkan,
              "GPU pass timing: {:.0f} ms/s measured, {:.0f} in passes, {:.0f} other outside{} "
              "({:.0f} command buffers/s, {} unprofiled){}",

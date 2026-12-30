@@ -67,7 +67,7 @@ def sample_report(kind="crash"):
         },
         "failure": failure,
         "settings": {"resolution_setup": 2, "use_multi_core": True},
-        "consent": {"granted": True, "version": 6},
+        "consent": {"granted": True, "version": 7},
     }
 
 
@@ -158,7 +158,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("General Data Protection", text)
         self.assertIn("90", text)
         self.assertIn("https://github.com/example/issues", text)
-        self.assertIn("Policy version 6", text)
+        self.assertIn("Policy version 7", text)
         self.assertIn("color attachments", text)
 
     def test_upload_retrieve_delete(self):

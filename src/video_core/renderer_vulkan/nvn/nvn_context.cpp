@@ -18,6 +18,7 @@
 
 #include "common/diag_request.h"
 #include "common/frame_stats.h"
+#include "common/profiling.h"
 #include "common/game_presets.h"
 #include "common/assert.h"
 #include "common/logging.h"
@@ -994,6 +995,14 @@ void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight)
         }
         commands.push_back(std::move(command));
         commands_enqueued.fetch_add(1, std::memory_order_release);
+        EGLANTINE_PROFILE_VALUE("NVN queued commands",
+                                [&] {
+                                    const u64 enqueued = commands_enqueued.load(std::memory_order_relaxed);
+                                    const u64 dispatched = commands_dispatched.load(std::memory_order_relaxed);
+                                    return enqueued > dispatched
+                                               ? static_cast<s64>(enqueued - dispatched)
+                                               : s64{0};
+                                }());
     }
     work_cv.notify_one();
 }
@@ -1097,14 +1106,17 @@ void Context::Impl::ReplayMain() {
         {
             replay_stage.store("idle", std::memory_order_relaxed);
             std::unique_lock lock{state_mutex};
-            if (streams_waiting) {
-                work_cv.wait_for(lock, std::chrono::milliseconds(250),
-                                 [this] { return stopping || !commands.empty(); });
-            } else {
-                work_cv.wait(lock, [this] {
-                    return stopping || !commands.empty() ||
-                           fault_pending.load(std::memory_order_acquire);
-                });
+            {
+                EGLANTINE_PROFILE_WAIT_IF("NVN replay empty queue", commands.empty());
+                if (streams_waiting) {
+                    work_cv.wait_for(lock, std::chrono::milliseconds(250),
+                                     [this] { return stopping || !commands.empty(); });
+                } else {
+                    work_cv.wait(lock, [this] {
+                        return stopping || !commands.empty() ||
+                               fault_pending.load(std::memory_order_acquire);
+                    });
+                }
             }
             if (stopping) {
                 break;
@@ -1141,11 +1153,20 @@ void Context::Impl::ReplayMain() {
             }
         }
         commands_dispatched.fetch_add(1, std::memory_order_release);
+        EGLANTINE_PROFILE_VALUE("NVN queued commands",
+                                [&] {
+                                    const u64 enqueued = commands_enqueued.load(std::memory_order_relaxed);
+                                    const u64 dispatched = commands_dispatched.load(std::memory_order_relaxed);
+                                    return enqueued > dispatched
+                                               ? static_cast<s64>(enqueued - dispatched)
+                                               : s64{0};
+                                }());
         RetireCompleted();
     }
 }
 
 void Context::Impl::Dispatch(Command& command) {
+    EGLANTINE_PROFILE_SCOPE("NVN replay dispatch");
     RetireSparseBinds();
     struct Visitor {
         Impl& impl;
@@ -1666,6 +1687,7 @@ void Context::Impl::WaitPreviousFlights(u64 seq) {
 
 void Context::Impl::WaitTimelines(std::span<const VkSemaphore> semaphores,
                                   std::span<const u64> values) {
+    EGLANTINE_PROFILE_WAIT("NVN Vulkan timeline semaphores");
     const VkSemaphoreWaitInfo wait_info{
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
         .pNext = nullptr,
@@ -2402,6 +2424,8 @@ PassSegmentsHold Context::Impl::ScanAhead(const VC::Submission& submission) {
 }
 
 void Context::Submit(VC::Submission&& submission) {
+    EGLANTINE_PROFILE_SCOPE("NVN submit enqueue");
+    EGLANTINE_PROFILE_TAG(submission.seq);
     if (Debug::Timeline()) {
         size_t words = 0;
         for (const std::vector<u64>& list : submission.lists) {
@@ -2417,6 +2441,9 @@ void Context::Submit(VC::Submission&& submission) {
     const u64 seq = submission.seq;
     impl->last_submit_seq.store(seq, std::memory_order_release);
     PassSegmentsHold segments = impl->ScanAhead(submission);
+#ifdef EGLANTINE_TRACY
+    flight->profile_enqueued_at = std::chrono::steady_clock::now();
+#endif
     impl->Enqueue(CmdSubmit{std::move(submission), flight, std::move(segments)}, flight);
     if (impl->sync_replay.load(std::memory_order_acquire) &&
         std::this_thread::get_id() != impl->replay_thread.get_id()) {
@@ -2431,6 +2458,8 @@ void Context::Submit(VC::Submission&& submission) {
 }
 
 void Context::Present(const VC::PresentRequest& request) {
+    EGLANTINE_PROFILE_SCOPE("NVN present enqueue");
+    EGLANTINE_PROFILE_TAG(request.seq);
     if (Debug::Timeline()) {
         Debug::TimelineEvent("enq_present", request.seq);
     }
@@ -2438,6 +2467,9 @@ void Context::Present(const VC::PresentRequest& request) {
     flight->seq = request.seq;
     flight->is_present = true;
     const u64 target = impl->last_submit_seq.load(std::memory_order_acquire);
+#ifdef EGLANTINE_TRACY
+    flight->profile_enqueued_at = std::chrono::steady_clock::now();
+#endif
     impl->Enqueue(CmdPresent{request, flight}, flight);
     if (impl->sync_gpu.load(std::memory_order_acquire) && target != 0 &&
         std::this_thread::get_id() != impl->replay_thread.get_id()) {
@@ -2600,6 +2632,9 @@ bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string
 }
 
 bool Context::Wait(u64 seq, std::chrono::nanoseconds timeout) {
+    EGLANTINE_PROFILE_WAIT_IF("NVN Vulkan completion wait",
+                              impl->completed_seq.load(std::memory_order_relaxed) < seq);
+    EGLANTINE_PROFILE_TAG(seq);
     if (Debug::Timeline()) {
         Debug::TimelineEvent("wait_begin", seq);
     }

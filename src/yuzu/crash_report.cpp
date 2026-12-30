@@ -1178,6 +1178,7 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     json primary_frames = json::array();
     json extra_threads = json::array();
     bool primary_thread_seen = false;
+    std::string profile_history;
     std::string kind;
     bool presented = false;
     while (!record.empty()) {
@@ -1235,6 +1236,16 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
             }
         } else if (key == "presented") {
             presented = true;
+        } else if (key == "profile" && value.size() < 512) {
+            profile_history += "profile ";
+            profile_history.append(value);
+            profile_history += '\n';
+            if (profile_history.size() > 128 * 1024) {
+                const size_t excess = profile_history.size() - 128 * 1024;
+                const size_t boundary = profile_history.find('\n', excess);
+                profile_history.erase(0, boundary == std::string::npos ? profile_history.size()
+                                                                       : boundary + 1);
+            }
         } else if (key == "frame") {
             if (!extra_threads.empty()) {
                 auto& frames = extra_threads.back()["frames"];
@@ -1321,6 +1332,13 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     }
     report.path = path;
     report.log = ReadPendingLog(path);
+    if (!profile_history.empty()) {
+        if (report.log.size() > 120 * 1024) {
+            report.log.erase(0, report.log.size() - 120 * 1024);
+        }
+        report.log += "\nRecent profiling events (monotonic ns, thread, boundary, zone):\n";
+        report.log += profile_history;
+    }
     return report;
 }
 

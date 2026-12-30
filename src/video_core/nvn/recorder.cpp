@@ -16,6 +16,7 @@
 #include <unordered_set>
 
 #include "common/frame_stats.h"
+#include "common/profiling.h"
 #include "common/scope_exit.h"
 #include "video_core/nvn/recorder_impl.h"
 #include "video_core/nvn/submit_hashes.h"
@@ -1542,6 +1543,7 @@ std::optional<u32> Recorder::QueueIndex(u64 queue_va) {
 }
 
 u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
+    EGLANTINE_PROFILE_SCOPE("NVN guest submission recording");
     const Common::FrameStats::Scope call_timing{Common::FrameStats::Cause::GuestSubmitCall};
     QueueObject* queue = impl->Lookup(impl->queues, ObjectKind::Queue, queue_va, __func__);
     if (!queue) {
@@ -1712,6 +1714,7 @@ bool Recorder::QueueFinishReady(u64 seq) {
 }
 
 u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot) {
+    EGLANTINE_PROFILE_SCOPE("NVN guest present request");
     QueueObject* queue = impl->Lookup(impl->queues, ObjectKind::Queue, queue_va, __func__);
     WindowObject* window = impl->Lookup(impl->windows, ObjectKind::Window, window_va, __func__);
     if (!queue || !window || slot >= window->count) {
@@ -1742,6 +1745,7 @@ u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot) {
     impl->sink.Present(PresentRequest{seq, queue->index, window->textures[slot], slot,
                                       window->interval, window->crop,
                                       impl->window_origin.load(std::memory_order_relaxed)});
+    EGLANTINE_PROFILE_FRAME("Guest NVN present");
     return seq;
 }
 
@@ -1760,6 +1764,8 @@ bool Recorder::WaitForSeq(u64 seq, std::chrono::nanoseconds timeout) {
     if (done()) {
         return true;
     }
+    EGLANTINE_PROFILE_WAIT("NVN recorder completion wait");
+    EGLANTINE_PROFILE_TAG(seq);
     if (timeout.count() < 0 || timeout >= std::chrono::hours{24 * 365}) {
         impl->completion_cv.wait(lock, done);
         return true;
@@ -1773,6 +1779,9 @@ u64 Recorder::PublishedSeq() const {
 
 bool Recorder::WaitPublished(u64 seq, std::chrono::nanoseconds timeout) {
     std::unique_lock lock{impl->published_mutex};
+    EGLANTINE_PROFILE_WAIT_IF("NVN recorder publication wait",
+                              impl->published_seq.load(std::memory_order_relaxed) < seq);
+    EGLANTINE_PROFILE_TAG(seq);
     return impl->published_cv.wait_for(lock, timeout,
                                        [&] { return impl->published_seq.load() >= seq; });
 }

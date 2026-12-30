@@ -33,6 +33,13 @@ Defaults shown as “platform-dependent” vary according to the conditions in C
 
 ## Build features and tools
 
+`ENABLE_TRACY` (default `OFF`) builds the pinned Tracy client into the emulator.
+`TRACY_REMOTE` (default `OFF`) permits non-local connections when Tracy is enabled.
+`ENABLE_CRASH_PROFILE` (default `OFF`) builds an independent bounded CPU event
+recorder. Set `EGLANTINE_CRASH_PROFILE=1` at startup to activate it for crash reports.
+The client records on demand, does not broadcast discovery packets, does not transfer
+source code, and leaves crash handling to the emulator.
+
 | Option | Default | Description |
 | --- | --- | --- |
 | `ENABLE_WEB_SERVICE` | `ON` | Enable web services, including telemetry. |

@@ -47,6 +47,26 @@ void Disable();
 void Clear();
 std::filesystem::path CurrentPath();
 void SetContext(std::string context);
+void ProfileEvent(const char* name, bool entering) noexcept;
+void ProfileFrame(const char* name) noexcept;
+void ProfileCounter(const char* name, double value) noexcept;
+struct ProfileScope {
+    explicit ProfileScope(const char* name_, bool active_ = true) noexcept
+        : name{name_}, active{active_} {
+        if (active) {
+            ProfileEvent(name, true);
+        }
+    }
+    ProfileScope(const ProfileScope&) = delete;
+    ProfileScope& operator=(const ProfileScope&) = delete;
+    ~ProfileScope() {
+        if (active) {
+            ProfileEvent(name, false);
+        }
+    }
+    const char* name;
+    bool active;
+};
 void Write(const Failure& failure);
 bool SetOutOfMemory(bool out_of_memory);
 void WriteHere(Kind kind, std::source_location where = std::source_location::current(),

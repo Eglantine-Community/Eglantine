@@ -17,10 +17,11 @@
 
 #include <fmt/ranges.h>
 
-#include "common/game_presets.h"
-#include "common/driver_shader_cache.h"
-#include "common/logging.h"
 #include <ranges>
+#include "common/driver_shader_cache.h"
+#include "common/game_presets.h"
+#include "common/logging.h"
+#include "common/profiling.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core_timing.h"
@@ -263,6 +264,7 @@ std::string RendererVulkan::GetDeviceDriverVersion() const {
 }
 
 void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers) {
+    EGLANTINE_PROFILE_SCOPE("Vulkan composite");
     const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::Present);
     SCOPE_EXIT {
         render_window.OnFrameDisplayed();
@@ -312,6 +314,8 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     scheduler.Flush(*frame->render_ready);
 
     present_manager.Present(frame);
+    EGLANTINE_PROFILE_FRAME("Vulkan composite");
+    EGLANTINE_PROFILE_CRASH_FRAME("Vulkan composite");
 #ifdef HAS_LSFG
     scheduler.DispatchWork();
 #endif

@@ -241,6 +241,13 @@ if (NOT MSVC)
     set_property(SOURCE fs/profile_migration.cpp APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
 target_link_libraries(common PRIVATE common_exception_boundary)
+if(ENABLE_TRACY)
+    target_link_libraries(common PUBLIC Tracy::TracyClient)
+    target_compile_definitions(common PUBLIC EGLANTINE_TRACY=1)
+endif()
+if(ENABLE_CRASH_PROFILE)
+    target_compile_definitions(common PUBLIC EGLANTINE_CRASH_PROFILE=1)
+endif()
 
 if(WIN32)
     target_sources(common PRIVATE windows/cpu_layout.cpp windows/cpu_layout.h windows/gpu_load.cpp

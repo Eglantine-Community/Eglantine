@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common/logging.h"
+#include "common/profiling.h"
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/frontend/emu_window.h"
@@ -398,7 +399,11 @@ void PresentManager::WaitPresent() {
         std::unique_lock queue_lock{queue_mutex};
         wake_present_hold = true;
         frame_cv.notify_all();
-        frame_cv.wait(queue_lock, [this] { return present_queue.empty() && !presenting_frame; });
+        {
+            EGLANTINE_PROFILE_WAIT("Vulkan present queue drain");
+            frame_cv.wait(queue_lock,
+                          [this] { return present_queue.empty() && !presenting_frame; });
+        }
         wake_present_hold = false;
     }
 
@@ -482,12 +487,15 @@ void PresentManager::PresentThread(std::stop_token token) {
                     light_deadline = std::clamp(light_deadline, arrival, arrival + 26ms);
                     if (light_deadline > now) {
                         ++light_holds;
-                        frame_cv.wait_until(lock, token, light_deadline, [this] {
-                            return wake_present_hold || present_queue.size() >= 2 ||
-                                   (!present_queue.empty() &&
-                                    present_queue.front()->light_frame_arrival ==
-                                        std::chrono::steady_clock::time_point{});
-                        });
+                        {
+                            EGLANTINE_PROFILE_WAIT("Vulkan light-frame pacing");
+                            frame_cv.wait_until(lock, token, light_deadline, [this] {
+                                return wake_present_hold || present_queue.size() >= 2 ||
+                                       (!present_queue.empty() &&
+                                        present_queue.front()->light_frame_arrival ==
+                                            std::chrono::steady_clock::time_point{});
+                            });
+                        }
                     }
                 }
             }
@@ -513,15 +521,21 @@ void PresentManager::PresentThread(std::stop_token token) {
             if (now < hold_until && present_queue.empty() && !wake_present_hold) {
                 const auto coarse_deadline = hold_until - std::chrono::microseconds(1000);
                 if (now < coarse_deadline) {
-                    frame_cv.wait_until(lock, token, coarse_deadline, [this] {
-                        return !present_queue.empty() || wake_present_hold;
-                    });
+                    {
+                        EGLANTINE_PROFILE_WAIT("Vulkan generated-frame pacing");
+                        frame_cv.wait_until(lock, token, coarse_deadline, [this] {
+                            return !present_queue.empty() || wake_present_hold;
+                        });
+                    }
                 }
                 if (!token.stop_requested() && present_queue.empty() && !wake_present_hold &&
                     Clock::now() < hold_until) {
                     lock.unlock();
-                    while (Clock::now() < hold_until && !token.stop_requested()) {
-                        std::this_thread::yield();
+                    {
+                        EGLANTINE_PROFILE_WAIT("Vulkan generated-frame spin pacing");
+                        while (Clock::now() < hold_until && !token.stop_requested()) {
+                            std::this_thread::yield();
+                        }
                     }
                     lock.lock();
                 }
@@ -679,8 +693,11 @@ void PresentManager::CopyToSwapchain(Frame* frame) {
             surface_needs_recreation = false;
         }
 
-        const VkResult result =
-            swapchain.AcquireNextImage(!use_present_thread, frame->renderer_paced);
+        VkResult result;
+        {
+            EGLANTINE_PROFILE_WAIT("Vulkan swapchain image acquire");
+            result = swapchain.AcquireNextImage(!use_present_thread, frame->renderer_paced);
+        }
         switch (result) {
         case VK_SUCCESS:
         case VK_SUBOPTIMAL_KHR:
@@ -872,7 +889,12 @@ void PresentManager::SubmitToSwapchain(Frame* frame) {
         swapchain.MarkPresentTimelineSubmitted();
     }
 
-    switch (const VkResult result = swapchain.Present(render_semaphore)) {
+    VkResult present_result;
+    {
+        EGLANTINE_PROFILE_WAIT("Vulkan queue present");
+        present_result = swapchain.Present(render_semaphore);
+    }
+    switch (const VkResult result = present_result) {
     case VK_SUCCESS:
     case VK_SUBOPTIMAL_KHR:
     case VK_ERROR_OUT_OF_DATE_KHR:

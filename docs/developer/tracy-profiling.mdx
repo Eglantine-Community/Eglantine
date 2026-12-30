@@ -1,0 +1,107 @@
+---
+title: Tracy profiling
+---
+
+# Tracy profiling
+
+Configure with `-DENABLE_TRACY=ON` and build an optimized binary with debug symbols.
+Configure with `-DENABLE_CRASH_PROFILE=ON` to compile the independent bounded
+crash event recorder. It allocates no ring until `EGLANTINE_CRASH_PROFILE=1` is
+set at startup and the crash reporter is enabled. The ring holds 65,536 CPU
+scope boundaries and frame markers. The local crash record receives events from
+the most recent 60 Vulkan composite frame markers, up to the ring's capacity.
+If the ring wraps within those frames, older events are no longer available.
+The optional crash-report log includes up to 128 KiB of this event history,
+subject to the user's existing log opt-in. The ring records static zone names,
+monotonic timestamps, thread IDs, begin/end boundaries and numeric plots, not
+Tracy's binary capture format or raw GPU timestamps. The existing opt-in NVN and
+Vulkan resolved GPU timing plots are included as numeric events when enabled.
+Both build options may be enabled together.
+
+On an AMD Ryzen 9 9950X3D, Windows 11 Pro 10.0.26300, optimized clang-cl build,
+the hidden `tests.exe '[.crash-profile-bench]'` microbenchmark measured a median
+additional 45.1 ns per paired CPU scope begin/end across five runs of one million
+scopes. This isolates the crash ring's recording path with Tracy compiled in but
+no GUI connected; it does not measure a game or the cost of an active Tracy
+connection. Run paired game suites with `tracy_overhead.py` for frame-rate,
+frame-time and peak-memory overhead on a real workload.
+The client is pinned to Tracy v0.12.2 in `cpmfile.json`. Use the matching v0.12.2
+Tracy GUI or capture tools. Connect the GUI to `127.0.0.1`; client discovery is
+disabled. Set `-DTRACY_REMOTE=ON` only when remote connections are intended.
+
+Recording is on demand. The client does not take over crash handling or transfer
+source code. Native Tracy captures are saved from the GUI. A disabled build does
+not include the Tracy client. The initial zones cover NVN completion and publication
+waits, Vulkan completion and worker-drain waits, NVN submission and presentation
+enqueue, replay dispatch, guest CPU execution slices, ScarletNX JIT resolution and
+invalidation, NVN submission recording, and Vulkan compositing. Submission sequence
+IDs and guest thread IDs are attached as numeric zone values. The composite marker
+is neither a guest emulated-frame marker nor a count of physical swapchain presentations.
+`Guest NVN present` marks accepted `nvnQueuePresentTexture` requests at the guest
+API boundary. A guest may make more than one such request per rendered frame.
+Graphics and compute shader/pipeline builds have separate zones, and the wait for
+asynchronous graphics translation is marked as a dependency wait.
+The `NVN queued commands` plot measures replay queue backlog; it is not GPU queue
+depth or per-command execution time. Empty-queue waits are separate from recording
+work and GPU completion waits.
+`NVN submit queue residence ms` and `NVN present queue residence ms` measure the
+time from enqueue to replay processing, separately from the replay processing zones.
+Presentation zones distinguish queue draining, swapchain acquisition, queue present,
+and intentional light/generated-frame pacing. These are CPU-side waits around Vulkan
+calls or pacing; they do not prove GPU hardware is idle.
+With `EDEN_NX2_GPU_PASS_TIMING=1`, the existing Vulkan timestamp profiler also
+publishes resolved GPU time per second and dropped command-buffer counts to Tracy
+plots. These plots are aggregate GPU-side timings, not native Tracy GPU zones.
+With `EDEN_NX2_NVN_GPU_PROFILE=frame`, the existing NVN GPU profiler also publishes
+per-present GPU busy time, first-to-last timestamp span, and the difference as an
+inter-submission gap.
+These are resolved GPU timestamps and must not be interpreted as hardware stall causes.
+When Vulkan supports `VK_EXT_calibrated_timestamps`, host query reset and the
+platform's host time domain, Tracy also creates a native GPU context for the
+graphics queue. Its `Vulkan execute chunk` zones correlate CPU command recording
+with GPU timestamp boundaries. Query results are polled without waiting for the
+GPU; the context uses host calibration and does not add a queue-idle wait at
+startup. On unsupported devices this context is absent and the existing GPU
+timestamp plots remain available. The zones cover scheduler chunks, not every
+draw, render pass or guest GPU instruction.
+
+Add a scoped CPU zone with `EGLANTINE_PROFILE_SCOPE("Literal name")` or a known
+blocking region with `EGLANTINE_PROFILE_WAIT("Literal name")` from
+`common/profiling.h`. Arguments are not evaluated in a disabled build. Prefer
+coarse zones before adding high-frequency instrumentation.
+
+For automated offline benchmark captures, build the `capture` executable from the
+same pinned Tracy v0.12.2 revision and pass its path to
+`tools/nx2/benchmark.py --tracy-capture <path>`. Each trial saves `run.tracy`
+and `tracy-capture.log` in its result directory. The capture starts immediately
+before measurement and stops after the input route. This adds profiler overhead;
+compare against a separate run without `--tracy-capture` when measuring that cost.
+To calculate paired overhead from two otherwise identical suites, run
+`python3 -I tools/nx2/tracy_overhead.py <baseline-output> <profiled-output>
+--output <report.json>`. It checks matching case, variant, repeat, frame-limit,
+resolution and cache setup, then reports per-trial and median percentage changes
+in presents per second, game FPS, frame time and peak resident memory. Peak
+resident memory is Linux's `VmHWM` for the whole emulator run, not only the
+measurement route. This is a machine-readable
+comparison tool; it does not supply measurements without real game runs.
+The upstream capture executable requires an exclusive client connection, so do not
+connect the GUI to the benchmark client at the same time. This is a bounded
+per-trial capture, not continuous or crash-triggered recording.
+
+For continuous local recording, run
+`python3 -I tools/nx2/tracy_record.py <capture> <output-directory>` while a
+Tracy-enabled emulator is running. The recorder makes 60-second segments and
+retains at most 64 captures or 1024 MiB by default. `--segment-seconds`,
+`--max-files`, and `--max-mib` change those limits. It reconnects after a
+client exits and preserves completed segments; interrupting it asks upstream
+`capture` to flush the active segment on POSIX. On Windows it waits for the
+current timed segment to finish before pruning and exiting, which can take up
+to one segment plus 30 seconds. It requires the matching upstream capture
+executable and an exclusive localhost Tracy connection.
+Because upstream `capture` writes the native file at the end of a segment,
+an abrupt recorder termination can lose the active segment. The retention
+limit applies to completed captures, not in-process capture memory.
+
+This integration does not yet include full native GPU zone or subsystem
+coverage. Tracy captures are not attached to crash reports. A wait zone identifies
+where a thread blocked; it does not establish a hardware GPU stall cause.

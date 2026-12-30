@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "common/logging.h"
+#include "common/profiling.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -54,6 +55,8 @@ VkResult MasterSemaphore::TryWait(u64 tick) {
     if (IsFree(tick)) {
         return VK_SUCCESS;
     }
+    EGLANTINE_PROFILE_WAIT("Vulkan GPU completion wait");
+    EGLANTINE_PROFILE_TAG(tick);
     if (!semaphore) {
         std::unique_lock lock{wait_mutex};
         fence_cv.wait(lock, [this, tick] { return IsFree(tick) || fence_failure != VK_SUCCESS; });

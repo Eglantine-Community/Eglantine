@@ -28,6 +28,7 @@
 #include "common/frame_stats.h"
 #include "common/loading_signal.h"
 #include "common/logging.h"
+#include "common/profiling.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/perf_stats.h"
@@ -37,6 +38,7 @@
 #include "video_core/nvn_draw_probe.h"
 #include "video_core/nx2.h"
 #include "video_core/renderer_base.h"
+#include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
 #include "video_core/renderer_vulkan/nvn/nvn_condition_lookahead.h"
 #include "video_core/renderer_vulkan/nvn/nvn_condition_prefetch.h"
@@ -47,7 +49,6 @@
 #include "video_core/renderer_vulkan/nvn/nvn_submit_policy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
-#include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_viewport.h"
 #include "video_core/renderer_vulkan/present/filters.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
@@ -10287,6 +10288,13 @@ void Context::Impl::PumpStreams(bool release_old) {
 }
 
 void Context::Impl::ProcessSubmit(CmdSubmit&& submit) {
+    EGLANTINE_PROFILE_SCOPE("NVN replay submit");
+    EGLANTINE_PROFILE_TAG(submit.submission.seq);
+    EGLANTINE_PROFILE_VALUE("NVN submit queue residence ms",
+                            std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                                          submit.flight->profile_enqueued_at)
+                                    .count() *
+                                1000.0);
     stats.submissions.fetch_add(1, std::memory_order_relaxed);
     for (const u64 serial : submit.submission.retained_serials) {
         NoteUse(serial, submit.submission.seq);
@@ -10299,6 +10307,13 @@ void Context::Impl::ProcessSubmit(CmdSubmit&& submit) {
 }
 
 void Context::Impl::ProcessPresent(CmdPresent&& present) {
+    EGLANTINE_PROFILE_SCOPE("NVN replay present");
+    EGLANTINE_PROFILE_TAG(present.request.seq);
+    EGLANTINE_PROFILE_VALUE("NVN present queue residence ms",
+                            std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                                          present.flight->profile_enqueued_at)
+                                    .count() *
+                                1000.0);
     const u64 presented = stats.presents.fetch_add(1, std::memory_order_relaxed);
     if (presented % 900 == 899 && Debug::Get().storage_census) {
         LogStorageCensus();

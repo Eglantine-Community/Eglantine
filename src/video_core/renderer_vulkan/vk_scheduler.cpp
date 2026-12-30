@@ -7,19 +7,30 @@
 // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <chrono>
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <thread>
 #include <utility>
 
+#if defined(__linux__)
+#include <time.h>
+#endif
+
+#ifdef EGLANTINE_TRACY
+#include <vulkan/vulkan_core.h>
+#define TRACY_VK_USE_SYMBOL_TABLE
+#include <tracy/TracyVulkan.hpp>
+#endif
+
 #include <fmt/format.h>
 
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 
 #include "common/logging.h"
+#include "common/profiling.h"
 #include "common/settings.h"
 #include "common/thread.h"
 #include "video_core/gpu_logging/gpu_logging.h"
@@ -28,10 +39,10 @@
 #include "video_core/renderer_vulkan/end_renderpass_barriers.h"
 #include "video_core/renderer_vulkan/upload_batch.h"
 #include "video_core/renderer_vulkan/vk_command_pool.h"
+#include "video_core/renderer_vulkan/vk_gpu_pass_timer.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
-#include "video_core/renderer_vulkan/vk_gpu_pass_timer.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
@@ -42,11 +53,23 @@ namespace Vulkan {
 
 void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf, Scheduler& scheduler) {
     auto command = first;
-    while (command != nullptr) {
-        auto next = command->GetNext();
-        command->Execute(cmdbuf, scheduler);
-        command->~Command();
-        command = next;
+    Command* const submit_command = submit ? last : nullptr;
+    {
+#ifdef EGLANTINE_TRACY
+        TracyVkNamedZone(
+            scheduler.tracy_vk_context, tracy_gpu_zone, *cmdbuf, "Vulkan execute chunk",
+            scheduler.tracy_vk_context != nullptr && TracyIsConnected && command != submit_command);
+#endif
+        while (command != submit_command) {
+            auto next = command->GetNext();
+            command->Execute(cmdbuf, scheduler);
+            command->~Command();
+            command = next;
+        }
+    }
+    if (submit_command != nullptr) {
+        submit_command->Execute(cmdbuf, scheduler);
+        submit_command->~Command();
     }
     submit = false;
     command_offset = 0;
@@ -62,12 +85,54 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
     if (GpuPassTimer::Enabled()) {
         pass_timer = std::make_unique<GpuPassTimer>(device);
     }
+#if defined(EGLANTINE_TRACY) &&                                                                    \
+    (defined(_WIN32) || (defined(__linux__) && defined(CLOCK_MONOTONIC_RAW)))
+    if (device.IsHostQueryResetSupported() &&
+        device.GetEnabledExtensions().contains(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
+        const auto& dld = device.GetDispatchLoader();
+        const auto get_domains =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT>(
+                dld.vkGetInstanceProcAddr(device.GetInstance(),
+                                          "vkGetPhysicalDeviceCalibrateableTimeDomainsEXT"));
+        const auto get_timestamps = reinterpret_cast<PFN_vkGetCalibratedTimestampsEXT>(
+            dld.vkGetDeviceProcAddr(*device.GetLogical(), "vkGetCalibratedTimestampsEXT"));
+        if (get_domains != nullptr && get_timestamps != nullptr) {
+            u32 count = 0;
+            if (get_domains(device.GetPhysical(), &count, nullptr) == VK_SUCCESS && count != 0) {
+                count = std::min(count, 4u);
+                std::vector<VkTimeDomainEXT> domains(count);
+                if (get_domains(device.GetPhysical(), &count, domains.data()) == VK_SUCCESS) {
+#ifdef _WIN32
+                    constexpr auto host_domain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT;
+#else
+                    constexpr auto host_domain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_RAW_EXT;
+#endif
+                    if (std::ranges::find(domains, host_domain) != domains.end()) {
+                        tracy_vk_context = TracyVkContextHostCalibrated(
+                            device.GetInstance(), device.GetPhysical(), *device.GetLogical(),
+                            dld.vkGetInstanceProcAddr, dld.vkGetDeviceProcAddr);
+                        TracyVkContextName(tracy_vk_context, "Vulkan graphics queue", 21);
+                    }
+                }
+            }
+        }
+    }
+#endif
     AcquireNewChunk();
     AllocateWorkerCommandBuffer();
     worker_thread = std::jthread([this](std::stop_token token) { WorkerThread(token); });
 }
 
-Scheduler::~Scheduler() = default;
+Scheduler::~Scheduler() {
+#ifdef EGLANTINE_TRACY
+    worker_thread.request_stop();
+    event_cv.notify_all();
+    worker_thread.join();
+    if (tracy_vk_context != nullptr) {
+        TracyVkDestroy(tracy_vk_context);
+    }
+#endif
+}
 
 void Scheduler::MarkGpuTime(GpuTime category) {
     if (!pass_timer) {
@@ -99,7 +164,8 @@ bool Scheduler::DeferFlush() {
         if (value != nullptr) {
             return static_cast<s64>(std::atoll(value));
         }
-        return VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::FenceFlush) ? s64{5000} : s64{500};
+        return VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::FenceFlush) ? s64{5000}
+                                                                               : s64{500};
     }();
     if (interval_us <= 0 || !VideoCommon::GpuSplit::OnBackThread() ||
         std::chrono::steady_clock::now() - last_flush >= std::chrono::microseconds{interval_us}) {
@@ -147,7 +213,8 @@ bool Scheduler::WaitSubmitted(u64 tick) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
         submitted_ticks.Wait(
             tick + 1, std::chrono::microseconds{5}, deadline,
-            [&] { return IsSubmitted(tick) || !split.BackRunning(); }, std::chrono::milliseconds{1});
+            [&] { return IsSubmitted(tick) || !split.BackRunning(); },
+            std::chrono::milliseconds{1});
         if (IsSubmitted(tick)) {
             return true;
         }
@@ -193,6 +260,7 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
 }
 
 void Scheduler::WaitWorker() {
+    EGLANTINE_PROFILE_WAIT("Vulkan scheduler worker drain");
     DispatchWork();
 
     {
@@ -328,8 +396,7 @@ void Scheduler::RealizeDeferredClear() {
     if (base.depth_format != VideoCore::Surface::PixelFormat::Invalid) {
         clear_values[count++] = dc.depth_stencil_value;
     }
-    const u32 color_discard_mask =
-        dc.framebuffer->DiscardsMsaaColor() ? dc.color_clear_mask : 0u;
+    const u32 color_discard_mask = dc.framebuffer->DiscardsMsaaColor() ? dc.color_clear_mask : 0u;
     const bool depth_stencil_discard =
         dc.depth_stencil && dc.framebuffer->DiscardsMsaaDepthStencil();
     const VkRenderPass renderpass = dc.framebuffer->RenderPassVariant(
@@ -394,8 +461,7 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
 
 bool Scheduler::UpdateGraphicsPipelineImpl(GraphicsPipeline* pipeline) {
     if (state.graphics_pipeline == pipeline) {
-        if (pipeline && pipeline->UsesExtendedDynamicState() &&
-            state.needs_state_enable_refresh) {
+        if (pipeline && pipeline->UsesExtendedDynamicState() && state.needs_state_enable_refresh) {
             state_tracker.InvalidateStateEnableFlag();
             state.needs_state_enable_refresh = false;
         }
@@ -441,10 +507,13 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
         {
             std::unique_lock lk{queue_mutex};
 
-            event_cv.wait(lk, stop_token, [&] {
-                worker_waiting = !TryPopQueue(work);
-                return !worker_waiting;
-            });
+            {
+                EGLANTINE_PROFILE_WAIT("Vulkan scheduler empty queue");
+                event_cv.wait(lk, stop_token, [&] {
+                    worker_waiting = !TryPopQueue(work);
+                    return !worker_waiting;
+                });
+            }
             worker_waiting = false;
 
             if (stop_token.stop_requested()) {
@@ -454,7 +523,10 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
             void(std::exchange(lk, std::unique_lock{execution_mutex}));
 
             const bool has_submit = work->HasSubmit();
-            work->ExecuteAll(current_cmdbuf, *this);
+            {
+                EGLANTINE_PROFILE_SCOPE("Vulkan scheduler record chunk");
+                work->ExecuteAll(current_cmdbuf, *this);
+            }
 
             if (has_submit) {
                 AllocateWorkerCommandBuffer();
@@ -549,6 +621,15 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
         if (pass_timer) [[unlikely]] {
             pass_timer->End(cmdbuf);
         }
+#ifdef EGLANTINE_TRACY
+        if (tracy_vk_context != nullptr) {
+            const bool connected = TracyIsConnected;
+            if (connected || tracy_was_connected) {
+                TracyVkCollect(tracy_vk_context, *cmdbuf);
+            }
+            tracy_was_connected = connected;
+        }
+#endif
         cmdbuf.End();
 
         if (on_submit) {
@@ -562,10 +643,9 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
                                                    wait_semaphore, signal_value);
         }
         if (result == VK_SUCCESS) {
-            if (GPU::Logging::IsActive() &&
-                Settings::values.gpu_log_vulkan_calls.GetValue()) {
-                GPU::Logging::GPULogger::GetInstance().LogVulkanCall(
-                    "vkQueueSubmit", "", VK_SUCCESS);
+            if (GPU::Logging::IsActive() && Settings::values.gpu_log_vulkan_calls.GetValue()) {
+                GPU::Logging::GPULogger::GetInstance().LogVulkanCall("vkQueueSubmit", "",
+                                                                     VK_SUCCESS);
             }
             return;
         }
@@ -584,8 +664,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
     return signal_value;
 }
 
-void Scheduler::AllocateNewContext() {
-}
+void Scheduler::AllocateNewContext() {}
 
 void Scheduler::InvalidateState() {
     ++recording_epoch;
@@ -600,77 +679,74 @@ void Scheduler::EndPendingOperations() {
     EndRenderPass();
 }
 
-void Scheduler::EndRenderPass()
-    {
-        RealizeDeferredClear();
-        if (!state.renderpass) {
-            return;
-        }
-        ++recording_epoch;
-        ++render_pass_serial;
-        fragment_barrier.Reset();
-        render_pass_has_stores = false;
-        render_pass_depth_written = false;
-        const bool emit_xfb_barrier =
-            device.IsExtTransformFeedbackSupported() && std::exchange(render_pass_used_xfb, false);
-        const VkPipelineStageFlags wfi_stages = std::exchange(deferred_wfi_stages, 0);
-        if (wfi_stages != 0) {
-            storage_writes_unordered = false;
-        }
-
-        query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
-
-        if (GPU::Logging::IsActive() &&
-            Settings::values.gpu_log_vulkan_calls.GetValue()) {
-            GPU::Logging::GPULogger::GetInstance().LogRenderPassEnd();
-        }
-
-        query_cache->CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, false);
-        query_cache->NotifySegment(false);
-
-        Record([this, num_images = num_renderpass_images,
-                images = renderpass_images,
-                ranges = renderpass_image_ranges,
-                emit_xfb_barrier,
-                wfi_stages](vk::CommandBuffer cmdbuf) {
-            const EndRenderPassBarriers built = BuildEndRenderPassBarriers(num_images, images, ranges);
-            cmdbuf.EndRenderPass();
-            if (pass_timer) [[unlikely]] {
-                pass_timer->PassEnd(cmdbuf);
-            }
-            if (built.count != 0) {
-                cmdbuf.PipelineBarrier(built.src_stages, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0,
-                                       nullptr, nullptr, vk::Span(built.barriers.data(), built.count));
-            }
-            if (emit_xfb_barrier) {
-                static constexpr VkMemoryBarrier XFB_OUTPUT_BARRIER{
-                    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                    .pNext = nullptr,
-                    .srcAccessMask = VK_ACCESS_TRANSFORM_FEEDBACK_WRITE_BIT_EXT,
-                    .dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT,
-                };
-                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
-                                       VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                       0, XFB_OUTPUT_BARRIER);
-            }
-            if (wfi_stages != 0) {
-                static constexpr VkMemoryBarrier WFI_BARRIER{
-                    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                    .pNext = nullptr,
-                    .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-                    .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                };
-                cmdbuf.PipelineBarrier(wfi_stages, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WFI_BARRIER);
-            }
-        });
-
-        state.renderpass = VkRenderPass{};
-        num_renderpass_images = 0;
-        ++pass_epoch;
-        if (pass_held) {
-            ReleasePass();
-        }
+void Scheduler::EndRenderPass() {
+    RealizeDeferredClear();
+    if (!state.renderpass) {
+        return;
     }
+    ++recording_epoch;
+    ++render_pass_serial;
+    fragment_barrier.Reset();
+    render_pass_has_stores = false;
+    render_pass_depth_written = false;
+    const bool emit_xfb_barrier =
+        device.IsExtTransformFeedbackSupported() && std::exchange(render_pass_used_xfb, false);
+    const VkPipelineStageFlags wfi_stages = std::exchange(deferred_wfi_stages, 0);
+    if (wfi_stages != 0) {
+        storage_writes_unordered = false;
+    }
+
+    query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
+
+    if (GPU::Logging::IsActive() && Settings::values.gpu_log_vulkan_calls.GetValue()) {
+        GPU::Logging::GPULogger::GetInstance().LogRenderPassEnd();
+    }
+
+    query_cache->CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, false);
+    query_cache->NotifySegment(false);
+
+    Record([this, num_images = num_renderpass_images, images = renderpass_images,
+            ranges = renderpass_image_ranges, emit_xfb_barrier,
+            wfi_stages](vk::CommandBuffer cmdbuf) {
+        const EndRenderPassBarriers built = BuildEndRenderPassBarriers(num_images, images, ranges);
+        cmdbuf.EndRenderPass();
+        if (pass_timer) [[unlikely]] {
+            pass_timer->PassEnd(cmdbuf);
+        }
+        if (built.count != 0) {
+            cmdbuf.PipelineBarrier(built.src_stages, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0,
+                                   nullptr, nullptr, vk::Span(built.barriers.data(), built.count));
+        }
+        if (emit_xfb_barrier) {
+            static constexpr VkMemoryBarrier XFB_OUTPUT_BARRIER{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = VK_ACCESS_TRANSFORM_FEEDBACK_WRITE_BIT_EXT,
+                .dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+            };
+            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
+                                   VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+                                       VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                   0, XFB_OUTPUT_BARRIER);
+        }
+        if (wfi_stages != 0) {
+            static constexpr VkMemoryBarrier WFI_BARRIER{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+            };
+            cmdbuf.PipelineBarrier(wfi_stages, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WFI_BARRIER);
+        }
+    });
+
+    state.renderpass = VkRenderPass{};
+    num_renderpass_images = 0;
+    ++pass_epoch;
+    if (pass_held) {
+        ReleasePass();
+    }
+}
 
 void Scheduler::AcquireNewChunk() {
     chunk = TakeReserveChunk();
@@ -751,10 +827,10 @@ void Scheduler::ReleasePass() {
     bool any_compute = false;
     constexpr size_t upload_stage = static_cast<size_t>(PrePassStage::Upload);
     if (!pre_pass_chunks[upload_stage].empty()) {
-        pre_pass.push_back(barrier_chunk(
-            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-            VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-            vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT));
+        pre_pass.push_back(barrier_chunk(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                                         VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                                         vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT));
         for (auto& held : pre_pass_chunks[upload_stage]) {
             pre_pass.push_back(std::move(held));
         }
@@ -767,9 +843,10 @@ void Scheduler::ReleasePass() {
             continue;
         }
         if (!any_compute) {
-            pre_pass.push_back(barrier_chunk(
-                VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT));
+            pre_pass.push_back(barrier_chunk(VK_ACCESS_MEMORY_WRITE_BIT,
+                                             VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                                             vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT));
         } else {
             pre_pass.push_back(barrier_chunk(
                 VK_ACCESS_SHADER_WRITE_BIT,
@@ -795,11 +872,11 @@ void Scheduler::ReleasePass() {
         pre_pass.insert(pre_pass.begin(), std::move(mark));
     }
     if (any_stage) {
-        pre_pass.push_back(barrier_chunk(
-            VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-            vk::PIPELINE_STAGE_GRAPHICS_COMPUTE));
+        pre_pass.push_back(
+            barrier_chunk(VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                          VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                          vk::PIPELINE_STAGE_GRAPHICS_COMPUTE));
     }
     bool wake;
     {

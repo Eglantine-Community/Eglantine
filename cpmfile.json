@@ -1,4 +1,9 @@
 {
+    "tracy": {
+        "hash": "0686706597923c35e5689e14ad0e286a39e1a8dc11e05144878a2cd654fa76da3059526ed1967a233b11dafed5e4c256101ca9d725dd93a2707cdd1998cc7860",
+        "repo": "wolfpld/tracy",
+        "version": "c556831ddc6fe26d2fce01c14c97205a9dad46d5"
+    },
     "biscuit": {
         "hash": "1229f345b014f7ca544dedb4edb3311e41ba736f9aa9a67f88b5f26f3c983288c6bb6cdedcfb0b8a02c63088a37e6a0d7ba97d9c2a4d721b213916327cffe28a",
         "min_version": "0.9.1",
