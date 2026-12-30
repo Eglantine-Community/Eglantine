@@ -208,6 +208,17 @@ if (ENABLE_QT AND CMAKE_GENERATOR STREQUAL "Ninja")
     endif()
 endif()
 
+if (ENABLE_SCARLETNX)
+    set_property(SOURCE common/settings.cpp TARGET_DIRECTORY common
+                 APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
+    if (ENABLE_QT)
+        set_property(SOURCE qt_common/config/shared_translation.cpp TARGET_DIRECTORY qt_common
+                     APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
+        set_property(SOURCE yuzu/configuration/configure_cpu.cpp TARGET_DIRECTORY yuzu
+                     APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
+    endif()
+endif()
+
 if (EMULATOR_PRECOMPILE_HEADERS)
     include(PrecompiledHeaders)
 endif()

@@ -26,7 +26,9 @@ function(precompile_emulator_headers target)
     foreach(source IN LISTS sources)
         cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${directory}" NORMALIZE)
         get_source_file_property(options "${source}" TARGET_DIRECTORY ${target} COMPILE_OPTIONS)
-        if ("-fexceptions" IN_LIST options OR "-fno-exceptions" IN_LIST options)
+        get_source_file_property(definitions "${source}" TARGET_DIRECTORY ${target} COMPILE_DEFINITIONS)
+        if ("-fexceptions" IN_LIST options OR "-fno-exceptions" IN_LIST options OR
+            (CXX_CLANG_CL AND definitions))
             set_source_files_properties("${source}" TARGET_DIRECTORY ${target}
                 PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
         endif()

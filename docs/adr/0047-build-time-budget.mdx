@@ -36,8 +36,10 @@ large backends helps, but some deletions are blocked on stability gates.
 - On Windows, use the same private headers with clang-cl. The Windows CI
   version of sccache treats `/Yc` and `/Fp` as uncacheable. Bypass direct
   sccache and ccache launchers for C++ on those targets, leaving other
-  targets and languages eligible for cache hits. Disabling precompiled
-  headers restores the configured launchers.
+  targets and languages eligible for cache hits. Compile sources with
+  file-specific definitions separately because clang-cl expects matching
+  macros when reusing a header. Disabling precompiled headers restores
+  the configured launchers.
 - Keep CMake hygiene: explicit source lists, target-level flags, presets,
   isolated generated headers, no configure-time downloads or globs in the normal
   build path, and keep tests, tools and frontends out of default targets where

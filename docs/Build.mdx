@@ -256,6 +256,8 @@ cmake --preset windows-clang-cl
 cmake --build --preset windows-clang-cl --parallel
 ```
 
+Files with their own compile definitions build without the target's
+precompiled header so clang-cl sees the definitions for that file.
 These targets invoke clang-cl directly when the C++ launcher is sccache or
 ccache. Other targets and C compilations keep their configured launchers.
 To use the compiler cache across all targets, configure with
