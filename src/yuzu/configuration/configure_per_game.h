@@ -95,9 +95,6 @@ private:
     void RetranslateUI();
 
     void HandleApplyButtonClicked();
-    void UpdateSearchColors();
-    void UpdateSearchPopup();
-    void ActivateSearchResult(int category, int tab, QObject* target, const QString& anchor);
 
     void LoadConfiguration();
 
@@ -113,7 +110,6 @@ private:
 
     std::unique_ptr<SettingsSearch> search;
     ConfigurationShared::SettingsFrame* frame{};
-    std::unique_ptr<QQuickWidget> search_results;
     ImageStoreProvider* sidebar_icon_store{};
     ImageStoreProvider* details_icon_store{};
     bool rebuilding_tabs{};

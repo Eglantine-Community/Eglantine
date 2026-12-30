@@ -16,12 +16,6 @@ Rectangle {
     Keys.onReturnPressed: dialog.accept()
     Keys.onEnterPressed: dialog.accept()
 
-    component FormLabel: Text {
-        color: theme.text
-        font.pixelSize: theme.fontSize
-        Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
-    }
-
     ColumnLayout {
         id: column
         anchors.fill: parent

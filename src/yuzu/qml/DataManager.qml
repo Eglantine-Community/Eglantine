@@ -29,7 +29,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 8
+            radius: theme.controlRadius
             color: theme.base
             border.width: 1
             border.color: theme.border

@@ -18,8 +18,7 @@ Rectangle {
 
     function chevronUrl(hovered) {
         const c = hovered ? theme.highlight : theme.text;
-        return "image://themeicon/chevron-right?color=" + encodeURIComponent(String(c))
-               + "&rev=" + theme.revision;
+        return theme.iconUrl("chevron-right", c);
     }
 
     color: theme.window
@@ -66,7 +65,7 @@ Rectangle {
             z: 2
             width: 22
             height: 24
-            radius: 6
+            radius: theme.compactRadius
             color: leftHover.hovered ? theme.alternateBase : theme.window
 
             Image {
@@ -141,7 +140,7 @@ Rectangle {
                     anchors.fill: parent
                     anchors.topMargin: 4
                     anchors.bottomMargin: 1
-                    radius: 6
+                    radius: theme.compactRadius
                     color: hover.hovered && !tab.current ? theme.alternateBase : "transparent"
                 }
 
@@ -187,7 +186,7 @@ Rectangle {
             z: 2
             width: 22
             height: 24
-            radius: 6
+            radius: theme.compactRadius
             color: rightHover.hovered ? theme.alternateBase : theme.window
 
             Image {

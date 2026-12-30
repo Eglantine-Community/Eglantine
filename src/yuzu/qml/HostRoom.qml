@@ -22,22 +22,9 @@ Rectangle {
         }
     }
 
-    component FieldLabel: Text {
-        color: theme.text
-        font.pixelSize: theme.fontSize
+    component FieldLabel: FormLabel {
         horizontalAlignment: Text.AlignRight
         Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-    }
-
-    component FittedCheckBox: SettingsCheckBox {
-        id: fitted
-        Layout.preferredWidth: fittedMetrics.advanceWidth + indicator.width + spacing + 4
-
-        TextMetrics {
-            id: fittedMetrics
-            text: fitted.text
-            font.pixelSize: theme.fontSize
-        }
     }
 
     ColumnLayout {
@@ -166,7 +153,7 @@ Rectangle {
                 Layout.minimumHeight: 60
 
                 background: Rectangle {
-                    radius: 8
+                    radius: theme.controlRadius
                     color: theme.base
                     border.width: descriptionField.activeFocus ? 2 : 1
                     border.color: descriptionField.activeFocus ? theme.highlight : theme.border

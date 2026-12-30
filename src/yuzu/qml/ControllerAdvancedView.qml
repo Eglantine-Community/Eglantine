@@ -251,7 +251,7 @@ Item {
                             }
                             Rectangle {
                                 visible: root.isWindows
-                                radius: 8
+                                radius: theme.controlRadius
                                 color: theme.button
                                 implicitWidth: winChip.implicitWidth + 12
                                 implicitHeight: 18
@@ -350,9 +350,9 @@ Item {
                             Rectangle {
                                 radius: 9
                                 color: root.advanced && root.advanced.sw2Scanning
-                                       ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.10) : theme.dark
+                                       ? theme.withAlpha(theme.highlight, 0.10) : theme.dark
                                 border.width: 1
-                                border.color: root.advanced && root.advanced.sw2Scanning ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.6) : theme.border
+                                border.color: root.advanced && root.advanced.sw2Scanning ? theme.withAlpha(theme.highlight, 0.6) : theme.border
                                 implicitWidth: scanBadge.implicitWidth + 14
                                 implicitHeight: 20
                                 Text {

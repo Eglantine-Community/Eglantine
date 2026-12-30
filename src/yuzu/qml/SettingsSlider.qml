@@ -7,11 +7,11 @@ import QtQuick.Controls.Basic as C
 C.Slider {
     id: root
 
-    implicitHeight: 26
+    implicitHeight: theme.compactHeight
     implicitWidth: 120
     hoverEnabled: true
-    padding: 4
-    opacity: enabled ? 1 : 0.5
+    padding: theme.smallSpacing
+    opacity: enabled ? 1 : theme.disabledOpacity
 
     background: Rectangle {
         x: root.leftPadding + root.handle.width / 2
@@ -19,7 +19,7 @@ C.Slider {
         width: Math.max(0, root.availableWidth - root.handle.width)
         height: 4
         radius: 2
-        color: Qt.rgba(theme.text.r, theme.text.g, theme.text.b, 0.22)
+        color: theme.withAlpha(theme.text, 0.22)
 
         Rectangle {
             x: root.mirrored ? parent.width - width : 0
@@ -33,9 +33,9 @@ C.Slider {
     handle: Rectangle {
         x: root.leftPadding + root.visualPosition * (root.availableWidth - width)
         y: root.topPadding + (root.availableHeight - height) / 2
-        implicitWidth: 16
-        implicitHeight: 16
-        radius: 8
+        implicitWidth: theme.indicatorSize
+        implicitHeight: theme.indicatorSize
+        radius: width / 2
         color: root.enabled ? theme.highlight : theme.disabledText
 
         Rectangle {

@@ -61,6 +61,7 @@ private slots:
     void clickParentActionWhileSubmenuIsClosing();
     void settingsFrameDestroysWithoutContextErrors();
     void settingsPagesCompileAndIconsResolve();
+    void sharedThemeUpdatesControls();
     void joyConShouldersLightAcrossViews();
     void settingsFrameOrganizationAndNavigation();
     void settingsFramePerGameHeaderAndDetails();

@@ -415,6 +415,46 @@ void QmlMenuUiTest::settingsPagesCompileAndIconsResolve() {
     }
 }
 
+void QmlMenuUiTest::sharedThemeUpdatesControls() {
+    SettingsTheme theme;
+    QQuickWidget view;
+    view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.resize(180, 48);
+    QPalette palette;
+    palette.setColor(QPalette::Window, Qt::white);
+    palette.setColor(QPalette::WindowText, Qt::black);
+    palette.setColor(QPalette::Base, Qt::white);
+    theme.Update(palette);
+    view.setSource(QUrl{QStringLiteral("qrc:/qml/SettingsTextField.qml")});
+    QCOMPARE(view.status(), QQuickWidget::Ready);
+    auto* field = view.rootObject();
+    QCOMPARE(field->implicitHeight(), theme.controlHeight());
+    auto* background = field->property("background").value<QQuickItem*>();
+    QVERIFY(background != nullptr);
+    QCOMPARE(background->property("radius").toInt(), theme.controlRadius());
+    QCOMPARE(background->property("color").value<QColor>(), QColor(Qt::white));
+    const auto light_error = theme.error();
+    const auto light_icon = theme.iconUrl(QStringLiteral("keyboard"), theme.text());
+    palette.setColor(QPalette::Window, Qt::black);
+    palette.setColor(QPalette::WindowText, Qt::white);
+    palette.setColor(QPalette::Base, Qt::darkGray);
+    theme.Update(palette);
+    QCOMPARE(background->property("color").value<QColor>(), QColor(Qt::darkGray));
+    QVERIFY(theme.error() != light_error);
+    QVERIFY(theme.iconUrl(QStringLiteral("keyboard"), theme.text()) != light_icon);
+    view.setSource(QUrl{QStringLiteral("qrc:/qml/SettingsSpinBox.qml")});
+    QCOMPARE(view.status(), QQuickWidget::Ready);
+    view.resize(180, theme.controlHeight());
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
+    QSignalSpy edited{view.rootObject(), SIGNAL(valueModified(int))};
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier,
+                      QPoint{view.width() - theme.compactHeight() / 2, view.height() / 2});
+    QCOMPARE(edited.count(), 1);
+    QCOMPARE(edited.first().first().toInt(), 1);
+}
+
 void QmlMenuUiTest::joyConShouldersLightAcrossViews() {
     QQuickWidget preview;
     SettingsTheme theme;

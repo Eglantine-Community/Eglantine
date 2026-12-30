@@ -48,7 +48,7 @@ Rectangle {
 
                         Layout.fillWidth: true
                         implicitHeight: playerColumn.implicitHeight + 16
-                        radius: 6
+                        radius: theme.compactRadius
                         color: "transparent"
                         border.width: 1
                         border.color: theme.border

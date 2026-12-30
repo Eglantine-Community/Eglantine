@@ -21,12 +21,6 @@ Rectangle {
         }
     }
 
-    component FieldLabel: Text {
-        color: theme.text
-        font.pixelSize: theme.fontSize
-        Layout.alignment: Qt.AlignVCenter
-    }
-
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 12
@@ -36,7 +30,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 8
 
-            FieldLabel {
+            FormLabel {
                 text: qsTr("Server Address")
             }
             SettingsTextField {
@@ -52,7 +46,7 @@ Rectangle {
                 onAccepted: directConnect.connectToRoom()
             }
 
-            FieldLabel {
+            FormLabel {
                 text: qsTr("Port")
             }
             SettingsTextField {
@@ -74,7 +68,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 8
 
-            FieldLabel {
+            FormLabel {
                 text: qsTr("Nickname")
             }
             SettingsTextField {
@@ -88,7 +82,7 @@ Rectangle {
                 onAccepted: directConnect.connectToRoom()
             }
 
-            FieldLabel {
+            FormLabel {
                 text: qsTr("Password")
             }
             SettingsTextField {

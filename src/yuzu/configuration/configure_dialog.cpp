@@ -14,13 +14,9 @@
 #include <span>
 #include <QKeyEvent>
 #include <QPalette>
-#include <QPointer>
-#include <QQmlContext>
-#include <QQuickItem>
 #include <QQuickWidget>
 #include <QResizeEvent>
 #include <QScreen>
-#include <QTimer>
 #include <QUrl>
 #include "common/logging.h"
 #include "common/settings.h"
@@ -46,7 +42,6 @@
 #include "yuzu/configuration/configure_performance.h"
 #include "yuzu/configuration/configure_profile_manager.h"
 #include "yuzu/configuration/configure_search.h"
-#include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/settings_frame.h"
 #include "yuzu/configuration/configure_system.h"
 #include "yuzu/configuration/configure_ui.h"
@@ -110,38 +105,13 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     general_tab->SetResetCallback([&] { this->close(); });
 
     search = std::make_unique<SettingsSearch>(this);
-    UpdateSearchColors();
     frame = new ConfigurationShared::SettingsFrame(
         this, nullptr, search.get(), system.IsPoweredOn(), profile_tab->SidebarSource(),
         profile_tab.get());
     frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this,
             &ConfigureDialog::HandleApplyButtonClicked);
-    search->SetActivateHandler(
-        [this](int category, int tab, QObject* target, const QString& anchor) {
-            ActivateSearchResult(category, tab, target, anchor);
-        });
-    search_results = std::make_unique<QQuickWidget>(this);
-    search_results->setObjectName(QStringLiteral("settingsSearchResults"));
-    search_results->setResizeMode(QQuickWidget::SizeRootObjectToView);
-    search_results->setClearColor(Qt::transparent);
-    search_results->setAttribute(Qt::WA_TranslucentBackground);
-    search_results->setFocusPolicy(Qt::NoFocus);
-    search_results->rootContext()->setContextProperty(QStringLiteral("settingsSearch"), search.get());
-    search_results->setSource(QUrl(QStringLiteral("qrc:/qml/SettingsSearchResults.qml")));
-    search_results->hide();
-    connect(search.get(), &SettingsSearch::resultsVisibleChanged, this, [this] {
-        UpdateSearchPopup();
-    });
-    connect(search.get(), &SettingsSearch::resultsChanged, this, [this] {
-        UpdateSearchPopup();
-    });
-    connect(frame, &ConfigurationShared::SettingsFrame::currentChanged, this, [this] {
-        if (search) {
-            search->dismiss();
-        }
-        UpdateSearchPopup();
-    });
+    search->Attach(frame);
 
     SetConfiguration();
     PopulateSelectionList();
@@ -169,7 +139,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 ConfigureDialog::~ConfigureDialog() {
     delete frame;
     frame = nullptr;
-    search_results.reset();
 }
 
 void ConfigureDialog::SetConfiguration() {}
@@ -234,7 +203,6 @@ void ConfigureDialog::changeEvent(QEvent* event) {
         RetranslateUI();
     } else if (event->type() == QEvent::PaletteChange ||
                event->type() == QEvent::ApplicationPaletteChange) {
-        UpdateSearchColors();
         if (frame != nullptr) {
             frame->RefreshPalette();
         }
@@ -256,79 +224,9 @@ void ConfigureDialog::keyPressEvent(QKeyEvent* event) {
 
 void ConfigureDialog::resizeEvent(QResizeEvent* event) {
     QDialog::resizeEvent(event);
-    UpdateSearchPopup();
-}
-
-void ConfigureDialog::UpdateSearchColors() {
-    if (search) {
-        search->SetPalette(palette());
+    if (frame != nullptr) {
+        frame->UpdateSearchPopup();
     }
-}
-
-void ConfigureDialog::UpdateSearchPopup() {
-    if (!search || !search_results) {
-        return;
-    }
-    if (!search->resultsVisible()) {
-        search_results->hide();
-        return;
-    }
-    constexpr int popup_width = 380;
-    const int count = search->resultCount();
-    const int rows = std::min(count, 6);
-    const int popup_height = count == 0 ? 64 : 12 + rows * 46;
-    int x = width() - popup_width - 16;
-    int y = 48;
-    if (const QRect field = frame->SearchFieldRect(); field.isValid()) {
-        x = field.right() + 1 - popup_width;
-        y = field.bottom() + 5;
-    }
-    x = std::clamp(x, 8, std::max(8, width() - popup_width - 8));
-    y = std::clamp(y, 8, std::max(8, height() - popup_height - 8));
-    search_results->setGeometry(x, y, popup_width, popup_height);
-    search_results->show();
-    search_results->raise();
-}
-
-void ConfigureDialog::ActivateSearchResult(int category, int tab, QObject* target,
-                                           const QString& anchor) {
-    frame->Select(category, tab);
-    QPointer<QObject> target_guard = target;
-    QTimer::singleShot(0, this, [target_guard, anchor] {
-        QObject* target_object = target_guard.data();
-        if (target_object == nullptr) {
-            return;
-        }
-        if (auto* row = qobject_cast<ConfigurationShared::SettingRow*>(target_object)) {
-            auto* view = qobject_cast<QQuickWidget*>(row->parent());
-            if (view == nullptr) {
-                for (QObject* ancestor = row->parent(); ancestor != nullptr;
-                     ancestor = ancestor->parent()) {
-                    view = qobject_cast<QQuickWidget*>(ancestor);
-                    if (view != nullptr) {
-                        break;
-                    }
-                }
-            }
-            row->highlight();
-            if (view != nullptr) {
-                view->setFocus(Qt::OtherFocusReason);
-                if (QQuickItem* root = view->rootObject()) {
-                    QMetaObject::invokeMethod(
-                        root, "revealSetting",
-                        Q_ARG(QVariant, QVariant::fromValue(static_cast<QObject*>(row))));
-                }
-            }
-        } else if (auto* qml_tab = qobject_cast<ConfigurationShared::QmlTab*>(target_object)) {
-            QQuickWidget* view = qml_tab->QuickView();
-            if (view != nullptr) {
-                view->setFocus(Qt::OtherFocusReason);
-                if (QQuickItem* root = view->rootObject(); root != nullptr && !anchor.isEmpty()) {
-                    QMetaObject::invokeMethod(root, "revealAnchor", Q_ARG(QVariant, anchor));
-                }
-            }
-        }
-    });
 }
 
 void ConfigureDialog::RetranslateUI() {

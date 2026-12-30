@@ -176,8 +176,8 @@ GridView {
             width: view.cardWidth - view.cardMargin
             height: cell.height - view.cardMargin - 1
             radius: 18
-            color: cell.current ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 110 / 255)
-                 : cellMouse.overCard ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 45 / 255)
+            color: cell.current ? theme.withAlpha(theme.highlight, 110 / 255)
+                 : cellMouse.overCard ? theme.withAlpha(theme.highlight, 45 / 255)
                  : "transparent"
             Behavior on color {
                 ColorAnimation { duration: 120; easing.type: Easing.OutCubic }

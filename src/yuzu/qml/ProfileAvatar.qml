@@ -27,7 +27,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
@@ -56,7 +56,7 @@ Rectangle {
 
                     width: root.cell
                     height: root.cell
-                    radius: 6
+                    radius: theme.compactRadius
                     color: GridView.isCurrentItem ? theme.highlight
                                                   : (cellMouse.containsMouse ? theme.alternateBase
                                                                              : "transparent")
@@ -98,7 +98,7 @@ Rectangle {
                 hoverEnabled: true
                 onClicked: avatars.chooseBackgroundColor()
                 background: Rectangle {
-                    radius: 8
+                    radius: theme.controlRadius
                     color: avatars.backgroundColor
                     border.width: 1
                     border.color: colorButton.hovered || colorButton.visualFocus ? theme.highlight

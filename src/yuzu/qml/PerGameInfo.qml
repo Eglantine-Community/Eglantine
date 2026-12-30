@@ -20,7 +20,7 @@ SettingsPage {
             Rectangle {
                 Layout.preferredWidth: 96
                 Layout.preferredHeight: 96
-                radius: 10
+                radius: theme.panelRadius
                 color: theme.base
                 border.width: 1
                 border.color: theme.border

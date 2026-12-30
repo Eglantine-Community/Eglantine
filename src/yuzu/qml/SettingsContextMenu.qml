@@ -20,7 +20,7 @@ C.Popup {
         entryList.forceActiveFocus();
     }
 
-    padding: 4
+    padding: theme.smallSpacing
     width: Math.max(160, entryList.contentWidthHint + 8)
     height: Math.min(entryList.contentHeight + 8, 360)
     modal: false
@@ -31,7 +31,7 @@ C.Popup {
         color: theme.window
         border.width: 1
         border.color: theme.border
-        radius: 8
+        radius: theme.controlRadius
     }
 
     contentItem: ListView {

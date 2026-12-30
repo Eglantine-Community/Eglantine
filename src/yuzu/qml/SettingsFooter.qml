@@ -15,7 +15,7 @@ Rectangle {
         anchors.rightMargin: 8
         anchors.topMargin: 4
         anchors.bottomMargin: 4
-        radius: 8
+        radius: theme.controlRadius
         color: theme.alternateBase
     }
 
@@ -23,7 +23,7 @@ Rectangle {
         anchors.fill: parent
         anchors.leftMargin: 22
         anchors.rightMargin: 16
-        spacing: 8
+        spacing: theme.spacing
 
         Text {
             objectName: "settingsFooterNote"

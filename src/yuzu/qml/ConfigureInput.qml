@@ -539,7 +539,7 @@ Item {
                                 readonly property bool selected: root.activePlayer === modelData
                                 width: Math.max(72, tabContent.implicitWidth + (index > 0 ? 28 : 12))
                                 height: 28
-                                radius: 6
+                                radius: theme.compactRadius
                                 color: selected ? theme.button : (tabMouse.containsMouse ? theme.midlight : theme.alternateBase)
                                 border.width: 1
                                 border.color: selected ? theme.highlight : (tabMouse.containsMouse ? theme.borderLight : theme.border)
@@ -555,7 +555,7 @@ Item {
                                         height: 6
                                         radius: 3
                                         anchors.verticalCenter: parent.verticalCenter
-                                        color: playerTab.player && playerTab.player.connected ? "#4ade80" : theme.muted
+                                        color: playerTab.player && playerTab.player.connected ? theme.success : theme.muted
                                     }
 
                                     Text {
@@ -617,8 +617,8 @@ Item {
                         visible: root.activeView === 0
                         width: wizardRow.implicitWidth + 22
                         height: 30
-                        radius: 6
-                        color: wizardMouse.pressed ? theme.border : (wizardMouse.containsMouse ? Qt.rgba(1, 0.64, 0.73, 1) : theme.highlight)
+                        radius: theme.compactRadius
+                        color: wizardMouse.pressed ? theme.border : (wizardMouse.containsMouse ? theme.highlightHover : theme.highlight)
                         border.width: 1
                         border.color: theme.highlight
                         Row {
@@ -655,7 +655,7 @@ Item {
                         visible: root.activeView === 0
                         width: keybindsRow.implicitWidth + 22
                         height: 30
-                        radius: 6
+                        radius: theme.compactRadius
                         color: keybindsMouse.pressed ? theme.mid
                                : (root.keybindsOpen ? theme.button
                                                     : (keybindsMouse.containsMouse ? theme.midlight : theme.dark))
@@ -732,10 +732,10 @@ Item {
                             id: topBar
                             width: parent.width
                             height: topBarFlow.height + 12
-                            radius: 8
+                            radius: theme.controlRadius
                             color: theme.alternateBase
                             border.width: 1
-                            border.color: Qt.rgba(theme.border.r, theme.border.g, theme.border.b, 0.75)
+                            border.color: theme.withAlpha(theme.border, 0.75)
 
                             Flow {
                                 id: topBarFlow
@@ -754,11 +754,11 @@ Item {
                                         implicitWidth: connectRow.implicitWidth + 16
                                         implicitHeight: 28
                                         radius: 14
-                                        color: scanning ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.10)
-                                               : (connected ? Qt.rgba(0.29, 0.87, 0.50, 0.10) : theme.dark)
+                                        color: scanning ? theme.withAlpha(theme.highlight, 0.10)
+                                               : (connected ? theme.withAlpha(theme.success, 0.10) : theme.dark)
                                         border.width: 1
-                                        border.color: scanning ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.6)
-                                                               : (connected ? Qt.rgba(0.29, 0.87, 0.50, 0.45) : theme.border)
+                                        border.color: scanning ? theme.withAlpha(theme.highlight, 0.6)
+                                                               : (connected ? theme.withAlpha(theme.success, 0.45) : theme.border)
                                         opacity: root.currentPlayer ? 1 : 0.5
 
                                         RowLayout {
@@ -784,15 +784,15 @@ Item {
                                                 width: 26
                                                 height: 14
                                                 radius: 7
-                                                color: connectPill.scanning ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.28)
-                                                       : (connectPill.connected ? "#4ade80" : theme.dark)
+                                                color: connectPill.scanning ? theme.withAlpha(theme.highlight, 0.28)
+                                                       : (connectPill.connected ? theme.success : theme.dark)
                                                 border.width: 1
-                                                border.color: connectPill.scanning ? theme.highlight : (connectPill.connected ? "#4ade80" : theme.border)
+                                                border.color: connectPill.scanning ? theme.highlight : (connectPill.connected ? theme.success : theme.border)
 
                                                 Rectangle {
                                                     width: 8
                                                     height: 8
-                                                    radius: 4
+                                                    radius: theme.smallRadius
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     x: (connectPill.connected || connectPill.scanning) ? parent.width - width - 3 : 3
                                                     color: connectPill.scanning ? theme.highlight : (connectPill.connected ? theme.dark : theme.borderLight)
@@ -1064,9 +1064,9 @@ Item {
                                     width: Math.min(parent.width - 12, bannerRow.implicitWidth + 20)
                                     height: 30
                                     radius: 15
-                                    color: Qt.rgba(theme.dark.r, theme.dark.g, theme.dark.b, 0.96)
+                                    color: theme.withAlpha(theme.dark, 0.96)
                                     border.width: 1
-                                    border.color: Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.6)
+                                    border.color: theme.withAlpha(theme.highlight, 0.6)
                                     opacity: root.remapMode ? 1 : 0
                                     Behavior on opacity { NumberAnimation { duration: 160 } }
 
@@ -1103,7 +1103,7 @@ Item {
                                         Rectangle {
                                             width: 26
                                             height: 18
-                                            radius: 4
+                                            radius: theme.smallRadius
                                             color: theme.alternateBase
                                             border.width: 1
                                             border.color: theme.border
@@ -1145,7 +1145,7 @@ Item {
                                     z: 25
                                     width: 236
                                     height: tunerColumn.implicitHeight + 16
-                                    radius: 8
+                                    radius: theme.controlRadius
                                     color: theme.alternateBase
                                     border.width: 1
                                     border.color: theme.border
@@ -1364,7 +1364,7 @@ Item {
                                                 Rectangle {
                                                     width: 8
                                                     height: 8
-                                                    radius: 4
+                                                    radius: theme.smallRadius
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     x: root.currentPlayer && root.currentPlayer.vibrationEnabled ? parent.width - width - 2 : 2
                                                     color: root.currentPlayer && root.currentPlayer.vibrationEnabled ? theme.highlightedText : theme.borderLight
@@ -1447,7 +1447,7 @@ Item {
                                                 Rectangle {
                                                     width: 8
                                                     height: 8
-                                                    radius: 4
+                                                    radius: theme.smallRadius
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     x: hostPage.motionEnabled ? parent.width - width - 2 : 2
                                                     color: hostPage.motionEnabled ? theme.highlightedText : theme.borderLight
@@ -1524,7 +1524,7 @@ Item {
                                             Rectangle {
                                                 width: 16
                                                 height: 16
-                                                radius: 4
+                                                radius: theme.smallRadius
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 color: root.colorValues.raw[modelData.index] ?? "#888888"
                                                 border.width: 1
@@ -1572,16 +1572,16 @@ Item {
                 width: Math.min(parent.width - 20, toastTextItem.implicitWidth + 28)
                 height: 30
                 radius: 15
-                color: Qt.rgba(theme.dark.r, theme.dark.g, theme.dark.b, 0.96)
+                color: theme.withAlpha(theme.dark, 0.96)
                 border.width: 1
-                border.color: root.toastError ? "#f87171" : theme.border
+                border.color: root.toastError ? theme.error : theme.border
                 Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : 180 } }
 
                 Text {
                     id: toastTextItem
                     anchors.centerIn: parent
                     text: root.toastText
-                    color: root.toastError ? "#f87171" : theme.text
+                    color: root.toastError ? theme.error : theme.text
                     font.pixelSize: Math.max(10, theme.fontSize - 1)
                     elide: Text.ElideRight
                 }

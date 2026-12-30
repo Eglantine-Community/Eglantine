@@ -25,7 +25,7 @@ Rectangle {
             Text {
                 Layout.alignment: Qt.AlignTop
                 text: "\u26A0"
-                color: "#e0a800"
+                color: theme.warning
                 font.pixelSize: 28
             }
 

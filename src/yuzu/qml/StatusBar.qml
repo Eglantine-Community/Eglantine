@@ -78,7 +78,7 @@ Rectangle {
                 Rectangle {
                     anchors.fill: parent
                     visible: cell.isButton
-                    radius: 6
+                    radius: theme.compactRadius
                     color: {
                         if (cell.isGpu && cell.statusItem.enabled) {
                             if (cell.active) {
@@ -123,7 +123,7 @@ Rectangle {
                         sourceSize: Qt.size(16, 16)
                         width: visible ? 16 : 0
                         height: 16
-                        opacity: cell.statusItem.enabled ? 1 : 0.5
+                        opacity: cell.statusItem.enabled ? 1 : theme.disabledOpacity
                     }
 
                     Text {

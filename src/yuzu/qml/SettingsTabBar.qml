@@ -50,7 +50,7 @@ C.TabBar {
             }
 
             background: Rectangle {
-                radius: 6
+                radius: theme.compactRadius
                 color: tab.checked ? theme.base
                                    : (tab.hovered ? theme.midlight : "transparent")
 

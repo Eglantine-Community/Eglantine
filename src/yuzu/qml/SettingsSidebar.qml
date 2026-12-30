@@ -9,12 +9,6 @@ Rectangle {
 
     color: theme.window
 
-    function iconUrl(name, active) {
-        const c = active ? theme.highlightedText : theme.text;
-        return "image://themeicon/" + name + "?color=" + encodeURIComponent(String(c))
-               + "&rev=" + theme.revision;
-    }
-
     Rectangle {
         id: panel
         anchors.fill: parent
@@ -22,7 +16,7 @@ Rectangle {
         anchors.topMargin: 4
         anchors.bottomMargin: 4
         anchors.rightMargin: 0
-        radius: 10
+        radius: theme.panelRadius
         color: theme.alternateBase
         border.width: 1
         border.color: theme.border
@@ -30,8 +24,8 @@ Rectangle {
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 8
-            spacing: 8
+            anchors.margins: theme.spacing
+            spacing: theme.spacing
 
             Item {
                 id: gameHeaderBox
@@ -44,7 +38,7 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    spacing: 8
+                    spacing: theme.spacing
 
                     RowLayout {
                         width: parent.width
@@ -53,7 +47,7 @@ Rectangle {
                         Rectangle {
                             Layout.preferredWidth: 52
                             Layout.preferredHeight: 52
-                            radius: 8
+                            radius: theme.controlRadius
                             color: theme.base
                             border.width: 1
                             border.color: theme.border
@@ -167,7 +161,7 @@ Rectangle {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         height: 36
-                        radius: 8
+                        radius: theme.controlRadius
                         color: current ? theme.highlight
                                        : (hover.hovered ? theme.midlight : "transparent")
 
@@ -187,7 +181,7 @@ Rectangle {
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
                                 Layout.alignment: Qt.AlignVCenter
-                                source: visible ? root.iconUrl(wrapper.modelData.icon, item.current)
+                                source: visible ? theme.iconUrl(wrapper.modelData.icon, item.current ? theme.highlightedText : theme.text)
                                                 : ""
                                 sourceSize.width: 16
                                 sourceSize.height: 16
@@ -242,7 +236,7 @@ Rectangle {
                 Rectangle {
                     id: profileRow
                     anchors.fill: parent
-                    radius: 8
+                    radius: theme.controlRadius
                     color: profileMouse.containsMouse ? theme.midlight : "transparent"
 
                     RowLayout {
@@ -251,7 +245,7 @@ Rectangle {
                         anchors.rightMargin: 4
                         anchors.topMargin: 8
                         anchors.bottomMargin: 8
-                        spacing: 8
+                        spacing: theme.spacing
 
                         Rectangle {
                             Layout.preferredWidth: 36
@@ -270,9 +264,7 @@ Rectangle {
                                 source: frame.profileManager
                                         && frame.profileManager.currentAvatar.length > 0
                                         ? frame.profileManager.currentAvatar
-                                        : "image://themeicon/no_avatar?color="
-                                          + encodeURIComponent(String(theme.disabledText))
-                                          + "&rev=" + theme.revision
+                                        : theme.iconUrl("no_avatar", theme.disabledText)
                                 sourceSize.width: 36
                                 sourceSize.height: 36
                                 fillMode: frame.profileManager
@@ -314,9 +306,7 @@ Rectangle {
                             Layout.preferredWidth: 16
                             Layout.preferredHeight: 16
                             Layout.alignment: Qt.AlignVCenter
-                            source: "image://themeicon/chevron-down?color="
-                                    + encodeURIComponent(String(theme.disabledText))
-                                    + "&rev=" + theme.revision
+                            source: theme.iconUrl("chevron-down", theme.disabledText)
                             sourceSize.width: 16
                             sourceSize.height: 16
                             fillMode: Image.PreserveAspectFit

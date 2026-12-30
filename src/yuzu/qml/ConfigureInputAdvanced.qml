@@ -45,7 +45,7 @@ SettingsPage {
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
                             implicitHeight: playerColumn.implicitHeight + 12
-                            radius: 6
+                            radius: theme.compactRadius
                             color: theme.base
                             border.width: 1
                             border.color: theme.border
@@ -106,7 +106,7 @@ SettingsPage {
                                                                             colorCell.index)
 
                                                 background: Rectangle {
-                                                    radius: 4
+                                                    radius: theme.smallRadius
                                                     color: playerTile.modelData[colorCell.index]
                                                     border.width: 1
                                                     border.color: colorButton.hovered

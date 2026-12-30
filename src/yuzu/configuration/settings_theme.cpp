@@ -7,6 +7,7 @@
 #include <QFontInfo>
 #include <QGuiApplication>
 #include <QPalette>
+#include <QUrl>
 
 SettingsTheme::SettingsTheme(QObject* parent) : QObject(parent) {
     Update(QGuiApplication::palette());
@@ -18,6 +19,18 @@ QColor SettingsTheme::Border(const QPalette& palette) {
         return palette.color(QPalette::WindowText);
     }
     return QColor{0, 0, 0, 0};
+}
+
+QColor SettingsTheme::withAlpha(QColor color, qreal alpha) const {
+    color.setAlphaF(alpha);
+    return color;
+}
+
+QString SettingsTheme::iconUrl(const QString& name, const QColor& color) const {
+    const auto format = color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb;
+    return QStringLiteral("image://themeicon/%1?color=%2&rev=%3")
+        .arg(name, QString::fromLatin1(QUrl::toPercentEncoding(color.name(format))))
+        .arg(revision_);
 }
 
 void SettingsTheme::Update(const QPalette& palette) {

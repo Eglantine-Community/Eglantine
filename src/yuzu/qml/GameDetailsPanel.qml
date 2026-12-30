@@ -26,7 +26,7 @@ Item {
         height: root.overlaySize
         iconSize: 20
         flat: false
-        iconSource: root.iconUrl("paintbrush", theme.windowText)
+        iconSource: theme.iconUrl("paintbrush", theme.windowText)
         tooltipHost: root.tooltipHost
 
         Behavior on opacity {
@@ -38,18 +38,9 @@ Item {
         return qsTranslate("GameDetailsPanel", text);
     }
 
-    function iconUrl(name, color) {
-        return "image://themeicon/" + name + "?color=" + encodeURIComponent(String(color))
-                + "&rev=" + theme.revision;
-    }
-
     function glyphUrl(name, color) {
         return "image://libraryglyph/action/" + name + "?color=" + encodeURIComponent(String(color))
                 + "&rev=" + theme.revision;
-    }
-
-    function withAlpha(c, alpha) {
-        return Qt.rgba(c.r, c.g, c.b, alpha);
     }
 
     Keys.onReturnPressed: details.play()
@@ -97,11 +88,11 @@ Item {
                         orientation: Gradient.Horizontal
                         GradientStop {
                             position: 0
-                            color: root.withAlpha(theme.highlight, 150 / 255)
+                            color: theme.withAlpha(theme.highlight, 150 / 255)
                         }
                         GradientStop {
                             position: 1
-                            color: root.withAlpha(theme.highlight, 40 / 255)
+                            color: theme.withAlpha(theme.highlight, 40 / 255)
                         }
                     }
                 }
@@ -120,7 +111,7 @@ Item {
                     width: parent.width
                     height: header.heroHeight
                     visible: !header.hasHero && header.hasIcon
-                    color: root.withAlpha(theme.window, 70 / 255)
+                    color: theme.withAlpha(theme.window, 70 / 255)
                 }
 
                 Rectangle {
@@ -129,7 +120,7 @@ Item {
                     gradient: Gradient {
                         GradientStop {
                             position: 0.55
-                            color: root.withAlpha(theme.window, 0)
+                            color: theme.withAlpha(theme.window, 0)
                         }
                         GradientStop {
                             position: 1
@@ -208,7 +199,7 @@ Item {
                         visible: details.developer.length > 0
                         wrapMode: Text.Wrap
                         text: details.developer
-                        color: root.withAlpha(theme.windowText, 170 / 255)
+                        color: theme.withAlpha(theme.windowText, 170 / 255)
                         font.pixelSize: theme.fontSize
                     }
                 }
@@ -222,7 +213,7 @@ Item {
                     height: root.overlaySize
                     iconSize: 20
                     flat: false
-                    iconSource: root.iconUrl("close", theme.windowText)
+                    iconSource: theme.iconUrl("close", theme.windowText)
                     toolTip: qsTranslate("HomeCustomizePanel", "Close")
                     tooltipHost: root.tooltipHost
                     onClicked: details.close()
@@ -272,9 +263,9 @@ Item {
                             required property var modelData
                             width: chipText.implicitWidth + 20
                             height: chipText.implicitHeight + 6
-                            radius: 10
-                            color: modelData.highlighted ? root.withAlpha(theme.highlight, 70 / 255)
-                                                         : root.withAlpha(theme.windowText, 22 / 255)
+                            radius: theme.panelRadius
+                            color: modelData.highlighted ? theme.withAlpha(theme.highlight, 70 / 255)
+                                                         : theme.withAlpha(theme.windowText, 22 / 255)
 
                             Text {
                                 id: chipText
@@ -323,7 +314,7 @@ Item {
                         wrapMode: Text.Wrap
                         text: !details.extrasLoaded ? qsTranslate("AddOnList", "Loading...")
                                                     : qsTranslate("AddOnList", "No updates, DLC or mods installed.")
-                        color: root.withAlpha(theme.windowText, 150 / 255)
+                        color: theme.withAlpha(theme.windowText, 150 / 255)
                         font.pixelSize: theme.fontSize
                     }
 
@@ -373,7 +364,7 @@ Item {
                                 horizontalAlignment: Text.AlignRight
                                 text: addOnRow.modelData.version
                                 elide: Text.ElideRight
-                                color: root.withAlpha(theme.windowText, 150 / 255)
+                                color: theme.withAlpha(theme.windowText, 150 / 255)
                                 font.pixelSize: theme.fontSize
                             }
                         }
@@ -403,7 +394,7 @@ Item {
 
                     Text {
                         text: root.tr("Pipeline cache")
-                        color: root.withAlpha(theme.windowText, 150 / 255)
+                        color: theme.withAlpha(theme.windowText, 150 / 255)
                         font.pixelSize: theme.fontSize
                     }
                     Text {
@@ -414,7 +405,7 @@ Item {
                     }
                     Text {
                         text: root.tr("Pre-compiled")
-                        color: root.withAlpha(theme.windowText, 150 / 255)
+                        color: theme.withAlpha(theme.windowText, 150 / 255)
                         font.pixelSize: theme.fontSize
                     }
                     Text {
@@ -468,7 +459,7 @@ Item {
                     }
 
                     background: Rectangle {
-                        radius: 4
+                        radius: theme.smallRadius
                         color: technicalToggle.hovered ? theme.midlight : "transparent"
                         border.width: technicalToggle.visualFocus ? 1 : 0
                         border.color: theme.highlight
@@ -493,7 +484,7 @@ Item {
                                 Layout.alignment: Qt.AlignTop
                                 Layout.preferredWidth: keyMetrics.width
                                 text: infoRow.modelData.key
-                                color: root.withAlpha(theme.windowText, 150 / 255)
+                                color: theme.withAlpha(theme.windowText, 150 / 255)
                                 font.pixelSize: theme.fontSize
                             }
 
@@ -518,7 +509,7 @@ Item {
                         Text {
                             Layout.preferredWidth: keyMetrics.width
                             text: root.tr("Location")
-                            color: root.withAlpha(theme.windowText, 150 / 255)
+                            color: theme.withAlpha(theme.windowText, 150 / 255)
                             font.pixelSize: theme.fontSize
                         }
 
@@ -586,7 +577,7 @@ Item {
                                                   ? Qt.darker(theme.highlight, 1.7) : theme.highlight
 
                     background: Rectangle {
-                        radius: 8
+                        radius: theme.controlRadius
                         color: playButton.down ? Qt.darker(playButton.fill, 1.12)
                              : playButton.hovered ? (playButton.fill.hslLightness < 0.5 ? Qt.lighter(playButton.fill, 1.12)
                                                                                        : Qt.darker(playButton.fill, 1.12))

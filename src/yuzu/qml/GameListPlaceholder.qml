@@ -15,8 +15,7 @@ Rectangle {
 
         Image {
             anchors.horizontalCenter: parent.horizontalCenter
-            source: "image://themeicon/plus_folder?color=" + encodeURIComponent(String(theme.windowText))
-                    + "&rev=" + theme.revision
+            source: theme.iconUrl("plus_folder", theme.windowText)
             sourceSize: Qt.size(200, 200)
             width: 200
             height: 200

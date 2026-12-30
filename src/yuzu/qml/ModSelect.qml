@@ -33,7 +33,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
@@ -57,7 +57,7 @@ Rectangle {
 
                     width: modList.width
                     height: 28
-                    radius: 4
+                    radius: theme.smallRadius
                     color: index % 2 === 1 ? theme.alternateBase : "transparent"
 
                     SettingsCheckBox {

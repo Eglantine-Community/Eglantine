@@ -43,7 +43,7 @@ Rectangle {
 
             background: Rectangle {
                 implicitHeight: 8
-                radius: 4
+                radius: theme.smallRadius
                 color: theme.base
                 border.width: 1
                 border.color: theme.border
@@ -56,7 +56,7 @@ Rectangle {
                     visible: !root.busy
                     width: bar.visualPosition * parent.width
                     height: parent.height
-                    radius: 4
+                    radius: theme.smallRadius
                     color: theme.highlight
                 }
 
@@ -65,7 +65,7 @@ Rectangle {
                     visible: root.busy
                     width: parent.width / 4
                     height: parent.height
-                    radius: 4
+                    radius: theme.smallRadius
                     color: theme.highlight
 
                     NumberAnimation on x {

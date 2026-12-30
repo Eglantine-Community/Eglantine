@@ -21,7 +21,7 @@ SettingsPage {
             visible: page.localeWarning.length > 0
             width: parent.width
             text: page.localeWarning
-            color: "#d98e00"
+            color: theme.warning
             font.pixelSize: theme.fontSize
             wrapMode: Text.WordWrap
         }

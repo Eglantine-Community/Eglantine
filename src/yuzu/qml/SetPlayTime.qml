@@ -67,7 +67,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: dialog.error.length > 0
             text: dialog.error
-            color: "#d32f2f"
+            color: theme.error
             font.pixelSize: theme.fontSize
             wrapMode: Text.WordWrap
         }

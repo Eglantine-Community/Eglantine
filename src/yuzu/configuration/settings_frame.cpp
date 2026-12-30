@@ -93,6 +93,14 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 40);
     footer->setObjectName(QStringLiteral("settingsFooter"));
     root->addWidget(footer);
+    if (search != nullptr) {
+        search_results = MakeView(QStringLiteral("qrc:/qml/SettingsSearchResults.qml"), 0);
+        search_results->setObjectName(QStringLiteral("settingsSearchResults"));
+        search_results->setClearColor(Qt::transparent);
+        search_results->setAttribute(Qt::WA_TranslucentBackground);
+        search_results->setFocusPolicy(Qt::NoFocus);
+        search_results->hide();
+    }
 }
 
 SettingsFrame::~SettingsFrame() {
@@ -103,7 +111,7 @@ SettingsFrame::~SettingsFrame() {
         popup->setSource(QUrl{});
         delete popup;
     }
-    for (QQuickWidget* view : {sidebar, tab_bar, footer}) {
+    for (QQuickWidget* view : {sidebar, tab_bar, footer, search_results}) {
         if (view == nullptr) {
             continue;
         }
@@ -155,6 +163,31 @@ void SettingsFrame::SetGameHeader(QObject* header, QQuickImageProvider* icon_pro
     emit gameHeaderChanged();
 }
 
+void SettingsFrame::UpdateSearchPopup() {
+    if (search_results == nullptr) {
+        return;
+    }
+    if (!search->resultsVisible()) {
+        search_results->hide();
+        return;
+    }
+    const auto* root = search_results->rootObject();
+    if (root == nullptr) {
+        return;
+    }
+    const int margin = SettingsTheme::spacing();
+    const int width = std::min(qCeil(root->implicitWidth()), dialog->width() - 2 * margin);
+    const int height = std::min(qCeil(root->implicitHeight()), dialog->height() - 2 * margin);
+    const QRect field = SearchFieldRect();
+    const int x = field.isValid() ? field.right() + 1 - width : dialog->width() - width - 2 * margin;
+    const int y = field.isValid() ? field.bottom() + 1 + SettingsTheme::smallSpacing() : tab_bar->height();
+    search_results->setGeometry(std::clamp(x, margin, dialog->width() - width - margin),
+                                std::clamp(y, margin, dialog->height() - height - margin),
+                                width, height);
+    search_results->show();
+    search_results->raise();
+}
+
 void SettingsFrame::RefreshPalette() {
     const QPalette palette = dialog->palette();
     theme.Update(palette);
@@ -169,7 +202,7 @@ void SettingsFrame::RefreshPalette() {
 }
 
 void SettingsFrame::Retranslate() {
-    for (QQuickWidget* view : {sidebar, tab_bar, footer}) {
+    for (QQuickWidget* view : {sidebar, tab_bar, footer, search_results}) {
         if (view != nullptr) {
             view->engine()->retranslate();
         }

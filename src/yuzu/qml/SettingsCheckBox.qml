@@ -12,17 +12,17 @@ C.CheckBox {
 
     hoverEnabled: true
     padding: 0
-    spacing: 8
+    spacing: theme.spacing
     font.pixelSize: theme.fontSize
 
     indicator: Rectangle {
-        implicitWidth: 16
-        implicitHeight: 16
+        implicitWidth: theme.indicatorSize
+        implicitHeight: theme.indicatorSize
         x: root.leftPadding
         y: root.topPadding + (root.availableHeight - height) / 2
-        radius: 4
+        radius: theme.smallRadius
         color: root.checked ? (root.enabled ? theme.highlight : theme.disabledText) : theme.base
-        border.width: root.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
+        border.width: root.visualFocus ? theme.focusWidth : (theme.border.a > 0 ? 1 : 0)
         border.color: root.visualFocus ? theme.highlight : theme.border
         Text {
             anchors.centerIn: parent
@@ -48,14 +48,5 @@ C.CheckBox {
         }
     }
 
-    HoverHandler {
-        id: hover
-    }
-
-    SettingsToolTip {
-        host: root.tooltipHost ? root.tooltipHost : root.parent
-        anchorItem: root
-        active: hover.hovered && root.toolTip.length > 0
-        text: root.toolTip
-    }
+    ControlToolTip { control: root }
 }

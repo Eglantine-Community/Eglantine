@@ -25,7 +25,7 @@ SettingsPage {
         Rectangle {
             width: parent.width
             height: recommendationGrid.implicitHeight + 16
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: theme.border

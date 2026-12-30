@@ -132,7 +132,7 @@ Item {
             width: parent.width
             height: Math.max(90, hotkeysRoot.height - 24 - card.chromeHeight
                                  - introRow.height - card.spacing)
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: tableFlick.activeFocus ? theme.highlight : theme.border

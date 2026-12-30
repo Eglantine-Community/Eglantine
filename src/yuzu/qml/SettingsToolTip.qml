@@ -16,7 +16,7 @@ C.Popup {
 
     parent: host
     closePolicy: C.Popup.CloseOnEscape
-    padding: 8
+    padding: theme.spacing
     width: Math.min(380, parent ? Math.max(160, parent.width - 16) : 380)
     height: tipText.implicitHeight + 16
 
@@ -31,7 +31,7 @@ C.Popup {
     }
 
     background: Rectangle {
-        radius: 6
+        radius: theme.compactRadius
         color: theme.base
         border.width: 1
         border.color: theme.border

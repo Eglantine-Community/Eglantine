@@ -12,22 +12,22 @@ C.Button {
 
     hoverEnabled: true
     padding: 0
-    implicitHeight: 30
+    implicitHeight: theme.controlHeight
     implicitWidth: Math.max(72, contentItem.implicitWidth + 24)
     font.pixelSize: theme.fontSize
 
     background: Rectangle {
-        radius: 8
+        radius: theme.controlRadius
         color: root.highlighted
-               ? (root.down ? Qt.darker(theme.highlight, 1.15)
-                            : (root.hovered ? Qt.lighter(theme.highlight, 1.08) : theme.highlight))
+               ? (root.down ? theme.highlightPressed
+                            : (root.hovered ? theme.highlightHover : theme.highlight))
                : (root.down ? theme.mid
                             : (root.hovered ? theme.midlight : theme.button))
-        border.width: root.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
+        border.width: root.visualFocus ? theme.focusWidth : (theme.border.a > 0 ? 1 : 0)
         border.color: root.visualFocus
                       ? (root.highlighted ? theme.highlightedText : theme.highlight)
                       : theme.border
-        opacity: root.enabled ? 1 : 0.5
+        opacity: root.enabled ? 1 : theme.disabledOpacity
     }
 
     contentItem: Text {
@@ -41,14 +41,5 @@ C.Button {
         elide: Text.ElideRight
     }
 
-    HoverHandler {
-        id: hover
-    }
-
-    SettingsToolTip {
-        host: root.tooltipHost ? root.tooltipHost : root.parent
-        anchorItem: root
-        active: hover.hovered && root.toolTip.length > 0
-        text: root.toolTip
-    }
+    ControlToolTip { control: root }
 }

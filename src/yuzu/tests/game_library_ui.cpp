@@ -187,8 +187,8 @@ void GameLibraryUiTest::publishSortedScanOnce() {
 }
 
 void GameLibraryUiTest::placeholderLoadsAndRequestsDirectory() {
-    QQuickWidget view;
     SettingsTheme theme;
+    QQuickWidget view;
     theme.Update(view.palette());
     view.setResizeMode(QQuickWidget::SizeRootObjectToView);
     view.engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{&view});

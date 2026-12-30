@@ -42,8 +42,7 @@ ListView {
     }
 
     function chevronUrl(expanded) {
-        return "image://themeicon/" + (expanded ? "chevron-down" : "chevron-right") + "?color="
-                + encodeURIComponent(String(colors.muted)) + "&rev=" + theme.revision;
+        return theme.iconUrl((expanded ? "chevron-down" : "chevron-right"), colors.muted);
     }
 
     model: library.treeRows

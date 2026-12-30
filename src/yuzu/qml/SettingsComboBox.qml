@@ -25,7 +25,12 @@ Item {
     focus: true
     activeFocusOnTab: true
     opacity: enabled ? 1 : 0.7
-    implicitHeight: 30
+    implicitHeight: theme.controlHeight
+
+    function optionIconSource(icon) {
+        if (!icon) return "";
+        return /^[\w-]+$/.test(icon) ? theme.iconUrl(icon, theme.text) : icon;
+    }
 
     function openPopup() {
         if (!enabled || options.length === 0) {
@@ -77,14 +82,11 @@ Item {
         }
     }
 
-    Rectangle {
+    FieldBackground {
         id: field
         anchors.fill: parent
-        radius: 8
-        color: root.enabled ? theme.base : theme.window
-        border.width: root.activeFocus ? 2 : 1
-        border.color: !root.enabled ? theme.border
-                                    : (root.hovered || popup.visible ? theme.highlight : theme.border)
+        focused: root.activeFocus
+        highlighted: focused || root.hovered || popup.visible
 
         Image {
             id: currentIcon
@@ -94,8 +96,7 @@ Item {
             width: source.toString().length > 0 ? 16 : 0
             height: 16
             source: root.currentIndex >= 0 && root.currentIndex < root.options.length
-                    && root.options[root.currentIndex].icon
-                    ? root.options[root.currentIndex].icon : ""
+                    ? root.optionIconSource(root.options[root.currentIndex].icon) : ""
             sourceSize.width: 16
             sourceSize.height: 16
         }
@@ -154,14 +155,14 @@ Item {
         y: root.height + 2
         width: Math.max(0, root.width - 4)
         height: Math.min(optionList.contentHeight + 8, 240)
-        padding: 4
+        padding: theme.smallSpacing
         modal: true
         closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
         background: Rectangle {
             color: theme.window
             border.width: 1
             border.color: theme.border
-            radius: 8
+            radius: theme.controlRadius
         }
         contentItem: ListView {
             id: optionList
@@ -178,7 +179,7 @@ Item {
                 required property var modelData
                 required property int index
                 width: optionList.width
-                height: 30
+                height: theme.controlHeight
                 radius: 5
                 color: index === root.currentIndex
                            ? theme.highlight
@@ -192,7 +193,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: source.toString().length > 0 ? 16 : 0
                     height: 16
-                    source: optionRow.modelData.icon ? optionRow.modelData.icon : ""
+                    source: root.optionIconSource(optionRow.modelData.icon)
                     sourceSize.width: 16
                     sourceSize.height: 16
                 }
