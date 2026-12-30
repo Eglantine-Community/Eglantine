@@ -22,7 +22,7 @@
 #include "core/device_memory.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
-#include "video_core/nx2_perf.h"
+#include "video_core/nx2.h"
 
 namespace {
 

@@ -39,10 +39,6 @@
 #include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
-#include "video_core/nx2_fast_draw.h"
-#include "video_core/nx2_perf.h"
-#include "video_core/nx2_profile.h"
-#include "video_core/nx2_sampler.h"
 
 namespace VideoCommon {
 

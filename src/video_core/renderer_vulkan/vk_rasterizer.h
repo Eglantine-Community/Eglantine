@@ -22,7 +22,6 @@
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/nx2.h"
-#include "video_core/nx2_debug_control.h"
 #include "video_core/ocarina_upscale.h"
 #include "video_core/pending_cpu_writes.h"
 #include "video_core/rasterizer_interface.h"

@@ -21,7 +21,7 @@
 #include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/savestate/enabled.h"
-#include "video_core/nx2_spikes.h"
+#include "video_core/nx2.h"
 
 namespace Kernel::Svc {
 

@@ -11,7 +11,7 @@
 #include <fmt/ranges.h>
 
 #include "video_core/nvn_draw_probe.h"
-#include "video_core/nx2_debug_control.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug_read.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"

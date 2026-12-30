@@ -9,7 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/switches.h"
-#include "video_core/nx2_resource_trace.h"
+#include "video_core/nx2.h"
 #include "video_core/texture_cache/image_base.h"
 
 using VideoCommon::ResourceTrace::Journal;

@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "common/common_types.h"
-#include "video_core/nx2_gpu_side.h"
+#include "video_core/nx2.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Vulkan {

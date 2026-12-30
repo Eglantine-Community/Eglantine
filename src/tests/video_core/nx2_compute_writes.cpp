@@ -11,7 +11,6 @@
 
 #include "shader_recompiler/shader_info.h"
 #include "video_core/nx2.h"
-#include "video_core/nx2_compute_writes.h"
 
 namespace {
 

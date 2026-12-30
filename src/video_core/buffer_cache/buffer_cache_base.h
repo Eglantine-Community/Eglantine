@@ -50,7 +50,7 @@
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/memory_manager.h"
-#include "video_core/nx2_perf.h"
+#include "video_core/nx2.h"
 #include "video_core/page_filter.h"
 #include "video_core/pending_cpu_writes.h"
 #include "video_core/surface.h"

@@ -29,7 +29,7 @@
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/hle_running.h"
 #include "core/savestate/enabled.h"
-#include "video_core/nx2_spikes.h"
+#include "video_core/nx2.h"
 
 namespace Kernel {
 

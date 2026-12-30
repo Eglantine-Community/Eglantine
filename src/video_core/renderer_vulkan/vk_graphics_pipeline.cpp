@@ -34,8 +34,7 @@
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_driver_build_report.h"
 #include "video_core/renderer_vulkan/vk_frame_dump.h"
-#include "video_core/nx2_resource_trace.h"
-#include "video_core/nx2_draw_stats.h"
+#include "video_core/nx2.h"
 #include "shader_recompiler/bindless_table.h"
 #include "video_core/renderer_vulkan/vk_bindless_table.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
@@ -46,7 +45,6 @@
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
-#include "video_core/nx2_perf.h"
 #include "video_core/shader_handle_program.h"
 #include "video_core/shader_notify.h"
 #include "video_core/texture_cache/texture_cache.h"
@@ -54,7 +52,6 @@
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "common/settings.h"
 #include "common/switches.h"
-#include "video_core/nx2_profile.h"
 
 #if defined(__clang__) && defined(NDEBUG)
 #define LAMBDA_FORCEINLINE __attribute__((always_inline))

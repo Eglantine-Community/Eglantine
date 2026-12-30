@@ -29,12 +29,7 @@
 #include "video_core/gpu.h"
 #include "video_core/gpu_thread.h"
 #include "video_core/gpu_split.h"
-#include "video_core/nx2_hazard.h"
-#include "video_core/nx2_job_stats.h"
-#include "video_core/nx2_timeline.h"
 #include "video_core/nx2.h"
-#include "video_core/nx2_perf.h"
-#include "video_core/nx2_profile.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/renderer_base.h"
 

@@ -31,7 +31,7 @@
 #include "common/settings.h"
 #include "common/container_hash.h"
 #include "video_core/engines/maxwell_3d.h"
-#include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/gpu_split.h"
@@ -44,7 +44,6 @@
 #include "common/logging.h"
 #include "common/switches.h"
 #include "video_core/engines/maxwell_3d.h"
-#include "video_core/nx2_profile.h"
 
 namespace Tegra {
 

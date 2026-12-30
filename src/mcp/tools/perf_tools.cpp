@@ -31,8 +31,7 @@
 #include "mcp/tool_registry.h"
 #include "mcp/tools/tool_helpers.h"
 #include "common/host_memory.h"
-#include "video_core/nx2_profile.h"
-#include "video_core/nx2_spikes.h"
+#include "video_core/nx2.h"
 
 namespace Mcp {
 

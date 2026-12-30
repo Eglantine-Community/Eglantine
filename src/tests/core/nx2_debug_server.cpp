@@ -35,7 +35,7 @@
 #include "tests/core/system_test_context.h"
 #include "tests/temp_path.h"
 #include "video_core/nvn_draw_probe.h"
-#include "video_core/nx2_debug_control.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_base.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug_capture.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug_read.h"

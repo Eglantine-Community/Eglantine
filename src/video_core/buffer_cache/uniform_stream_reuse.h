@@ -19,7 +19,7 @@
 
 #include "common/common_types.h"
 #include "video_core/buffer_cache/buffer_bytes_equal.h"
-#include "video_core/nx2_draw_stats.h"
+#include "video_core/nx2.h"
 
 namespace VideoCommon {
 

@@ -12,7 +12,7 @@
 
 #include "common/common_types.h"
 #include "common/logging.h"
-#include "video_core/nx2_spikes.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/vk_driver_build_report.h"
 
 namespace Vulkan::DriverBuildReport {

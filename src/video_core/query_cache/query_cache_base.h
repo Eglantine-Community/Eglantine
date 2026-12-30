@@ -23,7 +23,7 @@
 #include "common/common_types.h"
 #include "video_core/control.h"
 #include "video_core/gpu_split.h"
-#include "video_core/nx2_gpu_side.h"
+#include "video_core/nx2.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/query_cache/query_base.h"
 #include "video_core/query_cache/types.h"

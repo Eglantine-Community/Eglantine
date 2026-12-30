@@ -30,7 +30,7 @@
 #include "video_core/engines/engine_upload.h"
 #include "video_core/gpu.h"
 #include "video_core/macro.h"
-#include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2.h"
 #include "video_core/split_write_tracker.h"
 #include "video_core/textures/texture.h"
 #include "video_core/engines/maxwell_3d.h"

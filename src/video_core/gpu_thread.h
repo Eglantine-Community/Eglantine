@@ -20,9 +20,7 @@
 
 #include "common/bounded_threadsafe_queue.h"
 #include "common/polyfill_thread.h"
-#include "video_core/nx2_gpu_latency.h"
-#include "video_core/nx2_hazard.h"
-#include "video_core/nx2_timeline.h"
+#include "video_core/nx2.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/framebuffer_config.h"
 

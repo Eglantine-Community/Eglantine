@@ -21,7 +21,7 @@
 #include "video_core/nvn/shader/nvn_program_map.h"
 #include "video_core/native_tensor_programs.h"
 #include "video_core/nvn/state_layouts.h"
-#include "video_core/nx2_knobs.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"

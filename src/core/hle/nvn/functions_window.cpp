@@ -34,7 +34,7 @@
 #include "core/hle/service/nx2_frame_interval_driver.h"
 #include "core/hle/service/nx2_oot_time.h"
 #include "core/perf_stats.h"
-#include "video_core/nx2_spikes.h"
+#include "video_core/nx2.h"
 
 namespace Core::NvnHle::Hle {
 namespace {

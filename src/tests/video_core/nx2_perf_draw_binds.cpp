@@ -19,7 +19,7 @@
 #include "common/slot_vector.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
 #include "video_core/buffer_cache/usage_tracker.h"
-#include "video_core/nx2_perf.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/fragment_barrier_state.h"
 
 namespace {

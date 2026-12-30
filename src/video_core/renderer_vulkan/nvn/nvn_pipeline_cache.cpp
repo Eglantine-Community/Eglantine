@@ -40,7 +40,7 @@
 #include "shader_recompiler/program_header.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/nvn/state_layouts.h"
-#include "video_core/nx2_knobs.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"

@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "video_core/nx2_perf.h"
+#include "video_core/nx2.h"
 
 namespace Tegra {
 

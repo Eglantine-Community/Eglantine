@@ -5,7 +5,7 @@ or stage where the image goes bad, with runs the agent drives itself.
 
 ## Tooling
 
-- Shader lab (browser) + diagnostics: `tools/nx2/shader_lab.py`, `src/video_core/nx2_diag.h`.
+- Shader lab (browser) + diagnostics: `tools/nx2/shader_lab.py`, `src/video_core/nx2.h`, `src/video_core/nx2.cpp`.
 - `tools/nx2/lab_ctl.py`: CLI over the same diag folder. Subcommands:
   `launch`, `press`, `capture`, `stats`, `drawlist`, `state`, `ablate`, `bisect`, `stop`.
 - `eden-cli` reads `<EDEN_NX2_DIAG_DIR>/keys.txt` live (`<code> <ms>` lines; SDL scancodes,

@@ -9,7 +9,6 @@
 
 #pragma once
 
-#include "video_core/nx2_resource_trace.h"
 #include <algorithm>
 #include <chrono>
 #include <string>
@@ -36,11 +35,6 @@
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/nx2.h"
-#include "video_core/nx2_draw_stats.h"
-#include "video_core/nx2_hazard.h"
-#include "video_core/nx2_knobs.h"
-#include "video_core/nx2_perf.h"
-#include "video_core/nx2_profile.h"
 #include "video_core/savestate_channel.h"
 #include "video_core/texture_cache/util.h"
 

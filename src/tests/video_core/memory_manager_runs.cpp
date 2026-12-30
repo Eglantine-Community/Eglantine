@@ -20,7 +20,7 @@
 #include "video_core/control.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/memory_manager.h"
-#include "video_core/nx2_perf.h"
+#include "video_core/nx2.h"
 #include "video_core/rasterizer_interface.h"
 
 namespace {

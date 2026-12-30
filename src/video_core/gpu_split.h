@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/nx2.h"
 #include "video_core/split_write_tracker.h"
 
 namespace Core {
@@ -36,35 +37,6 @@ class EngineInterface;
 }
 
 namespace VideoCommon {
-
-enum class DrainSite : u32 {
-    Other,
-    FetchDrain,
-    Acquire,
-    AcquireTrigger,
-    AcquirePoll,
-    SemaphoreFlush,
-    FenceRelease,
-    ListWriters,
-    ListSync,
-    ListFlush,
-    MacroDmaRead,
-    MacroDmaWrites,
-    MacroDmaFlush,
-    GpSyncFence,
-    Map,
-    FrontStart,
-    FrontVerify,
-    Count,
-};
-
-inline constexpr std::array<const char*, static_cast<size_t>(DrainSite::Count)> drain_site_names{
-    "other",       "fetch drain",     "acquire",    "acquire trigger", "acquire poll",
-    "semaphore flush", "fence release",
-    "list writers", "list sync",      "list flush", "macro dma read",  "macro dma writes",
-    "macro dma flush",
-    "gp sync fence", "map",           "front start", "front verify",
-};
 
 enum class AcquireUnsettled : u32 {
     Elsewhere,

@@ -37,7 +37,7 @@
 #include "hid_core/hid_core.h"
 #include "video_core/gpu.h"
 #include "video_core/nvn_draw_probe.h"
-#include "video_core/nx2_debug_control.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_base.h"
 
 namespace Core::Nx2Debug {

@@ -10,8 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "video_core/nx2_diag.h"
-#include "video_core/nx2_perf.h"
+#include "video_core/nx2.h"
 
 namespace {
 

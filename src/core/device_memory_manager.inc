@@ -30,7 +30,7 @@
 #include "core/device_memory.h"
 #include "core/device_memory_manager.h"
 #include "core/memory.h"
-#include "video_core/nx2_perf.h"
+#include "video_core/nx2.h"
 
 namespace Core {
 

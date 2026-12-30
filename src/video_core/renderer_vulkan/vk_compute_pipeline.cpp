@@ -7,7 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "video_core/nx2_resource_trace.h"
+#include "video_core/nx2.h"
 #include <algorithm>
 #include <cstdlib>
 #include <vector>

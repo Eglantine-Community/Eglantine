@@ -9,7 +9,7 @@
 
 #include "common/cityhash.h"
 #include "common/fast_copy.h"
-#include "video_core/nx2_resource_trace.h"
+#include "video_core/nx2.h"
 #include <algorithm>
 #include <map>
 #include <array>
@@ -61,8 +61,6 @@
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
-#include "video_core/nx2_draw_stats.h"
-#include "video_core/nx2_spikes.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
@@ -81,12 +79,6 @@
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/memory_manager.h"
-#include "video_core/nx2_debug_control.h"
-#include "video_core/nx2_fast_draw.h"
-#include "video_core/nx2_diag.h"
-#include "video_core/nx2_knobs.h"
-#include "video_core/nx2_perf.h"
-#include "video_core/nx2_profile.h"
 
 namespace Vulkan {
 

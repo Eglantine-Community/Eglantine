@@ -28,7 +28,6 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/macro.h"
-#include "video_core/nx2_compute_writes.h"
 #include "shader_recompiler/shader_info.h"
 #include "video_core/textures/texture.h"
 #include "video_core/gpu.h"
