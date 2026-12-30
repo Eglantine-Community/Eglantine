@@ -26,7 +26,7 @@ hooks in kernel, services, audio, and video core.
 before the kernel and services start, and keeps the flag constant for the run.
 Hot-path bookkeeping hooks (the `nvdrv` ioctl journal, service creation
 tracking, SVC entry snapshots, `Nx2GpuMemoryRegistry` sparse records, and live
-wall-clock reads in `arm_dynarmic_64.cpp`) exit early when disabled so normal
+wall-clock reads) exit early when disabled so normal
 emulation behaves as if the feature were absent.
 
 With save states enabled, `am` creates its poller and observer after services

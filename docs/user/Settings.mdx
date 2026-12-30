@@ -81,22 +81,11 @@ Under **Performance → CPU & Memory** (and **System → CPU & Memory** in Per-G
 
 | Setting | What it does |
 | --- | --- |
-| **Backend** | Selects the CPU execution backend (Dynarmic, NCE, or ScarletNX). |
-| **Accuracy** | Change the accuracy of the emulated CPU (for debugging only). |
-| **Enable Host MMU Emulation (fastmem)** | Uses host memory management for guest memory accesses. See [fast memory (fastmem)](../dynarmic/Design.mdx#fast-memory-fastmem). |
-| **Unfuse FMA (improve performance on CPUs without FMA)** | Trades fused-multiply-add accuracy for performance on CPUs without native FMA support. |
-| **Faster FRSQRTE and FRECPE** | Uses less accurate native approximations for some floating-point operations. |
-| **Faster ASIMD instructions (32 bits only)** | Improves speed of 32-bit ASIMD floating-point operations by using incorrect rounding modes. |
-| **Disable address space checks** | Removes a safety check before memory operations. |
-| **Ignore global monitor** | Relies on compare-and-exchange semantics for exclusive accesses; it may cause deadlocks or race conditions. |
+| **Backend** | Selects the CPU execution backend (NCE or ScarletNX). |
 | **Pin Emulation Threads to 3D V-Cache CCD** | On dual-CCD processors with asymmetric L3 cache (such as Ryzen 9 X3D), keeps emulation threads on the 3D V-Cache CCD and offloads shader/worker threads to the other CCD. |
 | **CPU Clocks** / **GPU Clocks** | Adjusts the emulated clocks reported to games. |
 | **Memory Layout** | Increases emulated RAM (4 GB to 12 GB) for HD texture mods. |
 | **Release uploaded guest memory** | Controls when guest RAM backing textures and buffers already uploaded to the GPU is released back to the OS (global setting). |
-
-:::warning[Unsafe CPU options]
-Options that trade accuracy or safety for speed can cause incorrect results, instability, or other unexpected behavior. Change them only when troubleshooting and revert them if they do not help.
-:::
 
 Performance effects vary by game and workload; an optimization has no benefit in code paths that do not use it.
 

@@ -44,10 +44,9 @@
   },
   {
     "name": "cpu",
-    "title": "CPU (Dynarmic and ARM)",
-    "home": "src/dynarmic",
+    "title": "CPU (ARM)",
+    "home": "src/core/arm",
     "paths": [
-      "src/dynarmic",
       "src/core/arm"
     ]
   },

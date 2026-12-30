@@ -66,13 +66,6 @@ class LicensesFragment : Fragment() {
                 R.string.license_cubeb_text
             ),
             License(
-                R.string.license_dynarmic,
-                R.string.license_dynarmic_description,
-                R.string.license_dynarmic_link,
-                R.string.license_dynarmic_copyright,
-                R.string.license_dynarmic_text
-            ),
-            License(
                 R.string.license_ffmpeg,
                 R.string.license_ffmpeg_description,
                 R.string.license_ffmpeg_link,

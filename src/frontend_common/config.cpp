@@ -421,8 +421,6 @@ void Config::ReadCpuValues() {
     BeginGroup(Settings::TranslateCategory(Settings::Category::Cpu));
 
     ReadCategory(Settings::Category::Cpu);
-    ReadCategory(Settings::Category::CpuDebug);
-    ReadCategory(Settings::Category::CpuUnsafe);
 
     EndGroup();
 }
@@ -753,8 +751,6 @@ void Config::SaveCpuValues() {
     BeginGroup(Settings::TranslateCategory(Settings::Category::Cpu));
 
     WriteCategory(Settings::Category::Cpu);
-    WriteCategory(Settings::Category::CpuDebug);
-    WriteCategory(Settings::Category::CpuUnsafe);
 
     EndGroup();
 }

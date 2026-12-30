@@ -29,22 +29,16 @@ this to the CLI configuration:
 [Cpu]
 cpu_backend=2
 cpu_backend\default=false
-
-[Renderer]
-use_reactive_flushing=false
-use_reactive_flushing\default=false
 ```
 
-Enabling the build option preserves the platform's default CPU backend. Only AArch64
-applications with multicore CPU emulation and fastmem enabled can use it.
-A32, single-core, debugger, no-fastmem, and reactive-flushing sessions fall back
-to Dynarmic without changing any settings. With reactive flushing disabled,
-Eglantine uses targeted read traps for GPU writes. Leave `EDEN_NX2_NO_REACTIVE`
-and `EDEN_NX2_READ_TRAPS` unset.
+Every platform builds it. On Android it runs 32-bit applications, and there is
+nothing to select. It needs multicore CPU emulation and fastmem, and only
+runs application processes. Eglantine uses targeted read traps for GPU writes, so reactive
+flushing is ignored. Leave `EDEN_NX2_NO_REACTIVE` and `EDEN_NX2_READ_TRAPS` unset.
 
 `sail-fastmem.patch` confines generated memory accesses to Eglantine's reserved guest
 address space and lets Eglantine provide the guest timer frequency. It also
-matches Dynarmic's identity semantics for PAuth hints, register PAC/AUT/XPAC,
+uses identity semantics for PAuth hints, register PAC/AUT/XPAC,
 and authenticated returns, as well as its deterministic masked XOR for `PACGA`.
 `sail-fastmem-regs.patch` keeps the fastmem mask, limit and zero in `CPU` state so generated
 switches read them as x86-64 memory operands, and stores the dispatch table span to shorten

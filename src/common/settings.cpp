@@ -35,10 +35,6 @@ namespace Settings {
 
 template <>
 void Setting<CpuBackend, true>::LoadString(const std::string& input) {
-    if (input == ToString(CpuBackend::Dynarmic)) {
-        SetValue(CpuBackend::Dynarmic);
-        return;
-    }
 #ifdef HAS_NCE
     if (input == ToString(CpuBackend::Nce)) {
         SetValue(CpuBackend::Nce);
@@ -77,7 +73,6 @@ SWITCHABLE(AstcDecodeMode, true);
 SWITCHABLE(AstcRecompression, true);
 SWITCHABLE(AudioMode, true);
 SWITCHABLE(CpuBackend, true);
-SWITCHABLE(CpuAccuracy, true);
 SWITCHABLE(FullscreenMode, true);
 SWITCHABLE(GpuAccuracy, true);
 SWITCHABLE(Language, true);
@@ -106,21 +101,6 @@ SWITCHABLE(ConfirmStop, true);
 #endif
 
 Values values;
-
-u32 EffectiveJitCodeCacheSizeMiB(u32 configured_size_mib) {
-    if constexpr (!JitCodeCacheSizeConfigurable) {
-        return 128;
-    }
-
-    if (const char* env = std::getenv("EDEN_JIT_CODE_CACHE_MB"); env && *env != '\0') {
-        char* end = nullptr;
-        const unsigned long parsed = std::strtoul(env, &end, 10);
-        if (end != env && *end == '\0') {
-            return static_cast<u32>(std::clamp<u64>(parsed, JitCodeCacheMinMiB, JitCodeCacheMaxMiB));
-        }
-    }
-    return configured_size_mib;
-}
 
 std::string GetTimeZoneString(TimeZone time_zone) {
     const auto time_zone_index = static_cast<std::size_t>(time_zone);
@@ -205,11 +185,11 @@ bool IsGPUFenceBehaviorAccurate() {
     return values.gpu_fence_behavior.GetValue() == GpuFenceBehavior::Accurate;
 }
 
+bool IsReactiveFlushingEnabled() {
+    return values.use_reactive_flushing.GetValue() && IsNceEnabled();
+}
+
 bool IsFastmemEnabled() {
-    if (values.cpu_accuracy.GetValue() == Settings::CpuAccuracy::Debugging)
-        return bool(values.cpuopt_fastmem);
-    else if (values.cpu_accuracy.GetValue() == CpuAccuracy::Unsafe)
-        return bool(values.cpuopt_unsafe_host_mmu);
 #if defined(__linux__) && defined(ARCHITECTURE_arm64)
     return getpagesize() == 4096;
 #elif !defined(__APPLE__) && !defined(__ANDROID__) && !defined(_WIN32) && !defined(__linux__) && !defined(__FreeBSD__)
@@ -225,7 +205,7 @@ void SetNceEnabled(bool is_39bit) {
     const bool is_nce_selected = values.cpu_backend.GetValue() == CpuBackend::Nce;
     if (is_nce_selected && !IsFastmemEnabled()) {
         LOG_WARNING(Common, "Fastmem is required to natively execute code in a performant manner, "
-                            "falling back to Dynarmic");
+                            "cannot run natively");
     }
     if (is_nce_selected && !is_39bit) {
         LOG_WARNING(

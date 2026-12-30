@@ -6,10 +6,9 @@
 #include <span>
 #include "common/container/unordered_map.h"
 #include <vector>
-#include <oaknut/code_block.hpp>
-#include <oaknut/oaknut.hpp>
 
 #include "common/logging.h"
+#include "core/arm/nce/a64_asm.h"
 #include "common/common_types.h"
 #include "common/settings.h"
 #include "core/hle/kernel/code_set.h"
@@ -78,25 +77,25 @@ private:
         uintptr_t module_offset;
     };
 
-    void WriteLoadContext(oaknut::VectorCodeGenerator& code);
-    void WriteSaveContext(oaknut::VectorCodeGenerator& code);
-    void LockContext(oaknut::VectorCodeGenerator& code);
-    void UnlockContext(oaknut::VectorCodeGenerator& code);
-    void WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut::VectorCodeGenerator& code, oaknut::Label& save_ctx, oaknut::Label& load_ctx);
-    void WriteMrsHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg, oaknut::SystemReg src_reg, oaknut::VectorCodeGenerator& code);
-    void WriteMsrHandler(ModuleDestLabel module_dest, oaknut::XReg src_reg, oaknut::VectorCodeGenerator& code);
-    void WriteCntfrqHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg, oaknut::VectorCodeGenerator& code);
-    void WriteCntpctHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg, oaknut::VectorCodeGenerator& code);
+    void WriteLoadContext(A64::VectorCodeGenerator& code);
+    void WriteSaveContext(A64::VectorCodeGenerator& code);
+    void LockContext(A64::VectorCodeGenerator& code);
+    void UnlockContext(A64::VectorCodeGenerator& code);
+    void WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, A64::VectorCodeGenerator& code, A64::Label& save_ctx, A64::Label& load_ctx);
+    void WriteMrsHandler(ModuleDestLabel module_dest, A64::XReg dest_reg, A64::SystemReg src_reg, A64::VectorCodeGenerator& code);
+    void WriteMsrHandler(ModuleDestLabel module_dest, A64::XReg src_reg, A64::VectorCodeGenerator& code);
+    void WriteCntfrqHandler(ModuleDestLabel module_dest, A64::XReg dest_reg, A64::VectorCodeGenerator& code);
+    void WriteCntpctHandler(ModuleDestLabel module_dest, A64::XReg dest_reg, A64::VectorCodeGenerator& code);
 
     void WriteLoadContext() { WriteLoadContext(c); }
     void WriteSaveContext() { WriteSaveContext(c); }
     void LockContext() { LockContext(c); }
     void UnlockContext() { UnlockContext(c); }
     void WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id) { WriteSvcTrampoline(module_dest, svc_id, c, m_save_context, m_load_context); }
-    void WriteMrsHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg, oaknut::SystemReg src_reg) { WriteMrsHandler(module_dest, dest_reg, src_reg, c); }
-    void WriteMsrHandler(ModuleDestLabel module_dest, oaknut::XReg src_reg) { WriteMsrHandler(module_dest, src_reg, c); }
-    void WriteCntfrqHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg) { WriteCntfrqHandler(module_dest, dest_reg, c); }
-    void WriteCntpctHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg) { WriteCntpctHandler(module_dest, dest_reg, c); }
+    void WriteMrsHandler(ModuleDestLabel module_dest, A64::XReg dest_reg, A64::SystemReg src_reg) { WriteMrsHandler(module_dest, dest_reg, src_reg, c); }
+    void WriteMsrHandler(ModuleDestLabel module_dest, A64::XReg src_reg) { WriteMsrHandler(module_dest, src_reg, c); }
+    void WriteCntfrqHandler(ModuleDestLabel module_dest, A64::XReg dest_reg) { WriteCntfrqHandler(module_dest, dest_reg, c); }
+    void WriteCntpctHandler(ModuleDestLabel module_dest, A64::XReg dest_reg) { WriteCntpctHandler(module_dest, dest_reg, c); }
 
 private:
     void BranchToPatch(uintptr_t module_dest) {
@@ -149,12 +148,12 @@ private:
         std::vector<ModuleTextAddress> m_exclusives{};
     };
 
-    oaknut::VectorCodeGenerator c;
-    oaknut::VectorCodeGenerator c_pre;
-    oaknut::Label m_save_context{};
-    oaknut::Label m_load_context{};
-    oaknut::Label m_save_context_pre{};
-    oaknut::Label m_load_context_pre{};
+    A64::VectorCodeGenerator c;
+    A64::VectorCodeGenerator c_pre;
+    A64::Label m_save_context{};
+    A64::Label m_load_context{};
+    A64::Label m_save_context_pre{};
+    A64::Label m_load_context_pre{};
     PatchMode mode{PatchMode::None};
     size_t total_program_size{};
     size_t m_relocate_module_index{};

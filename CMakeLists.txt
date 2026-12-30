@@ -100,22 +100,12 @@ include(Dependencies)
 if (NOT YUZU_STATIC_ROOM)
     set(ENABLE_SCARLETNX ON)
     include(ScarletNX)
+    add_compile_definitions(HAS_SCARLETNX=1)
 endif()
 
 include(DeclarativeSources)
 
 add_subdirectory(src)
-
-if (ENABLE_SCARLETNX)
-    set_property(SOURCE src/common/settings.cpp TARGET_DIRECTORY common
-                 APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
-    if (ENABLE_QT)
-        set_property(SOURCE src/qt_common/config/shared_translation.cpp TARGET_DIRECTORY qt_common
-                     APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
-        set_property(SOURCE src/yuzu/configuration/configure_cpu.cpp TARGET_DIRECTORY yuzu
-                     APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
-    endif()
-endif()
 
 if(ENABLE_QT)
     set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT yuzu)

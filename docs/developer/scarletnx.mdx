@@ -6,11 +6,10 @@ sidebar_label: ScarletNX CPU backend
 # ScarletNX CPU backend
 
 This page records the current ScarletNX integration, the bottlenecks worth
-measuring first, and the development notes needed to work on it. The backend is
-experimental. Dynarmic stays available for 1.3 and as the fallback until the
-stability gate in [ADR 0043](../adr/0043-dynarmic-removal-after-scarletnx-stability.mdx)
-passes. A32 support remains deferred under
-[ADR 0042](../adr/0042-deferred-a32-guest-support.mdx).
+measuring first, and the development notes needed to work on it. ScarletNX and
+NCE are the CPU backends; see
+[ADR 0026](../adr/0026-scarletnx-and-nce-are-the-cpu-backends.mdx). A32 support
+remains deferred under [ADR 0042](../adr/0042-deferred-a32-guest-support.mdx).
 
 The build wrapper and patches live in `CMakeModules/ScarletNX.cmake` and
 `externals/scarletnx/`. The pinned recompiler source and its licence are not
@@ -33,22 +32,19 @@ checked in; CMake downloads and patches it while configuring. Read
 | `src/core/hle/kernel/k_process.cpp` | Selects ScarletNX for a process, creates the four `ArmInterface` instances and runs module-load AOT through `PrepareCode`. |
 | `src/tests/core/scarletnx.cpp` | AOT, profile batching, fastmem/fault classification, dispatch sharing, JIT budget, loader and Win64 store tests. |
 
-## Selection and fallback
+## Selection and requirements
 
-`ScarletNxProcess::ShouldUse` chooses ScarletNX only after all of these pass:
+`ScarletNxProcess::CanRun` allows ScarletNX only after all of these pass:
 
-- the CPU backend setting is **ScarletNX**;
 - the process is an application process;
-- the debugger is off and CPU accuracy is not **Debugging**;
 - fastmem is enabled and the device arena is large enough for the process
   (39 bits for a 64-bit application, 4 GiB for a 32-bit application);
-- reactive flushing is off;
 - the recompiler ABI and native backend flag match the pinned library.
 
-Any failure logs a `ScarletNX: ...; using Dynarmic` warning and leaves the
-process on Dynarmic. The four emulated cores share one `ScarletNxProcess`, so
-compiled modules, dispatch slots, failure records and the JIT lock are shared
-across the cores of a process.
+Any failure logs a `ScarletNX ...` error and fails to start the process. The
+four emulated cores share one `ScarletNxProcess`, so compiled modules, dispatch
+slots, failure records and the JIT lock are shared across the cores of a
+process.
 
 Every 64-bit application code image can get a process-wide dispatch table. The
 table covers at most 128 MiB of guest addresses and uses up to 256 MiB of host
@@ -153,7 +149,7 @@ The A32 path has no scalar NVN SVC shortcut. Its per-core block lookup uses a
 4096-entry direct-mapped cache keyed by PC, Thumb bit and code generation; a
 miss calls `FindBlock32` under the compile mutex, and invalidation forgets a
 range in the A32 block cache. A32 work is still bounded by the deferred support
-decision and the Dynarmic stability gate.
+decision.
 
 ### 7. AOT profile hashing and storage
 
@@ -186,8 +182,8 @@ the old environment variables. The full switch list and accepted values are in
 | `EDEN_SCARLETNX_PRUNE_HELPERS` | Drops unreachable runtime helpers from incremental modules. |
 
 Useful log lines are `Using ScarletNX for process` (backend selected), `ScarletNX
-AOT compiling`/`compiled` (module-load AOT), `ScarletNX profile` (profiling
-summaries), and the `ScarletNX: ...; using Dynarmic` warning (fallback reason).
+AOT compiling`/`compiled` (module-load AOT), and `ScarletNX profile` (profiling
+summaries).
 For a failed fault, `ReportMemoryFault` logs the guest address, host PC, access
 kind, page type and retry disposition before the guest is stopped.
 
@@ -224,7 +220,7 @@ Run the backend tests directly:
 
 The main suites are `[scarletnx][aot]`, `[scarletnx][profile-batch]`,
 `[scarletnx][fastmem]`, `[scarletnx][jit-budget]`, `[scarletnx][profile]`,
-`[scarletnx][pauth]`, `[scarletnx][fd]`, and `[scarletnx][cpu-backend]`. The
+`[scarletnx][pauth]`, and `[scarletnx][fd]`. The
 full suite is available through `python3 -I tools/run-tests.py`.
 
 Before committing, keep the shared checks green:
@@ -244,12 +240,12 @@ workflow and [Local checks](./local-checks.mdx) for the optional host tools.
 ### Runtime caveats
 
 - ScarletNX has no single stepping or debugger; `StepThread` returns
-  `BreakLoop` and Debugging accuracy falls back to Dynarmic.
-- Fastmem is required and reactive flushing must be off. Targeted read traps
+  `BreakLoop`.
+- Fastmem is required and reactive flushing is ignored. Targeted read traps
   for GPU writes are used instead; leave `EDEN_NX2_NO_REACTIVE` and
   `EDEN_NX2_READ_TRAPS` unset.
-- Only the application process runs on ScarletNX; applet processes stay on
-  Dynarmic. The 64-bit fastmem arena is confined to 39 bits.
+- Only the application process runs on ScarletNX; low-level emulated applets
+  do not run. The 64-bit fastmem arena is confined to 39 bits.
 - The in-process ELF loader is limited to Linux x86-64; Windows uses its COFF
   loader. Linux ARM64 needs 4 KiB pages for normal fastmem.
 - A pinned ScarletNX update or patch change can change `SNX_ABI`; rebuild the
@@ -258,9 +254,8 @@ workflow and [Local checks](./local-checks.mdx) for the optional host tools.
 
 ### References
 
-- [ScarletNX and NCE are the target CPU backends](../adr/0026-scarletnx-and-nce-are-the-cpu-backends.mdx)
+- [ScarletNX and NCE are the CPU backends](../adr/0026-scarletnx-and-nce-are-the-cpu-backends.mdx)
 - [A32 guest support decision is deferred](../adr/0042-deferred-a32-guest-support.mdx)
-- [Dynarmic is removed only after ScarletNX is stable](../adr/0043-dynarmic-removal-after-scarletnx-stability.mdx)
 - [Performance](../user/Performance.mdx#scarletnx-cpu-backend)
 - [ScarletNX backend notes in the dependency pin](../../externals/scarletnx/README.md)
 - [Performance optimization plan](../nx2/perf-optimization-plan.md)

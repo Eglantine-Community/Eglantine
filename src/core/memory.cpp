@@ -551,7 +551,7 @@ struct Memory::Impl final : PageClaimSink {
                 return value != nullptr && value[0] == '1';
             }();
             const bool reactive_flushing =
-                Settings::values.use_reactive_flushing.GetValue() &&
+                Settings::IsReactiveFlushingEnabled() &&
                 !(nx2_no_reactive && Settings::CurrentProgramIsSwitch2());
             if (!claim.access && !(claim.device && reactive_flushing)) {
                 perm |= Common::MemoryPermission::Read;
@@ -656,12 +656,11 @@ struct Memory::Impl final : PageClaimSink {
             return value != nullptr && value[0] == '0';
         }();
         return !disabled && current_page_table->fastmem_arena &&
-               !Settings::values.use_reactive_flushing.GetValue() &&
-               Settings::values.cpu_backend.GetValue() != Settings::CpuBackend::Nce;
+               !Settings::IsReactiveFlushingEnabled() && !Settings::IsNceEnabled();
     }
 
     void RasterizerArmReadTraps(u64 vaddr, u64 size) {
-        if (Settings::values.use_reactive_flushing.GetValue()) {
+        if (Settings::IsReactiveFlushingEnabled()) {
             read_trap_generation.fetch_add(1, std::memory_order_release);
         }
         if (vaddr == 0 || size == 0 || !AddressSpaceContains(*current_page_table, vaddr, size) ||

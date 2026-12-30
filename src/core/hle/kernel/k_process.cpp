@@ -18,9 +18,8 @@
 #include "common/fs/path_util.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/arm/exclusive_monitor.h"
-#include "core/arm/dynarmic/arm_dynarmic.h"
-#include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scoped_resource_reservation.h"
@@ -30,8 +29,6 @@
 #include "core/hle/kernel/k_thread_queue.h"
 #include "core/hle/kernel/k_worker_task_manager.h"
 
-#include "core/arm/dynarmic/arm_dynarmic_32.h"
-#include "core/arm/dynarmic/arm_dynarmic_64.h"
 #ifdef HAS_NCE
 #include "core/arm/nce/arm_nce.h"
 #endif
@@ -171,10 +168,6 @@ void KProcess::Finalize(KernelCore& kernel) {
         m_resource_limit->Close(kernel);
     }
 
-    m_compile_ahead_closed.store(true);
-    while (m_compile_ahead_users.load() != 0) {
-        std::this_thread::yield();
-    }
     for (auto& interface : m_arm_interfaces) {
         interface.reset();
     }
@@ -1203,18 +1196,6 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
 #endif
 }
 
-bool KProcess::CompileAhead(size_t core_index) {
-    m_compile_ahead_users.fetch_add(1);
-    SCOPE_EXIT {
-        m_compile_ahead_users.fetch_sub(1);
-    };
-    if (m_compile_ahead_closed.load()) {
-        return false;
-    }
-    Core::ArmInterface* const interface = m_arm_interfaces[core_index].get();
-    return interface != nullptr && interface->CompileAhead();
-}
-
 Result KProcess::InitializeInterfaces(KernelCore& kernel) {
     auto exclusive_monitor =
         Core::MakeExclusiveMonitor(this->GetMemory(), Core::Hardware::NUM_CPU_CORES);
@@ -1226,8 +1207,9 @@ Result KProcess::InitializeInterfaces(KernelCore& kernel) {
             interfaces[i] = std::make_unique<Core::ArmNce>(kernel.System(), true, i);
     } else
 #endif
+    {
 #ifdef HAS_SCARLETNX
-    if (Core::ScarletNxProcess::ShouldUse(kernel.System(), *this)) {
+        R_UNLESS(Core::ScarletNxProcess::CanRun(kernel.System(), *this), ResultOutOfResource);
         auto scarletnx = std::make_shared<Core::ScarletNxProcess>(kernel.System(), *this);
         for (auto& interface : interfaces) {
             if (this->Is64Bit()) {
@@ -1237,24 +1219,10 @@ Result KProcess::InitializeInterfaces(KernelCore& kernel) {
             }
         }
         LOG_INFO(Core_ARM, "Using ScarletNX for process {:016X} (native Sail)", m_program_id);
-    } else
+#else
+        LOG_CRITICAL(Core_ARM, "No CPU backend can run process {:016X}", m_program_id);
+        R_THROW(ResultOutOfResource);
 #endif
-    if (this->Is64Bit()) {
-        for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
-            auto interface = std::make_unique<Core::ArmDynarmic64>(
-                kernel.System(), true, this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i);
-            R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
-            interfaces[i] = std::move(interface);
-        }
-    } else {
-        for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
-            auto interface = std::make_unique<Core::ArmDynarmic32>(
-                kernel.System(), true, this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i);
-            R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
-            interfaces[i] = std::move(interface);
-        }
     }
     m_exclusive_monitor = std::move(exclusive_monitor);
     m_arm_interfaces = std::move(interfaces);
