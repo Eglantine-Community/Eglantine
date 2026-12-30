@@ -27,6 +27,14 @@ namespace {
 
 namespace ctx = boost::context::detail;
 
+void StorePoll(u32& poll, u32 value) {
+#if defined(__cpp_lib_atomic_ref)
+    std::atomic_ref{poll}.store(value, std::memory_order_relaxed);
+#else
+    __atomic_store_n(&poll, value, __ATOMIC_RELAXED);
+#endif
+}
+
 bool SameContext(const Kernel::Svc::ThreadContext& a, const Kernel::Svc::ThreadContext& b,
                  bool in_svc) {
     for (std::size_t i = in_svc ? 8 : 0; i < a.r.size(); i++)
@@ -209,7 +217,7 @@ void ArmScarletNx64::Breakpoint(CPU* cpu, u64 pc, u32 imm) {
 
 void ArmScarletNx64::Poll(CPU* cpu) {
     auto& self = From(cpu);
-    std::atomic_ref{cpu->poll}.store(0, std::memory_order_relaxed);
+    StorePoll(cpu->poll, 0);
     if (self.m_interrupt.exchange(false))
         self.YieldToHost(HaltReason::BreakLoop, true, false);
 }
@@ -457,7 +465,7 @@ u32 ArmScarletNx64::GetSvcNumber() const {
 
 void ArmScarletNx64::SignalInterrupt(Kernel::KThread*) {
     m_interrupt.store(true);
-    std::atomic_ref{m_cpu.poll}.store(1, std::memory_order_relaxed);
+    StorePoll(m_cpu.poll, 1);
 }
 
 void ArmScarletNx64::ClearInstructionCache() {
