@@ -38,3 +38,4 @@ strengthen it.
 | Work on a branch in the existing checkout; never create another folder (worktree or clone) | `tools/checkout-guard.py`: `hooks/post-checkout` fails `git worktree add` for everyone with the tracked hooks; the Claude Code hook in [Development](../Development.mdx#extra-checkouts) blocks it beforehand |
 | "To-do list" means `todo.txt`, per module and mirrored in the root, not GitHub issues | `tools/todo.py` keeps both in step, `tools/map-hook.py` shows open items; `AGENTS.md` |
 | Do not send the same answer twice after a hook reminder | `tools/todo-guard.py` asks only for a short note on what was recorded; `tools/test_todo_guard.py` fails when it asks for the answer again |
+| A review of NVN performance can refer to uncommitted work in a thread that also contains a UI commit | Check both the working diff and the commit against the requested subsystem. Lead with the NVN changes, the calls they affect and the evidence from the requested game. |
