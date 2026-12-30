@@ -784,7 +784,11 @@ if (YUZU_QT_UI_TESTS)
         ${PROJECT_SOURCE_DIR}/dist/qt_themes/default/default.qrc
     )
     target_link_libraries(qml-menu-ui-tests PRIVATE
+        common frontend_common qt_common input_common
         Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(qml-menu-ui-tests PRIVATE Qt6::DBus)
+    endif()
     add_test(NAME qml-menu-ui-tests COMMAND qml-menu-ui-tests)
     set_tests_properties(qml-menu-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(qml-menu-ui-tests)
@@ -867,8 +871,11 @@ if (YUZU_QT_UI_TESTS)
         ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
     )
     target_link_libraries(software-keyboard-ui-tests PRIVATE
-        common core hid_core
+        common core hid_core frontend_common qt_common input_common
         Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(software-keyboard-ui-tests PRIVATE Qt6::DBus)
+    endif()
     add_test(NAME software-keyboard-ui-tests COMMAND software-keyboard-ui-tests)
     set_tests_properties(software-keyboard-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(software-keyboard-ui-tests)
