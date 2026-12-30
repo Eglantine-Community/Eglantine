@@ -51,4 +51,6 @@ large backends helps, but some deletions are blocked on stability gates.
   objects instead of silently missing.
 - A change to a precompiled header invalidates every object that uses it.
   The separate NVN context target limits this cost to the draw code that
-  shares those declarations.
+  shares those declarations. Compare cold, incremental and cache restore
+  times in the [full emulator benchmark](../developer/modernization-baseline#full-emulator-builds)
+  before expanding the header sets.

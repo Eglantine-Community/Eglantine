@@ -271,7 +271,8 @@ separately. Set `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON` to disable precompiled
 headers across the build, including bundled dependencies.
 
 Use `release` for repeated clean builds or switching between worktrees with
-a populated cache.
+a populated cache. See the [full build measurements](./developer/modernization-baseline#full-emulator-builds)
+for the cold and incremental timings.
 
 Native Linux Ninja builds use the configured Clang C compiler and Ninja
 for the `ctil1` host tool under `<build>/ctil-ninja`. The host tool builds
