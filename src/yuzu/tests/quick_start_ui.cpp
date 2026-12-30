@@ -255,8 +255,9 @@ void QuickStartUiTest::wizardAppliesSettingsAndNavigates() {
     QuickStartModel model{MakeSetup(state), nullptr};
     QCOMPARE(model.version(), QStringLiteral("test-1.0"));
     QCOMPARE(model.steps().size(), 7);
-    QCOMPARE(Values(model.themes()).size(), 7);
+    QCOMPARE(Values(model.themes()).size(), std::ssize(UISettings::themes));
     QVERIFY(Values(model.themes()).contains(QStringLiteral("default_dark")));
+    QVERIFY(Values(model.themes()).contains(QStringLiteral("briar_dark")));
     QCOMPARE(model.emulators().size(), 2);
     QCOMPARE(model.profileName(), QStringLiteral("Eglantine"));
 
@@ -469,12 +470,11 @@ void QuickStartUiTest::themePreviewsApplyAcrossThemes() {
     QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
     auto* model = DialogModel(dialog);
     QVERIFY(model != nullptr);
-    for (const std::string id :
-         {"system", "default_light", "default_dark", "eglantine_light", "eglantine_dark",
-          "high_contrast_light", "high_contrast_dark"}) {
+    for (const auto& preset : UISettings::themes) {
+        const std::string id{preset.id};
         const QString qid = QString::fromStdString(id);
         model->previewTheme(qid);
-        const QPalette expected = UISettings::MakePalette(UISettings::GetTheme(id));
+        const QPalette expected = UISettings::MakePalette(preset);
         QCOMPARE(qApp->palette().color(QPalette::Window), expected.color(QPalette::Window));
         QCOMPARE(qApp->palette().color(QPalette::Highlight),
                  expected.color(QPalette::Highlight));

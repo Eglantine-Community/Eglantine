@@ -294,6 +294,7 @@ SettingsPage {
 
             ListView {
                 id: overlayList
+                readonly property int rowHeight: Math.max(34, Math.ceil(theme.fontSize * 1.5) + 12)
 
                 x: 2
                 y: 4
@@ -320,20 +321,17 @@ SettingsPage {
                     required property string key
                     required property string label
                     required property bool checked
+                    readonly property bool selected: uiRoot.selectedOverlayIndex === index
 
                     width: overlayList.width
-                    height: 34
+                    height: overlayList.rowHeight
                     radius: 4
                     scale: rowMouse.dragging ? 1.015 : 1.0
                     opacity: rowMouse.dragging ? 0.96 : 1.0
                     z: rowMouse.dragging ? 2 : 0
-                    color: uiRoot.selectedOverlayIndex === index
+                    color: selected
                            ? theme.highlight
                            : (rowHover.hovered ? theme.alternateBase : "transparent")
-
-                    Behavior on color {
-                        ColorAnimation { duration: 120 }
-                    }
 
                     Behavior on scale {
                         NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
@@ -355,6 +353,11 @@ SettingsPage {
                         anchors.verticalCenter: parent.verticalCenter
                         text: overlayRow.label
                         checked: overlayRow.checked
+                        labelColor: overlayRow.selected ? theme.highlightedText : theme.text
+                        indicatorBorderColor: overlayRow.selected ? theme.highlightedText
+                                                                  : theme.controlBorder
+                        indicatorFocusColor: overlayRow.selected || checked ? theme.highlightedText
+                                                                            : theme.focus
                         onToggled: {
                             overlayModel.setProperty(overlayRow.index, "checked",
                                                      overlayCheck.checked);
@@ -380,7 +383,7 @@ SettingsPage {
                                     width: 3
                                     height: 3
                                     radius: 1.5
-                                    color: overlayRow.index === uiRoot.selectedOverlayIndex
+                                    color: overlayRow.selected
                                            ? theme.highlightedText : theme.disabledText
                                 }
                             }
@@ -458,7 +461,7 @@ SettingsPage {
                 visible: opacity > 0.01
                 opacity: uiRoot.overlayDropTarget >= 0 ? 1 : 0
                 x: 2
-                y: 4 + uiRoot.overlayDropRow * 36 - 1
+                y: overlayList.y + uiRoot.overlayDropRow * (overlayList.rowHeight + overlayList.spacing) - 1
                 width: overlayList.width
                 height: 2
                 radius: 1

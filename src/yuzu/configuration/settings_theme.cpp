@@ -77,7 +77,12 @@ void SettingsTheme::Update(const QPalette& palette) {
         border_light_ = Mix(mid_, text_, 0.15);
         muted_ = disabled_text_;
     }
-    focus_ = highlight_;
+    const bool briar = window_ == QColor{0x18, 0x17, 0x19} &&
+                       highlight_ == QColor{0xef, 0xa4, 0xb5};
+    focus_ = briar ? QColor{0xff, 0xe1, 0xc8} : highlight_;
+    if (briar) {
+        muted_ = QColor{0xbc, 0xb2, 0xb8};
+    }
     const std::array surfaces{window_, base_, alternate_base_, button_};
     const auto status = [&](QColor candidate) {
         for (int i = 0; i <= 100; ++i) {
@@ -91,7 +96,8 @@ void SettingsTheme::Update(const QPalette& palette) {
         }
         return text_;
     };
-    success_ = status(dark_mode_ ? QColor{0x4a, 0xde, 0x80} : QColor{0x18, 0x75, 0x39});
+    success_ = status(briar ? QColor{0xa6, 0xd4, 0xae}
+                            : (dark_mode_ ? QColor{0x4a, 0xde, 0x80} : QColor{0x18, 0x75, 0x39}));
     warning_ = status(dark_mode_ ? QColor{0xe0, 0xa8, 0x00} : QColor{0x8a, 0x55, 0x00});
     error_ = status(dark_mode_ ? QColor{0xf8, 0x71, 0x71} : QColor{0xb3, 0x22, 0x22});
     on_success_ = Contrast(window_, success_) >= Contrast(text_, success_) ? window_ : text_;
@@ -102,6 +108,10 @@ void SettingsTheme::Update(const QPalette& palette) {
     }
     if (Contrast(accent_pressed_, highlighted_text_) < 4.5) {
         accent_pressed_ = highlight_;
+    }
+    if (briar) {
+        accent_hover_ = QColor{0xfa, 0xc0, 0xcd};
+        accent_pressed_ = QColor{0xdb, 0x8f, 0xa4};
     }
     library_card_ = button_;
     const auto libraryState = [&](qreal amount) {
@@ -114,7 +124,7 @@ void SettingsTheme::Update(const QPalette& palette) {
         return library_card_;
     };
     library_hover_ = libraryState(0.12);
-    library_selected_ = libraryState(0.30);
+    library_selected_ = briar ? QColor{0x39, 0x28, 0x31} : libraryState(0.30);
     library_unfocused_ = libraryState(0.18);
     const std::array library_surfaces{library_card_, library_hover_, library_selected_,
                                       library_unfocused_};

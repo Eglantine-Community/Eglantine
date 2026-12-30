@@ -28,6 +28,16 @@ C.Button {
                       ? (root.highlighted ? theme.highlightedText : theme.focus)
                       : theme.border
         opacity: root.enabled ? 1 : 0.5
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -2
+            visible: root.highlighted && root.visualFocus && theme.focus !== theme.highlight
+            radius: parent.radius + 2
+            color: "transparent"
+            border.width: 2
+            border.color: theme.focus
+        }
     }
 
     contentItem: Text {
