@@ -77,6 +77,7 @@ void QtConfig::ReloadAllValues() {
     UISettings::values.recent_files.clear();
     Settings::values.external_content_dirs.clear();
     UISettings::values.favorited_ids.clear();
+    UISettings::values.favorite_games.clear();
     UISettings::values.recent_home_backgrounds.clear();
     UISettings::values.shortcuts.clear();
     UISettings::values.skipped_recommended_settings.clear();
@@ -350,8 +351,15 @@ void QtConfig::ReadUIGamelistValues() {
     const int favorites_size = BeginArray("favorites");
     for (int i = 0; i < favorites_size; i++) {
         SetArrayIndex(i);
-        UISettings::values.favorited_ids.append(
-            ReadUnsignedIntegerSetting(std::string("program_id")));
+        const auto id = ReadUnsignedIntegerSetting("program_id");
+        const auto path = QString::fromStdString(ReadStringSetting("path"));
+        if (path.isEmpty()) {
+            if (id != 0) {
+                UISettings::values.favorited_ids.append(id);
+            }
+        } else {
+            UISettings::values.favorite_games.append({path, id});
+        }
     }
     EndArray();
 
@@ -573,9 +581,16 @@ void QtConfig::SaveUIGamelistValues() {
     WriteCategory(Settings::Category::UiGameList);
 
     BeginArray(std::string("favorites"));
-    for (int i = 0; i < UISettings::values.favorited_ids.size(); i++) {
-        SetArrayIndex(i);
-        WriteIntegerSetting(std::string("program_id"), UISettings::values.favorited_ids[i]);
+    int favorite_index = 0;
+    for (const auto& game : UISettings::values.favorite_games) {
+        SetArrayIndex(favorite_index++);
+        WriteIntegerSetting("program_id", game.program_id);
+        WriteStringSetting("path", game.path.toStdString());
+    }
+    for (const auto id : UISettings::values.favorited_ids) {
+        SetArrayIndex(favorite_index++);
+        WriteIntegerSetting("program_id", id);
+        WriteStringSetting("path", "");
     }
     EndArray();
 

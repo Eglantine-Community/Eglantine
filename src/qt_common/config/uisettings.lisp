@@ -425,6 +425,7 @@ Requires a restart."
   :category "UiGameList")
 
 (defmember "QVector<u64> favorited_ids")
+(defmember "QVector<GameEntry> favorite_games")
 
 (defmember "QMap<u64, QDir> ryujinx_link_paths")
 

@@ -10,6 +10,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <QPersistentModelIndex>
@@ -272,7 +273,7 @@ private:
     [[nodiscard]] int RowFor(const QModelIndex& source) const;
 
     void ValidateEntry(const QModelIndex& item);
-    void ToggleFavorite(u64 program_id);
+    void ToggleFavorite(const UISettings::GameEntry& entry);
 
     void PopupContextMenu(const QPersistentModelIndex& selected, const QPoint& global_pos);
     void FillMenu(QMenu& menu, const char* name, const QPersistentModelIndex& selected);
@@ -283,7 +284,7 @@ private:
 
     void OnItemClicked(const QModelIndex& index);
     void UpdateGameIcon(u64 program_id);
-    QModelIndex FindGame(const QString& path) const;
+    QModelIndex FindGame(const QString& path, std::optional<u64> program_id = {}) const;
     bool RevealPendingGame();
     void SetHomeBackground(const QString& path);
     void RemoveRecentBackground(const QString& path);

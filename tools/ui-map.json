@@ -1348,7 +1348,7 @@
       "connect(details, &GameDetailsModel::CloseRequested, this, &GameList::HideGameDetails)",
       "connect(details, &GameDetailsModel::ConfigureRequested, this, [this] { const GameDetailsInfo& game = details->Game(); emit OpenPerGameGeneralRequested(game.path.toStdString()); if (details_index.isValid()) { LoadGameDetailsExtras(game.program_id, game.path); } })",
       "connect(details, &GameDetailsModel::DisabledAddOnsChanged, this, [this](const QStringList& disabled) { const GameDetailsInfo& game = details->Game(); ApplyDisabledAddOns(game.program_id, game.path, disabled); })",
-      "connect(details, &GameDetailsModel::FavoriteToggled, this, [this] { ToggleFavorite(details->Game().program_id); })",
+      "connect(details, &GameDetailsModel::FavoriteToggled, this, [this] { ToggleFavorite({details->Game().path, details->Game().program_id}); })",
       "connect(details, &GameDetailsModel::HeroChanged, this, [this](u64) { emit bannerRefreshRequested(); })",
       "connect(details, &GameDetailsModel::IconChanged, this, &GameList::UpdateGameIcon)",
       "connect(details, &GameDetailsModel::MoreRequested, this, [this](const QPoint& pos) { const QPersistentModelIndex selected = details_index; QTimer::singleShot(0, this, [this, selected, pos] { if (!selected.isValid()) { return; } QMenu menu(this); FillMenu(menu, \"game\", selected); ExecMenu(menu, pos); }); })",
@@ -8079,7 +8079,7 @@
         "src/qt_common/config/qt_config.h"
       ],
       "owners": [],
-      "source_hash": "eed79e5172118d87133b5f78f09e6dc8fd12e2d199ec3ecc88c5c2355b32a62f"
+      "source_hash": "7abb53ba27e7794c6cf570419c0cd026a34e6558565efee38bcb963e60d904ea"
     },
     "src/qt_common/config/qt_config.h": {
       "summary": "qt config shared Qt frontend declarations.",
@@ -8381,13 +8381,13 @@
       "source_hash": "15f73d138362fa6e740cbd618081a0db9e7c5e36a3842a5d36cf1e6823808c38"
     },
     "src/qt_common/config/uisettings.h": {
-      "summary": "uisettings shared Qt frontend declarations. Types: ContextualShortcut, GameDir, IconSizeRange, Shortcut.",
+      "summary": "uisettings shared Qt frontend declarations. Types: ContextualShortcut, GameDir, GameEntry, IconSizeRange.",
       "keywords": [],
       "related": [
         "src/qt_common/config/uisettings.cpp"
       ],
       "owners": [],
-      "source_hash": "4bf8caf7747771e4cd0fa2525069545a4421cab217b4195af01c7c530bb6e83a"
+      "source_hash": "ba38eccb01323d7b6ba60c19bd0ca46c2e31b683bf103e56e91e5f08b218bfb8"
     },
     "src/qt_common/config/uisettings.lisp": {
       "summary": "uisettings frontend definitions and metadata.",
@@ -8443,7 +8443,7 @@
         "src/qt_common/config/uisettings.h"
       ],
       "owners": [],
-      "source_hash": "ef4ca38e7400002f98bc4bc8ce88177a7aaa528064b96da95b2671fe29636a51"
+      "source_hash": "e863ca347b98e5b1a8457551ffb39fe19108a3f5a04328e14124ac387b40e3ed"
     },
     "src/qt_common/discord/discord.h": {
       "summary": "discord shared Qt frontend declarations. Types: DiscordInterface, NullImpl.",
@@ -8504,7 +8504,7 @@
       ],
       "related": [],
       "owners": [],
-      "source_hash": "924fdf6c646ec0bdb84baa53543b98ad8155341e7ccbc77a934785530ca26737"
+      "source_hash": "546ae5ed9e7af10b41fe931d212c6a5a4caa4dd5c429eb1ef8744e59c8978af7"
     },
     "src/qt_common/game_list/model.cpp": {
       "summary": "model shared Qt frontend implementation. Types: GameListModel.",
@@ -8520,7 +8520,7 @@
         "src/qt_common/game_list/model.h"
       ],
       "owners": [],
-      "source_hash": "0694bf7dedbd5a7df3c074cf2cbc04d27a4230dff1f198d26cce352d01082fa3"
+      "source_hash": "254b60d5ebc0e9b7624417727de3f11a61d9bf6f6c0cc94c0270b080dddc9cc6"
     },
     "src/qt_common/game_list/model.h": {
       "summary": "model shared Qt frontend declarations. Types: GameListModel.",
@@ -8529,7 +8529,7 @@
         "src/qt_common/game_list/model.cpp"
       ],
       "owners": [],
-      "source_hash": "c605c3bb44b4d7a152230f244c1622e929326d636ed558ff99a94738d4d16df7"
+      "source_hash": "1196755d744db4cdbcb31724d4bc47e6700d165f7a354b2e1c00000877a6d210"
     },
     "src/qt_common/game_list/worker.cpp": {
       "summary": "worker shared Qt frontend implementation. Types: GameListWorker, Loader.",
@@ -11627,7 +11627,7 @@
         "src/yuzu/qml/GameListPlaceholder.qml"
       ],
       "owners": [],
-      "source_hash": "c3efc1af0bdea7f75c0db0db20a442922134f828617cda97d8276c07329d5080"
+      "source_hash": "97d4f712bb7ea15b268d84d3df93fa88abecb27a5fb06ab003811555bba847ad"
     },
     "src/yuzu/game/game_list.h": {
       "summary": "game list desktop frontend declarations. Types: DumpRomFSTarget, GameList, GameListOpenTarget, GameListPlaceholder.",
@@ -11636,7 +11636,7 @@
         "src/yuzu/game/game_list.cpp"
       ],
       "owners": [],
-      "source_hash": "3f1824ef91494ee239feb986a72e7c605657d398dd63568fd3d095527776dc8b"
+      "source_hash": "0ed65b06810a704ce7804637b49831f6cdda81af44bcbb45943d13404fe40644"
     },
     "src/yuzu/game/game_list.lisp": {
       "summary": "game list frontend definitions and metadata.",
@@ -11720,7 +11720,7 @@
         "src/yuzu/game/game_rows_model.h"
       ],
       "owners": [],
-      "source_hash": "1e41bfd67b1f0434731d48a876e75be177272581ad9a4ac974cf692b37a731ee"
+      "source_hash": "1d8a2186a7adb92db43cad31bee1de18ab5bdaf6734e2eb62c2ace9b152fba4e"
     },
     "src/yuzu/game/game_rows_model.h": {
       "summary": "game rows model desktop frontend declarations. Types: GameRowsModel.",
@@ -12233,7 +12233,7 @@
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "050fd3d6d815cad088aedb64b8e4daf8d55d35b186d6eb84cebdd11709a98aac"
+      "source_hash": "e94090bd32929d0c360285e9a78f24d21457599d224eae1b5e1914597b28941a"
     },
     "src/yuzu/main_window.h": {
       "summary": "main window desktop frontend declarations. Types: AppletId, CabinetMode, EmulatedDirectoryTarget, MainWindow.",
@@ -17271,7 +17271,7 @@
         "src/yuzu/tests/game_library_ui.h"
       ],
       "owners": [],
-      "source_hash": "199698b31e4296c56b4db1ca2432fa50caeb1f6e3a310e40c54bb567b006b8c6"
+      "source_hash": "ca667cc8b34963d15e7c13b98691dd00a52cd42d2db61108843d7806e8d10088"
     },
     "src/yuzu/tests/game_library_ui.h": {
       "summary": "game library ui desktop UI test declarations.",
@@ -17280,7 +17280,7 @@
         "src/yuzu/tests/game_library_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "fcf04e7da16753a0897d61fbc39561f088264311ebbfd9e2bf7bcf71d3421617"
+      "source_hash": "109e3222e8e6894172623e7bfa736bb8f4242eb6fd091fdad677213e66e4065d"
     },
     "src/yuzu/tests/hardware_warning_ui.cpp": {
       "summary": "hardware warning ui desktop UI test implementation.",
@@ -17404,7 +17404,7 @@
         "src/yuzu/tests/quick_start_ui.h"
       ],
       "owners": [],
-      "source_hash": "5eda783a97f1b64a07c8d4fda0ab9a239e06679ab17b7762d63e3d6e9aa833c9"
+      "source_hash": "707728d5c70bf02f22d9adccf30a465cab09e51821c4ec5421aa2d031eb93c64"
     },
     "src/yuzu/tests/quick_start_ui.h": {
       "summary": "quick start ui desktop UI test declarations.",

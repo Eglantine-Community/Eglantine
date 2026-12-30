@@ -87,6 +87,13 @@ struct GameDir {
     }
 };
 
+struct GameEntry {
+    QString path;
+    u64 program_id{};
+
+    bool operator==(const GameEntry&) const = default;
+};
+
 struct IconSizeRange {
     u32 minimum;
     u32 normal;

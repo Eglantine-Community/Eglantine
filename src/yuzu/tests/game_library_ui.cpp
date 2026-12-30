@@ -183,6 +183,23 @@ void GameLibraryUiTest::treeRowsFilterAndCount() {
     QCOMPARE(rows.count(), 5);
 }
 
+void GameLibraryUiTest::favoritesDistinguishCopies() {
+    QStandardItemModel model;
+    const auto older_path = QStringLiteral("/games/version-1.nsp");
+    const auto newer_path = QStringLiteral("/games/version-2.nsp");
+    constexpr u64 id = 0x0100000000010000ULL;
+    model.appendRow(MakeGame(older_path, QStringLiteral("Racer"), id));
+    model.appendRow(MakeGame(newer_path, QStringLiteral("Racer"), id));
+    UISettings::values.favorite_games = {{newer_path, id}};
+
+    GameRowsModel rows{&model, false};
+    rows.Rebuild();
+    QCOMPARE(rows.count(), 2);
+    QVERIFY(!rows.index(0, 0).data(GameRowsModel::FavoriteRole).toBool());
+    QVERIFY(rows.index(1, 0).data(GameRowsModel::FavoriteRole).toBool());
+    UISettings::values.favorite_games.clear();
+}
+
 void GameLibraryUiTest::flatRowsFilter() {
     UISettings::values.favorited_ids.clear();
     QStandardItemModel model;

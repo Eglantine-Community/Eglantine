@@ -396,8 +396,8 @@ int GameList::RowFor(const QModelIndex& source) const {
     }
     QModelIndex flat = flat_model->mapFromSource(key);
     if (!flat.isValid()) {
-        flat = flat_model->mapFromSource(
-            FindGame(key.data(GameListItemPath::FullPathRole).toString()));
+        const auto entry = GameListItemPath::Entry(key);
+        flat = flat_model->mapFromSource(FindGame(entry.path, entry.program_id));
     }
     return flat_rows->RowOf(flat);
 }
@@ -727,7 +727,7 @@ void GameList::SetupGameDetails() {
                 ApplyDisabledAddOns(game.program_id, game.path, disabled);
             });
     connect(details, &GameDetailsModel::FavoriteToggled, this,
-            [this] { ToggleFavorite(details->Game().program_id); });
+            [this] { ToggleFavorite({details->Game().path, details->Game().program_id}); });
     connect(details, &GameDetailsModel::MoreRequested, this, [this](const QPoint& pos) {
         const QPersistentModelIndex selected = details_index;
         QTimer::singleShot(0, this, [this, selected, pos] {
@@ -744,11 +744,12 @@ void GameList::SetupGameDetails() {
             [this](u64) { emit bannerRefreshRequested(); });
 }
 
-QModelIndex GameList::FindGame(const QString& path) const {
+QModelIndex GameList::FindGame(const QString& path, std::optional<u64> program_id) const {
     const auto matches = [&](const QString& item_path) {
         return !item_path.isEmpty() &&
-               (item_path == path || path.startsWith(item_path + QLatin1Char('/')) ||
-                path.startsWith(item_path + QLatin1Char('\\')));
+               (item_path == path ||
+                (!program_id && (path.startsWith(item_path + QLatin1Char('/')) ||
+                                 path.startsWith(item_path + QLatin1Char('\\')))));
     };
     QModelIndex favorite_match;
     const std::function<QModelIndex(QStandardItem*, bool)> visit =
@@ -760,7 +761,8 @@ QModelIndex GameList::FindGame(const QString& path) const {
             }
             const auto type = child->data(GameListItem::TypeRole).value<GameListItemType>();
             if (type == GameListItemType::Game &&
-                matches(child->data(GameListItemPath::FullPathRole).toString())) {
+                matches(child->data(GameListItemPath::FullPathRole).toString()) &&
+                (!program_id || GameListItemPath::Entry(child->index()).program_id == *program_id)) {
                 if (!in_favorites) {
                     return child->index();
                 }
@@ -1043,9 +1045,7 @@ bool GameList::handleKey(int key, int row) {
             break;
         }
         if (key == Qt::Key_Favorites) {
-            if (const u64 id = index.data(GameListItemPath::ProgramIdRole).toULongLong()) {
-                ToggleFavorite(id);
-            }
+            ToggleFavorite(GameListItemPath::Entry(index));
         } else {
             emit OpenPerGameGeneralRequested(
                 index.data(GameListItemPath::FullPathRole).toString().toStdString());
@@ -1217,7 +1217,7 @@ void GameList::FillMenu(QMenu& menu, const char* name, const QPersistentModelInd
         case GameMenuCondition::ProgramId:
             return program_id != 0;
         case GameMenuCondition::Favorite:
-            return UISettings::values.favorited_ids.contains(program_id);
+            return UISettings::values.favorite_games.contains(GameListItemPath::Entry(selected));
         case GameMenuCondition::ShaderWarm:
             return has_shader_warm;
         case GameMenuCondition::Nup:
@@ -1328,7 +1328,7 @@ void GameList::RunCommand(int command, const QPersistentModelIndex& selected) {
     case GameMenuCommand::None:
         break;
     case GameMenuCommand::Favorite:
-        ToggleFavorite(program_id);
+        ToggleFavorite(GameListItemPath::Entry(selected));
         break;
     case GameMenuCommand::Boot:
         emit BootGame(QString::fromStdString(path), StartGameType::Normal);
@@ -1465,11 +1465,14 @@ void GameList::RunCommand(int command, const QPersistentModelIndex& selected) {
         break;
     case GameMenuCommand::ClearFavorites:
         UISettings::values.favorited_ids.clear();
+        UISettings::values.favorite_games.clear();
+        details->SetFavorite(false);
         if (QStandardItem* favorites = item_model->invisibleRootItem()->child(0)) {
             favorites->removeRows(0, favorites->rowCount());
         }
         tree_rows->Rebuild();
         flat_rows->Refresh();
+        emit SaveConfig();
         break;
     }
 }
@@ -1499,10 +1502,10 @@ void GameList::MoveDirectory(const QPersistentModelIndex& selected, int delta) {
     item_model->invisibleRootItem()->insertRow(other_row, items);
 }
 
-void GameList::ToggleFavorite(u64 program_id) {
-    item_model->ToggleFavorite(program_id);
-    const bool favorite = UISettings::values.favorited_ids.contains(program_id);
-    if (details->Game().program_id == program_id) {
+void GameList::ToggleFavorite(const UISettings::GameEntry& entry) {
+    item_model->ToggleFavorite(entry);
+    const bool favorite = UISettings::values.favorite_games.contains(entry);
+    if (UISettings::GameEntry{details->Game().path, details->Game().program_id} == entry) {
         details->SetFavorite(favorite);
     }
     if (favorite) {
@@ -1611,7 +1614,7 @@ GameDetailsInfo GameList::MakeDetailsInfo(const QModelIndex& selected, bool with
     info.file_type = column_text(GameListModel::COLUMN_FILE_TYPE);
     info.size = column_text(GameListModel::COLUMN_SIZE);
     info.play_time = column_text(GameListModel::COLUMN_PLAY_TIME);
-    info.favorite = UISettings::values.favorited_ids.contains(info.program_id);
+    info.favorite = UISettings::values.favorite_games.contains(GameListItemPath::Entry(selected));
     info.switch2 = selected.data(GameListItemPath::Switch2Role).toBool();
     if (!with_icon) {
         return info;

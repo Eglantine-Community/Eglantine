@@ -83,6 +83,7 @@ private slots:
     void treeRowsFollowExpansion();
     void treeRowsFilterAndCount();
     void flatRowsFilter();
+    void favoritesDistinguishCopies();
     void publishSortedScanOnce();
     void placeholderLoadsAndRequestsDirectory();
     void fixedIconSizeLabelToggles();

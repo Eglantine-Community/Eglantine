@@ -6293,7 +6293,8 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
         }
 
         QVector<UISettings::GameDir> old_game_dirs = std::move(UISettings::values.game_dirs);
-        QVector<u64> old_favorited_ids = std::move(UISettings::values.favorited_ids);
+        auto old_favorited_ids = std::move(UISettings::values.favorited_ids);
+        auto old_favorite_games = std::move(UISettings::values.favorite_games);
 
         Settings::values.disabled_addons.clear();
 
@@ -6302,6 +6303,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
 
         UISettings::values.game_dirs = std::move(old_game_dirs);
         UISettings::values.favorited_ids = std::move(old_favorited_ids);
+        UISettings::values.favorite_games = std::move(old_favorite_games);
 
         InitializeRecentFileMenuActions();
 
