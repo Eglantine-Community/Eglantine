@@ -54,6 +54,12 @@ Use these as the primary Switch 2/NX2 HLE references before adding or changing h
 
 Mesa, the Vulkan spec, ScarletNX, xspe, ucas and Amberlith are read from local checkouts tracked in `tools/references.json`. Run `python3 -I tools/references.py status` to see where they are and whether they moved past the commit our facts were checked at, `grep <name> <pattern>` to search and `cite <name> <path>:<line>` for a permanent link. If one is missing or its drive is not mounted, tell the user; do not answer from memory as if it were verified. See `docs/developer/references.mdx`.
 
+## Desktop UI source map
+
+- Before changing a desktop UI control or page, consult [the UI source map](docs/developer/ui-map.mdx) and [file index](docs/developer/ui-file-index.mdx). Search by visible text or keyword with `python3 -I tools/ui_map.py find "<text>"`; follow the related files and page owners to the implementation and tests.
+- After changing an indexed UI file, review the map and run `python3 -I tools/ui_map.py update`, then `python3 -I tools/ui_map.py check`. For partially staged changes, use `update --staged` and stage both `tools/ui-map.json` and `docs/developer/ui-file-index.mdx` after review. The pre-commit hook checks the staged inventory; CI and the knowledge check check the working tree.
+- The index extracts static text and relationships; dynamically assembled labels and indirect behavior may require following the source beyond the search results.
+
 ## Where to start, by symptom
 
 | Symptom | Map section or skill | References |

@@ -156,6 +156,8 @@
             "developer/commit-guard",
             "developer/opencode-hooks",
             "developer/map-hook",
+            "developer/ui-map",
+            "developer/ui-file-index",
             "developer/todo-files",
             "developer/todo-guard"
           ]

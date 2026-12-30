@@ -19,6 +19,9 @@ import sys
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import ui_map
+
 ALLOWLIST = ROOT / "tools/knowledge-allow.json"
 ENV_DOC = "docs/EnvFlags.mdx"
 SIDEBAR = "docs/_sidebars.json"
@@ -790,7 +793,7 @@ def tracked_files():
     return sorted(raw.decode("utf-8", "surrogateescape") for raw in listed.split(b"\0") if raw)
 
 
-def check():
+def check(*, check_ui_map=True):
     files = tracked_files()
     file_set = set(files)
     texts = {}
@@ -804,6 +807,9 @@ def check():
             problems.extend(check_paths(path, texts[path], file_set))
             problems.extend(check_links(path, texts[path], file_set))
     problems.extend(check_sidebar(texts.get(SIDEBAR), file_set))
+    if check_ui_map:
+        problems.extend(Problem("ui-map", ui_map.MAP_DOC.as_posix(), 1, message, message)
+                        for message in ui_map.check(ROOT))
     feature_paths = sorted(
         path for path in file_set
         if path.startswith(NVN_FEATURES + "/") and path.endswith(".md"))
@@ -866,9 +872,10 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("check")
+    check_command = commands.add_parser("check")
+    check_command.add_argument("--skip-ui-map", action="store_true")
     args = parser.parse_args()
-    return check()
+    return check(check_ui_map=not args.skip_ui_map)
 
 
 if __name__ == "__main__":
