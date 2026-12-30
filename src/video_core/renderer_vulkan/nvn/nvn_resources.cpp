@@ -19,7 +19,6 @@
 #include "common/diag_request.h"
 #include "common/host_memory.h"
 #include "common/scope_exit.h"
-#include "common/settings.h"
 
 #include "common/frame_stats.h"
 #include "common/logging.h"

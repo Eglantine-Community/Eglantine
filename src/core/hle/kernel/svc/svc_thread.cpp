@@ -12,7 +12,6 @@
 
 #include "common/scope_exit.h"
 #include "core/core.h"
-#include "core/core_timing.h"
 #include "core/hle/kernel/k_hardware_timer.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scoped_resource_reservation.h"

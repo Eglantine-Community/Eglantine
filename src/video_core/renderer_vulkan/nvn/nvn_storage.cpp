@@ -26,7 +26,6 @@
 #include "common/frame_stats.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
-#include "common/settings.h"
 #include "common/switches.h"
 #include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"

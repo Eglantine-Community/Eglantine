@@ -7,7 +7,6 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <tuple>
 #include <utility>
 
 #include <chrono>
@@ -18,10 +17,8 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
-#include "common/scratch_buffer.h"
 #include "common/switches.h"
 #include "core/core.h"
-#include "core/core_timing.h"
 #include "core/hle/kernel/k_client_port.h"
 #include "core/hle/kernel/k_handle_table.h"
 #include "core/hle/kernel/k_process.h"
@@ -34,7 +31,6 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/message_buffer.h"
 #include "core/hle/service/hle_ipc.h"
-#include "core/hle/service/ipc_helpers.h"
 #include "core/memory.h"
 
 namespace Kernel {
