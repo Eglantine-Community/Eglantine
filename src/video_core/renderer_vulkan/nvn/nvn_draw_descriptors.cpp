@@ -1143,7 +1143,8 @@ bool DrawContext::ReadImageSet(const VC::DescriptorLayout& layout) {
     return !image_words.empty();
 }
 
-bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics) {
+bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics,
+                                   size_t mesh_buffers) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::BuildDescriptors};
     plan.graphics = graphics;
     plan.flight = &host->HostFlight();
@@ -1174,6 +1175,14 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     scratch_images.clear();
     scratch_views.clear();
     scratch_template_ok = pipe.update_template != VK_NULL_HANDLE;
+    if (mesh_buffers != 0) {
+        size_t total = mesh_buffers;
+        for (const VC::DescriptorBinding& binding : layout.bindings) {
+            total += binding.count;
+        }
+        scratch_writes.reserve(layout.bindings.size() + mesh_buffers);
+        scratch_buffers.reserve(total);
+    }
     prof_zero_size = false;
     std::array<VkDescriptorBufferInfo, BIND_STAGES> driver_bank{};
     alignas(64) std::array<u8, DRIVER_BANK_SIZE> bank;
@@ -3395,7 +3404,9 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
     static_assert(Rescale::PUSH_WORDS == 6);
     PassBoundState::PushWords pushed;
     pushed.words = plan.rescale_words.Get();
-    if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS && targets_scaled) {
+    const bool graphics_constants = bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS ||
+                                    (pipe.push_constant_stages & VK_SHADER_STAGE_VERTEX_BIT) != 0;
+    if (graphics_constants && targets_scaled) {
         pushed.down_factor = target_scale.DownFactor();
     }
     if (pipe.descriptors.UsesPushConstants() && pipe.layout &&
@@ -3404,7 +3415,7 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
     } else if (pipe.descriptors.UsesPushConstants() && pipe.layout) {
         using namespace Shader::Backend::SPIRV;
         const VkShaderStageFlags stage_flags = pipe.push_constant_stages;
-        if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+        if (graphics_constants) {
             struct ScalingConstants {
                 std::array<u32, Rescale::PUSH_WORDS> words;
                 f32 down_factor;

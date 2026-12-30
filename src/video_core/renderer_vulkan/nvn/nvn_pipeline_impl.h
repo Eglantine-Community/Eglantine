@@ -391,9 +391,11 @@ struct PipelineCache::Impl {
         const VC::NvnEnvironmentOptions* environment{};
         u64 extra_key{};
     };
+    using EmulatedMeshArtifact = Disk::EmulatedMeshArtifact;
     struct TranslateOutput {
         std::array<StageArtifact, STAGE_COUNT> stages;
         VC::ComputeDriverLayout compute_layout;
+        EmulatedMeshArtifact mesh_emulation;
         std::array<std::string, STAGE_COUNT> ir;
         std::array<std::array<u32, LOG_MAX_CBUFS>, STAGE_COUNT> cbuf_used{};
         u32 cbuf_known{};
@@ -410,7 +412,8 @@ struct PipelineCache::Impl {
 
     bool CanUsePush(u32 descriptor_count) const;
     std::shared_ptr<const SharedPipelineLayout> CreateLayoutObjects(
-        const VC::DescriptorLayout& descriptors, bool is_compute, VkShaderStageFlags push_stages);
+        const VC::DescriptorLayout& descriptors, bool is_compute, VkShaderStageFlags push_stages,
+        const EmulatedMeshArtifact* emulated_mesh = nullptr);
     VC::DescriptorLayout MergeLayouts(std::span<const StageArtifact* const> stages);
     struct ShaderSet;
     enum class Assembly { Live, Preload, WarmParts, LinkReady, ProbeReady };
@@ -426,7 +429,8 @@ struct PipelineCache::Impl {
         const GraphicsFixedState& state, const RenderPassKey& targets,
         const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
         const std::shared_ptr<ShaderSet>& gpl_set = {}, Assembly mode = Assembly::Live,
-        u32* missing_parts = nullptr);
+        u32* missing_parts = nullptr, const EmulatedMeshArtifact* emulated_mesh = nullptr);
+    const MeshEmulationHelpers* GetMeshEmulationHelpers();
     std::shared_ptr<ComputePipeline> AssembleCompute(const StageArtifact& stage,
                                                      const VC::ComputeDriverLayout& layout,
                                                      bool wait_for_other = true);
@@ -689,7 +693,8 @@ struct PipelineCache::Impl {
         const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders);
     void BuildSavedGraphics(const GraphicsKey& key,
                             const std::array<StageArtifact, GRAPHICS_STAGE_COUNT>& artifacts,
-                            bool persist_derived);
+                            bool persist_derived,
+                            const EmulatedMeshArtifact* emulated_mesh);
     void BuildSavedCompute(const ComputeKey& key, const StageArtifact& artifact,
                            const VC::ComputeDriverLayout& layout, bool persist_derived);
     void WaitPending(const std::shared_ptr<PendingKey>& pending);
@@ -812,6 +817,9 @@ struct PipelineCache::Impl {
 
     std::mutex layout_cache_mutex;
     std::map<std::vector<u32>, std::shared_ptr<const SharedPipelineLayout>> layout_cache;
+    std::mutex mesh_helpers_mutex;
+    std::unique_ptr<MeshEmulationHelpers> mesh_helpers;
+    bool mesh_helpers_failed{};
 
     mutable std::mutex pipeline_mutex;
     std::unordered_map<GraphicsKey, std::vector<std::shared_ptr<GraphicsPipeline>>, GraphicsKeyHash,

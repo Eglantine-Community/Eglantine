@@ -1390,6 +1390,17 @@ bool Device::ShouldBoostClocks() const {
     return validated_driver && !is_steam_deck && !is_debugging;
 }
 
+bool Device::CanRequireGuestWarpForCompute(const std::array<u32, 3>& workgroup_size) const {
+    const auto [x, y, z] = workgroup_size;
+    if (!extensions.subgroup_size_control ||
+        !IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT) || x == 0 || y == 0 || z == 0) {
+        return false;
+    }
+    const u64 max_threads =
+        u64{GuestWarpSize} * properties.subgroup_size_control.maxComputeWorkgroupSubgroups;
+    return x <= max_threads / y / z;
+}
+
 bool Device::HasTimelineSemaphore() const {
     if (GetDriverID() == VK_DRIVER_ID_MESA_TURNIP) {
         return false;
@@ -1675,6 +1686,11 @@ bool Device::GetSuitability(bool requires_swapchain) {
     if (extensions.mesh_shader) {
         properties.mesh_shader.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;
         SetNext(next, properties.mesh_shader);
+    }
+    if (supported_extensions.contains(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME)) {
+        properties.integer_dot_product.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_PROPERTIES;
+        SetNext(next, properties.integer_dot_product);
     }
     if (extensions.custom_border_color) {
         properties.custom_border_color.sType =
@@ -1976,12 +1992,16 @@ void Device::RemoveUnsuitableExtensions() {
     const bool intel_mesh_driver{mesh_driver == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS ||
                                  mesh_driver == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA};
     const Settings::MeshShaderMode mesh_mode{Settings::values.mesh_shader_mode.GetValue()};
+    const bool amd_rdna2_mesh{
+        mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY &&
+        properties.integer_dot_product.integerDotProduct4x8BitPackedMixedSignednessAccelerated ==
+            VK_FALSE};
     if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::ComputeFallback) {
         LOG_INFO(Render_Vulkan, "Task/mesh shaders set to the compute fallback: "
                                 "VK_EXT_mesh_shader disabled");
         extensions.mesh_shader = false;
     } else if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::Auto &&
-               mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY &&
+               mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY && !amd_rdna2_mesh &&
                Settings::GetCurrentProgramID() == Common::GameIds::MarioKartWorldProgramId &&
                Settings::ResolveNvnHle().hle && Common::EnvGate("EGLANTINE_AMD_NATIVE_MESH")) {
         LOG_INFO(Render_Vulkan, "AMD driver: keeping native task/mesh shaders for Mario Kart "

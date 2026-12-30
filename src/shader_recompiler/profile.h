@@ -85,6 +85,7 @@ struct Profile {
     u32 max_subgroup_size{};
 
     bool has_broken_robust{};
+    bool has_broken_mesh_user_sgprs{};
 
     u64 min_ssbo_alignment{};
     u32 max_user_clip_distances{};

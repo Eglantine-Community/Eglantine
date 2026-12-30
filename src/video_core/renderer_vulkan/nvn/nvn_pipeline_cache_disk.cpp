@@ -255,8 +255,14 @@ bool PipelineCache::Impl::RunSavedRecipe(PendingKey::SavedRecipe& saved,
 void PipelineCache::Impl::PreloadGraphics(
     const Disk::GraphicsPipelineRecord& record,
     const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders) {
+    if (!record.shaders[STAGE_MESH].IsZero() &&
+        record.emulated_mesh.has_value() == device.IsExtMeshShaderSupported()) {
+        NotePreloadStep();
+        return;
+    }
     GraphicsKey key;
     std::array<StageArtifact, GRAPHICS_STAGE_COUNT> artifacts;
+    u32 binding_count = 0;
     for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
         if (record.shaders[stage].IsZero()) {
             continue;
@@ -267,8 +273,24 @@ void PipelineCache::Impl::PreloadGraphics(
             NotePreloadStep();
             return;
         }
+        const auto& shader = *it->second.record;
+        if (record.emulated_mesh && (stage == STAGE_TASK || stage == STAGE_MESH) &&
+            (shader.workgroup_size[0] == 0 || shader.workgroup_size[1] != 1 ||
+             shader.workgroup_size[2] != 1)) {
+            NoteRow("disk cache: invalid mesh emulation compute workgroup");
+            NotePreloadStep();
+            return;
+        }
         artifacts[stage] = it->second;
-        key.hashes[stage] = it->second.record->program_hash;
+        key.hashes[stage] = shader.program_hash;
+        binding_count = std::max(binding_count, shader.layout.binding_count);
+    }
+    if (record.emulated_mesh &&
+        (record.emulated_mesh->output_binding != Disk::MESH_EMULATION_BASE_BINDING ||
+         binding_count > Disk::MESH_EMULATION_BASE_BINDING)) {
+        NoteRow("disk cache: invalid mesh emulation output binding");
+        NotePreloadStep();
+        return;
     }
     key.state = record.state;
     key.targets = record.targets;
@@ -281,20 +303,21 @@ void PipelineCache::Impl::PreloadGraphics(
                                   artifact.record->queries.end());
         }
     }
-    saved->build = [this, key, artifacts = std::move(artifacts)](
+    saved->build = [this, key, artifacts = std::move(artifacts),
+                    emulated_mesh = record.emulated_mesh](
                        const std::shared_ptr<PendingKey>& pending) {
         SCOPE_EXIT {
             ReleasePending(pending_graphics, key, pending);
             NotePreloadStep();
         };
-        BuildSavedGraphics(key, artifacts, false);
+        BuildSavedGraphics(key, artifacts, false, emulated_mesh ? &*emulated_mesh : nullptr);
     };
     QueueSavedRecipe(pending_graphics, key, std::move(saved));
 }
 
 void PipelineCache::Impl::BuildSavedGraphics(
     const GraphicsKey& key, const std::array<StageArtifact, GRAPHICS_STAGE_COUNT>& artifacts,
-    bool persist_derived) {
+    bool persist_derived, const EmulatedMeshArtifact* emulated_mesh) {
     if (stopping.load()) {
         return;
     }
@@ -305,7 +328,7 @@ void PipelineCache::Impl::BuildSavedGraphics(
         }
     }
     std::shared_ptr<ShaderSet> set;
-    if (LinkPreload()) {
+    if (LinkPreload() && emulated_mesh == nullptr) {
         TranslationKey translation_key;
         translation_key.hashes = key.hashes;
         translation_key.state = MakeTranslationState(key.state, key.targets, vertex_input_mode,
@@ -314,7 +337,8 @@ void PipelineCache::Impl::BuildSavedGraphics(
         translation_key.Finalize();
         set = SavedShaderSet(translation_key, artifacts);
     }
-    auto pipeline = AssembleGraphics(key.state, key.targets, stages, set, Assembly::Preload);
+    auto pipeline = AssembleGraphics(key.state, key.targets, stages, set, Assembly::Preload,
+                                     nullptr, emulated_mesh);
     if (!pipeline) {
         return;
     }
@@ -345,6 +369,9 @@ void PipelineCache::Impl::BuildSavedGraphics(
         native.targets = key.targets;
         native.push_constant_size = pipeline->push_constant_size;
         native.viewport_count = pipeline->viewport_count;
+        if (emulated_mesh != nullptr) {
+            native.emulated_mesh = *emulated_mesh;
+        }
         PostGraphicsRecord(native);
     }
 }
@@ -687,7 +714,10 @@ void PipelineCache::Impl::BuildObserved(const Key& key,
     if constexpr (std::is_same_v<Key, ComputeKey>) {
         BuildSavedCompute(key, translated.stages[STAGE_COMPUTE], translated.compute_layout, true);
     } else {
-        BuildSavedGraphics(key, translated.stages, true);
+        const bool emulated =
+            translated.stages[STAGE_MESH].record != nullptr && !device.IsExtMeshShaderSupported();
+        BuildSavedGraphics(key, translated.stages, true,
+                           emulated ? &translated.mesh_emulation : nullptr);
     }
 }
 

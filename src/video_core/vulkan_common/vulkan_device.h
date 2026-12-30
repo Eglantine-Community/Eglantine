@@ -124,6 +124,7 @@ VK_DEFINE_HANDLE(VmaPool)
     EXTENSION(KHR, DEPTH_STENCIL_RESOLVE, depth_stencil_resolve)                                   \
     EXTENSION(KHR, DRAW_INDIRECT_COUNT, draw_indirect_count)                                       \
     EXTENSION(KHR, DRIVER_PROPERTIES, driver_properties)                                           \
+    EXTENSION(KHR, EXTERNAL_MEMORY_FD, external_memory_fd)                                         \
     EXTENSION(KHR, PUSH_DESCRIPTOR, push_descriptor)                                               \
     EXTENSION(KHR, SAMPLER_MIRROR_CLAMP_TO_EDGE, sampler_mirror_clamp_to_edge)                     \
     EXTENSION(KHR, SHADER_FLOAT_CONTROLS, shader_float_controls)                                   \
@@ -560,6 +561,18 @@ FN_MAX_LIMIT_LIST
 
     bool IsGuestWarpSizeSupported(VkShaderStageFlagBits stage) const {
         return properties.subgroup_size_control.requiredSubgroupSizeStages & stage;
+    }
+
+    bool CanRequireGuestWarpForCompute(const std::array<u32, 3>& workgroup_size) const;
+
+    bool SupportsFullComputeSubgroups() const {
+        return extensions.subgroup_size_control &&
+               features.subgroup_size_control.computeFullSubgroups;
+    }
+
+    bool HasBrokenMeshUserSgprs() const {
+        return properties.driver.driverID == VK_DRIVER_ID_MESA_RADV &&
+               properties.properties.driverVersion < VK_MAKE_VERSION(26, 2, 5);
     }
 
     bool IsSubgroupFeatureSupported(VkSubgroupFeatureFlagBits feature) const {
@@ -1345,6 +1358,7 @@ private:
         VkPhysicalDeviceMaintenance5PropertiesKHR maintenance5{};
         VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT graphics_pipeline_library{};
         VkPhysicalDeviceMeshShaderPropertiesEXT mesh_shader{};
+        VkPhysicalDeviceShaderIntegerDotProductProperties integer_dot_product{};
         VkPhysicalDeviceDepthStencilResolveProperties depth_stencil_resolve{};
         VkPhysicalDeviceSampleLocationsPropertiesEXT sample_locations{};
         VkPhysicalDeviceCustomBorderColorPropertiesEXT custom_border_color{};

@@ -324,6 +324,16 @@ struct GraphicsPipeline : PipelineBase {
     u32 color_outputs_written{};
     bool dynamic_vertex_input{};
     bool mesh{};
+    struct MeshEmulation {
+        bool has_task{};
+        u32 output_binding{};
+        u32 payload_stride{};
+        u32 block_words{};
+        u32 vertices_per_group{};
+        vk::Pipeline task_pipeline;
+        vk::Pipeline mesh_pipeline;
+    };
+    std::optional<MeshEmulation> mesh_emulation;
     bool dynamic_fixed{};
     bool dynamic_polygon_mode{};
     bool dynamic_depth_clamp{};
@@ -421,6 +431,18 @@ struct PipelineCacheStats {
     u64 driver_cache_bytes{};
 };
 
+struct MeshEmulationHelpers {
+    vk::DescriptorSetLayout distribution_set_layout;
+    vk::PipelineLayout distribution_layout;
+    vk::Pipeline distribution_pipeline;
+    vk::DescriptorSetLayout indirect_dist_set_layout;
+    vk::PipelineLayout indirect_dist_layout;
+    vk::Pipeline indirect_dist_pipeline;
+    vk::DescriptorSetLayout indirect_clamp_set_layout;
+    vk::PipelineLayout indirect_clamp_layout;
+    vk::Pipeline indirect_clamp_pipeline;
+};
+
 inline constexpr u16 RENDER_PASS_CLEAR_DEPTH = 1u << 8;
 inline constexpr u16 RENDER_PASS_CLEAR_STENCIL = 1u << 9;
 
@@ -464,6 +486,7 @@ public:
                                              u16 clear_mask = 0);
 
     [[nodiscard]] const Shader::Profile& Profile() const noexcept;
+    [[nodiscard]] const MeshEmulationHelpers* GetMeshEmulationHelpers();
     [[nodiscard]] VertexInputMode VertexInput() const noexcept;
 
     void NoteIssue(const std::string& reason);
