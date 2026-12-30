@@ -91,6 +91,8 @@ On Linux, NVN limits guest memory imports on discrete GPUs with at least
   pools. An import still in GPU use counts against the limit.
 - Other configurations keep the standard import behavior.
 
+On Linux with RADV, the NVN (VTX-HLE) path reads game memory directly through `/dev/udmabuf`. Without access to that device it keeps copies, and games run much slower. If the log says `host import rejected for shared guest RAM` and `/dev/udmabuf cannot be opened`, check the device with `ls -l /dev/udmabuf`. systemd normally gives access to the user logged in at the computer. Over SSH, or on a system without that rule, add your user to the group that owns the device (often `kvm`) and log in again. When it works, the log says `importing it as dma-bufs through /dev/udmabuf`.
+
 Use `--set EDEN_NX2_NVN_NO_HOST_IMPORT=0` to allow unrestricted imports
 on supported devices or `--set EDEN_NX2_NVN_NO_HOST_IMPORT=1` to disable
 imports. Omit the switch to use automatic selection. On a memory-constrained
