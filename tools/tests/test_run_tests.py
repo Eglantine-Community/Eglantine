@@ -12,7 +12,7 @@ import tempfile
 import time
 import unittest
 
-SCRIPT = Path(__file__).resolve().parent / "run-tests.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "run-tests.py"
 
 FAKE = '''#!/usr/bin/env python3
 import json

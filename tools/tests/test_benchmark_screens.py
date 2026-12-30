@@ -13,10 +13,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent.parent / "nx2"
+sys.path.insert(0, str(HERE))
 import benchmark_screens as screens
 
-HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 COURSE = "Acorn Heights"
 

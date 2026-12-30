@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
-    "formal_coverage", Path(__file__).resolve().parent / "formal-coverage.py")
+    "formal_coverage", Path(__file__).resolve().parent.parent / "formal-coverage.py")
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 

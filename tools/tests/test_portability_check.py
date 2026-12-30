@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location(
-    "portability_check", Path(__file__).resolve().parent / "portability-check.py")
+    "portability_check", Path(__file__).resolve().parent.parent / "portability-check.py")
 MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)

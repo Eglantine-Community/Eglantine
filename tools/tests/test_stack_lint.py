@@ -6,7 +6,7 @@ import importlib.util
 import unittest
 from pathlib import Path
 
-SPEC = importlib.util.spec_from_file_location("stack_lint", Path(__file__).resolve().parent / "stack-lint.py")
+SPEC = importlib.util.spec_from_file_location("stack_lint", Path(__file__).resolve().parent.parent / "stack-lint.py")
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 

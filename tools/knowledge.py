@@ -67,7 +67,7 @@ NVN_SOURCE_DIRS = (
 ENV_READ_PREFIX = "EDEN_NX2_"
 EXCLUDED_ENV_FILES = {
     "tools/knowledge.py",
-    "tools/test_knowledge.py",
+    "tools/tests/test_knowledge.py",
     "tools/knowledge-allow.json",
 }
 DOCUMENT_SUFFIXES = {".md", ".mdx"}

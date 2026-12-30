@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location(
-    "configure", Path(__file__).resolve().parent / "configure.py")
+    "configure", Path(__file__).resolve().parent.parent / "configure.py")
 MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)

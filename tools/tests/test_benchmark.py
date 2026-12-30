@@ -18,10 +18,9 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent.parent / "nx2"
+sys.path.insert(0, str(HERE))
 import benchmark
-
-HERE = Path(__file__).resolve().parent
 
 
 def read_ini(path):

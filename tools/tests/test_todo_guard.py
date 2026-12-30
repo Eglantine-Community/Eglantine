@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest import mock
 
-SCRIPT = Path(__file__).resolve().parent / "todo-guard.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "todo-guard.py"
 
 TODO_STUB = """import json
 from pathlib import Path

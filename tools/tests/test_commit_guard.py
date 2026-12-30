@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools" / "commit-guard.py"
 GRAPHICS_PATHS = (
     "src/video_core/renderer_vulkan/vk_rasterizer.cpp",

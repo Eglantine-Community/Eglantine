@@ -14,7 +14,7 @@ import tempfile
 import time
 import unittest
 
-SCRIPT = Path(__file__).resolve().parent / "map-hook.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "map-hook.py"
 SPEC = importlib.util.spec_from_file_location("map_hook", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)

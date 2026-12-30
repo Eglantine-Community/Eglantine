@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).resolve().parent / "checkout-guard.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "checkout-guard.py"
 SPEC = importlib.util.spec_from_file_location("checkout_guard", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)

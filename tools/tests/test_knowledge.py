@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
-    "knowledge", Path(__file__).resolve().parent / "knowledge.py")
+    "knowledge", Path(__file__).resolve().parent.parent / "knowledge.py")
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 

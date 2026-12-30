@@ -13,7 +13,7 @@ import tempfile
 import time
 import unittest
 
-SCRIPT = Path(__file__).resolve().parent / "todo.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "todo.py"
 SPEC = importlib.util.spec_from_file_location("todo_tool", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)

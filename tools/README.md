@@ -26,6 +26,11 @@ Tools for Eden and other subprojects. When adding new scripts please use `#!/bin
 - `comment-lint.py`: Enforces the code comment ban with a per-file ratchet baseline (see ADR 0001).
 - `fuzzsettings.cpp`: Fuzz settings files.
 
+## Tests
+
+Python unit tests for the tools and NX2 tooling live in `tools/tests/`. Run one with
+`python3 -I tools/tests/test_<name>.py`.
+
 ## Android
 
 It's recommended to run these scripts after almost any Android change, as they are relatively fast and important both for APK bloat and CI.

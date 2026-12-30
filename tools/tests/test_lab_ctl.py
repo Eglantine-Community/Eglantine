@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "nx2"))
 import lab_ctl
 
 
@@ -236,7 +236,7 @@ class LaunchTest(unittest.TestCase):
                     lab_ctl.fcntl.flock(third.fileno(), lab_ctl.fcntl.LOCK_UN)
 
     def test_help_text_describes_limit_and_allow_second(self):
-        script = Path(__file__).resolve().parent / "lab_ctl.py"
+        script = Path(__file__).resolve().parent.parent / "nx2" / "lab_ctl.py"
         with tempfile.TemporaryDirectory() as tmp:
             result = subprocess.run(
                 [sys.executable, "-I", str(script), "-d", tmp, "launch", "--help"],

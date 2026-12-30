@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SPEC = importlib.util.spec_from_file_location("ui_map", Path(__file__).parent / "ui_map.py")
+SPEC = importlib.util.spec_from_file_location("ui_map", Path(__file__).resolve().parent.parent / "ui_map.py")
 ui_map = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ui_map)
 

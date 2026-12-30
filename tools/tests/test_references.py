@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-SCRIPT = Path(__file__).resolve().parent / "references.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "references.py"
 SPEC = importlib.util.spec_from_file_location("references_tool", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE

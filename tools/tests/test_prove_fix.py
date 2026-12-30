@@ -14,7 +14,10 @@ import io
 import shutil
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+NX2 = HERE.parent / "nx2"
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(NX2))
 import prove_fix
 
 MACHINE = {"gpu": "A", "driver": "1", "os": "L", "cpu": "C"}
@@ -208,7 +211,7 @@ class ProofFileTest(unittest.TestCase):
 
     def test_shipped_proofs_load(self):
         import benchmark
-        for path in (Path(__file__).resolve().parent / "proofs").glob("*.json"):
+        for path in (NX2 / "proofs").glob("*.json"):
             proof = prove_fix.load_proof(path, need_reference=False)
             benchmark.validate_case(proof["case"])
 

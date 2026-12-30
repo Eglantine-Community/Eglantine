@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "nx2")
 RUNNER = os.path.join(HERE, "thread_worker_wake.py")
 
 STUB_COMPILER = """#!/bin/sh

@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest import mock
 
-SCRIPT = Path(__file__).resolve().parent / "agent-guard.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "agent-guard.py"
 SPEC = importlib.util.spec_from_file_location("agent_guard", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)

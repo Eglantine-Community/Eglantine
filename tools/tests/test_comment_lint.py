@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
-    "comment_lint", Path(__file__).resolve().parent / "comment-lint.py"
+    "comment_lint", Path(__file__).resolve().parent.parent / "comment-lint.py"
 )
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)

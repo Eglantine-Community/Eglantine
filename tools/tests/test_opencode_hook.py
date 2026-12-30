@@ -17,8 +17,9 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-BRIDGE = HERE / "opencode-hook.py"
+TOOLS = HERE.parent
+ROOT = TOOLS.parent
+BRIDGE = TOOLS / "opencode-hook.py"
 PLUGIN = ROOT / ".opencode" / "plugins" / "opencode-hooks.js"
 DOCS = ROOT / "docs" / "developer" / "opencode-hooks.mdx"
 
