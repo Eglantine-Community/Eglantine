@@ -574,10 +574,9 @@ Item {
 
                     background: Rectangle {
                         radius: theme.controlRadius
-                        color: playButton.down ? Qt.darker(playButton.fill, 1.12)
-                             : playButton.hovered ? (playButton.fill.hslLightness < 0.5 ? Qt.lighter(playButton.fill, 1.12)
-                                                                                       : Qt.darker(playButton.fill, 1.12))
-                             : playButton.fill
+                        color: playButton.down ? theme.accentPressed
+                             : playButton.hovered ? theme.accentHover
+                             : theme.highlight
                         border.width: playButton.visualFocus ? 2 : 0
                         border.color: theme.windowText
                     }

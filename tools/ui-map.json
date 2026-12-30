@@ -14883,7 +14883,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "3ae92b0f9c12da7c16b2c4b7e8c7ce5dbdc03be99de2dcf54750d6847ce051a2"
+      "source_hash": "8543f71d4ad2a1ad277658933d21ffbeeb77945ef014900bbca05681c34f5dcd"
     },
     "src/yuzu/qml/GameGridView.qml": {
       "summary": "Game Grid View Qt Quick UI component (GridView). Controls: MouseArea.",
