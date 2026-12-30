@@ -905,6 +905,16 @@ void DrawResources::ReleaseArenas(std::vector<std::shared_ptr<ArenaChunk>>& chun
     chunks.clear();
 }
 
+void DrawResources::SetShadowPressure(bool active) {
+    std::shared_ptr<ShadowChunk> evicted;
+    std::scoped_lock lock{shadow_mutex};
+    shadow_pressure = active;
+    if (!active && spilled_shadow) {
+        evicted = std::move(spilled_shadow);
+        counters.shadow_chunks_destroyed.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
 std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
     {
         std::scoped_lock lock{shadow_mutex};
@@ -925,6 +935,10 @@ std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
             free_shadows.pop_back();
             chunk->used = 0;
             return chunk;
+        }
+        if (min_size > SHADOW_STANDARD_MAX && spilled_shadow && spilled_shadow->size >= min_size) {
+            spilled_shadow->used = 0;
+            return std::move(spilled_shadow);
         }
     }
     auto chunk = std::make_shared<ShadowChunk>();
@@ -953,10 +967,7 @@ void DrawResources::ReleaseShadows(std::vector<std::shared_ptr<ShadowChunk>>& ch
             free_bytes += existing->size;
         }
         const bool limited = impl.LimitedVram();
-        const auto can_keep = [&](const ShadowChunk& chunk) {
-            if (chunk.size > SHADOW_KEEP_MAX) {
-                return false;
-            }
+        const auto use_free_list = [&](const ShadowChunk& chunk) {
             if (limited || chunk.size <= SHADOW_STANDARD_MAX) {
                 return true;
             }
@@ -968,13 +979,25 @@ void DrawResources::ReleaseShadows(std::vector<std::shared_ptr<ShadowChunk>>& ch
                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
         };
         for (auto& chunk : chunks) {
-            if (can_keep(*chunk) && free_shadows.size() < MAX_FREE_SHADOWS &&
-                free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES) {
+            const bool fits = chunk->size <= SHADOW_KEEP_MAX &&
+                              free_shadows.size() < MAX_FREE_SHADOWS &&
+                              free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES;
+            if (fits && use_free_list(*chunk)) {
                 free_bytes += chunk->size;
                 free_shadows.push_back(std::move(chunk));
-                continue;
-            }
-            if (!limited && chunk->size <= SHADOW_STANDARD_MAX) {
+                if (!spilled_shadow ||
+                    (free_shadows.size() < MAX_FREE_SHADOWS &&
+                     free_bytes + spilled_shadow->size <= MAX_FREE_SHADOW_BYTES)) {
+                    continue;
+                }
+                chunk = std::move(spilled_shadow);
+            } else if (fits && shadow_pressure &&
+                       (!spilled_shadow || spilled_shadow->size < chunk->size)) {
+                std::swap(spilled_shadow, chunk);
+                if (!chunk) {
+                    continue;
+                }
+            } else if (!limited && chunk->size <= SHADOW_STANDARD_MAX) {
                 const auto large = std::ranges::find_if(free_shadows, [](const auto& cached) {
                     return cached->size > SHADOW_STANDARD_MAX;
                 });

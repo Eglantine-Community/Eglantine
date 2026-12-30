@@ -218,6 +218,28 @@ void ForUploadSlices(size_t size, F&& copy) {
         copy(offset, (std::min)(SLICE, size - offset));
     });
 }
+
+u64 HashVisibleAstcBlocks(const UploadPiece& piece, std::span<const u8> input,
+                          bool native_tiling, u64 hash) {
+    constexpr u32 BlockBytes = 16;
+    constexpr u32 SliceBytes = 4096;
+    std::array<u8, SliceBytes> blocks;
+    for (u32 x = 0; x < piece.cols;) {
+        const u32 cols = (std::min)(piece.cols - x, SliceBytes / BlockBytes);
+        const u32 pitch = cols * BlockBytes;
+        for (u32 y = 0; y < piece.rows;) {
+            const u32 rows = (std::min)(piece.rows - y, SliceBytes / pitch);
+            Tegra::Texture::UnswizzleSubrect(blocks, input, BlockBytes, piece.RowColumns(),
+                                              piece.rows, 1, x, y, cols, rows, piece.tile_h,
+                                              piece.tile_d, pitch, native_tiling);
+            hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(blocks.data()),
+                                              rows * pitch, hash);
+            y += rows;
+        }
+        x += cols;
+    }
+    return hash;
+}
 }
 
 void CopyUploadBytes(u8* destination, const u8* source, size_t size) {
@@ -265,6 +287,13 @@ u64 HashGuestLevel(const Storage& s, const UploadPlan& plan, u32 level, const u8
                                                              piece.RowColumns(), piece.rows,
                                                              piece.slices, piece.tile_h,
                                                              piece.tile_d);
+        const u64 packed = static_cast<u64>(piece.cols) * piece.rows * block_bytes;
+        if (plan.decode == UploadPlan::Decode::Astc && !plan.linear && piece.slices == 1 &&
+            block_bytes == 16 && packed < used && used <= available) {
+            const std::span<const u8> input{data + piece.guest_offset, static_cast<size_t>(used)};
+            hash = HashVisibleAstcBlocks(piece, input, !s.desc.maxwell_gob_layout, hash);
+            continue;
+        }
         hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(data + piece.guest_offset),
                                           static_cast<size_t>((std::min)(used, available)), hash);
     }

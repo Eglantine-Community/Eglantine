@@ -82,6 +82,66 @@ struct Fixture {
 
 }
 
+TEST_CASE("NVN texture table: live entries keep their original handle words",
+          "[nvn][table-words]") {
+    constexpr u32 first = 5 | 1u << 20;
+    constexpr u32 last = 6 | 2u << 20;
+    std::array<u32, 5> words{first, 0xAAAA'AAAA, 0, 0xBBBB'BBBB, last};
+    Vulkan::Nvn::HandleTableMemo memo;
+    Vulkan::Nvn::HandleTableMemo::Key key{0x1000, 3, 8, 0};
+    ImageSetStamp stamp{10, 20, 30};
+    u32 reads = 0;
+    bool use_last = true;
+    const auto read = [&]() {
+        const std::span<const u8> bytes{reinterpret_cast<const u8*>(words.data()), sizeof(words)};
+        return memo.Filled(key, stamp, bytes, [&](u32 word) {
+            ++reads;
+            return word == 0 || (!use_last && word == last);
+        });
+    };
+    const auto initial = read();
+    REQUIRE(initial.size() == 2);
+    CHECK(initial[0].index == 0);
+    CHECK(initial[0].word == first);
+    CHECK(initial[1].index == 2);
+    CHECK(initial[1].word == last);
+    CHECK(reads == 3);
+    REQUIRE(read().size() == 2);
+    CHECK(reads == 3);
+
+    SECTION("the texture stays but the sampler changes") {
+        words[0] = 5 | 9u << 20;
+        const auto changed = read();
+        REQUIRE(changed.size() == 2);
+        CHECK(changed[0].word == words[0]);
+        CHECK(changed[1].word == last);
+        CHECK(reads == 6);
+    }
+    SECTION("an empty slot becomes live and a live slot becomes empty") {
+        words[0] = 0;
+        words[2] = first;
+        const auto moved = read();
+        REQUIRE(moved.size() == 2);
+        CHECK(moved[0].index == 1);
+        CHECK(moved[0].word == first);
+        CHECK(moved[1].index == 2);
+        CHECK(moved[1].word == last);
+    }
+    SECTION("the texture pool changes with the same bytes") {
+        use_last = false;
+        ++stamp.textures;
+        const auto changed = read();
+        REQUIRE(changed.size() == 1);
+        CHECK(changed[0].index == 0);
+        CHECK(changed[0].word == first);
+    }
+    SECTION("a new pool base requires a lookup") {
+        ++key.texture_base;
+        REQUIRE(read().size() == 2);
+        CHECK(reads == 6);
+    }
+}
+
 TEST_CASE("NVN image set memo: a remembered set gives the same plan", "[nvn]") {
     Fixture f;
     CHECK(f.Find() == nullptr);

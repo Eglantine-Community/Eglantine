@@ -137,7 +137,7 @@ T Handle(std::uintptr_t value) {
 struct Descriptors {
     std::vector<PassBoundState::WriteSig> writes{{0, 6, 1}, {1, 1, 2}};
     std::vector<VkDescriptorBufferInfo> buffers{{Handle<VkBuffer>(0x10), 0, 256}};
-    std::vector<PassBoundState::ImageSig> images{
+    std::vector<VkDescriptorImageInfo> images{
         {Handle<VkSampler>(0x20), Handle<VkImageView>(0x30),
          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {Handle<VkSampler>(0x21), Handle<VkImageView>(0x31),
@@ -298,11 +298,11 @@ TEST_CASE("NVN pass state: descriptors are skipped only when identical on the sa
         buffers[0].range = 512;
         REQUIRE_FALSE(state.TakeDescriptors(layout, d.writes, buffers, d.images));
         auto images = d.images;
-        images[1].view = Handle<VkImageView>(0x99);
+        images[1].imageView = Handle<VkImageView>(0x99);
         REQUIRE_FALSE(state.TakeDescriptors(layout, d.writes, buffers, images));
         images[1].sampler = Handle<VkSampler>(0x98);
         REQUIRE_FALSE(state.TakeDescriptors(layout, d.writes, buffers, images));
-        images[1].layout = VK_IMAGE_LAYOUT_GENERAL;
+        images[1].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         REQUIRE_FALSE(state.TakeDescriptors(layout, d.writes, buffers, images));
     }
     SECTION("a different write shape records again") {
@@ -322,9 +322,107 @@ TEST_CASE("NVN pass state: descriptors are skipped only when identical on the sa
         state.OnPipelineBind(layout, true);
         REQUIRE_FALSE(state.TakeDescriptors(layout, d.writes, d.buffers, d.images));
     }
+    SECTION("a template and an explicit write invalidate each other") {
+        CHECK_FALSE(state.TakeTemplateDescriptors(layout, d.buffers, d.images));
+        CHECK(state.TakeTemplateDescriptors(layout, d.buffers, d.images));
+        CHECK_FALSE(state.TakeDescriptors(layout, d.writes, d.buffers, d.images));
+        CHECK_FALSE(state.HoldsTemplateDescriptors(layout, false));
+        CHECK_FALSE(state.TakeTemplateDescriptors(layout, d.buffers, d.images));
+    }
     SECTION("an uncomparable push forgets the descriptors") {
         state.ForgetDescriptors();
         REQUIRE_FALSE(state.TakeDescriptors(layout, d.writes, d.buffers, d.images));
+    }
+}
+
+TEST_CASE("NVN pass state: a kept descriptor set is found by its bound images",
+          "[nvn][pass_state]") {
+    struct Bound {
+        u32 index;
+    };
+    const auto sampler = Handle<VkSampler>(0x20);
+    const auto dummy = Handle<VkImageView>(0x30);
+    std::vector<VkDescriptorImageInfo> images(
+        600, {sampler, dummy, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    images[7].imageView = Handle<VkImageView>(0x31);
+    images[400].imageView = Handle<VkImageView>(0x32);
+    std::vector<Bound> bound{{7}, {400}};
+    std::vector<VkDescriptorBufferInfo> buffers{{Handle<VkBuffer>(0x10), 0, 256}};
+    std::vector<PassBoundState::WriteSig> writes{{0, 6, 1}, {1, 1, 600}};
+    Vulkan::Nvn::DescriptorSetCache cache;
+    const auto set = Handle<VkDescriptorSet>(0x500);
+    const auto key = [&](u64 flight = 1, u64 layout = 0x100) {
+        return Vulkan::Nvn::DescriptorSetKey{.layout = Handle<VkDescriptorSetLayout>(layout),
+                                             .flight = flight,
+                                             .writes = writes,
+                                             .buffers = buffers,
+                                             .images = images};
+    };
+    const u64 hash = key().Hash(bound);
+    CHECK(cache.Find(key(), hash) == VK_NULL_HANDLE);
+    cache.Keep(key(), hash, set);
+    REQUIRE(cache.Find(key(), hash) == set);
+
+    SECTION("the hash reads the bound images only") {
+        images[8].imageView = Handle<VkImageView>(0x99);
+        CHECK(key().Hash(bound) == hash);
+        CHECK(cache.Find(key(), hash) == VK_NULL_HANDLE);
+        images[8].imageView = dummy;
+        CHECK(cache.Find(key(), hash) == set);
+    }
+    SECTION("a changed fallback descriptor replaces its slot only after a miss") {
+        images.back().sampler = Handle<VkSampler>(0x22);
+        REQUIRE(key().Hash(bound) == hash);
+        REQUIRE(cache.Find(key(), hash) == VK_NULL_HANDLE);
+        const auto replacement = Handle<VkDescriptorSet>(0x501);
+        cache.Keep(key(), hash, replacement);
+        CHECK(cache.Find(key(), hash) == replacement);
+        images.back().sampler = sampler;
+        CHECK(cache.Find(key(), hash) == VK_NULL_HANDLE);
+    }
+    SECTION("a changed bound image gets another hash") {
+        images[400].imageView = Handle<VkImageView>(0x33);
+        CHECK(key().Hash(bound) != hash);
+        images[400].imageView = Handle<VkImageView>(0x32);
+        images[400].sampler = Handle<VkSampler>(0x21);
+        CHECK(key().Hash(bound) != hash);
+        images[400].sampler = sampler;
+        images[400].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        CHECK(key().Hash(bound) != hash);
+        CHECK(cache.Find(key(), hash) == VK_NULL_HANDLE);
+    }
+    SECTION("the same image at another place gets another hash") {
+        std::swap(images[7], images[9]);
+        bound[0].index = 9;
+        CHECK(key().Hash(bound) != hash);
+    }
+    SECTION("a changed buffer, write, layout or submission finds nothing") {
+        CHECK(cache.Find(key(2), hash) == VK_NULL_HANDLE);
+        CHECK(cache.Find(key(1, 0x200), hash) == VK_NULL_HANDLE);
+        buffers[0].offset = 256;
+        CHECK(key().Hash(bound) != hash);
+        CHECK(cache.Find(key(), hash) == VK_NULL_HANDLE);
+        buffers[0].offset = 0;
+        buffers[0].range = 512;
+        CHECK(cache.Find(key(), hash) == VK_NULL_HANDLE);
+        buffers[0].range = 256;
+        writes[1].count = 599;
+        CHECK(cache.Find(key(), hash) == VK_NULL_HANDLE);
+    }
+    SECTION("a template with no explicit writes still checks the whole table") {
+        writes.clear();
+        bound.clear();
+        images[7].imageView = dummy;
+        images[400].imageView = dummy;
+        const u64 empty_hash = key().Hash(bound);
+        cache.Keep(key(), empty_hash, set);
+        CHECK(cache.Find(key(), empty_hash) == set);
+        images.pop_back();
+        CHECK(cache.Find(key(), empty_hash) == VK_NULL_HANDLE);
+        images.push_back({sampler, dummy, VK_IMAGE_LAYOUT_GENERAL});
+        CHECK(cache.Find(key(), empty_hash) == VK_NULL_HANDLE);
+        images.back().imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        CHECK(cache.Find(key(), empty_hash) == set);
     }
 }
 

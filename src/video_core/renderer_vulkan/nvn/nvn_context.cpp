@@ -1015,6 +1015,11 @@ void Context::Impl::UpdateMemoryPolicy(const Device::DeviceMemoryPressure& memor
                  "[nvn] low video memory policy {}: heap {} MiB, budget {} MiB, in use {} MiB",
                  limited ? "on" : "off", heap >> 20, memory.budget >> 20, memory.occupied >> 20);
     }
+    if (draw_resources) {
+        const auto pressure = MemoryPolicy::Pressure(memory.budget, memory.occupied,
+                                                     memory.replay_allocator_slack, limited);
+        draw_resources->SetShadowPressure(!limited && pressure.excess != 0);
+    }
     pool_mirror_budget.store(MemoryPolicy::PoolMirrors(memory.budget, ~u64{0}, limited),
                              std::memory_order_relaxed);
     if (!storage_cache_budget_auto || memory.budget == 0) {
@@ -1261,7 +1266,7 @@ void Context::Impl::Dispatch(Command& command) {
             impl.NotifyEventCpuNow(c);
         }
         void operator()(CmdTextureWritten& c) const {
-            impl.NotifyTextureWrittenNow(c.serial);
+            impl.NotifyTextureWrittenNow(c.serial, c.replacement_mask);
         }
         void operator()(CmdFlushTexture& c) const {
             impl.FlushSubmitBatch();
@@ -2535,8 +2540,8 @@ VC::GpuWriteState Context::PollGpuWrites(u64 marker, u64 guest_address, u64 size
     return state;
 }
 
-void Context::NotifyTextureWritten(u64 texture_serial) {
-    impl->Enqueue(CmdTextureWritten{texture_serial}, nullptr);
+void Context::NotifyTextureWritten(u64 texture_serial, u32 replacement_mask) {
+    impl->Enqueue(CmdTextureWritten{texture_serial, replacement_mask}, nullptr);
 }
 
 void Context::NotifyEventCpu(u64 address, VC::EventCpuChange change, u32 value) {
@@ -2548,13 +2553,13 @@ void Context::NotifyEventCpu(u64 address, VC::EventCpuChange change, u32 value) 
     impl->Enqueue(CmdEventCpu{address, change, value}, nullptr);
 }
 
-bool Context::FlushTextureToGuest(u64 texture_serial) {
+bool Context::FlushTextureToGuest(u64 texture_serial, u32 replacement_mask) {
     if (impl->device_lost.load(std::memory_order_acquire)) {
         return false;
     }
     auto done = std::make_shared<std::promise<bool>>();
     std::future<bool> result = done->get_future();
-    impl->Enqueue(CmdFlushTexture{texture_serial, done}, nullptr);
+    impl->Enqueue(CmdFlushTexture{texture_serial, replacement_mask, done}, nullptr);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (result.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) {
         bool stopping;

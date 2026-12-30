@@ -101,7 +101,8 @@ struct ClearTexturePayload {
     TextureRef texture;
     CopyRegion region;
     u32 layer_count;
-    u32 is_integer;
+    u16 is_integer;
+    u16 view_format;
     u32 color[4];
 };
 

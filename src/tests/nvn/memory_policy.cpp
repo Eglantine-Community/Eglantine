@@ -378,7 +378,7 @@ TEST_CASE("NVN shadow cache keeps separate scratch sizes within its free budget"
         CHECK(b->used == 0);
         CHECK(resources.counters.shadow_chunks_created.load() == allocations);
     }
-    SECTION("a large buffer allocated in host memory leaves the cache") {
+    SECTION("a large host buffer is a temporary fallback during pressure") {
         auto host = std::make_shared<Nvn::ShadowChunk>();
         host->size = 33_MiB;
         host->buffer = impl.CreateHostBuffer(host->size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -389,10 +389,92 @@ TEST_CASE("NVN shadow cache keeps separate scratch sizes within its free budget"
         if ((memory.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0) {
             SKIP("download memory is also device local");
         }
+        const auto handle = *host->buffer;
+        const std::weak_ptr<Nvn::ShadowChunk> watched = host;
+        host->used = host->size;
         chunks.push_back(std::move(host));
-        resources.ReleaseShadows(chunks);
-        CHECK(resources.free_shadows.empty());
-        CHECK(resources.counters.shadow_chunks_destroyed.load() == 1);
+        SECTION("without pressure it leaves the cache") {
+            resources.ReleaseShadows(chunks);
+            CHECK(watched.expired());
+            CHECK(resources.free_shadows.empty());
+            CHECK(resources.counters.shadow_chunks_destroyed.load() == 1);
+        }
+        SECTION("a matching request reuses it until pressure subsides") {
+            resources.SetShadowPressure(true);
+            resources.ReleaseShadows(chunks);
+            REQUIRE_FALSE(watched.expired());
+            auto small = resources.AcquireShadow(8_MiB);
+            REQUIRE(small);
+            CHECK(small->size == 8_MiB);
+            const auto allocations = resources.counters.shadow_chunks_created.load();
+            auto scratch = resources.AcquireShadow(33_MiB);
+            REQUIRE(scratch);
+            CHECK(*scratch->buffer == handle);
+            CHECK(scratch->used == 0);
+            CHECK(resources.counters.shadow_chunks_created.load() == allocations);
+            chunks.push_back(std::move(scratch));
+            resources.ReleaseShadows(chunks);
+            resources.SetShadowPressure(false);
+            CHECK(watched.expired());
+            CHECK(resources.counters.shadow_chunks_destroyed.load() == 1);
+        }
+        SECTION("the fallback keeps only the largest fitting spill") {
+            auto larger = std::make_shared<Nvn::ShadowChunk>();
+            larger->size = 40_MiB;
+            larger->buffer = impl.CreateHostBuffer(larger->size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                   Vulkan::MemoryUsage::Download);
+            const auto second_type = larger->buffer.Location().memory_type;
+            REQUIRE(second_type < memory.memoryTypeCount);
+            const auto flags = memory.memoryTypes[second_type].propertyFlags;
+            if ((flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0) {
+                SKIP("second download memory is device local");
+            }
+            const auto second = *larger->buffer;
+            chunks.push_back(std::move(larger));
+            resources.SetShadowPressure(true);
+            resources.ReleaseShadows(chunks);
+            CHECK(watched.expired());
+            auto scratch = resources.AcquireShadow(33_MiB);
+            REQUIRE(scratch);
+            CHECK(*scratch->buffer == second);
+            resources.SetShadowPressure(false);
+            chunks.push_back(std::move(scratch));
+            resources.ReleaseShadows(chunks);
+            CHECK(resources.counters.shadow_chunks_destroyed.load() == 2);
+        }
+        SECTION("a larger device-local buffer takes priority") {
+            auto local = resources.AcquireShadow(40_MiB);
+            REQUIRE(local);
+            const auto local_type = local->buffer.Location().memory_type;
+            REQUIRE(local_type < memory.memoryTypeCount);
+            const auto flags = memory.memoryTypes[local_type].propertyFlags;
+            if ((flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0) {
+                SKIP("no local buffer available");
+            }
+            const auto local_handle = *local->buffer;
+            chunks.push_back(std::move(local));
+            resources.SetShadowPressure(true);
+            resources.ReleaseShadows(chunks);
+            auto scratch = resources.AcquireShadow(33_MiB);
+            REQUIRE(scratch);
+            CHECK(*scratch->buffer == local_handle);
+            resources.SetShadowPressure(false);
+            CHECK(watched.expired());
+        }
+        SECTION("returning standard chunks can displace it within the byte limit") {
+            resources.SetShadowPressure(true);
+            resources.ReleaseShadows(chunks);
+            REQUIRE_FALSE(watched.expired());
+            for (u32 i = 0; i < 28; ++i) {
+                auto standard = std::make_shared<Nvn::ShadowChunk>();
+                standard->size = 8_MiB;
+                chunks.push_back(std::move(standard));
+            }
+            resources.ReleaseShadows(chunks);
+            CHECK(watched.expired());
+            CHECK(resources.free_shadows.size() == 28);
+            CHECK(resources.counters.shadow_chunks_destroyed.load() == 1);
+        }
     }
     SECTION("returning standard chunks reclaim space from larger idle chunks") {
         const auto release = [&](u64 size, u32 count) {

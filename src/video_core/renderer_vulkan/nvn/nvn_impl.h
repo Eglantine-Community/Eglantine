@@ -477,6 +477,14 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 standin_upload_gen{0};
     std::optional<AstcStandin> pending_standin;
     Tegra::Texture::ASTC::Channels standin_class{Tegra::Texture::ASTC::Channels::Rgba};
+
+    void PinSmartStandin() {
+        pending_standin.reset();
+        standin_pinned = true;
+        standin_empty = false;
+        standin_fresh = false;
+        standin_class = Tegra::Texture::ASTC::Channels::Rgba;
+    }
 };
 
 inline AstcStandin SmartFilterFor(const Storage& s, AstcStandin standin, const SmartBc& smart) {
@@ -724,9 +732,11 @@ struct CmdCpuWrite {
 };
 struct CmdTextureWritten {
     u64 serial;
+    u32 replacement_mask;
 };
 struct CmdFlushTexture {
     u64 serial;
+    u32 replacement_mask;
     std::shared_ptr<std::promise<bool>> done;
 };
 struct CmdEventCpu {
@@ -1879,7 +1889,7 @@ struct Context::Impl {
     void NotifyCpuWriteNow(u64 address, u64 size, bool host_write = false);
     void FlushedRuns(Pool& pool, u64 begin, u64 size, std::vector<std::pair<u64, u64>>& runs);
     void NotifyHostWriteNow(u64 address, u64 size);
-    void NotifyTextureWrittenNow(u64 texture_serial);
+    void NotifyTextureWrittenNow(u64 texture_serial, u32 replacement_mask);
     bool SettleLinearWriteback(Storage& s);
     void DetectGuestChange(Storage& s, u64 seq);
     bool TakePoolCpuWrites(Pool& pool);

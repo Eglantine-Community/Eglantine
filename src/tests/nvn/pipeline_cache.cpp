@@ -610,6 +610,36 @@ TEST_CASE("A shape without its colour pipeline is left out of the depth pass too
     CHECK_FALSE(shapes.Watches(104));
 }
 
+TEST_CASE("Skipping colour after depth requires an omitted depth view in this frame",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    const bool defer = GENERATE(false, true);
+    AbsentShapes shapes{defer};
+    const VC::RenderTargetRef depth{.texture = {.serial = 20}};
+    VC::RenderTargetRef other = depth;
+    other.texture.serial = 21;
+    VC::RenderTargetRef layer = depth;
+    layer.view.set_layers = 1;
+    layer.view.min_layer = 2;
+    layer.view.nlayers = 1;
+
+    shapes.Hide(7, 100);
+    CHECK_FALSE(shapes.OmittedDepth(7, 100, depth));
+    shapes.NoteDepthPass(7, 100, true, {}, 0, depth);
+    CHECK(shapes.OmittedDepth(7, 100, depth));
+    CHECK_FALSE(shapes.OmittedDepth(7, 100, other));
+    CHECK_FALSE(shapes.OmittedDepth(7, 100, layer));
+    CHECK_FALSE(shapes.OmittedDepth(8, 100, depth));
+    CHECK_FALSE(shapes.OmittedDepth(7, 101, depth));
+
+    shapes.NoteDepthPass(8, 101, true, {}, 0, depth);
+    CHECK(shapes.DepthPassOf(7, 101) == AbsentShapes::Partner::LeftOut);
+    CHECK_FALSE(shapes.OmittedDepth(7, 101, depth));
+    CHECK(shapes.OmittedDepth(8, 101, depth));
+    shapes.NoteDepthPass(8, 101, false, {}, 0, depth);
+    CHECK_FALSE(shapes.OmittedDepth(8, 101, depth));
+}
+
 TEST_CASE("A predicted wait is trusted only while skipped draws confirm it",
           "[nvn][nvn-absent-shapes]") {
     using namespace Vulkan::Nvn;

@@ -74,10 +74,30 @@ To verify the image on an RTX GPU, compare a steady camera pan and a stop
 with the same scene, render size and output size. Check moving edges for
 trails and confirm the log identifies the DLSS stage.
 
+Run `tests "[nvn][nvn-absent-shapes]"` when changing asynchronous draw skips.
+An opaque draw that shades earlier depth must wait for its colour pipeline
+unless replay omitted the matching depth draw on the same view in this frame.
+
+Run `[nvn][memory][raw-texture]` to check uploads after raw GPU stores. It exercises unchanged
+virtual texture data, a change outside the sampled lines, direct physical uploads and
+GPU ownership. Compare the
+`uploads`, `pass_splits`, `coherency` and `gpu_busy_us` columns of matched frame logs.
+
 For texture binding changes, run `[nvn][compute]`, `[nvn][shaders]` and
 `[nvn][shader-refresh]`. These cover separate texture and sampler tables,
 samplerless fetches and compute cache keys. The draw tests also cover
 cubemap views that specify one cube.
+
+Run `tests "[nvn][compressed-mip-write]"` for CPU texture writes. The HLE
+case checks mip selection, padding and source aliasing. The level hash case
+changes padding and then the final block in each GOB order. On Vulkan
+devices that decode ASTC, replay checks that direct guest writes, host writes
+and texture writes to a base level preserve a copied mip in BC3 and RGBA
+storage. A partial copy keeps the whole image under GPU ownership.
+The tracked stream case copies six small mips into an eleven-level ASTC
+texture after a partial initial upload. A tracked write completes the base
+level without an explicit flush. The next read must refresh the base and
+preserve every other level.
 
 Run `tests "[nvn][present-cache]"` on a headless Vulkan device. The test
 holds the cache publication mutex as a memory report would and checks that
@@ -112,6 +132,10 @@ For volume clears, run `./build/bin/tests "[nvn][clear-3d]"` on a headless
 Vulkan device. The cases check 64 individually cleared R8 slices, rectangle
 and slice limits on two RGBA8 mips, and rejection of invalid slice ranges.
 The invalid-range case deliberately submits two invalid clears.
+
+Run `./build/bin/tests "NVN bindless:*"` on a device with bindless texture
+table support. The two tests check that a dead alias stays idle and that a
+resident texture returns the new texel after a write to the same slot.
 
 Hidden tests use tags that begin with `.` and only run when named explicitly,
 for example `[.compute-census]`, `[.coverage]`, `[.coverage-worker]` and

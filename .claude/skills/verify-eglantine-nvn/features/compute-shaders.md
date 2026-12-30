@@ -87,6 +87,7 @@ with wrong arithmetic, memory or binding mapping.
 ```sh
 ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn][tessellation]"
+./build/bin/tests "NVN bindless:*"
 ./build/bin/tests "[nvn][compute]"
 ./build/bin/tests "[nvn][storage-inline]"
 ./build/bin/tests "[nvn][shaders]"

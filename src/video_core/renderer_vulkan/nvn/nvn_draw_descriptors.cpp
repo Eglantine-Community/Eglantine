@@ -1082,7 +1082,7 @@ ImageSetStamp DrawContext::CurrentImageSetStamp() const {
             resources.samplers_epoch};
 }
 
-std::optional<std::span<const u32>> DrawContext::FilledTableEntries(
+std::optional<std::span<const HandleTableMemo::Entry>> DrawContext::FilledTableEntries(
     const VC::DescriptorBinding& binding) {
     const u32 stage = static_cast<u32>(binding.stage);
     const VC::HandleRef& ref = binding.texture;
@@ -1096,11 +1096,11 @@ std::optional<std::span<const u32>> DrawContext::FilledTableEntries(
     }
     const BufferBinding& buffer = stages[stage].uniform[ref.slot];
     const u64 begin = u64{ref.byte_offset} + sizeof(u32);
-    const u32 count =
-        begin > buffer.size
-            ? 0
-            : static_cast<u32>((std::min)(u64{binding.count},
-                                          (buffer.size - begin) / ref.element_stride + 1));
+    if (begin > buffer.size) {
+        return std::span<const HandleTableMemo::Entry>{};
+    }
+    const u32 count = static_cast<u32>(
+        (std::min)(u64{binding.count}, (buffer.size - begin) / ref.element_stride + 1));
     const HandleTableMemo::Key key{buffer.address + ref.byte_offset, count, ref.element_stride,
                                    texture_pool_base};
     const size_t bytes = count != 0 ? size_t{count - 1} * ref.element_stride + sizeof(u32) : 0;
@@ -1852,13 +1852,16 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             const bool is_table = !is_image && count > 1 && !Debug::Tracing();
             bool binding_scaled = false;
             u32 empty_entries = 0;
-            const std::optional<std::span<const u32>> filled =
+            const std::optional<std::span<const HandleTableMemo::Entry>> filled =
                 is_table && !images_read ? FilledTableEntries(binding) : std::nullopt;
             size_t next_filled = 0;
             for (u32 i = 0; i < count; ++i) {
+                const HandleTableMemo::Entry* filled_entry = nullptr;
                 if (filled) {
-                    const u32 next =
-                        next_filled < filled->size() ? (*filled)[next_filled++] : count;
+                    if (next_filled < filled->size()) {
+                        filled_entry = &(*filled)[next_filled++];
+                    }
+                    const u32 next = filled_entry ? filled_entry->index : count;
                     if (next != i) {
                         empty_entries += next - i;
                         scratch_images.insert(
@@ -1878,6 +1881,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     images_read ? &image_words[image_word++] : nullptr;
                 const u32 texture_word =
                     known ? known->texture
+                    : filled_entry
+                        ? static_cast<u32>(VC::RebaseHandleWord(
+                              filled_entry->word, VC::HandleWordKind::Texture, texture_pool_base,
+                              sampler_pool_base))
                     : word_pair
                         ? ReadUniformHandlePair(stage, texture_ref, sampler_ref,
                                                 is_image ? VC::HandleWordKind::Image
@@ -3471,20 +3478,13 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
     if ((!use_template && scratch_writes.empty()) || !pipe.set_layout) {
         return true;
     }
-    const bool need_sigs =
-        (track && (!use_template || !scratch_views.empty())) || !pipe.push_descriptors;
-    bool comparable = false;
-    if (need_sigs) {
-        comparable = true;
+    const bool comparable = scratch_views.empty() &&
+                            (!pipe.push_descriptors || (track && !use_template));
+    if (comparable) {
         scratch_write_sigs.clear();
         for (const VkWriteDescriptorSet& write : scratch_writes) {
-            comparable &= write.pTexelBufferView == nullptr;
             scratch_write_sigs.push_back(
                 {write.dstBinding, static_cast<u32>(write.descriptorType), write.descriptorCount});
-        }
-        scratch_image_sigs.clear();
-        for (const VkDescriptorImageInfo& info : scratch_images) {
-            scratch_image_sigs.push_back({info.sampler, info.imageView, info.imageLayout});
         }
     }
     if (track) {
@@ -3496,69 +3496,43 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
         } else if (!comparable) {
             bound_state.ForgetDescriptors();
         } else if (bound_state.TakeDescriptors(pipe.layout, scratch_write_sigs, scratch_buffers,
-                                               scratch_image_sigs)) {
+                                               scratch_images)) {
             ++counters.elided_descriptors;
             return true;
         }
     }
-    if (use_template && pipe.push_descriptors &&
-        CommandStream::QueueTemplate(impl.dld, *cmd, pipe.update_template, pipe.layout,
-                                     scratch_buffers, scratch_images, scratch_views)) {
-        return true;
-    }
-    const void* template_data = use_template
-                                    ? pipe.shared_layout->descriptor_scratch.Pack(
-                                          scratch_buffers, scratch_images, scratch_views,
-                                          scratch_template_data)
-                                    : nullptr;
-    if (template_data && pipe.push_descriptors) {
-        const size_t bytes = scratch_buffers.size() * sizeof(VkDescriptorBufferInfo) +
-                             scratch_images.size() * sizeof(VkDescriptorImageInfo) +
-                             scratch_views.size() * sizeof(VkBufferView);
-        CommandStream::PushTemplate(cmd, pipe.update_template, pipe.layout, 0,
-                                    {static_cast<const std::byte*>(template_data), bytes});
-        return true;
-    }
+    const auto pack_template = [&]() -> const void* {
+        return use_template ? pipe.shared_layout->descriptor_scratch.Pack(
+                                  scratch_buffers, scratch_images, scratch_views,
+                                  scratch_template_data)
+                            : nullptr;
+    };
     if (pipe.push_descriptors) {
-        cmd.PushDescriptorSetKHR(bind_point, pipe.layout, 0, scratch_writes);
+        if (use_template &&
+            CommandStream::QueueTemplate(impl.dld, *cmd, pipe.update_template, pipe.layout,
+                                         scratch_buffers, scratch_images, scratch_views)) {
+            return true;
+        }
+        if (const void* data = pack_template()) {
+            const size_t bytes = scratch_buffers.size() * sizeof(VkDescriptorBufferInfo) +
+                                 scratch_images.size() * sizeof(VkDescriptorImageInfo) +
+                                 scratch_views.size() * sizeof(VkBufferView);
+            CommandStream::PushTemplate(cmd, pipe.update_template, pipe.layout, 0,
+                                        {static_cast<const std::byte*>(data), bytes});
+        } else {
+            cmd.PushDescriptorSetKHR(bind_point, pipe.layout, 0, scratch_writes);
+        }
         return true;
     }
-    DescSetSlot* cache_slot = nullptr;
-    u64 cache_hash = 0;
-    const u64 flight_seq = host->HostFlight().seq;
+    const DescriptorSetKey key{.layout = pipe.set_layout,
+                               .flight = host->HostFlight().seq,
+                               .writes = scratch_write_sigs,
+                               .buffers = scratch_buffers,
+                               .images = scratch_images};
+    const u64 key_hash = comparable ? key.Hash(plan.bindings) : 0;
     if (comparable) {
-        if (desc_set_cache.empty()) {
-            desc_set_cache.resize(512);
-        }
-        const auto mix = [](u64 h, u64 v) noexcept {
-            h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-            return h;
-        };
-        cache_hash = mix(0, std::bit_cast<u64>(pipe.set_layout));
-        for (const PassBoundState::WriteSig& w : scratch_write_sigs) {
-            cache_hash = mix(cache_hash, (static_cast<u64>(w.binding) << 32) |
-                                             (static_cast<u64>(w.type) << 16) | w.count);
-        }
-        for (const VkDescriptorBufferInfo& b : scratch_buffers) {
-            cache_hash = mix(cache_hash, std::bit_cast<u64>(b.buffer));
-            cache_hash = mix(cache_hash, b.offset);
-            cache_hash = mix(cache_hash, b.range);
-        }
-        for (const PassBoundState::ImageSig& im : scratch_image_sigs) {
-            cache_hash = mix(cache_hash, std::bit_cast<u64>(im.sampler));
-            cache_hash = mix(cache_hash, std::bit_cast<u64>(im.view));
-            cache_hash = mix(cache_hash, static_cast<u64>(im.layout));
-        }
-        cache_slot = &desc_set_cache[static_cast<size_t>(cache_hash) & (desc_set_cache.size() - 1)];
-        if (cache_slot->seq == flight_seq && cache_slot->hash == cache_hash &&
-            cache_slot->set_layout == pipe.set_layout && cache_slot->set != VK_NULL_HANDLE &&
-            cache_slot->writes == scratch_write_sigs &&
-            cache_slot->buffers.size() == scratch_buffers.size() &&
-            (scratch_buffers.empty() ||
-             std::memcmp(cache_slot->buffers.data(), scratch_buffers.data(),
-                         scratch_buffers.size() * sizeof(VkDescriptorBufferInfo)) == 0) &&
-            cache_slot->images == scratch_image_sigs) {
-            cmd.BindDescriptorSets(bind_point, pipe.layout, 0, std::span{&cache_slot->set, 1}, {});
+        if (const VkDescriptorSet kept = desc_set_cache.Find(key, key_hash)) {
+            cmd.BindDescriptorSets(bind_point, pipe.layout, 0, std::span{&kept, 1}, {});
             return true;
         }
     }
@@ -3568,9 +3542,8 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
         host->HostFailed("Draw", "descriptor set allocation failed");
         return false;
     }
-    if (template_data) {
-        impl.device.GetLogical().UpdateDescriptorSet(set, pipe.update_template,
-                                                     template_data);
+    if (const void* data = pack_template()) {
+        impl.device.GetLogical().UpdateDescriptorSet(set, pipe.update_template, data);
     } else {
         for (VkWriteDescriptorSet& write : scratch_writes) {
             write.dstSet = set;
@@ -3578,14 +3551,8 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
         impl.dld.vkUpdateDescriptorSets(impl.logical, static_cast<u32>(scratch_writes.size()),
                                         scratch_writes.data(), 0, nullptr);
     }
-    if (cache_slot != nullptr) {
-        cache_slot->seq = flight_seq;
-        cache_slot->hash = cache_hash;
-        cache_slot->set_layout = pipe.set_layout;
-        cache_slot->set = set;
-        cache_slot->writes = scratch_write_sigs;
-        cache_slot->buffers = scratch_buffers;
-        cache_slot->images = scratch_image_sigs;
+    if (comparable) {
+        desc_set_cache.Keep(key, key_hash, set);
     }
     cmd.BindDescriptorSets(bind_point, pipe.layout, 0, std::span{&set, 1}, {});
     return true;

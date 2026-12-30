@@ -3001,7 +3001,8 @@ bool DrawContext::LeavesOutDepthPass() {
     const bool left_out = (hidden_group != 0 || absent_shapes.Hides(shape, frame)) &&
                           (CurrentTargetUse() == TargetUse::Repeated || DrawsKnownView()) &&
                           !BoundProgramsStoreGlobalMemory();
-    absent_shapes.NoteDepthPass(shape, frame, left_out, groups, hidden_group);
+    absent_shapes.NoteDepthPass(shape, frame, left_out, groups, hidden_group,
+                                depth_target.game_ref);
     return left_out;
 }
 
@@ -3214,7 +3215,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     };
     const bool draw_may_skip = MaySkipUnbuiltDraw(
         StoresGlobalMemory(request), depth_target.texture != nullptr, element_count,
-        shades_earlier_depth && !absent_shapes_enabled);
+        shades_earlier_depth && !absent_shapes.OmittedDepth(shape, frame, depth_target.game_ref));
     const bool may_skip =
         !impl.mario_kart_world && target_use == TargetUse::Repeated && draw_may_skip;
     const auto& sized = depth_target.texture ? depth_target.texture : color_targets[0].texture;

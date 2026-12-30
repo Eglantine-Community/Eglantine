@@ -1123,6 +1123,7 @@ private:
     bool finished{false};
     bool track_writes{true};
     std::optional<u32> write_level;
+    bool whole_level_copy{};
 
     u64 chunk_used{};
     u64 chunk_size{};
@@ -2840,9 +2841,16 @@ void Recorder::NoteGpuWrite(Storage& s) {
         s.sparse->NoteGpuWrite(write_level);
     }
     const bool linear_wb = ShouldWriteBackLinear(impl, s);
+    const bool decoded_level =
+        whole_level_copy && s.host.needs_transcode &&
+        VideoCore::Surface::IsPixelFormatASTC(s.host.pixel_format) &&
+        s.type == VK_IMAGE_TYPE_2D && s.layers == 1 && s.samples == VK_SAMPLE_COUNT_1_BIT &&
+        !IsLinearStorage(s.desc) && s.image && !s.image.IsUnbacked() && !s.pending_standin &&
+        (!s.smart_standin || (s.standin_pinned && BcStandinOf(s.host) == AstcStandin::Bc3));
     const bool keeps_guest_levels =
         write_level.has_value() && s.levels > 1 && s.levels <= 32 && !linear_wb && !s.sparse &&
-        !s.host.needs_transcode && !s.host.guest_layout_differs && s.contents_valid &&
+        (!s.host.needs_transcode || decoded_level) && !s.host.guest_layout_differs &&
+        s.contents_valid &&
         (s.origin == StorageOrigin::Cpu || s.HasGuestLevels()) &&
         CpuReadablePoolOf(impl, s) != nullptr;
     const u32 all_levels = ~u32{0} >> (32 - (std::min)(s.levels, 32u));
@@ -2858,10 +2866,12 @@ void Recorder::NoteGpuWrite(Storage& s) {
         const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
         Common::ScratchBuffer<u8> scratch;
         const u8* const data = impl.GuestBytes(pool, s.pool_offset, size, scratch);
-        if (data) {
+        const UploadPlan plan = PlanStorageUpload(s, size);
+        if (data && (!decoded_level || (size == s.layout.size && !plan.unsupported &&
+                                         plan.pieces.size() == s.levels))) {
             s.gpu_level_hashes.resize(s.levels);
             s.gpu_level_hashes[*write_level] =
-                HashGuestLevel(s, PlanStorageUpload(s, size), *write_level, data, size);
+                HashGuestLevel(s, plan, *write_level, data, size);
         } else {
             gpu_levels = 0;
         }
@@ -3194,7 +3204,7 @@ void Recorder::UploadStorage(Storage& s) {
         return;
     }
     const bool cpu_visible = pool.IsVirtual() || (pool.flags & PoolFlag::CpuNoAccess) == 0;
-    u64 upload_tracked_pool = 0;
+    const Pool* upload_tracked_pool = nullptr;
     u32 upload_tracked_gen = 0;
     s64 log_changed_pages = -1;
     u64 log_first_changed = 0;
@@ -3225,7 +3235,7 @@ void Recorder::UploadStorage(Storage& s) {
                 }
             }
             s.upload_log_gen = track_pool->cpu_write_gen;
-            upload_tracked_pool = track_pool->serial;
+            upload_tracked_pool = track_pool;
             upload_tracked_gen = track_pool->cpu_write_gen;
         }
     }
@@ -3299,8 +3309,7 @@ void Recorder::UploadStorage(Storage& s) {
     const auto log_planned = std::chrono::steady_clock::now();
     if (cpu_visible) {
         const auto begin = std::chrono::steady_clock::now();
-        const bool tracked_upload = upload_tracked_pool != 0 && gpu_levels == 0;
-        if (tracked_upload) {
+        if (!RetainGuestHashes(s, upload_tracked_pool, gpu_levels)) {
             s.guest_hash = 0;
             s.sample_hash = 0;
             s.coherency_unhashed = true;
@@ -3310,7 +3319,7 @@ void Recorder::UploadStorage(Storage& s) {
             s.coherency_unhashed = false;
             impl.stats.hash_bytes.fetch_add(size, std::memory_order_relaxed);
         }
-        s.cpu_trusted_pool = upload_tracked_pool;
+        s.cpu_trusted_pool = upload_tracked_pool ? upload_tracked_pool->serial : 0;
         s.cpu_trusted_gen = upload_tracked_gen;
         s.cpu_full_gen = upload_tracked_gen;
         s.page_hashes.clear();
@@ -4501,8 +4510,7 @@ bool Recorder::RefitStandin(Storage& s, const u8* data, u64 size) {
                          NAMES[static_cast<size_t>(s.standin_class)],
                          NAMES[static_cast<size_t>(channels)]);
             }
-            s.standin_pinned = true;
-            s.standin_class = Tegra::Texture::ASTC::Channels::Rgba;
+            s.PinSmartStandin();
             return Restandin(s, AstcStandin::Bc3);
         }
     }
@@ -4867,10 +4875,7 @@ bool Recorder::PinStandin(Storage& s, std::string_view op) {
     if (!s.smart_standin || s.standin_pinned) {
         return true;
     }
-    s.standin_pinned = true;
-    s.standin_empty = false;
-    s.standin_fresh = false;
-    s.standin_class = Tegra::Texture::ASTC::Channels::Rgba;
+    s.PinSmartStandin();
     impl.smart_total.pinned.fetch_add(1, std::memory_order_relaxed);
     impl.smart_window.pinned.fetch_add(1, std::memory_order_relaxed);
     if (BcStandinOf(s.host) == AstcStandin::Bc3) {
@@ -5791,6 +5796,75 @@ bool PlanOverlapCopy(const Storage& source, const Storage& destination, OverlapC
     return true;
 }
 
+bool PlainTiledAlias(const Storage& s) {
+    return s.image && s.type == VK_IMAGE_TYPE_2D && s.levels == 1 && s.layers == 1 &&
+           s.samples == VK_SAMPLE_COUNT_1_BIT && s.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
+           s.extent.width == s.desc.width && s.extent.height == s.desc.height &&
+           s.extent.depth == 1 &&
+           !s.sparse && (s.desc.flags & TexFlag::Sparse) == 0 && !IsLinearStorage(s.desc) &&
+           !s.host.needs_transcode && !s.host.bc_standin && !s.host.guest_layout_differs;
+}
+
+bool PlanShiftedOverlap(const Storage& source, const Storage& destination, OverlapCopyPlan& out) {
+    if (source.pool_offset == destination.pool_offset ||
+        source.pool_serial != destination.pool_serial ||
+        source.desc.format != destination.desc.format ||
+        source.host.format != destination.host.format ||
+        source.extent.width != destination.extent.width ||
+        source.extent.height != destination.extent.height ||
+        source.desc.maxwell_gob_layout != destination.desc.maxwell_gob_layout ||
+        !PlainTiledAlias(source) || !PlainTiledAlias(destination) ||
+        source.image.IsUnbacked() || destination.image.IsUnbacked() ||
+        *source.image == *destination.image || !(source.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
+        !(destination.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        return false;
+    }
+    const BlockInfo block = FormatBlockInfo(source.desc.format);
+    const u32 width = source.extent.width;
+    const u32 height = source.extent.height;
+    if (block.width != 1 || block.height != 1 || !block.bytes || 64 % block.bytes != 0 ||
+        !width || width % (64 / block.bytes) != 0) {
+        return false;
+    }
+    u32 src_h, src_d, dst_h, dst_d;
+    TextureLevelTiles(source.desc, 0, src_h, src_d);
+    TextureLevelTiles(destination.desc, 0, dst_h, dst_d);
+    if (src_h != dst_h || src_d != 0 || dst_d != 0) {
+        return false;
+    }
+
+    const bool source_first = source.pool_offset < destination.pool_offset;
+    const u64 delta = source_first ? destination.pool_offset - source.pool_offset
+                                   : source.pool_offset - destination.pool_offset;
+    const u32 rows = 8u << src_h;
+    const u64 column_bytes = 64u * rows;
+    const u64 row_bytes = static_cast<u64>(width) * block.bytes * rows;
+    if (delta % column_bytes != 0 ||
+        delta >= (std::min)(source.layout.size, destination.layout.size)) {
+        return false;
+    }
+    const u32 x = static_cast<u32>((delta % row_bytes) / column_bytes) * (64 / block.bytes);
+    const u32 y = static_cast<u32>(delta / row_bytes) * rows;
+    constexpr VkImageSubresourceLayers color{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    const auto append = [&](u32 first_x, u32 first_y, u32 second_x, u32 count) {
+        if (!count || first_y >= height) {
+            return;
+        }
+        const VkOffset3D first{static_cast<s32>(first_x), static_cast<s32>(first_y), 0};
+        const VkOffset3D second{static_cast<s32>(second_x), 0, 0};
+        out.image_copies.push_back({
+            .srcSubresource = color,
+            .srcOffset = source_first ? first : second,
+            .dstSubresource = color,
+            .dstOffset = source_first ? second : first,
+            .extent = {count, height - first_y, 1},
+        });
+    };
+    append(x, y, 0, width - x);
+    append(0, y + rows, width - x, x);
+    return !out.image_copies.empty();
+}
+
 bool PlanOverlapTransfer(const Storage& source, const Storage& destination, OverlapCopyPlan& out) {
     if (PlanOverlapCopy(source, destination, out)) {
         return true;
@@ -5803,15 +5877,7 @@ bool PlanOverlapTransfer(const Storage& source, const Storage& destination, Over
         source.desc.maxwell_gob_layout != destination.desc.maxwell_gob_layout) {
         return false;
     }
-    const auto eligible = [](const Storage& s) {
-        return s.image && s.type == VK_IMAGE_TYPE_2D && s.levels == 1 && s.layers == 1 &&
-               s.samples == VK_SAMPLE_COUNT_1_BIT && s.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
-               s.extent.width == s.desc.width && s.extent.height == s.desc.height &&
-               s.extent.depth == 1 &&
-               !s.sparse && (s.desc.flags & TexFlag::Sparse) == 0 && !IsLinearStorage(s.desc) &&
-               !s.host.needs_transcode && !s.host.bc_standin && !s.host.guest_layout_differs;
-    };
-    if (!eligible(source) || !eligible(destination)) {
+    if (!PlainTiledAlias(source) || !PlainTiledAlias(destination)) {
         return false;
     }
     const Storage& bc = src_bc ? source : destination;
@@ -5831,6 +5897,25 @@ bool PlanOverlapTransfer(const Storage& source, const Storage& destination, Over
     TextureLevelTiles(destination.desc, 0, dst_h, dst_d);
     if (src_h != dst_h || src_d != dst_d) {
         return false;
+    }
+
+    const VkFormat format = bc.host.format;
+    const bool native_bc = format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK &&
+                           format <= VK_FORMAT_BC7_SRGB_BLOCK;
+    const bool eight_bytes = format <= VK_FORMAT_BC1_RGBA_SRGB_BLOCK ||
+                             format == VK_FORMAT_BC4_UNORM_BLOCK || format == VK_FORMAT_BC4_SNORM_BLOCK;
+    if (native_bc && block.bytes == (eight_bytes ? 8u : 16u) &&
+        !source.image.IsUnbacked() && !destination.image.IsUnbacked() &&
+        *source.image != *destination.image && (source.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) &&
+        (destination.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        constexpr VkImageSubresourceLayers color{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        out.kind = OverlapCopyPlan::Kind::ImageCopy;
+        out.image_copies.push_back({
+            .srcSubresource = color,
+            .dstSubresource = color,
+            .extent = source.extent,
+        });
+        return true;
     }
 
     const auto region = [](const Storage& s) {
@@ -6113,7 +6198,8 @@ bool Recorder::TransferOverlap(Storage& source, Storage& destination) {
         return false;
     }
     OverlapCopyPlan plan;
-    if (!PlanOverlapTransfer(source, destination, plan)) {
+    if (!PlanOverlapTransfer(source, destination, plan) &&
+        !PlanShiftedOverlap(source, destination, plan)) {
         return false;
     }
     if (plan.kind == OverlapCopyPlan::Kind::ImageCopy) {
@@ -6774,10 +6860,13 @@ void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
     const bool everything = full_level && s.levels == 1 && all_layers;
     VkFormat clear_format = s.host.format;
     if (const Texture* texture = FindTexture(p.texture.serial);
-        texture && texture->host.format != s.host.format && s.type == VK_IMAGE_TYPE_2D &&
-        (s.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0 &&
+        texture && (p.view_format || texture->host.format != s.host.format) &&
+        s.type == VK_IMAGE_TYPE_2D && (s.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0 &&
         (s.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0 && !s.host.needs_transcode) {
-        const HostFormat& view = texture->host;
+        HostFormat view = texture->host;
+        if (p.view_format != 0) {
+            view = ResolveHostFormat(impl.device, p.view_format).value_or(view);
+        }
         const u32 bytes = Debug::PixelBytes(s.host.format, VK_IMAGE_ASPECT_COLOR_BIT);
         if (view.attachable && !view.depth && !view.stencil && !view.needs_transcode &&
             bytes != 0 && bytes == Debug::PixelBytes(view.format, VK_IMAGE_ASPECT_COLOR_BIT)) {
@@ -7679,8 +7768,12 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
         PrepareImages({{src, VK_IMAGE_LAYOUT_GENERAL}});
     } else {
         write_level = dst_level;
+        whole_level_copy = !src_3d && !dst_3d && !resized && !mirror && !resolve &&
+                           dx == 0 && dy == 0 && width == dst_extent.width &&
+                           height == dst_extent.height && dst_first == 0 && layers == dst->layers;
         PrepareImages({{src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
                        {dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+        whole_level_copy = false;
         write_level.reset();
     }
     const VkImageLayout src_layout =

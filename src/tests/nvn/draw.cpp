@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/literals.h"
 #include "shader_recompiler/shader_info.h"
@@ -585,8 +586,9 @@ TEST_CASE("NVN ClearTexture uses the requested color format on shared storage",
         rgb->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32) {
         SKIP("device cannot share native RGBA8 and R11G11B10F color storage");
     }
+    const bool explicit_view = GENERATE(false, true);
     for (const s32 format : {RGBA8, R11G11B10F}) {
-        CAPTURE(format);
+        CAPTURE(format, explicit_view);
         Rig rig{*vulkan};
         const s32 backing = format == RGBA8 ? R11G11B10F : RGBA8;
         rig.context.CreateTexture(MakeTexture(10, backing, 0));
@@ -594,7 +596,8 @@ TEST_CASE("NVN ClearTexture uses the requested color format on shared storage",
         std::vector<u64> list;
         const auto clear = [&](VC::CopyRegion region, std::array<float, 4> color) {
             VC::ClearTexturePayload fill{};
-            fill.texture.serial = 11;
+            fill.texture.serial = explicit_view ? 10 : 11;
+            fill.view_format = explicit_view ? static_cast<u16>(format) : 0;
             fill.region = region;
             std::memcpy(fill.color, color.data(), sizeof(fill.color));
             Push(list, VC::Op::ClearTexture, fill, {}, 0xF);

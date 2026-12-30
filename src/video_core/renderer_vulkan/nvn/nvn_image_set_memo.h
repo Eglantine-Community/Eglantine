@@ -56,8 +56,13 @@ public:
         bool operator==(const Key&) const = default;
     };
 
+    struct Entry {
+        u32 index{};
+        u32 word{};
+    };
+
     template <typename IsEmpty>
-    [[nodiscard]] std::span<const u32> Filled(const Key& key, const ImageSetStamp& stamp,
+    [[nodiscard]] std::span<const Entry> Filled(const Key& key, const ImageSetStamp& stamp,
                                               std::span<const u8> bytes, IsEmpty&& is_empty) {
         Table* table = &tables.front();
         for (Table& candidate : tables) {
@@ -81,7 +86,7 @@ public:
             u32 word;
             std::memcpy(&word, table->bytes.data() + size_t{i} * key.stride, sizeof(word));
             if (!is_empty(word)) {
-                table->filled.push_back(i);
+                table->filled.push_back({i, word});
             }
         }
         return table->filled;
@@ -92,7 +97,7 @@ private:
         Key key;
         ImageSetStamp stamp;
         std::vector<u8> bytes;
-        std::vector<u32> filled;
+        std::vector<Entry> filled;
         u64 used{};
     };
     std::array<Table, TABLES> tables;

@@ -51,6 +51,9 @@ Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
   GPU write tracking, device loss, context churn, linear texture write-back and
   queue-finish progress. Tags include `[nvn][import]` and
   `[nvn][queue-finish-progress]`.
+- `src/tests/nvn/memory.cpp`: `[nvn][compressed-mip-write]`
+  compares the decoded mip chain before and after a complete guest mip write.
+  The case skips without Vulkan or when the device supports native ASTC.
 - `src/tests/nvn/memory.cpp`: mostly `[nvn]` with focused tags
   `[nvn][memory]`, `[nvn][mirror]`, `[nvn][mkw]`, `[nvn][alias]`,
   `[nvn][sparse]`, `[nvn][nvn-views]`, `[nvn][nvn-storage-pressure]`,
@@ -105,6 +108,7 @@ Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
 
 ```sh
 ninja -C build -j"$(nproc)" tests
+./build/bin/tests "[nvn][compressed-mip-write]"
 ./build/bin/tests "[nvn][memory]"
 ./build/bin/tests "[nvn][mirror]"
 ./build/bin/tests "[nvn][sparse]"

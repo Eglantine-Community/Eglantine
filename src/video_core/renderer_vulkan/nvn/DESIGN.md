@@ -652,8 +652,9 @@ component of the guest's swizzle with (R, R, R, ONE) / (R, R, R, G) (`ComposeSta
 classifies again (`Recorder::RefitStandin`): bytes that no longer fit (alpha in BC1/BC4, colour in
 BC4/BC5) recreate the stand-in as BC3 for good (old image and views retired after the submission,
 logged, counted). A partial upload or a texture copy into or out of a smart stand-in first pins it
-to BC3 (`PinStandin`: copies need one format on both sides, and a later format change must not
-drop copied texels). A single-level texture with a footprint finer than 8x8 that would be BC1 or BC3
+to BC3. Pinning cancels any format change queued when an empty texture acquired guest data.
+Otherwise the next submission could replace the image and discard the copy.
+A single-level texture with a footprint finer than 8x8 that would be BC1 or BC3
 becomes BC7 instead (`SmartFilterFor`): games ship interface art that way, and BC1/BC3 steps show on
 its flat gradients. The BC scratch then always carries the BC7 `modes` buffer. An sRGB view rules BC4/BC5 out for its storage (one already BC4/BC5 is
 recreated at an upload the view forces). Overlap transfers between stand-ins of two formats are
@@ -719,18 +720,35 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   presents while the bytes stay equal. `FlushMappedRange` (pool and buffer), `nvnTextureInitialize`
   with packaged data and `WriteTexels` tell the replay ahead of the check (`NotifyCpuWrite`: look at
   once and compare the full hash; `NotifyTextureWritten`: upload again even over GPU contents).
+  A tracked upload can omit the hashes. A raw GPU store can change any split import, so the
+  first invalidation without a baseline still triggers a new upload. Dynamic CPU textures in
+  virtual pools then keep their hashes if one physical pool with split imports backs them.
+  Replay checks every byte on further raw invalidations and only repeats the upload for changed
+  data. A match keeps the next check due in one tick. Direct physical uploads keep their existing
+  policy.
   The check clock is the present count, plus one per 16 ms while nothing presents.
-  A storage the GPU wrote is `StorageOrigin::Gpu`: the guest bytes are never looked at again
-  (a flush of a nearby range must not undo GPU contents).
+  For a GPU-written image in a readable physical pool, replay watches a guest signature
+  for later changes. A nearby flush alone leaves GPU contents intact. When the GPU owns
+  specific mip levels, the remaining levels still follow the CPU checks above.
 - **Overlapping textures.** Storages over overlapping bytes keep their own images. Every GPU write
   stamps the storage and its pool (`write_clock`); when a storage is read and an overlapping one was
   written more recently, `ResolveOverlaps` brings the overlapping bytes over. When both lay the
   bytes out alike (same start, tile height and depth, GOB columns, level offsets, texel size:
   same texels, other sizes or formats of the same texel size) it is a `vkCmdCopyImage`. A native
   BC texture and an unsigned integer image with exactly one texel per compressed block can also
-  exchange bytes through a single packed buffer. `PlanOverlapTransfer` checks that the full 2D
-  images have the same origin, storage size, block grid and tiling. Each copy uses the dimensions
-  of its own image. This transfer leaves coverage, eviction and writer selection unchanged.
+  exchange bytes directly. `PlanOverlapTransfer` checks that both single-layer 2D images have
+  the same origin, storage size, block grid and tiling. The native BC block and the unsigned texel
+  must occupy the same 8 or 16 bytes. `vkCmdCopyImage` takes the source extent and adjusts the
+  destination extent for the change of block size. A partial BC block or different tiling keeps
+  the byte transfer path. Coverage, eviction and writer selection stay unchanged.
+  For two equally sized single-level 2D color images of the same uncompressed format, a
+  shift by whole tile columns preserves the byte order inside each column. For a common
+  tile height of H texel rows a column contains H times 64 bytes. The first rectangle
+  reaches the right edge of the earlier image. The rest starts at its left edge H rows
+  lower. Clipping both to visible rows leaves the reader unchanged where the writer has
+  padding. This direct copy requires full-width columns and matching GOB order. It runs
+  only at a transfer boundary, so it does not split an existing byte batch or change which
+  writers are considered live.
   Other layouts go through the pool's bytes (`TransferOverlapBytes`, `nvn_alias_gpu.*`,
   `host_shaders/nvn_alias_transfer.comp`), which is what the memory does: the block rows of both
   textures whose bytes reach the shared window (2D levels; 3D levels whole) are copied tightly into
@@ -739,13 +757,30 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   are scattered into a window of the pool's bytes at the
   offsets its layout gives them (Switch 2 GOBs, as `UnswizzleTexture` with native tiling, or
   linear rows), the writer's texels are scattered over them the same way, the window is gathered
-  back into the reader's texels and copied into its image. Any non-compressed format of a
+  back into the reader's texels and copied into its image. On aligned single-slice rows with
+  an even count of 8-byte texels, the shader handles two adjacent texels per invocation. The
+  low four address bits stay linear in both GOB orders. Row stride and window bounds stay
+  the same. Odd widths and unaligned boundaries retain one texel per invocation.
+  Any non-compressed format of a
   single aspect (colour, D32F, D16) with 1 to 16 bytes per texel, mip chains, layers and 3D
   included; ASTC/BCn stand-ins, depth+stencil layouts and multisampled images are not moved and
   stay one `alias_unsupported` per pair, logged with the reason. Reading without a more recent
   overlapping write costs one integer compare.
 - **ReadTexels.** `Sink::FlushTextureToGuest` reads a GPU-written texture back (one immediate
   submission) and swizzles it into its guest storage; after it the storage is CPU-sourced again.
+- **WriteTexels.** A complete, single-layer compressed 2D mip can replace decoded storage
+  without re-encoding the old GPU image. Both ordered commands carry the same one-bit
+  replacement mask. Replay checks the backing, waits for queued use and snapshots the guest
+  level hashes. Only the completed write changes mip ownership. Upload keeps unchanged GPU
+  levels. Partial writes, overlapping sources, newer GPU aliases, sparse images and views
+  still require the normal readback path.
+- **Decoded ASTC copies.** A direct copy of a complete mip to a backed, single-layer 2D
+  image can retain guest ownership of its other levels. The destination must have a stable
+  format and complete guest backing in a readable physical pool. For each copied mip,
+  replay records a hash of the guest blocks at copy time. When a guest upload is due, it
+  preserves each copied mip whose guest blocks remain unchanged. Padded levels use 4 KiB
+  slices of visible blocks in the storage's GOB order so a change to padding alone cannot
+  erase the GPU copy. Partial copies retain whole-image GPU ownership.
 - **View objects** (`view_of != 0`) reference the base storage; the view's base level/layer are
   added to copy/clear references. Image views and samplers for the draw path are created by the
   graphics slice; samplers and programs are only stored here.
@@ -942,8 +977,13 @@ the replay never writes GPU texels to guest memory, so nothing could rebuild the
 re-created over the same bytes in the same shape gets them back.
 `EDEN_NX2_NVN_STORAGE_BUDGET_MIB` replaces the 6144 MiB budget.
 
-**Between the passes.** The full pass comes every 120 presents, or at once when usage is over the
-budget. While usage is only above the pressure threshold (85% of the budget), a pass that releases
+**Between the passes.** Replay samples device usage every two presents. An allocation can trigger an
+extra trim without delaying that sample. Only a present can release images still named by textures.
+The periodic pass runs every 120 presents and a sample over budget also triggers a full pass.
+Under hard pressure the scan of named targets prioritizes those whose bindless reads have finished.
+The coverage, layout and completion checks still apply and count against the same scan limit.
+Losing coverage in that check cancels a pending release.
+While usage is only above the pressure threshold (85% of the budget), a pass that releases
 superseded GPU targets and nothing else runs every 16 presents, or 4 when the last one left some
 untested or waiting for submissions (`StorageTrimPlan::superseded_only`): images holding guest
 bytes, unused targets that are not superseded and targets re-created soon after a release are left
@@ -1082,9 +1122,14 @@ buffers keep their host fallback.
 `Recorder` (in `nvn_exec.cpp`) walks `Submission::lists` (the recorder already expanded
 `CallList`):
 
-- `ClearTexture`: full level -> `vkCmdClearColorImage`; partial -> `vkCmdClearAttachments` inside a
-  render pass with `LOAD`; integer clears use the uint union. Depth/stencil clears are not ClearTexture work
-  (draw path). The record flags carry the channel mask. Replay currently clears every channel.
+- A full level clear in the storage format uses `vkCmdClearColorImage`. A partial clear
+  uses `vkCmdClearAttachments` in a pass with `LOAD`. Integer clears use the unsigned union.
+  Depth and stencil clears take the draw path. Replay currently ignores the recorded channel mask.
+  A 2D color clear uses the format set in the command's view, then the texture format if the
+  view leaves it unset. A compatible mutable format that differs from storage uses an
+  attachment even for a full clear, so the clear value is packed in the requested format.
+  The 64-byte clear record stores the 16-bit view format beside the integer flag. Zero
+  selects the texture format, including on older records.
   On a 3D texture the view's base layer selects a depth slice. Add the region's Z offset and clip
   the requested depth to the view and mip. Partial clears use a 2D array attachment over that slice
   range. Only an entire mip can use the transfer clear on a volume.
@@ -1732,8 +1777,11 @@ Life cycle (per `DrawContext`, i.e. per NVN queue; `Shadow{pool, begin, end, buf
    Offsets keep the pool alignment modulo 256 for uniform and storage bindings. The completion thread
    returns these chunks and alias transfer scratch to a shared free list of at most 32 chunks and
    256 MiB. Buffers above 64 MiB leave the cache. Requests up to 32 MiB use only chunks of at most
-   32 MiB. Outside the limited memory policy, the free list keeps larger chunks only on device-local
-   memory. Returning one of the smaller chunks can displace a larger idle chunk when the list is full.
+   32 MiB. Outside the limited memory policy, replay normally keeps larger chunks only in
+   device-local memory. Under device pressure one large host spill can share the same count and byte
+   limits. It is the last choice for a large request. Returning regular chunks takes priority and
+   the next memory sample without pressure drops the idle spill. Both threads use the shadow mutex
+   for these decisions. Returning a smaller chunk can displace a larger one when the list is full.
 2. **Live**: while it exists the shadow is the truth for `[begin, end)` and the host bytes are stale.
    Every use of the plan (`DrawPlan::ranges`: descriptor bindings, vertex/index buffers, and the indirect
    argument/count ranges `NoteExtraRead` adds) is classified (`ClassifyShadows`): a *descriptor binding
@@ -2432,10 +2480,10 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     waits: skipping it loses state, not a frame of geometry. So does an opaque draw that tests depth
     without writing it (`ShadesEarlierDepth`): it colours a shape an earlier depth pass already laid
     down, and skipping it shows whatever the target held before (OoT's characters turned solid
-    white at a scene cut). It may skip when `AbsentShapes` (nvn_absent_shapes.h) finds the depth
-    draw of the same shape: the pair is matched by the draw arguments, the index buffer (or first
-    vertex stream) and the depth target's size. Depth draws are logged per frame and indexed only
-    when a missing pipeline asks. While a colour
+    white at a scene cut). It may skip only when `AbsentShapes::OmittedDepth` confirms that replay
+    left out the corresponding depth draw in this frame for the same guest texture and view.
+    The shape key includes the draw arguments, index buffer (or first vertex stream) and depth
+    target size. Frames with no omitted depth draw bypass the index lookup. While a colour
     pipeline is awaited, or when a submission has new programs, `FindAbsentShapes` reads the
     submission before it is replayed and hides the shape of every such draw whose pipeline is not
     ready, so `LeavesOutDepthPass` leaves out the depth draw of the same frame. A pipeline that
@@ -2443,10 +2491,8 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     real draw can tell, and a wrong guess would leave the depth out in every frame. A rejected
     pipeline never comes, so it does not count as awaited. A guess that no skipped colour draw
     confirms is trusted for three frames per pipeline (`TrustsPrediction`). A missed colour draw
-    also hides its shape in the next frame, for depth and colour in different submissions. If the
-    depth was already drawn, the shape is uncoloured in that frame. After two such frames in a row
-    the depth draws with the same program and buffer are left out, after three all depth draws of
-    that program into a target of that size, except shapes whose colour draw the scan found ready.
+    also hides its shape in the next frame, for depth and colour in different submissions.
+    A prediction or a previous frame's omission alone cannot authorize a colour skip.
     The scan takes 3 ms per frame at most. A target with a skipped draw that is not redrawn but
     still used more than four frames later is logged, and its size needs a history from then on.
     `HoldSceneStart` (nvn_pipeline_backlog.h `SceneStart`) treats a scene start differently: when
@@ -3031,6 +3077,13 @@ names the plan's layout (`DrawPlan::LayoutOf`; a sampled descriptor of an image 
 storage said SHADER_READ_ONLY while the image was in GENERAL). Rows: `image layout transitions`,
 `sampled bindings left in GENERAL`.
 
+A bindless texture can receive new guest texels while it remains in a shader-read layout.
+An explicit write marks tracked slots dirty. When a slot resolves to a resident image with
+a pending upload, replay adds it to the layout queue even if the layout already matches.
+The draw plan checks for a forced upload before taking the layout-only shortcut. A bound
+target stays queued until it can be sampled. An unchanged image in the expected layout
+leaves the queue without a transfer.
+
 Descriptor update templates read type-grouped buffer, image, and texel-view arrays. Replay
 packs these by contiguous region after resolving the final image layouts. Draws using only one
 descriptor type group can pass that array directly.
@@ -3146,6 +3199,15 @@ without it; generated indices bind their own index buffer and forget the tracked
 user settings): on the Batch C tree the whole run was 4.4 fps with and without the tracking (the
 regression of that tree dominated), so the speed effect is not demonstrated; the draw cost per call
 (1.3-1.6 us in the shadow passes) is still open, see the gpuprof numbers above.
+
+**Allocated descriptor sets.** In each of its 512 slots, `DescriptorSetCache` remembers one
+set until the end of its flight. The layout, writes, buffers and images named by the draw plan
+select the slot. This avoids hashing long runs of dummy entries in sparse texture tables. Reuse
+requires the same flight, set layout, write shapes, buffer bindings and *every* image descriptor,
+including all dummy views. This catches both changed fallback entries and hash collisions. A hit
+binds the existing set without packing the update template. Draws with texel buffer views always
+take the full update path. The `[texture-tables]` test checks sampled texels. The
+`[.table-bench]` benchmark measures replay with three tables of 640 texture entries each.
 
 **Draws that change no descriptor input.** The tracking above skips the recording, but the
 descriptors were still built and compared. After a draw whose descriptors are known to be bound,
@@ -3334,7 +3396,10 @@ A shader that picks a texture by a computed index into a uniform buffer gets a t
 are usually empty: Welcome Tour binds two or three such tables in about 60 draws per frame. `FilledTableEntries` keeps
 the bytes of the last 16 tables and the entries that name a texture. When the bytes, the submission and
 `texture_change_epoch` are unchanged, `BuildDescriptors` writes the empty stretches in one go and resolves only the
-other entries. A table with an inline update waiting is read entry by entry as before.
+other entries. Each occupied entry keeps its index and the original handle word. A draw uses that
+word with the current texture and sampler pool bases, avoiding a second uniform lookup. A separate
+sampler still comes from its own binding. A table with an inline update waiting is read entry by
+entry as before. The `[table-words]` tests cover changed sampler bits and texture pool entries.
 
 ## Feedback copies per target epoch (`PruneFreshFeedback`)
 

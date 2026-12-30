@@ -379,8 +379,8 @@ public:
     void NotifyHostWrite(u64 address, u64 size);
     [[nodiscard]] u64 GpuWriteMarker();
     [[nodiscard]] GpuWriteState PollGpuWrites(u64 marker, u64 address, u64 size, u64 max_seq);
-    void NotifyTextureWritten(u64 texture_va);
-    bool FlushTextureToGuest(u64 texture_va);
+    void NotifyTextureWritten(u64 texture_va, u32 replacement_mask = 0);
+    bool FlushTextureToGuest(u64 texture_va, u32 replacement_mask = 0);
 
     bool TexturePoolInitialize(u64 pool_va_of_tp, u64 memory_pool_va, s64 offset, s32 count);
     void TexturePoolFinalize(u64 texture_pool_va);

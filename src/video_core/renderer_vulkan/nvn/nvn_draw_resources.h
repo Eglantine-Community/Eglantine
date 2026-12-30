@@ -427,6 +427,9 @@ struct DrawResources {
 
     std::mutex shadow_mutex;
     std::vector<std::shared_ptr<ShadowChunk>> free_shadows;
+    std::shared_ptr<ShadowChunk> spilled_shadow;
+    bool shadow_pressure{};
+    void SetShadowPressure(bool active);
     std::shared_ptr<ShadowChunk> AcquireShadow(u64 min_size);
     void ReleaseShadows(std::vector<std::shared_ptr<ShadowChunk>>& chunks);
 

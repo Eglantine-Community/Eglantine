@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -69,6 +70,7 @@ using VideoCore::Surface::PixelFormat;
 constexpr u32 NVN_FORMAT_RGBA8 = 0x25;
 constexpr u32 NVN_FORMAT_R32UI = 0x0B;
 constexpr u32 NVN_FORMAT_ASTC_4X4 = 0x79;
+constexpr u32 NVN_FORMAT_ASTC_6X6 = 0x7D;
 constexpr u32 NVN_FORMAT_BC1 = 0x42;
 constexpr u32 NVN_FORMAT_D24S8 = 0x35;
 constexpr u32 POOL_CPU_CACHED = 4;
@@ -623,6 +625,19 @@ void Run(Nvn::Context& context, u64& seq, std::vector<u64> list) {
 
 }
 
+
+TEST_CASE("NVN smart BC pin cancels an earlier deferred format", "[nvn][astc][standin-pin]") {
+    using S = Nvn::AstcStandin;
+    using C = Tegra::Texture::ASTC::Channels;
+    Nvn::Storage s;
+    s.smart_standin = true;
+    s.standin_class = C::Rgb;
+    s.pending_standin = GENERATE(S::Bc1, S::Bc4, S::Bc5, S::Bc7);
+    s.PinSmartStandin();
+    CHECK(s.standin_pinned);
+    CHECK_FALSE(s.pending_standin.has_value());
+    CHECK(s.standin_class == C::Rgba);
+}
 
 TEST_CASE("NVN smart BC keeps fine single-level textures in BC7", "[nvn][astc]") {
     using S = Nvn::AstcStandin;
@@ -3349,6 +3364,240 @@ TEST_CASE("nvn memory: a guest write into layer padding keeps a copied level", "
     CHECK(rig.context.Stats().ops_unsupported == 0);
 }
 
+TEST_CASE("nvn memory: compressed level hashing excludes padding but sees the final block",
+          "[nvn][compressed-mip-write]") {
+    auto s = MakeStorage(NVN_FORMAT_ASTC_6X6, 1542, 66, 2, PixelFormat::ASTC_2D_6X6_UNORM,
+                         VK_FORMAT_A8B8G8R8_UNORM_PACK32, true);
+    s.desc.maxwell_gob_layout = GENERATE(false, true);
+    s.desc.pkg_block_h = GENERATE(0, 1);
+    s.layout = Nvn::ComputeTextureLayout(s.desc);
+    const auto plan = Nvn::PlanStorageUpload(s, s.layout.size);
+    REQUIRE_FALSE(plan.unsupported);
+    REQUIRE(plan.pieces.size() == 2);
+    const auto& level = plan.pieces.front();
+    REQUIRE(level.cols == 257);
+    REQUIRE(level.rows == 11);
+    std::vector<u8> guest(s.layout.size);
+    std::vector<u8> owned(guest.size());
+    std::vector<u8> blocks(level.cols * level.rows * 16, 0x58);
+    const auto store = [&] {
+        Tegra::Texture::SwizzleTexture(guest, blocks, 16, level.cols, level.rows, 1,
+                                       level.tile_h, level.tile_d, level.stride_alignment,
+                                       !s.desc.maxwell_gob_layout, owned);
+    };
+    const auto hash = [&] {
+        return Nvn::HashGuestLevel(s, plan, 0, guest.data(), guest.size());
+    };
+    store();
+    const u64 before = hash();
+    for (size_t i = 0; i < guest.size(); ++i) {
+        if (!owned[i]) {
+            guest[i] ^= 0x40;
+        }
+    }
+    CHECK(hash() == before);
+    blocks.back() ^= 0x20;
+    store();
+    CHECK(hash() != before);
+}
+
+TEST_CASE("nvn memory: a complete compressed mip write preserves a GPU-copied mip",
+          "[nvn][compressed-mip-write]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (vulkan->device->IsOptimalAstcSupported()) {
+        SKIP("this exercises decoded ASTC storage");
+    }
+    const auto method = GENERATE(Settings::AstcRecompression::Uncompressed,
+                                 Settings::AstcRecompression::Bc3);
+    Settings::SetAstcRecompressionOverride(method);
+    SCOPE_EXIT {
+        Settings::SetAstcRecompressionOverride(std::nullopt);
+    };
+    const bool six = GENERATE(false, true);
+    const u32 format = six ? NVN_FORMAT_ASTC_6X6 : NVN_FORMAT_ASTC_4X4;
+    const auto pixels = six ? PixelFormat::ASTC_2D_6X6_UNORM : PixelFormat::ASTC_2D_4X4_UNORM;
+    const u32 extent = six ? 128 : 32;
+    constexpr u64 OFFSET = 0x10000;
+    Rig rig{*vulkan, true};
+    const auto store = [&](u64 offset, u64 size, const std::array<u8, 16>& block) {
+        for (u64 at = offset; at < offset + size; at += block.size()) {
+            std::memcpy(rig.texture_bytes + at, block.data(), block.size());
+        }
+    };
+    const auto red = VoidBlock(0xFFFF, 0, 0, 0xFFFF);
+    const auto green = VoidBlock(0, 0xFFFF, 0, 0xFFFF);
+    const auto blue = VoidBlock(0, 0, 0xFFFF, 0xFFFF);
+    const auto reference = MakeStorage(format, extent, extent, 2, pixels,
+                                       VK_FORMAT_A8B8G8R8_UNORM_PACK32, true);
+    const u64 mip = Nvn::TextureLevelOffset(reference.desc, 1);
+    REQUIRE(mip > 0);
+    store(0, mip, red);
+    store(OFFSET, reference.layout.size, blue);
+    rig.context.CreateTexture(
+        MakeTexture(10, Rig::TEXTURE_POOL, 0, format, extent / 2, extent / 2));
+    auto streamed = MakeTexture(11, Rig::TEXTURE_POOL, OFFSET, format, extent, extent);
+    streamed.levels = 2;
+    rig.context.CreateTexture(streamed);
+    rig.context.CreateTexture(
+        MakeTexture(12, Rig::TEXTURE_POOL, 2 * OFFSET, format, extent, extent));
+    const auto copy = [&](u64 from, u64 to, u32 level, s32 size) {
+        VC::CopyTextureToTexturePayload op{};
+        op.src = {.serial = from};
+        op.dst = {.serial = to, .level = level};
+        op.src_region = {0, 0, 0, size, size, 1};
+        op.dst_region = op.src_region;
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToTexture, op);
+        Run(rig.context, rig.seq, std::move(list));
+    };
+    const auto capture = [&](u32 mask) {
+        std::vector<u8> result;
+        VC::GpuContentStats stats{};
+        REQUIRE(rig.context.CaptureGpuContents(
+            [&](const VC::GpuContentHeader& header, std::span<const u8> bytes) {
+                if (header.serial == 11) {
+                    CHECK(header.gpu_levels == mask);
+                    result.assign(bytes.begin(), bytes.end());
+                }
+                return true;
+            },
+            stats));
+        REQUIRE_FALSE(result.empty());
+        return result;
+    };
+    enum class Update { Texture, Host, Direct, PartialCopy };
+    const auto update = GENERATE(Update::Texture, Update::Host, Update::Direct, Update::PartialCopy);
+    const bool partial = update == Update::PartialCopy;
+    const bool texture_write = partial || update == Update::Texture;
+    copy(10, 11, 1, extent / 2 - (partial ? 4 : 0));
+    const auto before = capture(partial ? 0 : 2);
+    if (texture_write) {
+        CHECK_FALSE(rig.context.FlushTextureToGuest(11));
+        CHECK_FALSE(rig.context.FlushTextureToGuest(11, 4));
+        REQUIRE(rig.context.FlushTextureToGuest(11, 1));
+    }
+    store(OFFSET, mip, green);
+    if (texture_write) {
+        rig.context.NotifyTextureWritten(11, 1);
+    } else {
+        rig.texture_bytes[OFFSET + reference.layout.size - 1] ^= 0x40;
+    }
+    if (update == Update::Direct) {
+        rig.PresentNothing(4);
+    } else {
+        rig.context.NotifyHostWrite(Rig::TEXTURE_POOL_VA + OFFSET, mip);
+    }
+    copy(11, 12, 0, extent);
+    const auto after = capture(2);
+    REQUIRE(before.size() == after.size());
+    const auto base = static_cast<std::ptrdiff_t>(before.size() * 4 / 5);
+    CHECK_FALSE(std::equal(before.begin(), before.begin() + base, after.begin()));
+    CHECK(std::equal(before.begin() + base, before.end(), after.begin() + base));
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
+}
+
+TEST_CASE("NVN tracked ASTC stream completes a base level after a six-level GPU copy",
+          "[nvn][compressed-mip-write][tracked-stream]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (vulkan->device->IsOptimalAstcSupported()) {
+        SKIP("this exercises decoded ASTC storage");
+    }
+    Settings::SetAstcRecompressionOverride(Settings::AstcRecompression::Bc3);
+    SCOPE_EXIT {
+        Settings::SetAstcRecompressionOverride(std::nullopt);
+    };
+    constexpr u32 ASTC_8X8_SRGB = 0x8e;
+    constexpr u64 ADDRESS = 0x1000'0000;
+    constexpr u64 DESTINATION = 1_MiB;
+    constexpr u64 PREFIX = 22 * 4_KiB + 49 * 16;
+    constexpr u64 BASE = 128 * 128 * 16;
+    FakeMemory backing;
+    u8* const guest = backing.Add(ADDRESS, 4_MiB);
+    TrackedMemory tracked{backing};
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                         {.allow_host_import = false,
+                          .background_backing = false,
+                          .flush_tracked = true,
+                          .mirror_hash_tracked = true});
+    context.SetGuestMemory(&tracked);
+    context.CreatePool(
+        {.serial = 1, .guest_address = ADDRESS, .size = 4_MiB, .flags = POOL_CPU_CACHED});
+    const auto red = VoidBlock(0xFFFF, 0, 0, 0xFFFF);
+    const auto green = VoidBlock(0, 0xFFFF, 0, 0xFFFF);
+    for (size_t at = 0; at < 64_KiB; at += red.size()) {
+        std::memcpy(guest + at, red.data(), red.size());
+    }
+    std::vector<u8> base(BASE);
+    for (size_t at = 0; at < base.size(); at += green.size()) {
+        std::memcpy(base.data() + at, green.data(), green.size());
+    }
+    std::memcpy(guest + DESTINATION, base.data(), PREFIX);
+    auto tail = MakeTexture(10, 1, 0, ASTC_8X8_SRGB, 32, 32);
+    tail.levels = 6;
+    auto full = MakeTexture(11, 1, DESTINATION, ASTC_8X8_SRGB, 1024, 1024);
+    full.levels = 11;
+    context.CreateTexture(tail);
+    context.CreateTexture(full);
+    context.CreateTexture(MakeTexture(12, 1, 2_MiB, ASTC_8X8_SRGB, 1024, 1024));
+    const auto copy = [](std::vector<u64>& list, VC::TextureRef src, VC::TextureRef dst, s32 size) {
+        VC::CopyTextureToTexturePayload op{};
+        op.src = src;
+        op.dst = dst;
+        op.src_region = {0, 0, 0, size, size, 1};
+        op.dst_region = op.src_region;
+        Push(list, VC::Op::CopyTextureToTexture, op);
+    };
+    u64 seq = 0;
+    std::vector<u64> copies;
+    for (u32 level = 0; level < 6; ++level) {
+        copy(copies, {10, level, 0}, {11, level + 5, 0}, 32 >> level);
+    }
+    Run(context, seq, std::move(copies));
+    std::ptrdiff_t boundary = 0;
+    const auto capture = [&] {
+        std::vector<u8> image;
+        VC::GpuContentStats stats{};
+        REQUIRE(context.CaptureGpuContents(
+            [&](const VC::GpuContentHeader& header, std::span<const u8> bytes) {
+                if (header.serial == 11) {
+                    CHECK(header.gpu_levels == 0x7e0);
+                    const bool bc = header.host_format == VK_FORMAT_BC3_SRGB_BLOCK ||
+                                    header.host_format == VK_FORMAT_BC3_UNORM_BLOCK;
+                    boundary = bc ? 1_MiB : 4_MiB;
+                    image.assign(bytes.begin(), bytes.end());
+                }
+                return true;
+            },
+            stats));
+        REQUIRE(image.size() > static_cast<size_t>(boundary));
+        return image;
+    };
+    const auto before = capture();
+    tracked.CpuWriteBytes(ADDRESS + DESTINATION + PREFIX, base.data() + PREFIX, BASE - PREFIX);
+    REQUIRE(tracked.AnyWritten(1, ADDRESS + DESTINATION, BASE));
+    context.Present({.seq = ++seq, .queue = 0, .texture_serial = 0, .window_slot = 0,
+                     .present_interval = 1});
+    std::vector<u64> read;
+    copy(read, {11, 0, 0}, {12, 0, 0}, 1024);
+    Run(context, seq, std::move(read));
+    const auto after = capture();
+    REQUIRE(before.size() == after.size());
+    CHECK(std::equal(before.begin(), before.begin() + 16, after.begin()));
+    CHECK_FALSE(std::equal(before.begin() + boundary - 16, before.begin() + boundary,
+                           after.begin() + boundary - 16));
+    CHECK(std::equal(after.begin(), after.begin() + boundary - 16, after.begin() + 16));
+    CHECK(std::equal(before.begin() + boundary, before.end(), after.begin() + boundary));
+    CHECK(context.Stats().ops_failed == 0);
+    CHECK(context.Stats().ops_unsupported == 0);
+}
+
 TEST_CASE("nvn memory: compressed textures upload and copy without unsupported ops", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
@@ -5438,6 +5687,40 @@ TEST_CASE("NVN storage trim releases dead targets and keeps up with their creati
             REQUIRE(impl.EnsureImage(*old));
             CHECK_FALSE(old->released_superseded);
         }
+        SECTION("a completed bindless read is rechecked before the next scan range") {
+            impl.TrimResidentImages(hard, true, 12);
+            REQUIRE(impl.trim_superseded_pending);
+            REQUIRE(old->image);
+            cover->last_used_seq = 2;
+            const auto next_cover = target(512, 256, 2);
+            REQUIRE(impl.PinnedTargetSuperseded(*old));
+            REQUIRE(impl.StorageSuperseded(*cover));
+            impl.stats.presents.store(104);
+            impl.trim_named_cursor = old->last_used_seq;
+            impl.completed_seq.store(12);
+            auto one = hard;
+            one.target = impl.storage_cache_bytes - 1;
+            impl.TrimResidentImages(one, false, 0);
+            REQUIRE(old->image);
+            impl.TrimResidentImages(one, true, 14);
+            CHECK_FALSE(old->image);
+            CHECK(old->released_superseded);
+            CHECK(cover->image);
+            CHECK(next_cover->image);
+            REQUIRE(impl.retired.size() == 1);
+            CHECK(impl.retired.front().after_seq == 14);
+        }
+        SECTION("a new compatible view cancels a pending release") {
+            impl.TrimResidentImages(hard, true, 12);
+            REQUIRE(impl.trim_superseded_pending);
+            const auto alias = target(255, 256, 2);
+            REQUIRE(Impl::SharesTexels(*alias, *old));
+            impl.completed_seq.store(12);
+            impl.TrimResidentImages(hard, true, 14);
+            CHECK(old->image);
+            CHECK_FALSE(old->released_superseded);
+            CHECK(old->superseded_seq == 0);
+        }
         SECTION("waits again when it was written after it was found covered") {
             impl.TrimResidentImages(hard, true, 12);
             REQUIRE(old->image);
@@ -5920,6 +6203,109 @@ TEST_CASE("NVN sparse tile verification preserves GPU writes until guest bytes c
     CHECK_FALSE(tile.TrackedWrite(source));
     source.page_write_gen[16] = source.cpu_write_gen;
     CHECK(tile.TrackedWrite(source));
+}
+
+TEST_CASE("NVN tracked texture: raw stores verify every byte before repeating an upload",
+          "[nvn][memory][raw-texture]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 address = 0x1000'0000;
+    constexpr u64 size = 64_KiB;
+    FakeMemory memory;
+    u8* const bytes = memory.Add(address, size);
+    TrackedMemory tracked{memory};
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    impl.guest.store(&tracked);
+    impl.tex_hash_tracked = true;
+    impl.mirror_hash_tracked = true;
+    auto source = std::make_shared<Nvn::Pool>();
+    source->address = address;
+    source->host = bytes;
+    source->size = size;
+    source->serial = 4;
+    source->flags = POOL_CPU_CACHED;
+    source->split_runs.emplace_back();
+    impl.pools.emplace(source->serial, source);
+    auto mapped = std::make_shared<Nvn::Pool>();
+    mapped->serial = 5;
+    mapped->size = size;
+    mapped->backing = Nvn::Pool::Backing::Virtual;
+    mapped->virtual_runs.emplace(0, Nvn::Pool::VirtualRun{size, source->serial, 0});
+    impl.pools.emplace(mapped->serial, mapped);
+    REQUIRE(impl.TakePoolCpuWrites(*source));
+
+    auto& index = impl.storage_index[mapped->serial];
+    const auto image = [&](u32 id) {
+        auto texture = std::make_shared<Nvn::Storage>(MakeStorage(
+            NVN_FORMAT_RGBA8, 128, 128, 1, PixelFormat::A8B8G8R8_UNORM, VK_FORMAT_R8G8B8A8_UNORM));
+        texture->pool_serial = mapped->serial;
+        texture->layout.size = size;
+        texture->vram_bytes = size;
+        texture->usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        impl.CacheStorage({.pool_serial = mapped->serial, .host_caps = id}, texture);
+        index.Insert(*texture);
+        REQUIRE(impl.EnsureImage(*texture));
+        texture->contents_valid = true;
+        return texture;
+    };
+    const auto reader = image(1);
+    auto& s = *reader;
+    s.origin = Nvn::StorageOrigin::Cpu;
+    s.cpu_trusted_pool = source->serial;
+    s.cpu_trusted_gen = s.cpu_full_gen = source->cpu_write_gen;
+    s.coherency_unhashed = !Nvn::RetainGuestHashes(s, source.get(), 0);
+    REQUIRE(s.coherency_unhashed);
+    CHECK(Nvn::RetainGuestHashes(s, source.get(), 1));
+    CHECK(Nvn::RetainGuestHashes(s, nullptr, 0));
+
+    u64 seq = 0;
+    const auto check_raw = [&] {
+        ++impl.stats.presents;
+        ++impl.split_raw_epoch;
+        impl.DetectGuestChange(s, ++seq);
+    };
+    check_raw();
+    REQUIRE(s.force_upload);
+    REQUIRE(s.dynamic);
+    REQUIRE(Nvn::RetainGuestHashes(s, source.get(), 0));
+    s.pool_serial = source->serial;
+    CHECK_FALSE(Nvn::RetainGuestHashes(s, source.get(), 0));
+    CHECK(Nvn::RetainGuestHashes(s, source.get(), 1));
+    s.pool_serial = mapped->serial;
+    s.force_upload = false;
+    s.guest_hash = Nvn::HashGuestBytes(bytes, size);
+    s.sample_hash = Nvn::SampleGuestBytes(bytes, size);
+    s.cpu_trusted_gen = s.cpu_full_gen = source->cpu_write_gen;
+    for (u32 i = 0; i < 12; ++i) {
+        check_raw();
+        REQUIRE_FALSE(s.force_upload);
+        CHECK(s.cpu_full_gen == source->raw_write_gen);
+    }
+    CHECK_FALSE(impl.StorageNeedsCommands(s, false, ++seq));
+    const auto writer = image(2);
+    writer->origin = Nvn::StorageOrigin::Gpu;
+    writer->gpu_write_gen = writer->sync_gen = ++impl.write_clock;
+    ++index.write_gen;
+    ++impl.stats.presents;
+    ++impl.split_raw_epoch;
+    CHECK(impl.StorageNeedsCommands(s, false, ++seq));
+    REQUIRE_FALSE(s.force_upload);
+    CHECK(s.cpu_full_gen == source->raw_write_gen);
+    CHECK(s.sync_gen < writer->gpu_write_gen);
+
+    bytes[64] ^= 1;
+    REQUIRE(Nvn::SampleGuestBytes(bytes, size) == s.sample_hash);
+    check_raw();
+    CHECK(s.force_upload);
+
+    s.force_upload = false;
+    s.origin = Nvn::StorageOrigin::Gpu;
+    check_raw();
+    CHECK_FALSE(s.force_upload);
 }
 
 TEST_CASE("NVN sparse overwrite detects CPU writes before alias verification", "[nvn][sparse]") {
@@ -6535,12 +6921,15 @@ TEST_CASE("NVN packed integer images and native BC blocks share tight transfer b
         u32 bytes;
         bool reverse;
         bool single_gob{};
-        bool partial{};
+        u32 trim_x{};
+        u32 trim_y{};
     };
     const auto tc = GENERATE(Case{16, false}, Case{16, true}, Case{8, false}, Case{8, true},
-                             Case{16, false, true}, Case{16, false, false, true});
-    CAPTURE(tc.bytes, tc.reverse, tc.single_gob, tc.partial);
-    const bool fallback = tc.single_gob || tc.partial;
+                             Case{16, false, true}, Case{16, false, false, 1},
+                             Case{16, false, false, 0, 1}, Case{8, false, false, 1, 3},
+                             Case{8, true, false, 3, 1});
+    CAPTURE(tc.bytes, tc.reverse, tc.single_gob, tc.trim_x, tc.trim_y);
+    const bool fallback = tc.single_gob || tc.trim_x != 0 || tc.trim_y != 0;
     if (fallback && !Nvn::AliasTransferGpu::Supported(*vulkan->device)) {
         SKIP("no alias transfer shader on this device");
     }
@@ -6549,7 +6938,7 @@ TEST_CASE("NVN packed integer images and native BC blocks share tight transfer b
     Rig rig{*vulkan, true};
     auto words = MakeTexture(10, Rig::TEXTURE_POOL, 0, tc.bytes == 16 ? 0x2F : 0x17, WIDTH, height);
     const auto bc = MakeTexture(11, Rig::TEXTURE_POOL, 0, tc.bytes == 16 ? 0x48 : NVN_FORMAT_BC1,
-                                WIDTH * 4 - (tc.partial ? 1u : 0u), height * 4);
+                                WIDTH * 4 - tc.trim_x, height * 4 - tc.trim_y);
     if (tc.single_gob) {
         words.flags = Nvn::TexFlag::SingleGobLayout;
     }
@@ -6592,6 +6981,77 @@ TEST_CASE("NVN packed integer images and native BC blocks share tight transfer b
     CHECK(stats.alias_unsupported == 0);
     CHECK(stats.alias_transfers == (fallback ? 0u : 1u));
     CHECK(stats.alias_byte_transfers == (fallback ? 1u : 0u));
+    if (!fallback) {
+        std::vector<VC::SinkStat> rows;
+        rig.context.CollectStats(rows);
+        constexpr std::string_view reason = "shadow chunks: created (device memory allocations)";
+        const auto it = std::ranges::find(rows, reason, &VC::SinkStat::reason);
+        REQUIRE(it != rows.end());
+        CHECK(it->count == 0);
+    }
+    CHECK(std::memcmp(rig.readback, expected.data(), expected.size()) == 0);
+}
+
+TEST_CASE("nvn memory: shifted tiled aliases preserve row wrap and edge padding",
+          "[nvn][memory][alias]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    struct Case {
+        u32 columns;
+        bool reverse;
+        bool half_column{};
+    };
+    const auto tc = GENERATE(Case{3, false}, Case{3, true}, Case{12, false}, Case{15, true},
+                             Case{27, false}, Case{3, false, true});
+    CAPTURE(tc.columns, tc.reverse, tc.half_column);
+    if (tc.half_column && !Nvn::AliasTransferGpu::Supported(*vulkan->device)) {
+        SKIP("no alias transfer shader on this device");
+    }
+    constexpr u32 WIDTH = 96;
+    constexpr u32 HEIGHT = 291;
+    constexpr u32 BPP = 8;
+    const auto storage = MakeStorage(0x17, WIDTH, HEIGHT, 1, PixelFormat::R32G32_UINT,
+                                    VK_FORMAT_R32G32_UINT);
+    u32 tile_h, tile_d;
+    Nvn::TextureLevelTiles(storage.desc, 0, tile_h, tile_d);
+    REQUIRE(tile_h == 4);
+    const u64 column = 512u << tile_h;
+    const u64 shift = column * tc.columns + (tc.half_column ? column / 2 : 0);
+    const u64 src = tc.reverse ? shift : 0;
+    const u64 dst = tc.reverse ? 0 : shift;
+    Rig rig{*vulkan, true};
+    std::vector<u8> pool(shift + storage.layout.size, 0x5a);
+    std::memcpy(rig.texture_bytes, pool.data(), pool.size());
+    rig.context.CreateTexture(MakeTexture(10, Rig::TEXTURE_POOL, src, 0x17, WIDTH, HEIGHT));
+    rig.context.CreateTexture(MakeTexture(11, Rig::TEXTURE_POOL, dst, 0x17, WIDTH, HEIGHT));
+
+    std::vector<u8> input(WIDTH * HEIGHT * BPP);
+    for (size_t i = 0; i < input.size(); ++i) {
+        input[i] = static_cast<u8>(i * 37 + (i >> 8) * 13 + 7);
+    }
+    constexpr u64 STAGING = Rig::BUFFER_POOL_VA + 0x80000;
+    std::memcpy(rig.memory.Pointer(STAGING), input.data(), input.size());
+    std::vector<u64> upload;
+    Push(upload, VC::Op::CopyBufferToTexture, CopyToBuffer(STAGING, 10, WIDTH, HEIGHT));
+    Run(rig.context, rig.seq, std::move(upload));
+
+    Tegra::Texture::SwizzleTexture(std::span{pool}.subspan(src), input, BPP, WIDTH, HEIGHT, 1,
+                                   tile_h, tile_d, 0, true);
+    std::vector<u8> expected(input.size());
+    Tegra::Texture::UnswizzleTexture(expected, std::span{pool}.subspan(dst), BPP, WIDTH, HEIGHT,
+                                     1, tile_h, tile_d, 0, true);
+
+    std::vector<u64> read;
+    Push(read, VC::Op::CopyTextureToBuffer, CopyToBuffer(Rig::BUFFER_POOL_VA, 11, WIDTH, HEIGHT));
+    Run(rig.context, rig.seq, std::move(read));
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(stats.alias_unsupported == 0);
+    CHECK(stats.alias_transfers == (tc.half_column ? 0u : 1u));
+    CHECK(stats.alias_byte_transfers == (tc.half_column ? 1u : 0u));
     CHECK(std::memcmp(rig.readback, expected.data(), expected.size()) == 0);
 }
 
@@ -6610,19 +7070,26 @@ TEST_CASE("nvn memory: vectorized alias transfer preserves bytes across power-of
         VkFormat vk;
         u32 bpp;
         bool linear;
+        u32 src_width{64};
+        u32 dst_width{128};
     };
     const FormatCase tc = GENERATE(
         FormatCase{0x01, PixelFormat::R8_UNORM, VK_FORMAT_R8_UNORM, 1, false},
         FormatCase{0x08, PixelFormat::R16_UINT, VK_FORMAT_R16_UINT, 2, false},
         FormatCase{0x25, PixelFormat::A8B8G8R8_UNORM, VK_FORMAT_A8B8G8R8_UNORM_PACK32, 4, false},
         FormatCase{0x17, PixelFormat::R32G32_UINT, VK_FORMAT_R32G32_UINT, 8, false},
+        FormatCase{0x17, PixelFormat::R32G32_UINT, VK_FORMAT_R32G32_UINT, 8, false, 63, 128},
+        FormatCase{0x17, PixelFormat::R32G32_UINT, VK_FORMAT_R32G32_UINT, 8, false, 64, 127},
+        FormatCase{0x17, PixelFormat::R32G32_UINT, VK_FORMAT_R32G32_UINT, 8, false, 66, 132},
+        FormatCase{0x17, PixelFormat::R32G32_UINT, VK_FORMAT_R32G32_UINT, 8, true},
         FormatCase{0x2F, PixelFormat::R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_UINT, 16, false},
         FormatCase{0x25, PixelFormat::A8B8G8R8_UNORM, VK_FORMAT_A8B8G8R8_UNORM_PACK32, 4, true});
-    INFO("bpp=" << tc.bpp << " linear=" << tc.linear);
+    INFO("bpp=" << tc.bpp << " linear=" << tc.linear << " width=" << tc.src_width << " -> "
+                << tc.dst_width);
 
-    constexpr u32 SRC_W = 64;
+    const u32 SRC_W = tc.src_width;
     constexpr u32 SRC_H = 64;
-    constexpr u32 DST_W = 128;
+    const u32 DST_W = tc.dst_width;
     constexpr u32 DST_H = 32;
     Rig rig{*vulkan, true};
 
@@ -6644,21 +7111,27 @@ TEST_CASE("nvn memory: vectorized alias transfer preserves bytes across power-of
     src_storage.layout = Nvn::ComputeTextureLayout(src_storage.desc);
 
     std::vector<u8> pool_bytes(src_linear.size() * 2 + 0x10000, 0x5A);
-    if (tc.linear) {
-        std::memcpy(pool_bytes.data(), src_linear.data(), src_linear.size());
-    } else {
-        const std::vector<u8> swz = SwizzleLevel0(src_storage, src_linear, tc.bpp, SRC_W, SRC_H);
-        std::memcpy(pool_bytes.data(), swz.data(), swz.size());
-    }
+    const auto pack_source = [&] {
+        if (tc.linear) {
+            std::memcpy(pool_bytes.data(), src_linear.data(), src_linear.size());
+        } else {
+            const auto swz = SwizzleLevel0(src_storage, src_linear, tc.bpp, SRC_W, SRC_H);
+            std::memcpy(pool_bytes.data(), swz.data(), swz.size());
+        }
+    };
+    pack_source();
     std::memcpy(rig.texture_bytes, pool_bytes.data(), (std::min)(pool_bytes.size(), size_t{4_MiB}));
 
     rig.context.CreateTexture(src_desc);
     rig.context.CreateTexture(dst_desc);
 
-    std::vector<u8> scratch_src(SRC_W * tc.bpp);
-    std::memcpy(scratch_src.data(), src_linear.data(), scratch_src.size());
+    const size_t row_size = static_cast<size_t>(SRC_W) * tc.bpp;
+    for (size_t i = 0; i < row_size; ++i) {
+        src_linear[i] ^= 0xff;
+    }
+    pack_source();
     u8* staging = rig.memory.Pointer(Rig::BUFFER_POOL_VA + 0x20000);
-    std::memcpy(staging, scratch_src.data(), scratch_src.size());
+    std::memcpy(staging, src_linear.data(), row_size);
     VC::CopyBufferTexturePayload upload{};
     upload.buffer = Rig::BUFFER_POOL_VA + 0x20000;
     upload.texture = {.serial = 10, .level = 0, .layer = 0};

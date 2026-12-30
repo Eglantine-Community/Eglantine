@@ -1189,7 +1189,6 @@ private:
                              const DrawPlan& plan, VtxCov found);
     std::vector<PassBoundState::WriteSig> scratch_write_sigs;
     u32 feedback_logged{0};
-    std::vector<PassBoundState::ImageSig> scratch_image_sigs;
     std::shared_ptr<GraphicsPipeline> pipeline;
     [[nodiscard]] const DescriptorView& ViewOf(Texture& texture, const Storage& s,
                                                 Shader::TextureType type, bool is_image);
@@ -1297,16 +1296,7 @@ private:
                                                             bool is_image, bool written);
     std::shared_ptr<vk::DescriptorPool> set_pool;
     u32 set_pool_used{};
-    struct DescSetSlot {
-        u64 seq{~u64{0}};
-        u64 hash{};
-        VkDescriptorSetLayout set_layout{VK_NULL_HANDLE};
-        VkDescriptorSet set{VK_NULL_HANDLE};
-        std::vector<PassBoundState::WriteSig> writes;
-        std::vector<VkDescriptorBufferInfo> buffers;
-        std::vector<PassBoundState::ImageSig> images;
-    };
-    std::vector<DescSetSlot> desc_set_cache;
+    DescriptorSetCache desc_set_cache;
     const GraphicsPipeline* last_kept{nullptr};
     const ComputePipeline* last_compute_kept{nullptr};
     u64 raw_noted_seq{~u64{0}};
@@ -1320,7 +1310,7 @@ private:
     std::vector<ImageSetWord> image_words;
     ImageSetMemo image_sets;
     HandleTableMemo handle_tables;
-    [[nodiscard]] std::optional<std::span<const u32>> FilledTableEntries(
+    [[nodiscard]] std::optional<std::span<const HandleTableMemo::Entry>> FilledTableEntries(
         const VC::DescriptorBinding& binding);
     [[nodiscard]] ImageSetStamp CurrentImageSetStamp() const;
     [[nodiscard]] bool ReadImageSet(const VC::DescriptorLayout& layout);

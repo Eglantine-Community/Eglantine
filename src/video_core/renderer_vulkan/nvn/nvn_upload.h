@@ -118,6 +118,13 @@ void CopyUploadBytes(u8* destination, const u8* source, size_t size);
                                            u8* destination, size_t size,
                                            std::shared_ptr<std::atomic<bool>> failed);
 
+[[nodiscard]] inline bool RetainGuestHashes(const Storage& s, const Pool* tracked_pool,
+                                             u32 gpu_levels) {
+    return !tracked_pool || tracked_pool->serial == 0 || gpu_levels != 0 ||
+           (s.origin == StorageOrigin::Cpu && s.dynamic && s.pool_serial != tracked_pool->serial &&
+            tracked_pool->raw_write_gen != 0);
+}
+
 [[nodiscard]] u64 HashGuestBytes(const u8* data, u64 size);
 [[nodiscard]] u64 HashGuestLevel(const Storage& s, const UploadPlan& plan, u32 level,
                                  const u8* data, u64 size);

@@ -507,7 +507,10 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
         if (retry) {
             state.retry_slots.push_back(id);
         }
-        if (any && storage_sp && storage_sp->current_layout != ReadLayoutOf(*storage_sp)) {
+        if (any && storage_sp && storage_sp->force_upload && !storage_sp->bindless_layout_queued) {
+            storage_sp->bindless_layout_queued = true;
+            impl.bindless_layout_dirty.push_back(storage_sp);
+        } else if (any && storage_sp && storage_sp->current_layout != ReadLayoutOf(*storage_sp)) {
             impl.NoteBindlessLayoutDirty(*storage_sp);
         }
         const bool same_image = previous_serial == serial && previous_generation == image_gen;
@@ -823,7 +826,7 @@ bool DrawContext::BindlessPrepare(DrawPlan& plan, u32 types_mask) {
             continue;
         }
         const VkImageLayout wanted = ReadLayoutOf(s);
-        if (s.current_layout == wanted) {
+        if (s.current_layout == wanted && !s.force_upload) {
             s.bindless_layout_queued = false;
             continue;
         }

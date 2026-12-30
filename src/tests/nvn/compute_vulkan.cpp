@@ -7378,6 +7378,35 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
     REQUIRE(context.Wait(5, 60s));
     CHECK(WordAt(data, 0x100) == 0u);
 
+    VC::TextureDesc rewritten = tex1;
+    rewritten.serial = 13;
+    rewritten.pool_serial = 1;
+    rewritten.pool_offset = 32_KiB;
+    context.CreateTexture(rewritten);
+    const auto same_slot = std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 13});
+    const auto sample = [&](u64 seq, bool clear) {
+        std::vector<u64> list;
+        if (clear) {
+            Push(list, VC::Op::ClearTexture, make_clear(13, 1.0f, 0.0f, 0.0f, 1.0f), {}, 0xF);
+        }
+        append_draw(list);
+        PushEnd(list);
+        auto sub = MakeSubmission(seq, std::move(list), {VERTEX_PROGRAM, 13, 20, 1});
+        sub.texture_pool_snapshot = VC::IdSnapshot{same_slot};
+        sub.sampler_pool_snapshot = VC::IdSnapshot{sampler_snap};
+        context.Submit(std::move(sub));
+        REQUIRE(context.Wait(seq, 60s));
+    };
+    sample(6, true);
+    REQUIRE(WordAt(data, 0x100) == 0x3f800000u);
+    std::memset(data + rewritten.pool_offset, 0x80, 16_KiB);
+    context.NotifyTextureWritten(13);
+    sample(7, false);
+    const u32 refreshed_word = WordAt(data, 0x100);
+    f32 refreshed_red{};
+    std::memcpy(&refreshed_red, &refreshed_word, sizeof(refreshed_red));
+    CHECK(std::abs(refreshed_red - 128.0f / 255.0f) < 0.001f);
+
     const Vulkan::Nvn::ContextStats stats = context.Stats();
     CHECK(stats.ops_failed == 0);
     CHECK(stats.ops_unsupported == 0);

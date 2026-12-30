@@ -137,6 +137,8 @@ feature. Pure state/planning/layout tests run on CPU.
 - `src/tests/nvn/compute_vulkan.cpp` contains draw/pass/present-adjacent cases
   tagged `[nvn]` such as attachment load, lookahead, base instance, no-target
   clip, depth target readability, dynamic state, async skip and bindless cases.
+  The bindless checks keep a dead transient alias idle and sample a rewritten
+  resident image twice through the same descriptor slot.
   It is indexed under the compute feature too.
 - `src/tests/nvn/vulkan.cpp` covers the context-level clear/copy, queue event
   ordering, timeout, CPU signal, device loss, context churn and write-back
@@ -155,6 +157,7 @@ ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn][timestamps]"
 ./build/bin/tests "[nvn][upscale]"
 ./build/bin/tests "[nvn][clear-view]"
+./build/bin/tests "NVN bindless:*"
 ./build/bin/tests "[nvn][clear-3d]"
 ./build/bin/tests "[nvn][frame-gen]"
 ./build/bin/tests "[nvn][game-dlss]"

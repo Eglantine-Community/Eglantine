@@ -823,6 +823,7 @@ void Recorder::ClearTexture(u64 cmd_va, u64 texture_va, u64 view_va, u64 region_
     payload->region = region;
     payload->layer_count = target.view.set_layers ? target.view.nlayers : 0;
     payload->is_integer = is_integer ? 1 : 0;
+    payload->view_format = target.view.set_format ? target.view.format : 0;
     std::memcpy(payload->color, color, sizeof(color));
 }
 

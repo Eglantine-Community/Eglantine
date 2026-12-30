@@ -38,6 +38,9 @@ up as wrong rendering or state bleeding, not a test crash.
 
 ## Tests, tags, and files
 
+- `src/tests/nvn/pipeline_cache.cpp` with `[nvn][nvn-absent-shapes]` checks
+  that skipping colour after depth requires a matching omitted depth draw
+  on the same view in this frame, with immediate and deferred depth indexing.
 - `src/tests/nvn/pipeline_cache.cpp` with `[nvn][tessellation]` checks paired patch stages and winding changes on Vulkan devices with `IsTessellationSupported()`.
 - `src/tests/nvn/pipeline_cache.cpp`: mostly `[nvn]` with focused tags
   `[nvn][pipeline-lookahead]`, `[shader-refresh]`,
@@ -73,6 +76,7 @@ up as wrong rendering or state bleeding, not a test crash.
 ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn][tessellation]"
 ./build/bin/tests "[nvn][pipeline-lookahead]"
+./build/bin/tests "[nvn][nvn-absent-shapes]"
 ./build/bin/tests "[nvn][shader-refresh]"
 ./build/bin/tests "[nvn][portable-discovery]"
 ./build/bin/tests "[nvn][nvn-preload-demand]"
