@@ -166,21 +166,16 @@ add_library(video_core STATIC
     native_query_trace.h
     nvn_draw_probe.cpp
     nvn_draw_probe.h
+    nx2.cpp
     nx2.h
-    nx2_debug_control.cpp
     nx2_debug_control.h
-    nx2_fast_draw.cpp
     nx2_fast_draw.h
-    nx2_resource_trace.cpp
     nx2_resource_trace.h
     nx2_diag.h
     nx2_gpu_latency.h
     nx2_profile.h
-    nx2_spikes.cpp
     nx2_spikes.h
-    nx2_timeline.cpp
     nx2_timeline.h
-    nx2_perf.cpp
     nx2_perf.h
     ocarina_upscale.h
     present.h

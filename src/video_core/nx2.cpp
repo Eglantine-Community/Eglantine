@@ -4,24 +4,14 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <cstdlib>
-#include <deque>
-#include <mutex>
-#include <optional>
-#include <thread>
-#include <unordered_map>
-
-#include <fmt/format.h>
-
-#include "common/log_ring.h"
-#include "common/logging.h"
-#include "common/switches.h"
-#include "common/thread.h"
-#include "video_core/nx2_profile.h"
-#include "video_core/nx2_spikes.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <ctime>
+#endif
 
 #ifdef __linux__
 #include <cstdio>
@@ -29,6 +19,744 @@
 #include <fcntl.h>
 #include <unistd.h>
 #endif
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+#include <fmt/format.h>
+
+#include "common/fs/path_util.h"
+#include "common/log_ring.h"
+#include "common/logging.h"
+#include "common/settings.h"
+#include "common/switches.h"
+#include "common/thread.h"
+#include "core/hle/nvn/hle_running.h"
+#include "video_core/memory_manager.h"
+#include "video_core/nx2_debug_control.h"
+#include "video_core/nx2_fast_draw.h"
+#include "video_core/nx2_knobs.h"
+#include "video_core/nx2_perf.h"
+#include "video_core/nx2_profile.h"
+#include "video_core/nx2_resource_trace.h"
+#include "video_core/nx2_spikes.h"
+#include "video_core/nx2_timeline.h"
+#include "video_core/texture_cache/image_base.h"
+
+namespace VideoCore::Nx2Debug {
+namespace {
+
+struct State {
+    std::mutex mutex;
+    std::condition_variable changed;
+    u64 next_ticket{1};
+    std::deque<CaptureRequest> captures;
+    std::unordered_map<u64, Consumer> active_captures;
+    std::unordered_map<u64, CaptureResult> finished;
+    std::deque<GpuReadRequest> gpu_reads;
+    std::unordered_map<u64, Consumer> active_reads;
+    std::unordered_map<u64, GpuReadResult> gpu_read_results;
+    std::deque<AstcFusionRequest> astc_fusion;
+    std::array<u32, 2> registered{};
+    ConsumerResolver resolver{};
+    std::vector<u64> rejected;
+    u64 reject_generation{};
+    u64 applied_generation{};
+    bool reject_pending{};
+    bool unrejected{};
+    bool open{};
+    u32 sessions{};
+};
+
+State state;
+std::atomic<bool> pending{};
+std::atomic<bool> any_rejected{};
+std::atomic<u64> unreject_epoch{};
+
+size_t Index(Consumer consumer) {
+    return consumer == Consumer::Nvn ? 1 : 0;
+}
+
+const char* ConsumerName(Consumer consumer) {
+    return consumer == Consumer::Nvn ? "NVN (VTX-HLE)" : "emulated GPU";
+}
+
+void UpdatePending() {
+    pending.store(!state.captures.empty() || !state.gpu_reads.empty() || state.reject_pending ||
+                      !state.astc_fusion.empty(),
+                  std::memory_order_relaxed);
+}
+
+std::optional<Consumer> RouteLocked() {
+    const Consumer preferred =
+        state.resolver ? state.resolver()
+                       : Core::NvnHle::HleRunning() ? Consumer::Nvn : Consumer::EmulatedGpu;
+    if (state.registered[Index(preferred)] != 0) {
+        return preferred;
+    }
+    const Consumer other =
+        preferred == Consumer::Nvn ? Consumer::EmulatedGpu : Consumer::Nvn;
+    if (state.registered[Index(other)] != 0) {
+        return other;
+    }
+    return std::nullopt;
+}
+
+std::string SubmitErrorLocked() {
+    if (!state.open) {
+        return "the debug session is closed";
+    }
+    if (!RouteLocked()) {
+        return "no Vulkan renderer is running to service the request";
+    }
+    return {};
+}
+
+void ClearRequestsLocked() {
+    state.captures.clear();
+    state.active_captures.clear();
+    state.finished.clear();
+    state.gpu_reads.clear();
+    state.active_reads.clear();
+    state.gpu_read_results.clear();
+    state.astc_fusion.clear();
+    state.reject_pending = false;
+    state.unrejected = false;
+}
+
+}
+
+void BeginSession() {
+    std::scoped_lock lock{state.mutex};
+    if (state.sessions++ == 0) {
+        ClearRequestsLocked();
+        state.rejected.clear();
+        state.applied_generation = state.reject_generation;
+    }
+    state.open = true;
+    any_rejected.store(!state.rejected.empty(), std::memory_order_relaxed);
+    UpdatePending();
+}
+
+void EndSession() {
+    {
+        std::scoped_lock lock{state.mutex};
+        if (state.sessions == 0) {
+            return;
+        }
+        if (--state.sessions != 0) {
+            return;
+        }
+        state.open = false;
+        ClearRequestsLocked();
+        UpdatePending();
+    }
+    state.changed.notify_all();
+}
+
+void SetConsumerResolver(ConsumerResolver resolver) {
+    std::scoped_lock lock{state.mutex};
+    state.resolver = resolver;
+}
+
+void RegisterConsumer(Consumer consumer) {
+    std::scoped_lock lock{state.mutex};
+    ++state.registered[Index(consumer)];
+}
+
+void UnregisterConsumer(Consumer consumer) {
+    {
+        std::scoped_lock lock{state.mutex};
+        u32& count = state.registered[Index(consumer)];
+        if (count != 0) {
+            --count;
+        }
+        if (count != 0) {
+            return;
+        }
+        const std::string error = std::string{"the "} + ConsumerName(consumer) +
+                                  " renderer stopped before the request finished";
+        for (auto it = state.active_captures.begin(); it != state.active_captures.end();) {
+            if (it->second == consumer) {
+                state.finished.insert_or_assign(it->first,
+                                                CaptureResult{.error = error, .consumer = consumer});
+                it = state.active_captures.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = state.active_reads.begin(); it != state.active_reads.end();) {
+            if (it->second == consumer) {
+                GpuReadResult result{};
+                result.error = error;
+                result.consumer = consumer;
+                state.gpu_read_results.insert_or_assign(it->first, std::move(result));
+                it = state.active_reads.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    state.changed.notify_all();
+}
+
+std::optional<Consumer> RoutedConsumer() {
+    std::scoped_lock lock{state.mutex};
+    return RouteLocked();
+}
+
+bool ConsumerRegistered(Consumer consumer) {
+    std::scoped_lock lock{state.mutex};
+    return state.registered[Index(consumer)] != 0;
+}
+
+bool HasRequests() noexcept {
+    return pending.load(std::memory_order_relaxed);
+}
+
+std::future<AstcFusionResult> RequestAstcFusion(std::optional<bool> enable) {
+    std::scoped_lock lock{state.mutex};
+    AstcFusionRequest request{enable, {}};
+    auto result = request.result.get_future();
+    if (state.open) {
+        state.astc_fusion.push_back(std::move(request));
+        UpdatePending();
+    }
+    return result;
+}
+
+std::optional<AstcFusionRequest> TakeAstcFusion() {
+    std::scoped_lock lock{state.mutex};
+    if (state.astc_fusion.empty()) {
+        return std::nullopt;
+    }
+    auto request = std::move(state.astc_fusion.front());
+    state.astc_fusion.pop_front();
+    UpdatePending();
+    return request;
+}
+
+Submission RequestCapture(CaptureRequest request) {
+    std::scoped_lock lock{state.mutex};
+    if (std::string error = SubmitErrorLocked(); !error.empty()) {
+        return {.error = std::move(error)};
+    }
+    if (!state.captures.empty() || !state.active_captures.empty()) {
+        return {.error = "another capture is in progress"};
+    }
+    request.ticket = state.next_ticket++;
+    const u64 ticket = request.ticket;
+    state.captures.push_back(std::move(request));
+    UpdatePending();
+    return {.ticket = ticket};
+}
+
+void CancelCapture(u64 ticket) {
+    std::scoped_lock lock{state.mutex};
+    std::erase_if(state.captures,
+                  [ticket](const CaptureRequest& request) { return request.ticket == ticket; });
+    state.active_captures.erase(ticket);
+    state.finished.erase(ticket);
+    UpdatePending();
+}
+
+std::optional<CaptureResult> WaitCapture(u64 ticket, std::chrono::milliseconds timeout) {
+    std::unique_lock lock{state.mutex};
+    state.changed.wait_for(lock, timeout,
+                           [ticket] { return !state.open || state.finished.contains(ticket); });
+    const auto it = state.finished.find(ticket);
+    if (!state.open || it == state.finished.end()) {
+        return std::nullopt;
+    }
+    CaptureResult result = std::move(it->second);
+    state.finished.erase(it);
+    return result;
+}
+
+std::optional<CaptureRequest> TakeCapture(Consumer consumer) {
+    std::scoped_lock lock{state.mutex};
+    if (!state.open || state.captures.empty() || RouteLocked() != consumer) {
+        return std::nullopt;
+    }
+    CaptureRequest request = std::move(state.captures.front());
+    state.captures.pop_front();
+    state.active_captures.insert_or_assign(request.ticket, consumer);
+    UpdatePending();
+    return request;
+}
+
+bool CaptureLive(u64 ticket) {
+    std::scoped_lock lock{state.mutex};
+    return state.open && state.active_captures.contains(ticket);
+}
+
+void FinishCapture(u64 ticket, CaptureResult result) {
+    {
+        std::scoped_lock lock{state.mutex};
+        const auto it = state.active_captures.find(ticket);
+        if (!state.open || it == state.active_captures.end()) {
+            return;
+        }
+        result.consumer = it->second;
+        state.active_captures.erase(it);
+        state.finished.insert_or_assign(ticket, std::move(result));
+    }
+    state.changed.notify_all();
+}
+
+Submission RequestGpuRead(GpuReadRequest request) {
+    std::scoped_lock lock{state.mutex};
+    if (std::string error = SubmitErrorLocked(); !error.empty()) {
+        return {.error = std::move(error)};
+    }
+    request.ticket = state.next_ticket++;
+    state.gpu_reads.push_back(request);
+    UpdatePending();
+    return {.ticket = request.ticket};
+}
+
+void CancelGpuRead(u64 ticket) {
+    std::scoped_lock lock{state.mutex};
+    std::erase_if(state.gpu_reads,
+                  [ticket](const GpuReadRequest& request) { return request.ticket == ticket; });
+    state.active_reads.erase(ticket);
+    state.gpu_read_results.erase(ticket);
+    UpdatePending();
+}
+
+std::optional<GpuReadResult> WaitGpuRead(u64 ticket, std::chrono::milliseconds timeout) {
+    std::unique_lock lock{state.mutex};
+    state.changed.wait_for(lock, timeout, [ticket] {
+        return !state.open || state.gpu_read_results.contains(ticket);
+    });
+    const auto it = state.gpu_read_results.find(ticket);
+    if (!state.open || it == state.gpu_read_results.end()) {
+        return std::nullopt;
+    }
+    GpuReadResult result = std::move(it->second);
+    state.gpu_read_results.erase(it);
+    return result;
+}
+
+std::optional<GpuReadRequest> TakeGpuRead(Consumer consumer) {
+    std::scoped_lock lock{state.mutex};
+    if (!state.open || state.gpu_reads.empty() || RouteLocked() != consumer) {
+        return std::nullopt;
+    }
+    const GpuReadRequest request = state.gpu_reads.front();
+    state.gpu_reads.pop_front();
+    state.active_reads.insert_or_assign(request.ticket, consumer);
+    UpdatePending();
+    return request;
+}
+
+void FinishGpuRead(u64 ticket, GpuReadResult result) {
+    {
+        std::scoped_lock lock{state.mutex};
+        const auto it = state.active_reads.find(ticket);
+        if (!state.open || it == state.active_reads.end()) {
+            return;
+        }
+        result.consumer = it->second;
+        state.active_reads.erase(it);
+        state.gpu_read_results.insert_or_assign(ticket, std::move(result));
+    }
+    state.changed.notify_all();
+}
+
+u64 SetRejected(std::span<const u64> hashes, bool rejected) {
+    std::scoped_lock lock{state.mutex};
+    bool changed = false;
+    for (const u64 hash : hashes) {
+        const auto it = std::ranges::find(state.rejected, hash);
+        if (rejected && it == state.rejected.end()) {
+            state.rejected.push_back(hash);
+            changed = true;
+        } else if (!rejected && it != state.rejected.end()) {
+            state.rejected.erase(it);
+            state.unrejected = true;
+            changed = true;
+        }
+    }
+    any_rejected.store(!state.rejected.empty(), std::memory_order_relaxed);
+    if (changed) {
+        ++state.reject_generation;
+        state.reject_pending = true;
+        UpdatePending();
+    }
+    return state.reject_generation;
+}
+
+std::vector<u64> RejectedHashes() {
+    std::scoped_lock lock{state.mutex};
+    return state.rejected;
+}
+
+bool IsRejected(u64 hash) {
+    if (!any_rejected.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    std::scoped_lock lock{state.mutex};
+    return std::ranges::find(state.rejected, hash) != state.rejected.end();
+}
+
+bool AnyRejected() noexcept {
+    return any_rejected.load(std::memory_order_relaxed);
+}
+
+std::optional<RejectChange> TakeRejectChange() {
+    std::scoped_lock lock{state.mutex};
+    if (!state.reject_pending) {
+        return std::nullopt;
+    }
+    const RejectChange change{.generation = state.reject_generation,
+                              .unrejected = state.unrejected};
+    state.reject_pending = false;
+    state.unrejected = false;
+    UpdatePending();
+    return change;
+}
+
+void NoteRejectApplied(u64 generation) {
+    {
+        std::scoped_lock lock{state.mutex};
+        state.applied_generation = (std::max)(state.applied_generation, generation);
+    }
+    state.changed.notify_all();
+}
+
+void NoteUnrejectApplied() {
+    unreject_epoch.fetch_add(1, std::memory_order_release);
+}
+
+u64 UnrejectEpoch() noexcept {
+    return unreject_epoch.load(std::memory_order_acquire);
+}
+
+bool WaitRejectApplied(u64 generation, std::chrono::milliseconds timeout) {
+    std::unique_lock lock{state.mutex};
+    return state.changed.wait_for(lock, timeout, [generation] {
+        return !state.open || state.applied_generation >= generation;
+    }) && state.applied_generation >= generation;
+}
+
+}
+
+namespace VideoCommon::Nx2FastDraw {
+
+void DeviceSpans::Update(const Tegra::MemoryManager& memory_, GPUVAddr address_, u64 size_) {
+    const u64 serial = memory_.GetMapSerial();
+    if (memory == &memory_ && address == address_ && size == size_ && map_serial == serial) {
+        return;
+    }
+    memory = &memory_;
+    address = address_;
+    size = size_;
+    map_serial = serial;
+    spans.clear();
+    for (const auto& [device, bytes] : memory_.GetSubmappedDeviceRange(address_, size_)) {
+        spans.emplace_back(device, device + bytes);
+    }
+    std::ranges::sort(spans);
+    size_t merged = 0;
+    for (const auto& span : spans) {
+        if (merged != 0 && span.first <= spans[merged - 1].second) {
+            spans[merged - 1].second = (std::max)(spans[merged - 1].second, span.second);
+        } else {
+            spans[merged++] = span;
+        }
+    }
+    spans.resize(merged);
+}
+
+bool DeviceSpans::Intersects(DAddr begin, DAddr end) const {
+    const auto span = std::ranges::upper_bound(spans, begin, {}, &std::pair<DAddr, DAddr>::second);
+    return span != spans.end() && span->first < end;
+}
+
+}
+
+namespace VideoCommon::Nx2Perf {
+namespace {
+
+constexpr u64 all_opts = ~u64{0} >> (64 - static_cast<unsigned>(Opt::Count));
+
+}
+
+namespace detail {
+
+u64 InitOffMask() {
+    [[maybe_unused]] static const bool initialized = [] {
+        const char* on_list = Common::Switch::Get("EDEN_NX2_PERF_ON");
+        const char* off_list = Common::Switch::Get("EDEN_NX2_PERF_OFF");
+        const u64 mask = ParseOffMask(Common::Switch::Get("EDEN_NX2_PERF_SAFE") != nullptr,
+                                      on_list ? on_list : "", off_list ? off_list : "");
+        std::string state;
+        for (size_t i = 0; i < opt_names.size(); ++i) {
+            state += fmt::format(" {}={}", opt_names[i], Enabled() && !IsOff(mask, i) ? "on" : "off");
+        }
+        LOG_INFO(HW_GPU, "Nx2Perf:{}", state);
+        live_off_mask.store(Enabled() ? mask : all_opts, std::memory_order_relaxed);
+        return true;
+    }();
+    return live_off_mask.load(std::memory_order_relaxed);
+}
+
+}
+
+}
+
+namespace VideoCommon::ResourceTrace {
+std::atomic<bool> enabled{};
+std::atomic<bool> sampling{};
+
+namespace {
+std::mutex mutex;
+Journal journal;
+Journal critical_journal{2U << 20, 4096};
+std::unordered_map<u64, std::array<u64, 3>> repeat_epochs;
+u64 suppressed_repeats{};
+std::map<std::pair<u64, u64>, u64> producer_epochs;
+std::atomic<u64> identity{};
+std::atomic<u64> frame{};
+u64 sequence{};
+u64 session{};
+u32 draws{};
+bool baseline_pending{};
+bool baseline_saved{};
+std::filesystem::path directory;
+std::vector<std::pair<DAddr, u64>> buffers;
+
+void Append(std::string_view kind, const std::string& fields, bool critical = false) {
+    auto event =
+        fmt::format(R"({{"seq":{},"frame":{},"kind":"{}"{}{}}})", ++sequence,
+                    frame.load(std::memory_order_relaxed), kind, fields.empty() ? "" : ",", fields);
+    if (critical)
+        critical_journal.Push(event);
+    journal.Push(std::move(event));
+}
+
+void Save(const char* name, const Journal* source = nullptr) {
+    const auto& history = source ? *source : journal;
+    std::ofstream out{directory / name, std::ios::trunc};
+    out << fmt::format(
+               R"({{"kind":"trace","version":1,"session":{},"frame":{},"dropped":{},"events":{},"bytes":{},"suppressed_repeats":{}}})",
+               session, frame.load(), history.Dropped(), history.Size(), history.Bytes(),
+               suppressed_repeats)
+        << '\n';
+    history.Write(out);
+    out.close();
+    if (out.fail()) {
+        LOG_ERROR(Render_Vulkan, "Terrain trace: cannot write {}", (directory / name).string());
+    } else {
+        LOG_INFO(Render_Vulkan, "Terrain trace: saved {} ({} events, {} dropped)",
+                 (directory / name).string(), history.Size(), history.Dropped());
+    }
+}
+
+void SaveHistory() {
+    std::error_code error;
+    const auto previous = directory / "previous-history.jsonl";
+    std::filesystem::remove(previous, error);
+    error.clear();
+    if (std::filesystem::exists(directory / "history.jsonl", error)) {
+        std::filesystem::rename(directory / "history.jsonl", previous, error);
+    }
+    Save("history.jsonl");
+    Save("critical-events.jsonl", &critical_journal);
+}
+}
+
+u64 NewIdentity() {
+    return identity.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+void TickFrame() {
+    static const char* const env = Common::Switch::Get("EDEN_NX2_TERRAIN_TRACE");
+    const bool requested =
+        (env && env[0] != '\0') || Settings::GetDebugKnobAt(Nx2Knob::TerrainTrace);
+    std::scoped_lock lock{mutex};
+    if (!requested) {
+        if (enabled.exchange(false)) {
+            sampling = false;
+            Append("disabled", "");
+            SaveHistory();
+        }
+        return;
+    }
+    if (!enabled.load()) {
+        directory = env && env[0] != '\0'
+                        ? std::filesystem::path{env}
+                        : Common::FS::GetEdenPath(Common::FS::EdenPath::LogDir) / "terrain-trace";
+        std::error_code error;
+        std::filesystem::create_directories(directory, error);
+        if (error) {
+            LOG_ERROR(Render_Vulkan, "Terrain trace: cannot create {}: {}", directory.string(),
+                      error.message());
+            return;
+        }
+        journal = Journal{};
+        critical_journal = Journal{2U << 20, 4096};
+        repeat_epochs.clear();
+        producer_epochs.clear();
+        suppressed_repeats = 0;
+        sequence = 0;
+        frame = 0;
+        session = std::chrono::system_clock::now().time_since_epoch().count();
+        draws = 0;
+        buffers.clear();
+        baseline_saved = baseline_pending = false;
+        enabled = true;
+        Append("enabled", R"("path":"emulated-gpu","sample_every_frames":60,"draw_limit":128)");
+        LOG_INFO(Render_Vulkan, "Terrain resource trace enabled in {}", directory.string());
+    }
+    if (baseline_pending && !baseline_saved) {
+        Save("baseline.jsonl");
+        baseline_saved = true;
+        baseline_pending = false;
+    }
+    std::error_code error;
+    const auto clean = directory / "clean.trigger";
+    if (std::filesystem::exists(clean, error)) {
+        Append("checkpoint", R"("state":"clean")");
+        Save("clean.jsonl");
+        std::filesystem::remove(clean, error);
+    }
+    const auto trigger = directory / "dump.trigger";
+    if (std::filesystem::exists(trigger, error)) {
+        Append("checkpoint", "");
+        SaveHistory();
+        std::filesystem::remove(trigger, error);
+    }
+    ++frame;
+    draws = 0;
+    sampling = (frame.load() % 60 == 1) || !baseline_saved;
+}
+
+void Stop() {
+    std::scoped_lock lock{mutex};
+    sampling = false;
+    if (enabled.exchange(false)) {
+        Append("stopped", "");
+        SaveHistory();
+    }
+}
+
+bool BeginDraw(std::span<const u64> native_keys) {
+    if (!Sampling() || !HasTerrainProgram(native_keys)) {
+        return false;
+    }
+    if (draws++ >= 128) {
+        if (draws == 129)
+            Note("draw_limit", R"("limit":128)");
+        return false;
+    }
+    baseline_pending = true;
+    return true;
+}
+
+void Note(std::string_view kind, std::string fields, bool critical) {
+    if (!Enabled())
+        return;
+    std::scoped_lock lock{mutex};
+    if (Enabled())
+        Append(kind, fields, critical);
+}
+
+void NoteProducer(std::string_view kind, std::string fields, u64 object, u64 program) {
+    if (!Enabled())
+        return;
+    std::scoped_lock lock{mutex};
+    if (producer_epochs.size() >= 4096)
+        producer_epochs.clear();
+    auto& previous = producer_epochs[{object, program}];
+    const auto epoch = frame.load(std::memory_order_relaxed) / 60 + 1;
+    if (previous == epoch) {
+        ++suppressed_repeats;
+        return;
+    }
+    previous = epoch;
+    Append(kind, fields, true);
+}
+
+void Image(std::string_view event, const ImageBase& image, u32 slot, u64 related) {
+    if (!Enabled())
+        return;
+    const auto& info = image.info;
+    if (image.trace_identity == 0 && !((info.size.width == 260 && info.size.height == 260) ||
+                                       (info.size.width == 1365 && info.size.height == 1365)))
+        return;
+    if (!image.trace_identity)
+        image.trace_identity = NewIdentity();
+    const bool normal = info.format == VideoCore::Surface::PixelFormat::R8G8_UNORM;
+    const bool critical =
+        normal && (event == "register" || event == "delete" || event == "upload-begin" ||
+                   event == "device-unmap" || event == "gpu-unmap" || event == "gc-download" ||
+                   event == "download" || event == "download-complete" || event == "read-trap-arm" ||
+                   (event == "cpu-write" && True(image.flags & ImageFlagBits::GpuModified) &&
+                    False(image.flags & ImageFlagBits::CpuModified)) ||
+                   (event == "gpu-write" && image.first_written_frame == 0));
+    const int repeat = event == "gpu-write"      ? 0
+                       : event == "alias-source" ? 1
+                       : event == "alias-copy"   ? 2
+                                                 : -1;
+    if (repeat >= 0) {
+        std::scoped_lock lock{mutex};
+        if (repeat_epochs.size() >= 4096)
+            repeat_epochs.clear();
+        auto& previous = repeat_epochs[image.trace_identity][repeat];
+        const auto epoch = frame.load(std::memory_order_relaxed) / 60 + 1;
+        if (previous == epoch) {
+            ++suppressed_repeats;
+            return;
+        }
+        previous = epoch;
+    }
+    Note(
+        "image",
+        fmt::format(
+            R"("event":"{}","id":{},"slot":{},"related":{},"channel":{},"gpu":"{:#x}","device":"{:#x}","size":{},"format":{},"width":{},"height":{},"levels":{},"layers":{},"flags":{},"modified":{},"cpu_modified":{},"aliases":{},"overlaps":{})",
+            event, image.trace_identity, slot, related, image.channel, image.gpu_addr,
+            image.cpu_addr, image.guest_size_bytes, static_cast<u32>(info.format), info.size.width,
+            info.size.height, info.resources.levels, info.resources.layers,
+            static_cast<u32>(image.flags), image.modification_tick, image.cpu_modification_tick,
+            image.aliased_images.size(), image.overlapping_images.size()),
+        critical);
+}
+
+void WatchBuffer(DAddr address, u64 size) {
+    std::scoped_lock lock{mutex};
+    const auto range = std::pair{address, size};
+    if (std::ranges::find(buffers, range) == buffers.end()) {
+        if (buffers.size() == 256)
+            buffers.erase(buffers.begin());
+        buffers.push_back(range);
+    }
+}
+
+bool WatchesBuffer(DAddr address, u64 size) {
+    if (!Enabled())
+        return false;
+    std::scoped_lock lock{mutex};
+    return std::ranges::any_of(buffers, [&](auto range) {
+        return address < range.first + range.second && range.first < address + size;
+    });
+}
+}
 
 namespace VideoCommon::Nx2Spikes {
 
@@ -415,7 +1143,7 @@ std::vector<HostThreadTimes> HostDifference(const HostSample& before, const Host
     std::sort(host.begin(), host.end(),
               [](const HostThreadTimes& a, const HostThreadTimes& b) { return a.cpu_ms > b.cpu_ms; });
     if (host.size() > limit) {
-        const double long_wait = 5.0 * std::max(1.0, Ms(after.when - before.when) / 100.0);
+        const double long_wait = 5.0 * (std::max)(1.0, Ms(after.when - before.when) / 100.0);
         std::stable_partition(host.begin() + limit, host.end(),
                               [&](const HostThreadTimes& t) { return t.run_queue_ms >= long_wait; });
         const auto waited_end =
@@ -815,6 +1543,27 @@ WindowReport Window::Finish(size_t max_threads) {
         Detail::g_counting.fetch_sub(1, std::memory_order_relaxed);
     }
     return report;
+}
+
+}
+
+namespace VideoCommon::Nx2Timeline {
+
+u64 ThreadCpuNow() {
+#ifdef _WIN32
+    FILETIME creation, exit, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &creation, &exit, &kernel, &user)) {
+        return 0;
+    }
+    const auto ticks = [](const FILETIME& time) {
+        return (u64{time.dwHighDateTime} << 32) | time.dwLowDateTime;
+    };
+    return (ticks(kernel) + ticks(user)) * 100;
+#else
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return static_cast<u64>(ts.tv_sec) * 1'000'000'000ULL + static_cast<u64>(ts.tv_nsec);
+#endif
 }
 
 }
