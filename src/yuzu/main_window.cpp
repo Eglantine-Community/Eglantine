@@ -3296,7 +3296,6 @@ void MainWindow::FinishBootLoad() {
     connect(QtCommon::emu_thread.get(), &QThread::finished, this, &MainWindow::OnEmulationStopped,
             Qt::QueuedConnection);
     emit EmulationStarting();
-    QtCommon::emu_thread->start();
 
     QtCommon::system->RegisterExecuteProgramCallback(
         [this](std::size_t program_index_) { render_window->ExecuteProgram(program_index_); });
@@ -3386,7 +3385,6 @@ void MainWindow::FinishBootLoad() {
 
     loading_screen->show();
 
-    emulation_running = true;
     session_timer.start();
     UpdateSessionTimer();
     status_bar_update_timer.start(500);
@@ -3405,6 +3403,8 @@ void MainWindow::FinishBootLoad() {
             ResetWindowSize720();
         }
     }
+    emulation_running = true;
+    QtCommon::emu_thread->start();
     OnStartGame();
     FinishBootCleanup();
 }
