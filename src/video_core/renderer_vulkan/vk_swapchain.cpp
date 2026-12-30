@@ -93,19 +93,6 @@ static VkPresentModeKHR ChooseSwapPresentMode(bool has_imm, bool has_mailbox,
     }
 }
 
-VkExtent2D ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities, u32 width, u32 height) {
-    constexpr auto undefined_size{(std::numeric_limits<u32>::max)()};
-    if (capabilities.currentExtent.width != undefined_size) {
-        return capabilities.currentExtent;
-    }
-    VkExtent2D extent;
-    extent.width = (std::max)(capabilities.minImageExtent.width,
-                            (std::min)(capabilities.maxImageExtent.width, width));
-    extent.height = (std::max)(capabilities.minImageExtent.height,
-                             (std::min)(capabilities.maxImageExtent.height, height));
-    return extent;
-}
-
 VkCompositeAlphaFlagBitsKHR ChooseAlphaFlags(const VkSurfaceCapabilitiesKHR& capabilities) {
     if (capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) {
         return VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -118,6 +105,21 @@ VkCompositeAlphaFlagBitsKHR ChooseAlphaFlags(const VkSurfaceCapabilitiesKHR& cap
     }
 }
 
+}
+
+VkExtent2D ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities, u32 width, u32 height) {
+    constexpr auto undefined_size{(std::numeric_limits<u32>::max)()};
+    const VkExtent2D current = capabilities.currentExtent;
+    const bool surface_has_size = current.width != 0 && current.height != 0;
+    if (current.width != undefined_size && surface_has_size) {
+        return current;
+    }
+    VkExtent2D extent;
+    extent.width = (std::max)(capabilities.minImageExtent.width,
+                            (std::min)(capabilities.maxImageExtent.width, width));
+    extent.height = (std::max)(capabilities.minImageExtent.height,
+                             (std::min)(capabilities.maxImageExtent.height, height));
+    return extent;
 }
 
 Swapchain::~Swapchain() = default;

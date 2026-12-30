@@ -24,6 +24,9 @@ namespace Vulkan {
 class Device;
 class Scheduler;
 
+[[nodiscard]] VkExtent2D ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities, u32 width,
+                                          u32 height);
+
 class Swapchain {
 public:
     explicit Swapchain(
