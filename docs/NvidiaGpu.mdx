@@ -555,6 +555,10 @@ Pre-exit.
 ## PIXLD
 `1110 1111 1110 1---`
 
+Ampere `PIXLD.MY_INDEX` (opcode `0x925`, mode 3) reads the current fragment
+sample index through the same `SampleId` IR operation as Maxwell mode 5.
+Only the form with a discarded predicate result is supported.
+
 ## PLONGJMP
 `1110 0010 1000 ----`
 
@@ -744,6 +748,10 @@ For Ampere scalar `TLD.B` and `TLD.U` with an explicit mip level, the level
 is the last packed operand. A 2D fetch reads X and Y from Ra and Ra+1. With a
 register handle, Rb holds the handle and Rb+1 the level. With a uniform handle,
 Rb holds the level.
+
+For a 2D Ampere `TLD.U.SCR.LZ.AOFFI` fetch, the texture handle comes from
+a uniform register. Ra and Ra+1 hold X and Y. The low two nibbles of Rb
+are signed X and Y offsets. The mip level remains zero.
 
 For the bound Ampere `TLD.SCR.LZ.AOFFI` array fetch, Ra holds the layer
 in its low 16 bits, Ra+1 holds X, and Rb holds Y. The low two nibbles of

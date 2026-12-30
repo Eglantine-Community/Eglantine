@@ -27,6 +27,7 @@ public:
     void UMOV(const Instruction& insn);
     void LDC(const Instruction& insn);
     void ULDC(const Instruction& insn);
+    void PIXLD(const Instruction& insn);
     void S2R(const Instruction& insn);
     void S2UR(const Instruction& insn);
     void CS2R(const Instruction& insn);

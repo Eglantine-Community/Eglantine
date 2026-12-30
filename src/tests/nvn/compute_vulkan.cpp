@@ -5418,6 +5418,73 @@ TEST_CASE("NVN draw: storage writes survive inline updates to the binding and it
     }
 }
 
+TEST_CASE("NVN draw: scattered virtual vertices and indices follow GPU writes and remaps",
+          "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, false, 0, std::nullopt, POOL_CPU_CACHED, false);
+    constexpr u64 base = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 page = 64_KiB;
+    constexpr u64 pool = 3;
+    rig.context.CreatePool({.serial = pool, .guest_address = base, .size = 4 * page,
+                            .flags = Vulkan::Nvn::PoolFlag::Virtual});
+    rig.context.MapVirtual(pool, {{0, 2, 0, page}, {page, 1, 0, page},
+                                  {2 * page, 1, 0, page}, {3 * page, 2, 0, page}});
+    rig.SetVertex(0, 0);
+    rig.SetVertex(1, 1);
+    rig.SetVertex(2, F32_ONE_64TH);
+    rig.SetVertex(page / sizeof(u32) - 2, F32_FIVE);
+    rig.SetVertex(page / sizeof(u32) - 1, F32_FIVE);
+    constexpr u32 second = 1;
+    std::memcpy(rig.report + page - 4, &second, 4);
+    std::memcpy(rig.report, &F32_ONE_64TH, 4);
+    const auto submit = [&](bool overwrite) {
+        std::vector<u64> list;
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_ATTRIBUTE, 0x4000, 256);
+        VertexMirrorRig::BindVertices(list);
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        const auto draw = [&](u64 bytes) {
+            const VC::BufferRange vertices{base + page + 4 - bytes, bytes};
+            Push(list, VC::Op::BindVertexBuffers,
+                 VC::BindVertexBuffersPayload{.first = 0, .count = 1},
+                 {reinterpret_cast<const u8*>(&vertices), sizeof(vertices)});
+            Push(list, VC::Op::DrawIndexed,
+                 VC::DrawIndexedPayload{.mode = 0, .index_type = 2, .count = 3, .instance_count = 1,
+                                        .index_address = base + 3 * page - 4});
+        };
+        if (overwrite) {
+            draw(12);
+            draw(12);
+        }
+        draw(8);
+        if (overwrite) {
+            Push(list, VC::Op::ClearBuffer,
+                 VC::ClearBufferPayload{.address = POOL_VA, .size = 4, .value = F32_FIVE});
+            draw(8);
+        }
+        return rig.SubmitAndCount(list, {PROGRAM_ATTRIBUTE, 1, 2, pool});
+    };
+    REQUIRE(submit(true) == 2);
+    std::vector<VC::SinkStat> stats;
+    rig.context.CollectStats(stats);
+    const auto gathered = std::ranges::find(
+        stats, std::string_view{"virtual draw inputs: bytes gathered"}, &VC::SinkStat::reason);
+    REQUIRE(gathered != stats.end());
+    CHECK(gathered->count >= 32);
+    const auto cached = std::ranges::find(
+        stats, std::string_view{"virtual draw inputs: cached binds"}, &VC::SinkStat::reason);
+    REQUIRE(cached != stats.end());
+    CHECK(cached->count >= 3);
+    rig.context.MapVirtual(pool, {{page, 2, 8, 4}});
+    REQUIRE(submit(false) == 2);
+    REQUIRE(rig.context.Stats().ops_failed == 0);
+    rig.context.MapVirtual(pool, {{3 * page, 0, 0, page}});
+    CHECK(submit(false) == 0);
+    CHECK(rig.context.Stats().virtual_unresolved == 1);
+}
+
 TEST_CASE("NVN draw: pipeline reuse preserves changed vertex offsets", "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {

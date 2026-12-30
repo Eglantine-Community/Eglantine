@@ -1806,6 +1806,20 @@ bool HasGuardedMemoryWord(const IR::Value& handle) {
     return guarded(handle);
 }
 
+bool TracksOnlySampler(Environment& env, const ConstBufferAddr& addr, const IR::Value& handle) {
+    if (addr.has_secondary || addr.index != 2 || addr.count != 1) {
+        return false;
+    }
+    const auto* source = handle.TryInstRecursive();
+    if (!source || (source->GetOpcode() != IR::Opcode::BitwiseOr32 &&
+                    source->GetOpcode() != IR::Opcode::SelectU32 &&
+                    source->GetOpcode() != IR::Opcode::Phi)) {
+        return false;
+    }
+    const u32 word = ReadCbufCached(env, addr.index, addr.offset);
+    return word != 0 && (word & 0xFFFFFU) == 0;
+}
+
 TextureInst BindlessSample(IR::Block* block, IR::Inst& inst) {
     ConstBufferAddr addr{};
     addr.count = 1;
@@ -1828,10 +1842,11 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
         if (track_addr) {
             addr = *track_addr;
             if (host_info.nvn_bindless_table && g_bindless_allowed && env.IsNvnHleProgram() &&
-                (addr.index == 0 || (addr.has_secondary && addr.secondary_index == 0)) &&
                 !IsStorageImageOpcode(IndexedInstruction(inst)) &&
-                inst.Flags<IR::TextureInstInfo>().type != TextureType::Buffer &&
-                HasGuardedMemoryWord(handle)) {
+                BindlessSupportsType(inst.Flags<IR::TextureInstInfo>().type.Value()) &&
+                (((addr.index == 0 || (addr.has_secondary && addr.secondary_index == 0)) &&
+                  HasGuardedMemoryWord(handle)) ||
+                 TracksOnlySampler(env, addr, handle))) {
                 return BindlessSample(block, inst);
             }
         } else {

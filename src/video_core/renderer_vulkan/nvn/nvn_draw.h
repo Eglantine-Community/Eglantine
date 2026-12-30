@@ -101,6 +101,8 @@ struct DebugBufferCopy {
     size_t index{};
 };
 
+struct BufferRef;
+
 class DrawHost {
 public:
     virtual ~DrawHost() = default;
@@ -147,7 +149,7 @@ public:
     virtual bool HostPrepareScaledTarget(Storage& native) = 0;
     virtual void HostMakeNativeCurrent(Storage& storage) = 0;
     virtual bool HostResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
-                                      std::string_view op) = 0;
+                                      std::string_view op, BufferRef* input = nullptr) = 0;
     [[nodiscard]] virtual bool HostHasLinearWritebacks() const {
         return true;
     }
@@ -392,11 +394,12 @@ public:
     [[nodiscard]] std::unique_ptr<TextureOracle> FreezeOracle(
         u32 stage_mask, const VC::ComputeHandleTables* compute, TextureSource source) const;
 
+    bool AllocGatheredInput(u64 address, u64 size, BufferRef& result);
     [[nodiscard]] BufferRef AllocArena(u64 size, u64 alignment, u8** pointer);
     [[nodiscard]] BufferRef TryCopyMirrorRangeToArena(Pool& pool, u64 pool_offset, u64 address,
                                                       u64 size, u64 alignment);
 
-    enum class ShadowPolicy { Flush, Defer, Ignore };
+    enum class ShadowPolicy { Flush, Defer, Ignore, DrawInput };
     bool ResolveBuffer(u64 address, u64 size, bool write, BufferRef& out,
                        ShadowPolicy policy = ShadowPolicy::Flush);
 

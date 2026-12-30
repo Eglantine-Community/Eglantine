@@ -107,3 +107,9 @@ proves which arm runs.
 
 This applies only to expressions the handle evaluator can represent.
 Per-lane texture choices still need shader-side indexing.
+
+On VTX-HLE graphics, a constant-buffer search through an OR, selection or
+merge can find just the separate sampler in bank 2. Its lookup key has no
+texture ID. For a supported sampled-image type on devices with the NVN
+bindless table, the shader looks up the full original handle. A complete
+texture and sampler pair still uses its direct descriptors.

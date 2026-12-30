@@ -209,6 +209,11 @@ void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc)
         }
         return true;
     }
+    case 0x925:
+        if (insn.Bits(24, 8) || insn.words[1] || insn.words[2] != ((7U << 17) | (3U << 14))) {
+            return fail("native pixel load mode");
+        }
+        return true;
     case 0x919: case 0x9c3: {
         const u32 special = insn.Bits(72, 8);
         if (opcode == 0x9c3 && dest > 63) {
@@ -1970,8 +1975,11 @@ struct AmpereBranchTableInfo {
         const bool split = second_dest != 255U;
         const bool level = insn.Bits(87, 3) == 3U;
         const u32 source_b = insn.Bits(32, 8);
+        const bool offsets = insn.Bits(76, 1) != 0U;
         if (handle >= 63U || insn.Bits(46, 13) || !insn.Bits(91, 1) || !insn.Bits(60, 1) ||
-            insn.Bits(59, 1) || insn.Bits(76, 5) || insn.Bits(81, 3) != 7U ||
+            insn.Bits(59, 1) || insn.Bits(77, 4) || insn.Bits(81, 3) != 7U ||
+            (offsets && (dimension != 1U || level || (source_a & 1U) || source_a >= 254U ||
+                         source_b == 255U)) ||
             (insn.Bits(87, 3) != 1U && !level) ||
             (dimension != 0U && dimension != 1U && !array && !volume) ||
             mask == 0U || ((array || volume) && source_a >= 254U) ||
@@ -2398,6 +2406,7 @@ bool IsDirectTier1Opcode(u32 opcode) noexcept {
     case Sm86::Opcode::MOV_CR: case Sm86::Opcode::MOV_UR:
     case Sm86::Opcode::UMOV_IR: case Sm86::Opcode::UMOV_UR:
     case Sm86::Opcode::LDC: case Sm86::Opcode::ULDC: case Sm86::Opcode::ULDC_IDX:
+    case Sm86::Opcode::PIXLD:
     case Sm86::Opcode::S2R: case Sm86::Opcode::S2UR:
     case Sm86::Opcode::CS2R: case Sm86::Opcode::LEPC:
     case Sm86::Opcode::NOP:

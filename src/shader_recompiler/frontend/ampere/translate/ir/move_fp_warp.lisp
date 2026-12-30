@@ -172,6 +172,10 @@
               (mesh-driver-offset bank (cbuf-offset)))))
     (EmitConstantLoad v true dest index offset width)))
 
+(defir-sm86 PIXLD (pixld)
+  (require (= (mcall env ShaderStage) Stage::Fragment) "PIXLD outside a fragment shader")
+  (write-r (sm86-rd) (ir-sample-id)))
+
 (defir-sm86 S2R (s2r)
   (write-r (sm86-rd) (ReadSpecialRegister ir (sm86-special-reg))))
 

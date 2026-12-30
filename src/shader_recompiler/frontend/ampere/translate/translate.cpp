@@ -122,6 +122,9 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         case Sm86::Family::LDC:
             info.is_uniform ? visitor.ULDC(insn) : visitor.LDC(insn);
             break;
+        case Sm86::Family::PIXLD:
+            visitor.PIXLD(insn);
+            break;
         case Sm86::Family::S2R:
             info.is_uniform ? visitor.S2UR(insn) : visitor.S2R(insn);
             break;

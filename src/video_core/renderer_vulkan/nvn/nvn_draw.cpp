@@ -3842,8 +3842,12 @@ bool DrawContext::ResolveBuffer(u64 address, u64 size, bool write, BufferRef& ou
     Pool* pool = nullptr;
     u64 offset = 0;
     if (address == 0 ||
-        !host->HostResolvePoolRange(address, (std::max<u64>)(size, 1), pool, offset, "buffer")) {
+        !host->HostResolvePoolRange(address, (std::max<u64>)(size, 1), pool, offset,
+                                    "buffer", policy == ShadowPolicy::DrawInput ? &out : nullptr)) {
         return false;
+    }
+    if (out.buffer) {
+        return true;
     }
     out.buffer = pool->Handle();
     out.offset = offset;
@@ -4217,8 +4221,15 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
                              address < impl.NextPoolAddress(*result.pool, generation);
         if (rebased) {
             impl.NoteUse(*result.pool, plan.flight->seq);
-        } else if (!ResolveBuffer(address, size, false, result, ShadowPolicy::Defer)) {
-            return false;
+        } else {
+            const bool indirect_index = slot == MAX_VERTEX_STREAMS && index && index->uploaded;
+            const auto policy = indirect_index ? ShadowPolicy::Defer : ShadowPolicy::DrawInput;
+            if (!ResolveBuffer(address, size, false, result, policy)) {
+                return false;
+            }
+        }
+        if (!result.pool) {
+            return true;
         }
         if (result.pool->backing == Pool::Backing::Imported && !result.pool->upload_pending) {
             cached = {.ref = result,
@@ -4239,7 +4250,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         if (!resolve_input(s, range.address, range.size, vertex[s])) {
             NoteFallback(true, DescReason::VertexUnresolved);
             vertex[s] = {resources.DummyBuffer(), 0, 0, nullptr, 0};
-        } else if (try_inpass_mirror_arena(vertex[s], range.address, range.size)) {
+        } else if (!vertex[s].pool ||
+                   try_inpass_mirror_arena(vertex[s], range.address, range.size)) {
             inpass_arena_streams |= 1u << s;
             vertex_arena = true;
         } else {
@@ -4261,7 +4273,10 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             return false;
         }
         bool index_arena = false;
-        if (!index->uploaded) {
+        if (!index_ref.pool) {
+            inpass_arena_index = true;
+            index_arena = true;
+        } else if (!index->uploaded) {
             if (try_inpass_mirror_arena(index_ref, index->address, index->bytes)) {
                 inpass_arena_index = true;
                 index_arena = true;

@@ -251,6 +251,54 @@ TEST_CASE("NVN graphics keeps a guarded per-primitive texture word in the shader
     CHECK(uses(instance));
 }
 
+TEST_CASE("NVN graphics keeps the texture when tracking finds only a separate sampler",
+          "[video_core][texture_handles][sampler-only]") {
+    enum class Form { Varying, Reversed, Joined, UniformPair, TextureOnly, NonNvn };
+    const Form form = GENERATE(Form::Varying, Form::Reversed, Form::Joined, Form::UniformPair,
+                               Form::TextureOnly, Form::NonNvn);
+    HandleProgram shader;
+    shader.env.nvn_hle = form != Form::NonNvn;
+    shader.env.cbuf_values[{2, 0x168}] = 0x123;
+    shader.env.cbuf_values[{2, 0x568}] = 0x20300000;
+    const Value instance{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+    const Value offset{shader.Emit(Opcode::IMul32, {instance, Value{32U}})};
+    const Value loaded{shader.Emit(Opcode::LoadStorage32, {Value{0U}, offset})};
+    const Value uniform{shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x168U}})};
+    const Value sampler{shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x568U}})};
+    const Value texture{form == Form::UniformPair ? uniform : loaded};
+    Value handle{form == Form::Reversed ? shader.Emit(Opcode::BitwiseOr32, {sampler, texture})
+                                        : shader.Emit(Opcode::BitwiseOr32, {texture, sampler})};
+    if (form == Form::Joined) {
+        handle = shader.Phi(loaded, handle);
+    } else if (form == Form::TextureOnly) {
+        handle = uniform;
+    }
+    shader.env.expected_handle = form == Form::UniformPair ? 0x20300123U
+                                 : form == Form::TextureOnly ? 0x123U
+                                                            : 0x20300000U;
+    auto& sample = shader.Sample(handle);
+    Shader::HostTranslateInfo host;
+    host.nvn_bindless_table = true;
+    Shader::Optimization::TexturePass(shader.env, shader.program, host);
+
+    const auto& desc = shader.Descriptor(sample);
+    if (form == Form::UniformPair || form == Form::TextureOnly || form == Form::NonNvn) {
+        CHECK_FALSE(desc.bindless);
+        CHECK(desc.has_secondary == (form == Form::UniformPair));
+        CHECK(shader.env.format_reads == 1);
+        return;
+    }
+    REQUIRE(desc.bindless);
+    CHECK(shader.env.format_reads == 0);
+    CHECK(shader.program.info.handle_programs.empty());
+    for (const auto& value : {loaded, sampler, handle}) {
+        const auto match = [&](const IR::Inst* inst) -> std::optional<bool> {
+            return inst == value.InstRecursive() ? std::optional{true} : std::nullopt;
+        };
+        CHECK(IR::BreadthFirstSearch(sample.Arg(0), match).has_value());
+    }
+}
+
 TEST_CASE("NVN texture handles can follow a draw-uniform global pointer",
           "[video_core][texture_handles][nvn]") {
     HandleProgram shader;

@@ -593,6 +593,7 @@ struct InFlight {
     bool raw_writes{false};
     bool raw_writes_unaliased{false};
     std::vector<std::shared_ptr<ArenaChunk>> arena;
+    u64 gathered_input_budget_used{};
     std::vector<std::shared_ptr<ShadowChunk>> shadow;
     std::vector<std::shared_ptr<ShadowChunk>> scratch_shadows;
     std::vector<std::shared_ptr<vk::DescriptorPool>> descriptor_pools;

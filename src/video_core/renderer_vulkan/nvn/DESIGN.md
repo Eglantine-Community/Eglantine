@@ -759,8 +759,15 @@ A virtual pool (`PoolDesc` flag `0x200`) has no guest storage: the recorder give
 range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reaches the sink as
 `MapVirtual` (ordered with submissions). The replay keeps a table of runs per pool.
 - A buffer range resolves (`ResolveBuffer`) to the physical pool and offset behind it when one
-  physical range covers it; mappings adjacent in both pools count as one. A range over a hole or
-  over scattered physical ranges fails and is counted (`virtual_unresolved`).
+  physical range covers it. Mappings adjacent in both pools count as one. For vertex streams and
+  direct index bindings, replay can also gather fully mapped scattered runs into a device-local
+  buffer before the draw. It orders each source against pending writes and uploads, then copies
+  the runs in virtual address order. Consecutive runs from one source buffer share one copy
+  command. A later binding ending at the same address may reuse a suffix
+  within the command segment until a potentially overlapping write or remap. All gathers in one
+  submission share a 64 MiB staging budget including alignment allowances. The `virtual draw inputs`
+  counters report ranges and bytes gathered, cached binds and budget skips. Holes, missing physical
+  storage and requests that cannot be gathered still fail and increment `virtual_unresolved`.
 - A texture placed in a virtual pool reads its bytes by gathering the mapped parts from the physical
   pools (zeros for holes). A remap that changes the runs under a storage makes it upload again; one
   that maps what is already mapped changes nothing.

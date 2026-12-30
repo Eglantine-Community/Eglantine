@@ -3548,6 +3548,10 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
         out.push_back({"draw state elided: descriptor sets", draw.elided_descriptors.load()});
         out.push_back({"draw state elided: vertex buffer binds", draw.elided_vertex_binds.load()});
         out.push_back({"draw state elided: index buffer binds", draw.elided_index_binds.load()});
+        out.push_back({"virtual draw inputs: ranges gathered", draw.virtual_input_ranges.load()});
+        out.push_back({"virtual draw inputs: bytes gathered", draw.virtual_input_bytes.load()});
+        out.push_back({"virtual draw inputs: cached binds", draw.virtual_input_reuses.load()});
+        out.push_back({"virtual draw inputs: budget skips", draw.virtual_input_budget_skips.load()});
         out.push_back({"vertex staging: passes", draw.vertex_stage_passes.load()});
         out.push_back({"vertex staging: ranges copied", draw.vertex_stage_ranges.load()});
         out.push_back({"vertex staging: copy regions", draw.vertex_stage_regions.load()});

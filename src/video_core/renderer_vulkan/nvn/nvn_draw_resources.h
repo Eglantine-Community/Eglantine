@@ -282,6 +282,10 @@ struct DrawCounters {
     ReplayCounter driver_bank_uploads{};
     ReplayCounter handle_bank_uploads{};
     ReplayCounter pipeline_state_reuses{};
+    ReplayCounter virtual_input_ranges{};
+    ReplayCounter virtual_input_bytes{};
+    ReplayCounter virtual_input_reuses{};
+    ReplayCounter virtual_input_budget_skips{};
     ReplayCounter vertex_stage_passes{};
     ReplayCounter vertex_stage_ranges{};
     ReplayCounter vertex_stage_regions{};

@@ -9,7 +9,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <limits>
+#include <map>
 #include <new>
 #include <optional>
 #include <span>
@@ -452,8 +454,8 @@ public:
         MakeNativeCurrent(storage);
     }
     bool HostResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
-                              std::string_view op) override {
-        return ResolvePoolRange(address, size, pool, offset, op, false, false);
+                              std::string_view op, BufferRef* input) override {
+        return ResolvePoolRange(address, size, pool, offset, op, false, false, input);
     }
     bool HostHasLinearWritebacks() const override {
         return !linear_writebacks.empty();
@@ -500,6 +502,7 @@ public:
         NotePoolWrite(pool, offset, size, false);
     }
     void HostNoteRawGlobalWrite(bool written_through) override {
+        DiscardGatheredInputs();
         ClearPrefetchedConditions(true);
         host_barrier_needed = true;
         flight.raw_writes = true;
@@ -515,6 +518,7 @@ public:
         }
     }
     void HostNoteShadowedWrite(const Pool& pool, u64 offset, u64 size) override {
+        DiscardGatheredInputs();
         impl.NoteNonInlinePoolWrite(pool.address + offset, size, flight.seq);
         condition_prefetch.Invalidate(pool, offset, size);
         impl.uniform_snapshots.NoteWrite(pool.address + offset, pool.address + offset + size,
@@ -893,7 +897,9 @@ private:
     bool ResolveRef(const VC::TextureRef& ref, Storage*& storage, std::shared_ptr<Storage>& owner,
                     u32& level, u32& layer, std::string_view op, bool allow_slices = false);
     bool ResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset, std::string_view op,
-                          bool flush_shadows = true, bool resolve_reports = true);
+                          bool flush_shadows = true, bool resolve_reports = true,
+                          BufferRef* input = nullptr);
+    bool GatherInput(u64 address, u64 size, BufferRef& input);
     bool MakeCopyGeometry(const Storage& s, u32 level, u32 layer, const VC::CopyRegion& region,
                           u32 row_stride, u32 image_stride, u64 buffer_offset,
                           CopyGeometry& out, bool mirror_y = false) const;
@@ -1031,6 +1037,17 @@ private:
     DrawContext& draw;
     const vk::DeviceDispatch& command_dispatch;
 
+    std::map<u64, BufferRef> gathered_inputs;
+    StagedVertexPages gathered_pages;
+    u64 gathered_mapping{};
+    u64 gathered_generation{};
+    void DiscardGatheredInputs() {
+        if (!gathered_inputs.empty()) {
+            gathered_inputs.clear();
+            gathered_pages.Clear();
+        }
+    }
+
     std::vector<Segment> segments;
     std::vector<std::pair<VkSemaphore, u64>> pending_waits;
     ConditionPrefetch condition_prefetch;
@@ -1125,6 +1142,7 @@ private:
 };
 
 void Recorder::BeginSegment(bool keep_shadows) {
+    DiscardGatheredInputs();
     in_segment_end = false;
     Segment segment;
     segment.raw = impl.AcquireCommandBuffer();
@@ -2026,6 +2044,9 @@ void Recorder::NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_m
         impl.gpu_writes.Note(pool.address + offset, pool.address + offset + size, flight.seq,
                              impl.completed_seq.load(std::memory_order_acquire));
     }
+    if (!gathered_inputs.empty() && gathered_pages.MayOverlap(pool.address + offset, size)) {
+        DiscardGatheredInputs();
+    }
     draw.OnPoolWrite(pool, offset, size);
     condition_prefetch.Invalidate(pool, offset, size);
     if (invalidate_mirror) {
@@ -2293,9 +2314,137 @@ bool Recorder::ResolveRef(const VC::TextureRef& ref, Storage*& storage,
     return true;
 }
 
+bool Recorder::GatherInput(u64 address, u64 size, BufferRef& input) {
+    if (!size || address + size < address) {
+        return false;
+    }
+    const u64 generation = impl.pool_generation.load(std::memory_order_acquire);
+    if (gathered_mapping != impl.mkw_mapping_generation || gathered_generation != generation ||
+        draw.HasInlineUpdates() || !linear_writebacks.empty() || HostReportsPending()) {
+        DiscardGatheredInputs();
+    }
+    const u64 end = address + size;
+    const auto cached = gathered_inputs.find(end);
+    if (cached != gathered_inputs.end() && size <= cached->second.range) {
+        ++impl.draw_resources->counters.virtual_input_reuses;
+        input = cached->second;
+        input.offset += input.range - size;
+        input.range = size;
+        return true;
+    }
+    const auto it = impl.pools_by_address.upper_bound(address);
+    if (it == impl.pools_by_address.begin()) {
+        return false;
+    }
+    const Pool& pool = *std::prev(it)->second;
+    const u64 start = address - pool.address;
+    if (!pool.IsVirtual() || start >= pool.size || size > pool.size - start) {
+        return false;
+    }
+    if (size > VERTEX_STAGE_LIMITS.max_total_bytes - flight.gathered_input_budget_used) {
+        ++impl.draw_resources->counters.virtual_input_budget_skips;
+        return false;
+    }
+    auto run = pool.virtual_runs.upper_bound(start);
+    if (run == pool.virtual_runs.begin()) {
+        return false;
+    }
+    --run;
+    boost::container::small_vector<MirrorUploadSpan, 8> spans;
+    for (u64 pos = start; pos < start + size; ++run) {
+        if (run == pool.virtual_runs.end() || run->first > pos) {
+            return false;
+        }
+        const auto& mapping = run->second;
+        const u64 skip = pos - run->first;
+        const auto found = impl.pools.find(mapping.physical_serial);
+        if (skip >= mapping.size || found == impl.pools.end()) {
+            return false;
+        }
+        Pool& physical = *found->second;
+        const u64 bytes = (std::min)(mapping.size - skip, start + size - pos);
+        if ((physical.flags & PoolFlag::Virtual) != 0 || mapping.physical_offset > physical.size ||
+            skip > physical.size - mapping.physical_offset ||
+            bytes > physical.size - mapping.physical_offset - skip) {
+            return false;
+        }
+        spans.push_back({&physical, mapping.physical_offset + skip, bytes});
+        pos += bytes;
+    }
+    if (spans.size() < 2) {
+        return false;
+    }
+    for (const auto& span : spans) {
+        impl.EnsureBacking(*span.pool);
+        if (span.pool->backing == Pool::Backing::None || !span.pool->Handle()) {
+            return false;
+        }
+    }
+    BufferRef result;
+    if (!draw.AllocGatheredInput(address, size, result)) {
+        return false;
+    }
+    const bool suspended = HostSuspendCondition();
+    SCOPE_EXIT {
+        if (suspended) {
+            HostResumeCondition();
+        }
+    };
+    EndDrawPass(BreakCause::MirrorUpload);
+    for (const auto& span : spans) {
+        span.pool->resolved = true;
+        impl.NoteUse(*span.pool, flight.seq);
+        FlushLinearWritebacks(span.pool, span.offset, span.offset + span.size);
+        ResolveCounterBatchIfOverlapping(*span.pool, span.offset, span.size);
+        draw.FlushShadowsOverlapping(*span.pool, span.offset, span.size);
+    }
+    boost::container::small_vector<MirrorUploadSpan, 8> uploads;
+    boost::container::small_vector<BufferRef, 8> sources;
+    for (const auto& span : spans) {
+        auto& source = sources.emplace_back();
+        source.buffer = span.pool->Handle();
+        source.offset = span.offset;
+        if (span.pool->backing == Pool::Backing::Mirror) {
+            const auto* split = span.pool->FindSplitRun(span.offset, span.size);
+            if (split && !span.pool->HasPendingMirrorWrite(span.offset, span.size)) {
+                source.buffer = *split->imported.buffer;
+                source.offset -= split->offset;
+            } else {
+                uploads.push_back(span);
+            }
+        }
+    }
+    UploadRanges({uploads.data(), uploads.size()});
+    FlushPending(true);
+    u64 dst = result.offset;
+    boost::container::small_vector<VkBufferCopy, 8> copies;
+    for (size_t i = 0; i < spans.size();) {
+        const VkBuffer buffer = sources[i].buffer;
+        copies.clear();
+        do {
+            const auto& span = spans[i];
+            copies.push_back({.srcOffset = sources[i].offset, .dstOffset = dst, .size = span.size});
+            gathered_pages.Note(span.pool->address + span.offset, span.size);
+            dst += span.size;
+            ++i;
+        } while (i < spans.size() && sources[i].buffer == buffer);
+        Cmd().CopyBuffer(buffer, result.buffer, copies);
+    }
+    MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    gathered_mapping = impl.mkw_mapping_generation;
+    gathered_generation = generation;
+    gathered_inputs.insert_or_assign(end, result);
+    input = result;
+    return true;
+}
+
 bool Recorder::ResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
-                                std::string_view op, bool flush_shadows, bool resolve_reports) {
+                                std::string_view op, bool flush_shadows, bool resolve_reports,
+                                BufferRef* input) {
     if (!impl.ResolveBuffer(address, size, pool, offset)) {
+        if (input && GatherInput(address, size, *input)) {
+            return true;
+        }
         const std::string reason = impl.DescribeUnresolved(address, size);
         if (reason.find("virtual") != std::string::npos) {
             impl.stats.virtual_unresolved.fetch_add(1, std::memory_order_relaxed);

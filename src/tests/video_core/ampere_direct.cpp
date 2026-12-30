@@ -1572,6 +1572,78 @@ TEST_CASE("Direct Ampere translates surface stores and atomics with a register h
     CHECK(rejects({{0x02027394U, 0x20000001U, 0x009ee008U, Sched}}));
 }
 
+TEST_CASE("Direct Ampere reads a fragment sample index with PIXLD.MY_INDEX",
+          "[ampere_direct][video_core][pixld]") {
+    const std::array<Instruction, 4> code{{
+        {{0x00007925U, 0U, 0x000ec000U, 0x000e2200U}},
+        {{0x00017925U, 0U, 0x000ec000U, 0x000e6200U}},
+        {{0x00027925U, 0U, 0x000ec000U, 0x000e6200U}},
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code, {}, {}, Shader::Stage::Fragment);
+    CHECK(program.info.uses_sample_id);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::SampleId) >= 1);
+    auto variant = code;
+    variant[0].words[2] ^= 1U << 14;
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(variant)));
+    variant = code;
+    variant[0].words[2] ^= 1U << 17;
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(variant)));
+}
+
+TEST_CASE("Direct Ampere reads signed 2D offsets after a uniform-handle coordinate pair",
+          "[ampere_direct][video_core][tld]") {
+    using Shader::IR::Opcode;
+    using Shader::IR::Value;
+    const std::array<Instruction, 7> code{{
+        {{0xff067ab9U, 0x00800800U, 0x00000800U, Sched}},
+        {{0x001c7802U, 23U, 0x00000f00U, Sched}},
+        {{0x001d7802U, 42U, 0x00000f00U, Sched}},
+        {{0x000c7802U, 0x8765ff7dU, 0x00000f00U, Sched}},
+        {{0x1c0c7f66U, 0x3000060cU, 0x0c9e1715U, 0x00214200U}},
+        {{0xff007388U, 12U, 4U << 9, Sched}},
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    REQUIRE(CountOpcode(program, Opcode::ImageFetch) == 1);
+    for (const auto* block : program.blocks) {
+        for (const auto& inst : block->Instructions()) {
+            if (inst.GetOpcode() != Opcode::ImageFetch) {
+                continue;
+            }
+            const auto* coords = inst.Arg(1).TryInstRecursive();
+            REQUIRE(coords);
+            REQUIRE(coords->GetOpcode() == Opcode::CompositeConstructU32x2);
+            CHECK(coords->Arg(0) == Value{23U});
+            CHECK(coords->Arg(1) == Value{42U});
+            const auto* offset = inst.Arg(2).TryInstRecursive();
+            REQUIRE(offset);
+            REQUIRE(offset->GetOpcode() == Opcode::CompositeConstructU32x2);
+            CHECK(offset->Arg(0) == Value{static_cast<u32>(-3)});
+            CHECK(offset->Arg(1) == Value{7U});
+            CHECK(inst.Arg(3) == Value{0U});
+        }
+    }
+    auto variant = code;
+    variant[4] = Instruction{{0x14047f66U, 0x30000611U, 0x0c9e1711U, 0x002f4200U}};
+    CHECK(static_cast<bool>(AnalyzeProgram(variant)));
+    variant[4].words[0] |= 1U << 24;
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(variant)));
+    variant = code;
+    variant[4].words[1] |= 255U;
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(variant)));
+    for (const u32 bit : {13U, 14U, 15U, 16U, 24U}) {
+        variant = code;
+        variant[4].words[2] |= 1U << bit;
+        CHECK_FALSE(static_cast<bool>(AnalyzeProgram(variant)));
+    }
+    variant = code;
+    variant[4].words[1] |= 1U << 31;
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(variant)));
+}
+
 TEST_CASE("Direct Ampere offsets the texel coordinates of a 2D array fetch",
           "[ampere_direct][video_core][ampere_array_fetch]") {
     using Shader::IR::Opcode;
