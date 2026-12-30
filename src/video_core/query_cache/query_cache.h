@@ -274,7 +274,13 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         return;
     }
     DAddr cpu_addr = *cpu_addr_opt;
-    u8* const pointer = impl->device_memory.template GetPointer<u8>(cpu_addr);
+    u8* const pointer = [&] {
+        const auto lock = impl->device_memory.LockMappingsForRead();
+        return impl->device_memory.template GetPointer<u8>(cpu_addr);
+    }();
+    if (!pointer) {
+        return;
+    }
     if constexpr (requires { impl->runtime.InvalidateHostQuery(cpu_addr); }) {
         impl->runtime.InvalidateHostQuery(cpu_addr);
     }
@@ -353,7 +359,24 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             }
         } else if (write_result) {
             const u32 value = static_cast<u32>(query_base->value);
-            std::memcpy(pointer, &value, sizeof(value));
+            const bool written = [&] {
+                const auto lock = impl->device_memory.LockMappingsForRead();
+                auto* const current = impl->device_memory.GetSpan(query_cpu_addr, sizeof(value));
+                if (current != pointer) {
+                    return false;
+                }
+                std::memcpy(current, &value, sizeof(value));
+                return true;
+            }();
+            if (!written) {
+                query_base->flags |= QueryFlagBits::IsInvalidated;
+                Tegra::Nx2SemaphoreWaiters::Get().Note(
+                    query_cpu_addr, value, Tegra::Nx2SemaphoreWaiters::Event::Dropped);
+                if (!is_synced) {
+                    impl->pending_unregister.push_back(query_location);
+                }
+                return;
+            }
         }
         if (write_result ||
             (HostQueryReadbackEnabled() &&
@@ -504,6 +527,9 @@ bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
             it_current = it_current_2;
         }
         auto* query = impl->ObtainQuery(it_current->second);
+        if (!query || True(query->flags & QueryFlagBits::IsInvalidated)) {
+            return VideoCommon::LookupData{.address = cpu_addr, .found_query = nullptr};
+        }
         qc_dirty |= True(query->flags & QueryFlagBits::IsHostManaged) &&
                     False(query->flags & QueryFlagBits::IsGuestSynced);
         return VideoCommon::LookupData{
@@ -651,7 +677,7 @@ void QueryCacheBase<Traits>::InvalidateQuery(QueryCacheBase<Traits>::QueryLocati
 template <typename Traits>
 bool QueryCacheBase<Traits>::IsQueryDirty(QueryCacheBase<Traits>::QueryLocation location) {
     auto* query_base = impl->ObtainQuery(location);
-    if (!query_base) {
+    if (!query_base || True(query_base->flags & QueryFlagBits::IsInvalidated)) {
         return false;
     }
     return True(query_base->flags & QueryFlagBits::IsHostManaged) &&
@@ -661,7 +687,7 @@ bool QueryCacheBase<Traits>::IsQueryDirty(QueryCacheBase<Traits>::QueryLocation 
 template <typename Traits>
 bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLocation location) {
     auto* query_base = impl->ObtainQuery(location);
-    if (!query_base) {
+    if (!query_base || True(query_base->flags & QueryFlagBits::IsInvalidated)) {
         return false;
     }
     if (HostQueryReadbackEnabled() &&

@@ -303,15 +303,36 @@ TEST_CASE("Nx2Perf compute: a delivered report is not republished over a cpu res
     Settings::values.current_gpu_accuracy = Settings::GpuAccuracy::High;
     Settings::values.gpu_fence_behavior.SetValue(Settings::GpuFenceBehavior::Default);
     rasterizer.defer = true;
-    std::memset(page, 0, 16);
-    cache.CounterReport(0x10000, QueryType::Payload, QueryPropertiesFlags::IsAFence, 5, 0);
-    REQUIRE(rasterizer.pending.size() == 1);
-    rasterizer.pending.front()();
-    rasterizer.pending.clear();
-    REQUIRE(device_memory.Read<u32>(0x1000) == 12U);
-    device_memory.Write<u32>(0x1000, 0U);
-    REQUIRE(device_memory.Read<u32>(0x1000) == 0U);
-    CHECK_FALSE(cache.SemiFlushRegion(0x1000, sizeof(u32)));
-    CHECK(device_memory.Read<u32>(0x1000) == 0U);
-    cache.UnregisterPending();
+    SECTION("drop a four-byte result when the device backing no longer exists") {
+        std::memset(page, 0x5a, sizeof(u32));
+        const auto freed_before = runtime.streamer.freed;
+        cache.CounterReport(0x10000, QueryType::Payload, QueryPropertiesFlags::IsAFence, 5, 0);
+        REQUIRE(rasterizer.pending.size() == 1);
+        device_memory.Unmap(0x1000, 0x1000);
+        rasterizer.pending.front()();
+        rasterizer.pending.clear();
+        CHECK(True(runtime.streamer.query.flags & VideoCommon::QueryFlagBits::IsInvalidated));
+        CHECK_FALSE(True(runtime.streamer.query.flags & VideoCommon::QueryFlagBits::IsGuestSynced));
+        u32 unchanged{};
+        std::memcpy(&unchanged, page, sizeof(unchanged));
+        CHECK(unchanged == 0x5a5a5a5aU);
+        CHECK_FALSE(cache.SemiFlushRegion(0x1000, sizeof(u32)));
+        cache.UnregisterPending();
+        CHECK(runtime.streamer.freed == freed_before + 1);
+        cache.CounterReport(0x10000, QueryType::Payload, QueryPropertiesFlags::IsAFence, 5, 0);
+        CHECK(rasterizer.pending.empty());
+    }
+    SECTION("preserve a cpu reset after normal delivery") {
+        std::memset(page, 0, 16);
+        cache.CounterReport(0x10000, QueryType::Payload, QueryPropertiesFlags::IsAFence, 5, 0);
+        REQUIRE(rasterizer.pending.size() == 1);
+        rasterizer.pending.front()();
+        rasterizer.pending.clear();
+        REQUIRE(device_memory.Read<u32>(0x1000) == 12U);
+        device_memory.Write<u32>(0x1000, 0U);
+        REQUIRE(device_memory.Read<u32>(0x1000) == 0U);
+        CHECK_FALSE(cache.SemiFlushRegion(0x1000, sizeof(u32)));
+        CHECK(device_memory.Read<u32>(0x1000) == 0U);
+        cache.UnregisterPending();
+    }
 }
