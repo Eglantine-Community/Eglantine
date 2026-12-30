@@ -596,6 +596,49 @@ reports fell from 41.58 to 17.51 ms. At 2,048 reports it was 5.40 and 5.50 ms.
 Two Hyrule Field runs per build on the automatic path gave 26.54 and 26.53
 presents/s overall, with no measurable gameplay improvement.
 
+### Bounded NVN imports on Linux
+
+The old automatic policy on the 16 GB Ryzen 7 7840HS and RTX 4060 Laptop
+used device-local mirrors. In Hyrule Field, copying GPU results back to the
+guest took about 7.5 ms of completion worker CPU time per present. Limiting
+imports to CPU-uncached pools in a diagnostic build left most of that cost.
+Importing contiguous CPU-cached pools as well avoided the large readbacks.
+
+The [automatic Linux limits](../user/Performance.mdx#nvn-memory-use-on-linux)
+apply to live imports, including pools still in use by Vulkan after guest
+destruction. Bounded mode imports an eligible pool on demand without
+importing adjacent pages. A failed attempt returns its capacity. The guest
+backing remains pinned until the Vulkan buffer and device memory retire.
+The `[host-import-budget]` tests cover admission, fallback and retirement,
+including a Linux backing-store release while the GPU timeline is held.
+
+Each scene ran in mirror, bounded, bounded, mirror order with a fresh copy
+of the same warm cache for every run. ScarletNX AOT compiled between
+74,850 and 75,123 functions per process. Each run used Low accuracy,
+1x resolution, unlocked speed and four 240-present camera sweeps. Frame
+generation, reactive flushing, GPU thread pinning and detailed timing were
+off. Rates use total presents divided by total time across the two runs.
+The steady window excludes the first sweep. Game FPS is the median of the
+two whole-run sample medians. GPU use and worker times cover steady play.
+
+| Save | Automatic policy | Presents/s | Steady presents/s | Game FPS | GPU use | Completion CPU ms/present |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Hyrule Field | Mirrors | 26.19 | 27.25 | 25.98 | 51% | 7.53 |
+| Hyrule Field | Bounded imports | 39.71 | 43.53 | 42.91 | 64% | 0.58 |
+| Kakariko Village | Mirrors | 27.00 | 28.35 | 28.46 | 48.5% | 7.96 |
+| Kakariko Village | Bounded imports | 39.25 | 42.10 | 42.87 | 57.25% | 0.65 |
+
+Minimum available system memory ranged from 368 to 963 MiB over
+the eight runs. The admission threshold applies at allocation time and
+cannot guarantee free memory later in loading or play. Other GPUs, longer
+sessions and memory-constrained systems can have different results.
+
+Two single-run controls on the updated binary gave 26.89 steady presents/s
+in Hyrule Field with imports disabled and 46.56 with unrestricted imports.
+The latter reported 1,432 MiB of cumulative imports, compared with 447 and
+474 MiB in the bounded trials. Available system memory fell to 255 MiB with
+unrestricted imports. The import totals include allocations later released.
+
 ## ScarletNX and the render follower on the experimental branch
 
 The port uses the timing, display pacing, memory tracking and buffer binding code from `nx2-experimental` at `14d0072fa5`. The follower remains opt-in. Forced fence releases still wait for the release to land, including at High accuracy.

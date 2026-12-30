@@ -22,6 +22,7 @@
 #include "common/game_presets.h"
 #include "common/assert.h"
 #include "common/logging.h"
+#include "common/memory_detect.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/switches.h"
@@ -239,6 +240,13 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     if (vma_device_strict) {
         LOG_INFO(Render_Vulkan, "[nvn] device-local allocations: strict (EDEN_NX2_TRY_VMA_DEVICE_STRICT), "
                                 "over the budget they stay device-local, host memory last");
+    }
+    if (options.host_import_limit == 0) {
+        options.allow_host_import = false;
+    } else if (options.host_import_limit) {
+        const auto& limits = device.GetPhysical().GetProperties().limits;
+        import_budget = std::make_shared<HostImportBudget>(*options.host_import_limit,
+                                                           limits.maxMemoryAllocationCount);
     }
     importer.emplace(device, vma);
     if (device.IsBufferDeviceAddressSupported() && device.IsShaderInt64Supported()) {
@@ -849,10 +857,6 @@ Context::Impl::~Impl() {
     for (const auto& [serial, pool] : pools) {
         static_cast<void>(serial);
         if (pool) {
-            UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
-            for (Pool::SplitRun& run : pool->split_runs) {
-                UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
-            }
             FreeWarmRuns(pool->warm_runs);
         }
     }
@@ -861,11 +865,6 @@ Context::Impl::~Impl() {
     if (sparse_pages) {
         ASSERT_MSG(sparse_pages.use_count() == 1, "a sparse backing outlives the context");
         sparse_pages.reset();
-    }
-    for (const auto& chunk : import_chunks) {
-        if (chunk) {
-            UnpinImportedHost(chunk->pin_memory, chunk->pin_host, chunk->pin_size);
-        }
     }
     import_chunks.clear();
     import_chunk_index.Clear();
@@ -2357,7 +2356,7 @@ Context::Context(const Device& device, Scheduler& scheduler, PresentManager& pre
           device, scheduler.submit_mutex,
           std::make_unique<PresentManagerTarget>(device, present_manager, render_window),
           ContextOptions{
-              .allow_host_import = !MemoryPolicy::AutoDisableHostImport(
+              .host_import_limit = MemoryPolicy::HostImportLimit(
 #ifdef __linux__
                   true,
 #else
@@ -2365,7 +2364,7 @@ Context::Context(const Device& device, Scheduler& scheduler, PresentManager& pre
 #endif
                   device.GetPhysical().GetProperties().deviceType ==
                       VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,
-                  HostImporter::QueryPhysicalMemory().total, device.GetMainHeapSize(),
+                  Common::GetMemInfo().TotalPhysicalMemory, device.GetMainHeapSize(),
                   Common::Switch::Get("EDEN_NX2_NVN_NO_HOST_IMPORT") != nullptr),
               .in_pass_queries = Settings::values.nvn_in_pass_queries.GetValue(),
               .shader_notify = &shader_notify,

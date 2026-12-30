@@ -26,16 +26,58 @@ using Nvn::ImageCacheBudget;
 using Nvn::MemoryFacts;
 using Nvn::MemoryPolicy;
 
-TEST_CASE("nvn memory: automatic host import fallback is narrowly scoped", "[nvn]") {
-    const auto disabled = MemoryPolicy::AutoDisableHostImport;
-    CHECK(disabled(true, true, 16_GiB, 8188_MiB, false));
-    CHECK(disabled(true, true, 8_GiB, 7_GiB, false));
-    CHECK_FALSE(disabled(false, true, 16_GiB, 8_GiB, false));
-    CHECK_FALSE(disabled(true, false, 16_GiB, 8_GiB, false));
-    CHECK_FALSE(disabled(true, true, 0, 8_GiB, false));
-    CHECK_FALSE(disabled(true, true, 16_GiB + 1, 8_GiB, false));
-    CHECK_FALSE(disabled(true, true, 16_GiB, 7_GiB - 1, false));
-    CHECK_FALSE(disabled(true, true, 16_GiB, 8_GiB, true));
+TEST_CASE("NVN limits guest page imports on Linux hosts with little physical memory",
+          "[nvn][host-import-budget]") {
+    const auto limit = MemoryPolicy::HostImportLimit;
+    CHECK(limit(true, true, 16_GiB, 8188_MiB, false) == 512_MiB);
+    CHECK(limit(true, true, 14_GiB, 7_GiB, false) == 512_MiB);
+    CHECK(limit(true, true, 14_GiB - 1, 7_GiB, false) == 0);
+    CHECK(limit(true, true, 8_GiB, 7_GiB, false) == 0);
+    CHECK_FALSE(limit(false, true, 16_GiB, 8_GiB, false));
+    CHECK_FALSE(limit(true, false, 16_GiB, 8_GiB, false));
+    CHECK(limit(true, true, 0, 8_GiB, false) == 0);
+    CHECK_FALSE(limit(true, true, 0, 8_GiB, true));
+    CHECK_FALSE(limit(true, true, 16_GiB + 1, 8_GiB, false));
+    CHECK_FALSE(limit(true, true, 16_GiB, 7_GiB - 1, false));
+    CHECK_FALSE(limit(true, true, 16_GiB, 8_GiB, true));
+}
+
+TEST_CASE("NVN demand imports return unused capacity after failure and retirement",
+          "[nvn][host-import-budget]") {
+    auto budget = std::make_shared<Nvn::HostImportBudget>(192_MiB, 8);
+    constexpr u64 base = 1_GiB;
+    Nvn::HostImportReservation large;
+    CHECK_FALSE(large.TryReserve(budget, base, 0, 2_GiB));
+    CHECK_FALSE(large.TryReserve(budget, base, 128_MiB + 1, 2_GiB));
+    CHECK_FALSE(large.TryReserve(budget, base, 128_MiB, 896_MiB - 1));
+    REQUIRE(large.TryReserve(budget, base, 128_MiB, 896_MiB));
+    CHECK_FALSE(large.TryReserve(budget, base, 1_MiB, 2_GiB));
+    CHECK(budget->Remaining() == 64_MiB);
+    CHECK_FALSE(budget->Overlaps(base - 1, 1));
+    CHECK(budget->Overlaps(base - 1, 2));
+    CHECK(budget->Overlaps(base, 1));
+    CHECK_FALSE(budget->Overlaps(base + 128_MiB, 1));
+    CHECK_FALSE(budget->Overlaps(base + 1, 0));
+    {
+        Nvn::HostImportReservation other;
+        CHECK_FALSE(other.TryReserve(budget, base, 64_MiB + 1, 2_GiB));
+        REQUIRE(other.TryReserve(budget, base, 64_MiB, 2_GiB));
+        CHECK(budget->Remaining() == 0);
+        large.Release();
+        large.Release();
+        CHECK(budget->Remaining() == 128_MiB);
+        CHECK(budget->Overlaps(base, 4));
+        CHECK_FALSE(budget->Overlaps(base + 64_MiB, 1));
+        REQUIRE(large.TryReserve(budget, base, 64_MiB, 2_GiB));
+        Nvn::HostImportReservation third;
+        CHECK_FALSE(third.TryReserve(budget, base, 1_MiB, 2_GiB));
+        CHECK(budget->Remaining() == 64_MiB);
+    }
+    CHECK(budget->Remaining() == 128_MiB);
+    CHECK(budget->Overlaps(base, 4));
+    large.Release();
+    CHECK_FALSE(budget->Overlaps(base, 4));
+    CHECK(budget->Remaining() == 192_MiB);
 }
 
 struct Card {

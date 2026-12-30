@@ -15,6 +15,7 @@ struct MemoryInfo {
     u64 CommitLimitMemory{};
 };
 
+[[nodiscard]] u64 GetAvailablePhysicalMemory();
 [[nodiscard]] const MemoryInfo& GetMemInfo();
 
 }

@@ -8030,6 +8030,10 @@ bool Recorder::ResolveReportPairQuietly(u64 address, Pool*& pool_a, u64& offset_
         if (!impl.ResolveBuffer(at, sizeof(u64), pool, offset)) {
             return false;
         }
+        if (impl.import_budget && pool->pending.load(std::memory_order_acquire) &&
+            (pool->flags & PoolFlag::CpuNoAccess) == 0) {
+            return false;
+        }
         impl.EnsureBacking(*pool);
         if (pool->backing == Pool::Backing::None) {
             return false;

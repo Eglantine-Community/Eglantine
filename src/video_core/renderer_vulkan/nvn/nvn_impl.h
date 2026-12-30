@@ -149,6 +149,7 @@ struct Pool {
     std::atomic<bool> pending{false};
     std::atomic<bool> released{false};
     bool upload_pending{false};
+    HostImportReservation import_reservation;
     std::shared_ptr<ImportedChunk> chunk;
     ImportedBuffer imported;
     vk::Buffer buffer;
@@ -264,16 +265,10 @@ struct Pool {
         std::shared_ptr<ImportedChunk> window;
         ImportedBuffer imported;
         u64 device_address{};
-        Common::HostMemory* pin_memory{};
-        const void* pin_host{};
-        u64 pin_size{};
     };
     std::vector<SplitRun> split_runs;
     std::vector<SplitRun> warm_runs;
     u64 warm_offset{};
-    Common::HostMemory* pin_memory{};
-    const void* pin_host{};
-    u64 pin_size{};
     [[nodiscard]] const SplitRun* FindSplitRun(u64 offset, u64 range_size) const noexcept {
         if (range_size == 0) {
             return nullptr;
@@ -827,10 +822,14 @@ struct Context::Impl {
     std::optional<VkExtent2D> upscaler_fsr_extent;
     std::optional<VkExtent2D> final_fsr_extent;
     std::optional<HostImporter> importer;
+    std::shared_ptr<HostImportBudget> import_budget;
     std::atomic<bool> host_import_disabled{false};
     [[nodiscard]] bool HostImportEnabled() const noexcept {
         return options.allow_host_import && importer && importer->Available() &&
                !host_import_disabled.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] bool CanPreloadImports() const noexcept {
+        return !import_budget && HostImportEnabled();
     }
     bool dlss_depth_missing_logged{};
     struct GameDlssTarget {
@@ -1795,9 +1794,7 @@ struct Context::Impl {
     };
     bool UploadPoolRanges(std::span<const PoolUpload> ranges, bool in_use);
     VkResult ImportPoolBuffer(Pool& pool, u8* host, std::string& error);
-    void PinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size,
-                         const void* range_host, u64 range_size);
-    void UnpinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size);
+    void PinImportedHost(std::optional<ImportedHostPin>& pin, const void* host, u64 size);
     void CreateTextureNow(const VC::TextureDesc& desc);
     [[nodiscard]] std::shared_ptr<Texture> BuildTexture(const VC::TextureDesc& desc);
     [[nodiscard]] std::shared_ptr<Texture> TargetAlias(const Texture& texture,

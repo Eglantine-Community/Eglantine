@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <string>
 #include <vector>
@@ -36,13 +37,30 @@ constexpr VkBufferUsageFlags POOL_BUFFER_USAGE =
 constexpr VkBufferUsageFlags POOL_BUFFER_USAGE_ADDRESSABLE =
     POOL_BUFFER_USAGE | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
+class ImportedHostPin {
+public:
+    ImportedHostPin(Common::HostMemory& backing, const void* address, u64 length);
+    ImportedHostPin(ImportedHostPin&& other) noexcept;
+    ImportedHostPin(const ImportedHostPin&) = delete;
+    ImportedHostPin& operator=(const ImportedHostPin&) = delete;
+    ImportedHostPin& operator=(ImportedHostPin&&) = delete;
+    ~ImportedHostPin();
+
+private:
+    Common::HostMemory* memory;
+    const void* host;
+    u64 size;
+};
+
 struct ImportedBuffer {
+    std::optional<ImportedHostPin> pin;
     vk::DeviceMemory memory;
     vk::Buffer buffer;
     VkDeviceSize size{};
 };
 
 struct ImportedChunk {
+    std::optional<ImportedHostPin> pin;
     vk::DeviceMemory memory;
     u8* host{};
     VkDeviceSize size{};
@@ -51,16 +69,6 @@ struct ImportedChunk {
     u64 guest_base{};
     vk::Buffer address_buffer;
     u64 device_address{};
-    Common::HostMemory* pin_memory{};
-    const void* pin_host{};
-    u64 pin_size{};
-};
-
-struct HostWindow : ImportedChunk {
-    HostWindow() = default;
-    HostWindow(const HostWindow&) = delete;
-    HostWindow& operator=(const HostWindow&) = delete;
-    ~HostWindow();
 };
 
 class ImportedChunkIndex {

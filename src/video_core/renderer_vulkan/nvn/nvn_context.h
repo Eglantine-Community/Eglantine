@@ -80,6 +80,7 @@ public:
 
 struct ContextOptions {
     bool allow_host_import{true};
+    std::optional<u64> host_import_limit;
     bool background_backing{true};
     std::chrono::milliseconds parked_timeout{5000};
     bool allow_conditional_rendering{true};

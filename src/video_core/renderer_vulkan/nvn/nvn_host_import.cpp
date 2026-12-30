@@ -7,6 +7,7 @@
 #include <chrono>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 #ifdef __linux__
 #include <sys/mman.h>
@@ -16,11 +17,25 @@
 
 #include <fmt/format.h>
 
+#include "common/host_memory.h"
 #include "video_core/renderer_vulkan/nvn/nvn_host_import.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vma.h"
 
 namespace Vulkan::Nvn {
+
+ImportedHostPin::ImportedHostPin(Common::HostMemory& backing, const void* address, u64 length)
+    : memory{backing.PinHostRange(address, length) ? &backing : nullptr}, host{address},
+      size{length} {}
+
+ImportedHostPin::ImportedHostPin(ImportedHostPin&& other) noexcept
+    : memory{std::exchange(other.memory, nullptr)}, host{other.host}, size{other.size} {}
+
+ImportedHostPin::~ImportedHostPin() {
+    if (memory) {
+        memory->UnpinHostRange(host, size);
+    }
+}
 
 namespace {
 
@@ -445,9 +460,11 @@ bool HostImporter::ProbeSharedMapping(VkBufferUsageFlags usage, std::string& err
         return true;
     }
     static_cast<volatile u8*>(ptr)[0] = 0;
-    ImportedBuffer probe_buf;
-    const VkResult result = Import(ptr, size, usage, probe_buf, error);
-    probe_buf = {};
+    VkResult result;
+    {
+        ImportedBuffer probe_buf;
+        result = Import(ptr, size, usage, probe_buf, error);
+    }
     munmap(ptr, static_cast<size_t>(size));
     close(fd);
     out_result = result;

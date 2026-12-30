@@ -28,6 +28,7 @@
 #include "common/game_presets.h"
 #include "common/host_memory.h"
 #include "common/literals.h"
+#include "common/memory_detect.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "video_core/nvn/guest_layouts.h"
@@ -6907,6 +6908,140 @@ TEST_CASE("nvn memory: lazy STORAGE_BIT and format-list upgrade preserves conten
         }
     }
 }
+
+TEST_CASE("NVN host import limits keep unused pools pending and fall back to mirrors",
+          "[nvn][memory][host-import-budget]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 base = 0x5000'0000;
+    FakeMemory memory;
+    memory.Add(base, 8_MiB, 65536);
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.host_import_limit = 2_MiB});
+    impl.guest.store(&memory);
+    for (u64 serial = 1; serial <= 4; ++serial) {
+        impl.CreatePoolNow({.serial = serial,
+                            .guest_address = base + (serial - 1) * 2_MiB,
+                            .size = 2_MiB,
+                            .flags = POOL_CPU_CACHED});
+    }
+    REQUIRE_FALSE(impl.CanPreloadImports());
+    REQUIRE(impl.import_budget);
+    for (u64 serial = 1; serial <= 4; ++serial) {
+        CHECK(impl.pools.at(serial)->pending.load());
+        CHECK_FALSE(impl.PrepareGuestVisibleBacking(*impl.pools.at(serial)));
+        CHECK(impl.pools.at(serial)->pending.load());
+    }
+    if (!impl.HostImportEnabled() || impl.importer->Alignment() > 65536 ||
+        impl.importer->Alignment() <= 1) {
+        SKIP("Vulkan host import unavailable or unsuitable alignment");
+    }
+    if (Common::GetAvailablePhysicalMemory() < 832_MiB) {
+        SKIP("insufficient memory for a demand import");
+    }
+    impl.EnsureBacking(*impl.pools.at(1));
+    REQUIRE(impl.pools.at(1)->backing == Nvn::Pool::Backing::Imported);
+    CHECK(impl.import_budget->Remaining() == 0);
+    CHECK_FALSE(impl.pools.at(1)->chunk);
+    CHECK(impl.OverlapsImportedGuestRange(base + 1_MiB, 1));
+    CHECK_FALSE(impl.OverlapsImportedGuestRange(base + 2_MiB, 1));
+    impl.EnsureBacking(*impl.pools.at(2));
+    REQUIRE(impl.pools.at(2)->backing == Nvn::Pool::Backing::Mirror);
+    impl.pools.at(1)->last_use_seq = 5;
+    impl.DestroyNow(1);
+    impl.completed_seq = 4;
+    impl.RetireCompleted();
+    CHECK(impl.OverlapsImportedGuestRange(base, 1));
+    CHECK(impl.import_budget->Remaining() == 0);
+    impl.completed_seq = 5;
+    impl.RetireCompleted();
+    CHECK_FALSE(impl.OverlapsImportedGuestRange(base, 1));
+    CHECK(impl.import_budget->Remaining() == 2_MiB);
+
+    constexpr u64 odd = base + 8_MiB;
+    memory.Add(odd, 128_KiB, 65536);
+    impl.CreatePoolNow({.serial = 5,
+                        .guest_address = odd + 1,
+                        .size = 64_KiB,
+                        .flags = POOL_CPU_CACHED});
+    impl.EnsureBacking(*impl.pools.at(5));
+    CHECK(impl.stats.host_import_failures.load() == 1);
+    CHECK(impl.pools.at(5)->backing == Nvn::Pool::Backing::Mirror);
+    CHECK_FALSE(impl.OverlapsImportedGuestRange(odd, 128_KiB));
+    CHECK(impl.import_budget->Remaining() == 2_MiB);
+
+    constexpr u64 split = base + 9_MiB;
+    memory.Add(split, 64_KiB, 65536);
+    memory.Add(split + 64_KiB, 64_KiB, 65536);
+    impl.raw_split_import = true;
+    impl.CreatePoolNow({.serial = 6,
+                        .guest_address = split,
+                        .size = 128_KiB,
+                        .flags = POOL_CPU_CACHED});
+    impl.EnsureBacking(*impl.pools.at(6));
+    CHECK(impl.pools.at(6)->backing == Nvn::Pool::Backing::Mirror);
+    CHECK(impl.pools.at(6)->split_runs.empty());
+    CHECK(impl.import_budget->Remaining() == 2_MiB);
+    impl.PrepareRawPointer(base + 4_MiB);
+    CHECK(impl.pools.at(3)->backing == Nvn::Pool::Backing::Imported);
+    CHECK(impl.import_budget->Remaining() == 0);
+    impl.PrepareRawPointer(base + 6_MiB);
+    CHECK(impl.pools.at(4)->backing == Nvn::Pool::Backing::Mirror);
+    CHECK(impl.pools.at(4)->raw_mirror_enabled);
+    CHECK(impl.import_budget->Remaining() == 0);
+}
+
+#ifdef __linux__
+TEST_CASE("NVN imported backing stays mapped until the last GPU use retires",
+          "[nvn][memory][host-import-budget][import-retirement]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 base = 0x6000'0000;
+    constexpr size_t size = 2_MiB;
+    PagedMemory memory{base, size / PagedMemory::PAGE, size};
+    memory.Map(base, 0, size);
+    auto& backing = *memory.HostMemoryBacking();
+    const auto clear = [&] {
+        backing.BackingBasePointer()[0] = 42;
+        backing.MarkDirty(0, 64_KiB);
+        backing.ClearBackingRegion(0, 64_KiB, 0);
+        return backing.IsBackingHole(0, 64_KiB);
+    };
+    if (!clear()) {
+        SKIP("the host cannot punch holes in guest RAM");
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.host_import_limit = size});
+    impl.guest.store(&memory);
+    if (!impl.HostImportEnabled() || Common::GetAvailablePhysicalMemory() < 832_MiB) {
+        SKIP("guest memory import unavailable");
+    }
+    std::string error;
+    VkResult result{};
+    if (!impl.importer->ProbeSharedMapping(impl.pool_usage, error, result)) {
+        SKIP(error);
+    }
+    impl.CreatePoolNow({.serial = 1,
+                        .guest_address = base,
+                        .size = size,
+                        .flags = POOL_CPU_CACHED});
+    impl.EnsureBacking(*impl.pools.at(1));
+    REQUIRE(impl.pools.at(1)->backing == Nvn::Pool::Backing::Imported);
+    CHECK_FALSE(clear());
+    impl.pools.at(1)->last_use_seq = 3;
+    impl.DestroyNow(1);
+    impl.completed_seq = 2;
+    impl.RetireCompleted();
+    CHECK_FALSE(clear());
+    impl.completed_seq = 3;
+    impl.RetireCompleted();
+    CHECK(clear());
+}
+#endif
 
 TEST_CASE("nvn memory: early backing leaves GPU-only pools and later guest writes alone",
           "[nvn][memory][pool]") {
