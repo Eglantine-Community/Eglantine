@@ -343,7 +343,7 @@ Item {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
-                C.Slider {
+                SettingsSlider {
                     id: slider
                     Layout.fillWidth: true
                     Layout.preferredHeight: 28
@@ -363,37 +363,6 @@ Item {
                         root.row.sliderValue = root.row.sliderReversed
                                                 ? (root.row.sliderMinimum + root.row.sliderMaximum - value)
                                                 : value;
-                    }
-                    handle: Rectangle {
-                        x: slider.leftPadding + (slider.horizontal
-                                                 ? slider.visualPosition * (slider.availableWidth - width)
-                                                 : (slider.availableWidth - width) / 2)
-                        y: slider.topPadding + (slider.horizontal
-                                                ? (slider.availableHeight - height) / 2
-                                                : slider.visualPosition * (slider.availableHeight - height))
-                        implicitWidth: 16
-                        implicitHeight: 16
-                        radius: 8
-                        color: slider.pressed ? theme.midlight : theme.base
-                        border.width: slider.visualFocus ? 2 : 1
-                        border.color: slider.enabled ? (slider.visualFocus ? theme.highlight : theme.highlight)
-                                                     : theme.border
-                    }
-                    background: Rectangle {
-                        x: slider.leftPadding
-                        y: slider.topPadding + (slider.availableHeight - height) / 2
-                        implicitWidth: 200
-                        implicitHeight: 6
-                        width: slider.availableWidth
-                        height: implicitHeight
-                        radius: 3
-                        color: theme.midlight
-                        Rectangle {
-                            width: slider.visualPosition * parent.width
-                            height: parent.height
-                            radius: 3
-                            color: slider.enabled ? theme.highlight : theme.mid
-                        }
                     }
                 }
                 Text {

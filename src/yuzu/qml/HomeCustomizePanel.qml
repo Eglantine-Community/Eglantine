@@ -436,6 +436,7 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
+                uniformCellSizes: true
                 spacing: 8
 
                 Repeater {
@@ -580,7 +581,7 @@ Item {
                 }
             }
 
-            C.Slider {
+            SettingsSlider {
                 id: iconSlider
                 Layout.fillWidth: true
                 from: 0

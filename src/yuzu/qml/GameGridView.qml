@@ -10,6 +10,7 @@ GridView {
 
     property Item tooltipHost: null
     required property QtObject startupReveal
+    required property bool reflowing
     readonly property int cardMargin: 8
     readonly property int iconSize: library.iconSize
     readonly property int artworkWidth: library.cartridge ? Math.round(iconSize * 232 / 324) : iconSize
@@ -26,7 +27,6 @@ GridView {
                                               Math.max(120, artworkWidth + 4 * cardMargin))
 
     model: library.flatRows
-    readonly property bool reflowing: width !== parent.width
     focus: true
     activeFocusOnTab: true
     leftMargin: 8

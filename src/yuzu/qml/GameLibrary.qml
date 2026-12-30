@@ -152,6 +152,8 @@ Rectangle {
             GameGridView {
                 id: gridView
                 startupReveal: reveal
+                reflowing: !root.overlay && (detailsPanel.dragging || customizePanel.dragging
+                                             || root.gridReserved !== root.reserved)
                 objectName: "gameGrid"
                 width: root.width - root.gridReserved
                 height: parent.height
