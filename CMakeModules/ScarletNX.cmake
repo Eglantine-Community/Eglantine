@@ -87,7 +87,7 @@ if (APPLE)
         -DCMAKE_OSX_ARCHITECTURES=arm64
         -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
         -DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT})
-    set(SCARLETNX_RTLIB_ELF_CC "" CACHE FILEPATH "Unwrapped compiler for ScarletNX ELF runtime on Darwin")
+    set(SCARLETNX_RTLIB_ELF_CC "" CACHE FILEPATH "Unwrapped compiler for ScarletNX embedded runtime objects on Darwin")
     if (SCARLETNX_RTLIB_ELF_CC)
         list(APPEND snx_platform_args "-DSNX_RTLIB_ELF_CC=${SCARLETNX_RTLIB_ELF_CC}")
     endif()
