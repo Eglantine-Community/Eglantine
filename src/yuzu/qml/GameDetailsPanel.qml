@@ -16,6 +16,24 @@ Item {
     readonly property int overlaySize: 28
     property bool technicalOpen: false
 
+    component ArtworkButton: LibraryIconButton {
+        required property bool revealed
+        visible: opacity > 0
+        enabled: revealed
+        opacity: revealed ? 1 : 0
+        scale: 0.85 + 0.15 * opacity
+        width: root.overlaySize
+        height: root.overlaySize
+        iconSize: 20
+        flat: false
+        iconSource: root.iconUrl("paintbrush", theme.windowText)
+        tooltipHost: root.tooltipHost
+
+        Behavior on opacity {
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+    }
+
     function tr(text) {
         return qsTranslate("GameDetailsPanel", text);
     }
@@ -210,36 +228,24 @@ Item {
                     onClicked: details.close()
                 }
 
-                LibraryIconButton {
+                ArtworkButton {
                     id: bannerEdit
                     x: closeButton.x - width - 8
                     y: closeButton.y
-                    width: root.overlaySize
-                    height: root.overlaySize
-                    iconSize: 20
-                    flat: false
-                    visible: header.canEdit && (header.overBanner || hovered || activeFocus)
-                    iconSource: root.iconUrl("paintbrush", theme.windowText)
+                    revealed: header.canEdit && (header.overBanner || hovered || activeFocus)
                     toolTip: root.tr("Change Banner")
-                    tooltipHost: root.tooltipHost
                     onClicked: {
                         const pos = mapToItem(null, 0, height);
                         details.artworkMenu(true, pos.x, pos.y);
                     }
                 }
 
-                LibraryIconButton {
+                ArtworkButton {
                     id: iconEdit
                     x: iconFrame.x + iconFrame.width - width - 4
                     y: iconFrame.y + iconFrame.height - height - 4
-                    width: root.overlaySize
-                    height: root.overlaySize
-                    iconSize: 20
-                    flat: false
-                    visible: header.canEdit && (header.overIcon || hovered || activeFocus)
-                    iconSource: root.iconUrl("paintbrush", theme.windowText)
+                    revealed: header.canEdit && (header.overIcon || hovered || activeFocus)
                     toolTip: root.tr("Change Icon")
-                    tooltipHost: root.tooltipHost
                     onClicked: {
                         const pos = mapToItem(null, 0, height);
                         details.artworkMenu(false, pos.x, pos.y);

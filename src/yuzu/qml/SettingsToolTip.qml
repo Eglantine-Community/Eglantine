@@ -9,6 +9,7 @@ C.Popup {
 
     property string text: ""
     property bool active: false
+    property bool animated: false
     property int delay: 500
     property Item anchorItem: null
     property Item host: null
@@ -18,6 +19,16 @@ C.Popup {
     padding: 8
     width: Math.min(380, parent ? Math.max(160, parent.width - 16) : 380)
     height: tipText.implicitHeight + 16
+
+    enter: Transition {
+        enabled: root.animated
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 130; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: 130; easing.type: Easing.OutCubic }
+    }
+    exit: Transition {
+        enabled: root.animated
+        NumberAnimation { property: "opacity"; to: 0; duration: 85 }
+    }
 
     background: Rectangle {
         radius: 6

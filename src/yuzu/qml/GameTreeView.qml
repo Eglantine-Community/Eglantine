@@ -201,6 +201,7 @@ ListView {
         }
 
         SettingsToolTip {
+            animated: true
             host: view.tooltipHost
             anchorItem: row
             active: rowMouse.containsMouse && row.toolTip.length > 0 && !pathMouse.containsMouse
@@ -217,6 +218,9 @@ ListView {
             radius: view.cardRadius
             color: row.current ? (view.activeFocus ? colors.selected : colors.selectedUnfocused)
                                : (rowMouse.containsMouse ? colors.hover : colors.card)
+            Behavior on color {
+                ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+            }
 
             GameArt {
                 id: art

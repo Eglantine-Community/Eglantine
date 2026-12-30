@@ -161,6 +161,7 @@ GridView {
         }
 
         SettingsToolTip {
+            animated: true
             host: view.tooltipHost
             anchorItem: card
             active: cellMouse.overCard && cell.toolTip.length > 0
@@ -177,6 +178,9 @@ GridView {
             color: cell.current ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 110 / 255)
                  : cellMouse.overCard ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 45 / 255)
                  : "transparent"
+            Behavior on color {
+                ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+            }
 
             GameArt {
                 id: art
