@@ -646,7 +646,12 @@ Item {
             ctx.save();
             if (a.transform) {
                 const m = parseTransform(a.transform);
-                ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+                if (m[1] === 0 && m[2] === 0) {
+                    ctx.translate(m[4], m[5]);
+                    ctx.scale(m[0], m[3]);
+                } else {
+                    ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+                }
             }
             if (style.opacity !== inherited.opacity && a.opacity !== undefined) {
                 ctx.globalAlpha *= Math.max(0, Math.min(1, Number(a.opacity)));
