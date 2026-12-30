@@ -636,8 +636,6 @@ QmlMenuBar::QmlMenuBar(QWidget* parent) : QQuickWidget{parent}, theme_{new Setti
         setFixedHeight(qCeil(root->implicitHeight()));
     }
     qApp->installEventFilter(this);
-    connect(qApp, &QGuiApplication::paletteChanged, this,
-            [this](const QPalette& palette) { theme_->Update(palette); });
 }
 
 QmlMenuBar::~QmlMenuBar() {

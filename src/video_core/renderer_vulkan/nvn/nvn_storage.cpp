@@ -163,6 +163,9 @@ bool Context::Impl::TakePoolCpuWrites(Pool& pool) {
             }
             if (index < pool.mirror_pages.size()) {
                 pool.SetMirrorPageTrusted(index, false);
+                if (!pool.split_runs.empty()) {
+                    pool.mirror_pages[index].hash_valid = false;
+                }
                 if (pool.raw_written_through &&
                     pool.mirror_pages[index].raw_epoch != pool.split_raw_epoch_seen) {
                     pool.mirror_pages[index].valid = false;

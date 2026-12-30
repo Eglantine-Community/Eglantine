@@ -615,6 +615,7 @@ add_library(core STATIC
     hle/service/i2c.h
     hle/service/wlan.cpp
     hle/service/wlan.h
+    internal_network/bounded_query.h
     internal_network/emu_net_state.cpp
     internal_network/emu_net_state.h
     internal_network/network.cpp

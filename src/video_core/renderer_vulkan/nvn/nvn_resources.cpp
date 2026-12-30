@@ -766,6 +766,13 @@ void Context::Impl::EnsureBacking(Pool& pool) {
                 pool.buffer = CreatePoolMirrorBuffer(pool.address, pool.size);
                 pool.InitMirrorPages(
                     static_cast<size_t>((pool.size + Pool::MIRROR_PAGE - 1) / Pool::MIRROR_PAGE));
+                const VkPhysicalDeviceMemoryProperties memory =
+                    device.GetPhysical().GetMemoryProperties().memoryProperties;
+                const u32 type = pool.buffer.Location().memory_type;
+                pool.buffer_in_vram =
+                    type < memory.memoryTypeCount &&
+                    (memory.memoryTypes[type].propertyFlags &
+                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
                 RawMemoryChanged();
                 if (!pool.split_runs.empty()) {
                     split_alias_generation.fetch_add(1, std::memory_order_release);
@@ -1464,7 +1471,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         .levels = d.levels,
         .samples = d.samples,
         .flags_class = d.flags & (TexFlag::Sparse | TexFlag::Linear | TexFlag::LinearRenderTarget |
-                                   TexFlag::MinimalLayout),
+                                   TexFlag::MinimalLayout | TexFlag::SingleGobLayout),
         .stride = d.stride,
         .pkg_block_h = d.pkg_block_h,
         .bytes_per_block = layout.bytes_per_block,

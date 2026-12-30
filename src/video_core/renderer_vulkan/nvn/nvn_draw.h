@@ -81,6 +81,12 @@ struct TargetBinding {
     std::shared_ptr<Texture> native;
 };
 
+enum class SplitMirror : u8 {
+    Current,
+    Stale,
+    Unfit,
+};
+
 struct MirrorUploadSpan {
     Pool* pool;
     u64 offset;
@@ -149,6 +155,15 @@ public:
         for (const MirrorUploadSpan& range : ranges) {
             HostUploadRange(*range.pool, range.offset, range.size);
         }
+    }
+    virtual SplitMirror HostSplitMirror(Pool& pool, u64 offset, u64 size) {
+        static_cast<void>(pool);
+        static_cast<void>(offset);
+        static_cast<void>(size);
+        return SplitMirror::Unfit;
+    }
+    virtual void HostKeepSplitMirrors(std::span<const MirrorUploadSpan> ranges) {
+        static_cast<void>(ranges);
     }
     virtual bool HostMirrorNeedsUpload(Pool& pool, u64 offset, u64 size) = 0;
     virtual bool HostMirrorHasPendingGpuWrites(Pool& pool, u64 offset, u64 size) {
@@ -664,6 +679,7 @@ private:
     [[nodiscard]] bool TargetOverlapsView(const Storage& storage, const ViewKey& key) const;
     void RecordFeedbackCopies(DrawPlan& plan);
     void PruneFreshFeedback(DrawPlan& plan);
+    void PruneUnchangedFeedback(DrawPlan& plan);
     void FlushInlineUpdates();
 
     [[nodiscard]] std::optional<VkDescriptorBufferInfo> SnapshotUniform(size_t index, u64 address,
@@ -911,6 +927,7 @@ private:
     std::array<VC::DepthRange, MAX_VIEWPORTS> depth_ranges{};
     std::array<f32, 2> viewport_jitter{};
     u32 viewports_set{};
+    u32 viewports_y_negated{};
     u32 scissors_set{};
     std::array<StageBindings, BIND_STAGES> stages{};
     struct CachedBuffer {
@@ -971,6 +988,8 @@ private:
     std::array<u32, 3> compute_thread_group{};
     std::shared_ptr<Texture> movie_network_input;
     u32 movie_network_skip{};
+    u32 movie_network_other{};
+    u64 movie_network_unfinished{};
     u64 memory_prepared_frame{};
 
     struct {
@@ -1149,6 +1168,15 @@ private:
     [[nodiscard]] bool StagedMirrorCurrent(const StagedRange& staged, Pool& pool, u64 offset,
                                            u64 size);
     void StageVertexRanges();
+    struct WantedRange {
+        u64 pool_serial;
+        u64 offset;
+        u64 size;
+    };
+    std::vector<WantedRange> split_wanted;
+    std::vector<MirrorUploadSpan> split_uploads;
+    void KeepSplitVertexRanges();
+    bool SplitVertexServes(BufferRef& ref, u64 size, VtxCov& found);
     ServedVertexRanges served_vertex;
     void VtxCovNoteScan(std::span<const u64> ahead);
     VtxCov VtxCovServeOrMiss(BufferRef& ref, u64 address, u64 size, bool indirect_index,
@@ -1284,6 +1312,9 @@ private:
     std::vector<VkDescriptorImageInfo> scratch_images;
     std::vector<ImageSetWord> image_words;
     ImageSetMemo image_sets;
+    HandleTableMemo handle_tables;
+    [[nodiscard]] std::optional<std::span<const u32>> FilledTableEntries(
+        const VC::DescriptorBinding& binding);
     [[nodiscard]] ImageSetStamp CurrentImageSetStamp() const;
     [[nodiscard]] bool ReadImageSet(const VC::DescriptorLayout& layout);
     std::vector<VkBufferView> scratch_views;

@@ -24,6 +24,7 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/memory.h"
 #include "tests/core/system_test_context.h"
+#include "video_core/control.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/kepler_compute.h"
@@ -35,6 +36,8 @@
 #include "video_core/gpu_split.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/memory_manager.h"
+#include "video_core/mme_dma.h"
+#include "video_core/native_qmd.h"
 #include "video_core/nx2.h"
 #include "tests/video_core/null_rasterizer.h"
 
@@ -2025,4 +2028,257 @@ TEST_CASE("GpuSplit settles queued semaphore, mirror and syncpoint state",
     CHECK_FALSE(settled->release);
     f.memory.SetNativeSyncpointShim(0);
     Tegra::Nx2ClearAsyncReports();
+}
+
+namespace {
+
+std::array<u32, 3> DmaInstruction(u32 operation, u32 source_a, u32 source_b, u32 method, u32 emit,
+                                  bool end = false) {
+    std::array<u32, 3> bits{};
+    const auto field = [&](u32 offset, u32 count, u32 value) {
+        for (u32 bit = 0; bit < count; ++bit) {
+            bits[(offset + bit) / 32] |= ((value >> bit) & 1) << ((offset + bit) % 32);
+        }
+    };
+    field(0, 1, end);
+    field(10, 5, operation);
+    for (u32 lane = 0; lane < 2; ++lane) {
+        field(15 + lane * 36, 5, 24);
+        field(20 + lane * 36, 5, lane == 0 ? source_a : 24);
+        field(25 + lane * 36, 5, lane == 0 ? source_b : 24);
+    }
+    field(30, 16, method);
+    if (method != 0) {
+        field(82, 3, 5);
+        field(85, 4, emit);
+    }
+    return {bits[2], bits[1], bits[0]};
+}
+
+std::vector<u32> DmaMacro(u32 dma) {
+    constexpr u32 load = 28, load_second = 29, zero = 24;
+    std::vector<u32> code;
+    for (const auto instruction : {
+             DmaInstruction(31, load, load_second, 0, 0),
+             DmaInstruction(31, load, load_second, 0, 0),
+             DmaInstruction(0, zero, zero, 0x154, 3),
+             DmaInstruction(0, zero, zero, 0x155, 3),
+             DmaInstruction(0, zero, zero, 0x156, 3),
+             DmaInstruction(0, zero, zero, dma, 3),
+             DmaInstruction(0, zero, zero, 0x156, 3),
+             DmaInstruction(0, zero, zero, 0x15c, 3),
+             DmaInstruction(30, load, zero, 0x156, 1, true),
+             DmaInstruction(0, zero, zero, 0, 0),
+         }) {
+        code.insert(code.end(), instruction.begin(), instruction.end());
+    }
+    return code;
+}
+
+struct GuestPages {
+    static constexpr GPUVAddr GpuAddress = 0x100000;
+    static constexpr DAddr DeviceAddress = 0x10000;
+
+    explicit GuestPages(Fixture& f_) : f{f_}, process{f.system.Kernel()} {
+        auto& table = process.GetPageTable().GetImpl();
+        table.Resize(20, 12);
+        constexpr VAddr virtual_address = 0x4000;
+        auto* backing = f.physical.GetPointerFromRaw<u8>(0x10000);
+        table.entries.GetAndFault(virtual_address >> 12)
+            .Store(false, Common::PageType::Memory, 1,
+                   reinterpret_cast<uintptr_t>(backing) - virtual_address);
+        process.GetMemory().SetCurrentPageTable(process);
+        asid = f.device_memory.RegisterProcess(&process.GetMemory());
+        f.device_memory.BindInterface(&f.rasterizer);
+        f.device_memory.Map(DeviceAddress, virtual_address, 0x1000, asid);
+        f.memory.BindRasterizer(&f.rasterizer);
+        f.memory.Map(GpuAddress, DeviceAddress, 0x1000, Tegra::PTEKind::PITCH, false);
+        channel.memory_manager = std::shared_ptr<Tegra::MemoryManager>{
+            std::shared_ptr<Tegra::MemoryManager>{}, &f.memory};
+    }
+
+    ~GuestPages() {
+        f.device_memory.Unmap(DeviceAddress, 0x1000);
+        f.device_memory.UnregisterProcess(asid);
+        f.system.Kernel().UnregisterKernelObject(&process);
+    }
+
+    Fixture& f;
+    Kernel::KProcess process;
+    Core::Asid asid{};
+    Tegra::Control::ChannelState channel{0};
+};
+
+}
+
+TEST_CASE("MME reductions follow the operation, sign and size fields",
+          "[video_core][maxwell_fast_method][mme_dma]") {
+    using Tegra::MmeDma::Reduce;
+    CHECK(Reduce(0, 0xffffffff, 2) == 1);
+    CHECK(Reduce(0x100, 0xffffffff, 2) == 0x1'0000'0001);
+    CHECK(Reduce(1, 0xffffffff, 2) == 2);
+    CHECK(Reduce(0x11, 0xffffffff, 2) == 0xffffffff);
+    CHECK(Reduce(0x12, 0xffffffff, 2) == 2);
+    CHECK(Reduce(0x102, ~u64{0}, 2) == ~u64{0});
+    CHECK(Reduce(0x112, ~u64{0}, 2) == 2);
+    CHECK(Reduce(3, 6, 0xffffffff) == 7);
+    CHECK(Reduce(3, 7, 7) == 0);
+    CHECK(Reduce(4, 0, 9) == 9);
+    CHECK(Reduce(5, 6, 3) == 2);
+    CHECK(Reduce(6, 6, 3) == 7);
+    CHECK(Reduce(7, 6, 3) == 5);
+    for (u32 operation = 0; operation < 8; ++operation) {
+        for (const u32 value : {0U, 1U, 7U, 0x80000000U, ~0U}) {
+            for (const u32 operand : {0U, 1U, 7U, 0x80000000U, ~0U}) {
+                for (const bool is_signed : {false, true}) {
+                    CAPTURE(operation, value, operand, is_signed);
+                    CHECK(Reduce(operation | (is_signed ? 0x10U : 0U), value, operand) ==
+                          Tegra::ReduceSemaphore(operation, is_signed, value, operand));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("MME DMA writes and reductions reach guest memory from every macro path",
+          "[video_core][maxwell_fast_method][mme_dma]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    f.system.Initialize();
+    GuestPages pages{f};
+    f.rasterizer.InitializeChannel(pages.channel);
+    f.rasterizer.BindChannel(pages.channel);
+    SCOPE_EXIT { f.rasterizer.ReleaseChannel(pages.channel.bind_id); };
+    auto context = std::make_shared<Tegra::NativeMacroContext>();
+    context->engine.native_turing = true;
+    context->compute_engine.native_turing = true;
+    constexpr GPUVAddr target = GuestPages::GpuAddress + 0x20;
+
+    for (const u32 path : {0U, 1U, 2U, 3U}) {
+        CAPTURE(path);
+        const auto maxwell_storage = std::make_unique<Maxwell3D>(f.memory);
+        Maxwell3D& maxwell = *maxwell_storage;
+        maxwell.BindRasterizer(&f.rasterizer);
+        maxwell.SetNativeMacroContext(context);
+        maxwell.SetNativeTuringMacroMode(true);
+        const auto compute_storage =
+            std::make_unique<Tegra::Engines::KeplerCompute>(f.memory);
+        Tegra::Engines::KeplerCompute& compute = *compute_storage;
+        compute.BindRasterizer(&f.rasterizer);
+        compute.SetNativeMacroMode(&context->engine, context->positions, context.get());
+        compute.SetNativeDataRam(&maxwell.GetNativeDataRam());
+        VideoCommon::GpuSplit split;
+        Access::Initialize(split, f.system);
+        u64 position = 0;
+        const bool on_front = path >= 2;
+        const auto call = [&](bool use_compute, u32 method, u32 value, bool last) {
+            if (on_front) {
+                if (use_compute) {
+                    compute.FrontCallMethod(f.system, split, method, value, last, nullptr);
+                } else {
+                    maxwell.FrontCallMethod(f.system, split, method, value, last);
+                }
+            } else if (use_compute) {
+                compute.CallMethod(f.system, method, value, last);
+            } else {
+                maxwell.CallMethod(f.system, method, value, last);
+            }
+        };
+        const auto finish = [&] {
+            while (position < Access::End(split)) {
+                position = Access::Execute(split, position, Access::End(split));
+            }
+        };
+        constexpr u32 write_start = 0x40, reduce_start = 0x60;
+        for (const auto& [start, dma] : {std::pair{write_start, 0x159U}, {reduce_start, 0x15aU}}) {
+            call(false, 0x45, start, true);
+            for (const u32 word : DmaMacro(dma)) {
+                call(false, 0x46, word, true);
+            }
+        }
+        const bool use_compute = path == 1 || path == 3;
+        call(use_compute, 0x47, 5, true);
+        call(use_compute, 0x48, write_start, true);
+        call(use_compute, 0x48, reduce_start, true);
+        const auto run = [&](u32 entry, const std::vector<u32>& parameters) {
+            for (size_t i = 0; i < parameters.size(); ++i) {
+                call(use_compute, 0xe00 + entry * 2, parameters[i], i + 1 == parameters.size());
+            }
+        };
+        const std::array<u32, 3> initial{1, 2, 3};
+        f.memory.WriteBlockUnsafe(target, initial.data(), sizeof(initial));
+        auto& ram = maxwell.GetNativeDataRam();
+        const u32 low = static_cast<u32>(target);
+        run(5, {0x300, 0xffffffff, 0x301, 0x11, 0, low, 0x300, 2, 0x10, 0xabcd, 0x10});
+        CHECK(ram[0x10] == 0xabcd);
+        if (on_front) {
+            CHECK(f.memory.Read<u32>(target) == 1);
+        }
+        finish();
+        CHECK(f.memory.Read<u32>(target) == 0xffffffff);
+        CHECK(f.memory.Read<u32>(target + 4) == 0x11);
+        CHECK(f.memory.Read<u32>(target + 8) == 3);
+        for (u32 repeat = 0; repeat < 2; ++repeat) {
+            run(6, {0x300, 2, 0x301, 0, 0, low, 0x300, 0x100, 0x11, 0x1234, 0x11});
+        }
+        finish();
+        CHECK(ram[0x11] == 0x1234);
+        CHECK(f.memory.Read<u32>(target) == 3);
+        CHECK(f.memory.Read<u32>(target + 4) == 0x12);
+        CHECK(f.memory.Read<u32>(target + 8) == 3);
+        CHECK_FALSE(context->engine.native_execution_failed);
+        CHECK_FALSE(context->compute_engine.native_execution_failed);
+
+        if (use_compute) {
+            const auto other = DmaMacro(0x15b);
+            call(true, 0x45, write_start, true);
+            for (const u32 word : other) {
+                call(true, 0x46, word, true);
+            }
+            run(5, {0x300, 7, 0x301, 8, 0, low, 0x300, 2, 0x12, 0x77, 0x12});
+            finish();
+            CHECK(ram[0x12] == 0x77);
+            CHECK(f.memory.Read<u32>(target) == 3);
+            CHECK_FALSE(context->compute_engine.native_execution_failed);
+        }
+    }
+}
+
+TEST_CASE("Compute macro starts belong to the channel that bound them",
+          "[video_core][maxwell_fast_method][mme_dma]") {
+    Fixture f;
+    auto context = std::make_shared<Tegra::NativeMacroContext>();
+    context->engine.native_turing = true;
+    context->compute_engine.native_turing = true;
+    std::array<u32, 0xc00> ram{};
+    const auto store = [](Tegra::MacroEngine& engine, u32 start, u32 source_value) {
+        engine.ClearCode(start);
+        for (const auto instruction : {DmaInstruction(31, 28, source_value, 0, 0, true),
+                                       DmaInstruction(0, 24, 24, 0, 0)}) {
+            for (const u32 word : instruction) {
+                engine.AddCode(0, word);
+            }
+        }
+    };
+    store(context->engine, 0x10, 28);
+    store(context->engine, 0x20, 24);
+    Tegra::Engines::KeplerCompute first{f.memory}, second{f.memory};
+    for (auto* compute : {&first, &second}) {
+        compute->BindRasterizer(&f.rasterizer);
+        compute->SetNativeMacroMode(&context->engine, context->positions, context.get());
+        compute->SetNativeDataRam(&ram);
+    }
+    const auto bind = [&](auto& compute, u32 start) {
+        compute.CallMethod(f.system, 0x47, 3, true);
+        compute.CallMethod(f.system, 0x48, start, true);
+    };
+    bind(first, 0x10);
+    bind(second, 0x20);
+    first.CallMethod(f.system, 0xe06, 0x55, true);
+    CHECK(ram[0x55] == 0x55);
+    second.CallMethod(f.system, 0xe06, 0x55, true);
+    CHECK(ram[0x55] == 0);
+    first.CallMethod(f.system, 0xe06, 0x55, true);
+    CHECK(ram[0x55] == 0x55);
+    CHECK_FALSE(context->engine.native_execution_failed);
 }

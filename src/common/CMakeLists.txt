@@ -170,6 +170,7 @@ add_library(
     vtx_hle_settings.h
     frame_stats.cpp
     frame_stats.h
+    host_compile_clock.h
     loading_signal.cpp
     loading_signal.h
     diag_request.cpp

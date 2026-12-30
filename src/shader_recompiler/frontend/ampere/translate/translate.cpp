@@ -350,7 +350,7 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         case Sm86::Family::ALD_AST:
             visitor.ALD_AST(insn);
             break;
-        case Sm86::Family::OUT:
+        case Sm86::Family::OUT_EMIT:
             visitor.OUT(insn);
             break;
         case Sm86::Family::ISBE:

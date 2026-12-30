@@ -1049,6 +1049,36 @@ ImageSetStamp DrawContext::CurrentImageSetStamp() const {
             resources.samplers_epoch};
 }
 
+std::optional<std::span<const u32>> DrawContext::FilledTableEntries(
+    const VC::DescriptorBinding& binding) {
+    const u32 stage = static_cast<u32>(binding.stage);
+    const VC::HandleRef& ref = binding.texture;
+    if (ref.source != VC::HandleSource::UniformBuffer || !ref.per_element ||
+        ref.element_stride < sizeof(u32) || VC::IsUniformHandlePair(binding)) {
+        return std::nullopt;
+    }
+    const u8* const block = UniformBlockBytes(stage, ref.slot);
+    if (block == nullptr) {
+        return std::nullopt;
+    }
+    const BufferBinding& buffer = stages[stage].uniform[ref.slot];
+    const u64 begin = u64{ref.byte_offset} + sizeof(u32);
+    const u32 count =
+        begin > buffer.size
+            ? 0
+            : static_cast<u32>((std::min)(u64{binding.count},
+                                          (buffer.size - begin) / ref.element_stride + 1));
+    const HandleTableMemo::Key key{buffer.address + ref.byte_offset, count, ref.element_stride,
+                                   texture_pool_base};
+    const size_t bytes = count != 0 ? size_t{count - 1} * ref.element_stride + sizeof(u32) : 0;
+    return handle_tables.Filled(
+        key, CurrentImageSetStamp(), {block + ref.byte_offset, bytes}, [&](u32 word) {
+            const auto handle = static_cast<u32>(VC::RebaseHandleWord(
+                word, VC::HandleWordKind::Texture, texture_pool_base, sampler_pool_base));
+            return !TextureOfId(VC::TextureIdOf(handle));
+        });
+}
+
 bool DrawContext::ReadImageSet(const VC::DescriptorLayout& layout) {
     image_words.clear();
     UniformBlock block;
@@ -1132,7 +1162,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             return false;
         }
         const auto state = MakeDynamicFixedState(fixed);
-        return !state.depth_write_enable && !state.stencil_test_enable &&
+        return !state.depth_write_enable &&
+               !state.WritesStencil(stencil[0].write_mask, stencil[1].write_mask) &&
                std::ranges::none_of(layout.bindings, [](const VC::DescriptorBinding& binding) {
                    return binding.is_written;
                });
@@ -1783,7 +1814,25 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             const bool is_table = !is_image && count > 1 && !Debug::Tracing();
             bool binding_scaled = false;
             u32 empty_entries = 0;
+            const std::optional<std::span<const u32>> filled =
+                is_table && !images_read ? FilledTableEntries(binding) : std::nullopt;
+            size_t next_filled = 0;
             for (u32 i = 0; i < count; ++i) {
+                if (filled) {
+                    const u32 next =
+                        next_filled < filled->size() ? (*filled)[next_filled++] : count;
+                    if (next != i) {
+                        empty_entries += next - i;
+                        scratch_images.insert(
+                            scratch_images.end(), next - i,
+                            {fallback_sampler, resources.DummyView(DummyViewType(binding.type)),
+                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+                        i = next;
+                        if (i == count) {
+                            break;
+                        }
+                    }
+                }
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
                 const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
                 const bool word_pair = IsUniformHandlePair(texture_ref, sampler_ref);
@@ -2680,7 +2729,8 @@ void DrawContext::RecordFeedbackCopies(DrawPlan& plan) {
                                       {regions.data(), layers});
             host->HostMarkTransferWritten();
             if (DrawResources::Scratch* record = resources.FindScratch(scratch)) {
-                record->copied.Record(copy.source, this, render_target_epoch.value, {0, 1, 0, 1});
+                record->copied.Record(copy.source, this, render_target_epoch.value, {0, 1, 0, 1},
+                                      source.sparse ? 0 : source.content_gen);
             }
             ++counters.placeholder_copies;
             continue;
@@ -2708,7 +2758,8 @@ void DrawContext::RecordFeedbackCopies(DrawPlan& plan) {
         host->HostMarkTransferWritten();
         if (DrawResources::Scratch* record = resources.FindScratch(scratch)) {
             record->copied.Record(copy.source, this, render_target_epoch.value,
-                                  {copy.level, copy.levels, copy.layer, copy.layers});
+                                  {copy.level, copy.levels, copy.layer, copy.layers},
+                                  source.sparse ? 0 : source.content_gen);
         }
         ++counters.feedback_copies;
         ++((source.host.depth || source.host.stencil) ? counters.feedback_depth
@@ -2718,6 +2769,26 @@ void DrawContext::RecordFeedbackCopies(DrawPlan& plan) {
         }
         source.feedback_epoch = render_target_epoch.value;
     }
+}
+
+void DrawContext::PruneUnchangedFeedback(DrawPlan& plan) {
+    std::erase_if(plan.feedback, [&](const DrawPlan::FeedbackCopy& copy) {
+        const DrawResources::Scratch* record = resources.FindScratch(*copy.scratch);
+        const SubresourceSpan wanted =
+            copy.retype_layers != 0 || copy.retype_row
+                ? SubresourceSpan{0, 1, 0, 1}
+                : SubresourceSpan{copy.level, copy.levels, copy.layer, copy.layers};
+        if (!record || copy.scratch->current_layout == VK_IMAGE_LAYOUT_UNDEFINED ||
+            IsBoundTarget(copy.source.get()) ||
+            !record->copied.HoldsContents(copy.source, this, copy.source->content_gen, wanted) ||
+            host->HostNeedsCommands(*copy.source, false)) {
+            return false;
+        }
+        host->HostNoteTouched(copy.source);
+        host->HostNoteTouched(copy.scratch);
+        ++counters.feedback_skipped;
+        return true;
+    });
 }
 
 void DrawContext::PruneFreshFeedback(DrawPlan& plan) {
@@ -2938,6 +3009,7 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             Common::FrameStats::Count(Common::FrameStats::Counter::RepeatSame, repeats.repeated);
         }
     }
+    PruneUnchangedFeedback(plan);
     bool need = false;
     BreakCause cause = BreakCause::FeedbackCopy;
     if (!pass_open && pending_clears.Any()) {

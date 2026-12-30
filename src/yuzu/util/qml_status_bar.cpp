@@ -169,8 +169,6 @@ QmlStatusBar::QmlStatusBar(QWidget* parent)
     rootContext()->setContextProperty(QStringLiteral("statusBar"), this);
     message_timer_.setSingleShot(true);
     connect(&message_timer_, &QTimer::timeout, this, &QmlStatusBar::clearMessage);
-    connect(qApp, &QGuiApplication::paletteChanged, this,
-            [this](const QPalette& palette) { theme_->Update(palette); });
     setSource(QUrl{QStringLiteral("qrc:/qml/StatusBar.qml")});
     if (QQuickItem* root = rootObject()) {
         setFixedHeight(qCeil(root->implicitHeight()));
