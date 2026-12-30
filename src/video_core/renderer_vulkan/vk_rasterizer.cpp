@@ -48,6 +48,7 @@
 #include "core/hle/nvn/hle_running.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/clean_inval_table.h"
+#include "video_core/framebuffer_config.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/control.h"

@@ -35,6 +35,7 @@
 #include "video_core/dirty_flags.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/engines/kepler_compute.h"
+#include "video_core/framebuffer_config.h"
 #include "video_core/guest_memory.h"
 #include "video_core/nx2_draw_stats.h"
 #include "video_core/nx2_hazard.h"

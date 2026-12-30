@@ -9,18 +9,20 @@
 
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <memory>
+#include <vector>
 
-#include "common/bit_field.h"
 #include "common/common_types.h"
-#include "core/hle/service/nvdrv_types.h"
-#include "video_core/cdma_pusher.h"
-#include "video_core/framebuffer_config.h"
 #include "video_core/rasterizer_download_area.h"
 
 namespace Core {
 class System;
+}
+
+namespace Service::Nvidia {
+struct NvFence;
 }
 
 namespace VideoCore {
@@ -32,6 +34,7 @@ class ShaderNotify;
 namespace Tegra {
 class DmaPusher;
 struct CommandList;
+struct FramebufferConfig;
 
 enum class RenderTargetFormat : u32 {
     NONE = 0x0,
