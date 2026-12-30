@@ -5089,6 +5089,7 @@
       "control: LibraryIconButton",
       "control: SettingsButton",
       "objectName: \"carouselNext\"",
+      "objectName: \"carouselPagerBackground\"",
       "objectName: \"carouselPrevious\"",
       "objectName: \"gameCarousel\"",
       "onActivated: (row) => library.activate(row)",
@@ -5198,12 +5199,17 @@
     ],
     "src/yuzu/qml/GameGridView.qml": [
       "Accessible.name: qsTranslate(\"GameList\", \"Games\")",
+      "Accessible.name: title",
+      "Accessible.onPressAction: library.activate(index)",
       "Accessible.role: Accessible.List",
+      "Accessible.role: Accessible.ListItem",
+      "Accessible.selected: current",
       "Component.onCompleted: updateFooterHeight()",
       "Keys.onPressed: (event) => { if (library.handleKey(event.key, currentIndex)) { event.accepted = true; } }",
       "control: MouseArea",
       "control: MouseArea",
       "objectName: \"GameCard\"",
+      "objectName: \"gameGridCard_\" + cell.index",
       "onClicked: (mouse) => { if (mouse.button === Qt.LeftButton && card.contains(mapToItem(card, mouse.x, mouse.y))) { const pos = mapToItem(null, mouse.x, mouse.y); library.clicked(cell.index, pos.x, pos.y); } }",
       "onContentHeightChanged: updateFooterHeight()",
       "onCurrentIndexChanged: library.setCurrentRow(currentIndex)",
@@ -5280,12 +5286,21 @@
     ],
     "src/yuzu/qml/GameTreeView.qml": [
       "Accessible.name: qsTranslate(\"GameList\", \"Games\")",
+      "Accessible.name: title",
+      "Accessible.onPressAction: { if (row.game || row.kind === 2) library.activate(row.index); else if (row.hasChildren) library.treeRows.toggleExpanded(row.index); }",
       "Accessible.role: Accessible.Tree",
+      "Accessible.role: Accessible.TreeItem",
+      "Accessible.selected: current",
       "Component.onCompleted: updateFooterHeight()",
       "Keys.onPressed: (event) => { if (library.handleKey(event.key, currentIndex)) { event.accepted = true; return; } const item = currentItem; if (!item || item.kind !== 1) { return; } if ((event.key === Qt.Key_Left && item.expanded) || (event.key === Qt.Key_Right && !item.expanded && item.hasChildren)) { library.treeRows.toggleExpanded(currentIndex); event.accepted = true; } }",
       "control: MouseArea",
       "control: MouseArea",
       "control: MouseArea",
+      "objectName: \"gameTreeCard_\" + row.index",
+      "objectName: \"gameTreeFocus_\" + row.index",
+      "objectName: \"gameTreeRow_\" + index",
+      "objectName: \"gameTreeSectionIcon_\" + row.index",
+      "objectName: \"gameTreeSection_\" + row.index",
       "onClicked: (mouse) => { if (mouse.button !== Qt.LeftButton || !row.game || !insideCard(mouse)) { return; } if (pathMouse.containsMouse) { library.revealInFileManager(row.path); return; } const pos = mapToItem(null, mouse.x, mouse.y); library.clicked(row.index, pos.x, pos.y); }",
       "onContentHeightChanged: updateFooterHeight()",
       "onCurrentIndexChanged: library.setCurrentRow(currentIndex)",
@@ -6382,6 +6397,7 @@
       "text: progress.label"
     ],
     "src/yuzu/qml/QuickStart.qml": [
+      "accessibleName: qsTr(\"Player 1 device\")",
       "control: Button",
       "control: SettingsButton",
       "control: SettingsButton",
@@ -6403,6 +6419,7 @@
       "control: SettingsComboBox",
       "control: SettingsComboBox",
       "control: TextField",
+      "objectName: \"quickStartControllerCombo\"",
       "onActivated: index => root.importEmulatorIndex = quickStart.emulators[index].value",
       "onActivated: index => root.selectedConsoleMode = quickStart.consoleModes[index].value",
       "onActivated: index => root.selectedController = quickStart.controllers[index].value",
@@ -6475,6 +6492,7 @@
       "qsTr(\"Not installed\")",
       "qsTr(\"Not installed\")",
       "qsTr(\"Player 1 controller: %1\")",
+      "qsTr(\"Player 1 device\")",
       "qsTr(\"Player 1 device\")",
       "qsTr(\"Profile name\")",
       "qsTr(\"Profile: %1\")",
@@ -6818,9 +6836,15 @@
       "toolTip: \"\""
     ],
     "src/yuzu/qml/SettingsComboBox.qml": [
+      "Accessible.description: displayText",
+      "Accessible.name: accessibleName",
+      "Accessible.onPressAction: openPopup()",
+      "Accessible.role: Accessible.ComboBox",
       "Keys.onPressed: function(event) { if (!enabled) { return; } if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (popup.visible) { if (highlightedIndex >= 0 && highlightedIndex < options.length) { root.activated(highlightedIndex); } popup.close(); } else { root.openPopup(); } event.accepted = true; } else if (event.key === Qt.Key_Down) { if (!popup.visible) { root.openPopup(); } else if (highlightedIndex < options.length - 1) { ++highlightedIndex; optionList.positionViewAtIndex(highlightedIndex, ListView.Contain); } event.accepted = true; } else if (event.key === Qt.Key_Up) { if (!popup.visible) { root.openPopup(); } else if (highlightedIndex > 0) { --highlightedIndex; optionList.positionViewAtIndex(highlightedIndex, ListView.Contain); } event.accepted = true; } else if (event.key === Qt.Key_Escape && popup.visible) { popup.close(); event.accepted = true; } }",
+      "accessibleName: displayText",
       "control: MouseArea",
       "control: MouseArea",
+      "objectName: \"settingsComboCurrentIcon\"",
       "onClicked: { root.activated(optionRow.index); popup.close(); root.forceActiveFocus(); }",
       "onClicked: { root.forceActiveFocus(); if (popup.visible) { popup.close(); } else { root.openPopup(); } }",
       "signal activated(int index)",
@@ -7045,10 +7069,13 @@
       "Accessible.checkable: statusItem.checkable",
       "Accessible.checked: statusItem.checked",
       "Accessible.description: statusItem.toolTip",
-      "Accessible.name: statusItem.stretch ? statusBar.message : statusItem.text",
-      "Accessible.role: isButton ? Accessible.Button : Accessible.StaticText",
+      "Accessible.name: statusItem.stretch ? statusBar.message",
+      "Accessible.onPressAction: if (actionable && enabled) statusItem.click()",
+      "Accessible.role: actionable ? Accessible.Button : Accessible.StaticText",
       "Component.onCompleted: report()",
+      "Keys.onPressed: function(event) { if (actionable && enabled && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) { statusItem.click(); event.accepted = true; } }",
       "control: MouseArea",
+      "objectName: statusItem.objectName + \"Delegate\"",
       "onClicked: function(event) { if (event.button === Qt.RightButton) { cell.statusItem.requestContextMenu(event.x, event.y); } else { cell.statusItem.click(); } }",
       "onExited: cell.statusItem.hideToolTip()",
       "onTriggered: cell.statusItem.showToolTip(mouse.mouseX, mouse.mouseY)",
@@ -11453,7 +11480,7 @@
         "src/yuzu/game/carousel_item.h"
       ],
       "owners": [],
-      "source_hash": "ddba109c0376f4ca70541d513cbb849a226ada55d735501ec352b42923a21fe0"
+      "source_hash": "c4a89defe469906447ad21e89a6d2d59f65ad6fd3084222241c01178461aa178"
     },
     "src/yuzu/game/carousel_item.h": {
       "summary": "carousel item desktop frontend declarations. Types: DragSample, GameCarouselItem.",
@@ -11676,7 +11703,7 @@
         "src/yuzu/game/game_rows_model.h"
       ],
       "owners": [],
-      "source_hash": "053f5a4d83ef3991c26ced96aada9ec39d28eca31d415c7da66fd7c49e353c8b"
+      "source_hash": "1e41bfd67b1f0434731d48a876e75be177272581ad9a4ac974cf692b37a731ee"
     },
     "src/yuzu/game/game_rows_model.h": {
       "summary": "game rows model desktop frontend declarations. Types: GameRowsModel.",
@@ -11685,7 +11712,7 @@
         "src/yuzu/game/game_rows_model.cpp"
       ],
       "owners": [],
-      "source_hash": "76172e79e86eca1d97f95d60cac572dce84bc3008e246e8cbc2899bb8c2760a4"
+      "source_hash": "57bd288efa8b2e8c358578203ce6484548e0c5ece25672c6bb046377a67a7b4e"
     },
     "src/yuzu/game/home_backdrop_item.cpp": {
       "summary": "home backdrop item desktop frontend implementation. Types: HomeBackdropItem.",
@@ -13456,7 +13483,7 @@
       "owners": [
         "src/yuzu/configuration/configure_input.cpp"
       ],
-      "source_hash": "e3c0e7388e2464b69b9b7d1fff25185c181edc34850abd604eba61b86facea45"
+      "source_hash": "d2b611ba3a4e6212482cb760896e2bb1aa105b8b034adcb5a650140bfbb8d3bc"
     },
     "src/yuzu/qml/ConfigureInputAdvanced.qml": {
       "summary": "Configure Input Advanced Qt Quick UI component (SettingsPage). Controls: Button, ExtraButtonComboBox, SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsSlider.",
@@ -14819,7 +14846,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "60850d1ab4e3bd56b3b7e426a163f46602db7a1b44d9a054efe193f95399dda9"
+      "source_hash": "872736ae1f26695670b2b2f2f8ed0a18d8821bee8f02d2c3ed3d7b44c8acc419"
     },
     "src/yuzu/qml/GameDetailsPanel.qml": {
       "summary": "Game Details Panel Qt Quick UI component (Item). Controls: AbstractButton, ArtworkButton, Button, LibraryIconButton, MouseArea, SettingsButton.",
@@ -14860,7 +14887,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "6ca50762b83f6b8835a6d4f063e430585fdaca5e0c98e954b61eed9325b1ab2f"
+      "source_hash": "3ae92b0f9c12da7c16b2c4b7e8c7ce5dbdc03be99de2dcf54750d6847ce051a2"
     },
     "src/yuzu/qml/GameGridView.qml": {
       "summary": "Game Grid View Qt Quick UI component (GridView). Controls: MouseArea.",
@@ -14875,7 +14902,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "2f3f95e8b6b4625fc85fe2df09a274c25a1f319dea56e35a72625e5246e7b67a"
+      "source_hash": "a168696625e216097ab36c0b5aca0e002fbaeb4a7265a237717ece14e87afd89"
     },
     "src/yuzu/qml/GameLibrary.qml": {
       "summary": "Game Library Qt Quick UI component (Rectangle).",
@@ -14955,7 +14982,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "97b042840434968ed1b2c0cb3ab176b85f495afa14917b96530d82a4172abcbd"
+      "source_hash": "bce5283ee3854fce7984c949db2b94d281cb719982af825f98a1a9afb232f9fb"
     },
     "src/yuzu/qml/HomeCustomizePanel.qml": {
       "summary": "Home Customize Panel Qt Quick UI component (Item). Controls: AbstractButton, ChoiceButton, LibraryIconButton, MouseArea, ResetButton, SettingsButton.",
@@ -15582,7 +15609,7 @@
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [],
-      "source_hash": "7f47a0b649997eb2a2d973b77732ec392085ed4fcf06bad44de765d3b0a779a6"
+      "source_hash": "568f91902881caa7669221a4ea47f9c48aa16ecba27eacec233bb29977fdc354"
     },
     "src/yuzu/qml/PerformanceVendorPage.qml": {
       "summary": "Performance Vendor Page Qt Quick UI component (Item). Controls: PerformanceFeatureRow, SettingsButton.",
@@ -15810,7 +15837,7 @@
       "owners": [
         "src/yuzu/quick_start_dialog.cpp"
       ],
-      "source_hash": "973e8431c0f563c2686a1d5e6ac9fe4131694878cf76f1eb0475798562366972"
+      "source_hash": "18fbbed519ef02b87f7ac139444a36097c4f2bec92e8520190486ddbbbf8dec6"
     },
     "src/yuzu/qml/RecommendedSettings.qml": {
       "summary": "Recommended Settings Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox.",
@@ -15970,7 +15997,7 @@
       "owners": [
         "src/yuzu/set_play_time_dialog.cpp"
       ],
-      "source_hash": "5fe2dc76b85245e2bfea49f5d5af0e5793ff3f962a5f9beef497a43e2edd8dad"
+      "source_hash": "7715c285ea2b5059adb9cf861b04da1c7d48a7e12b0bd75f0f930c6387971509"
     },
     "src/yuzu/qml/SettingRow.qml": {
       "summary": "Setting Row Qt Quick UI component (Item). Controls: Button, SettingsCheckBox, SettingsComboBox, SettingsRadioButton, SettingsSlider, SettingsSpinBox.",
@@ -16345,7 +16372,7 @@
         "src/yuzu/quick_start_dialog.cpp",
         "src/yuzu/util/qml_message_box.cpp"
       ],
-      "source_hash": "61bf9eecc0a0b7de83be93da6045e65f6e2e0c847f80699ede31aa4ed09c57fb"
+      "source_hash": "28dff8e583fec615521f2251d6b8b7369a507a53b4ce84bc3a26d5dfa5d89cee"
     },
     "src/yuzu/qml/SettingsContextMenu.qml": {
       "summary": "Settings Context Menu Qt Quick UI component (C.Popup). Controls: MouseArea.",
@@ -16792,7 +16819,7 @@
       "owners": [
         "src/yuzu/util/qml_status_bar.cpp"
       ],
-      "source_hash": "b7c44e980daa70f5575efee5e0e3773871ab6ee2180d89971b69a05d0f64bc17"
+      "source_hash": "4964e8d2ed97c6b513a3ecf4b7bec69b575c30ec0bf06d299a3c7f23e0217906"
     },
     "src/yuzu/qml/TesterBuild.qml": {
       "summary": "Tester Build Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox, TextArea, ToolButton.",
@@ -16887,7 +16914,7 @@
       "owners": [
         "src/yuzu/updater/version_manager_dialog.cpp"
       ],
-      "source_hash": "449ebf48e50c1b3863414a82034d0a4677a383c7d2c31c69824896a8d7384c13"
+      "source_hash": "c557686e9f2d577ae2bf950f4d035515c302b2fec8fb1aeefbf5f0699926af9c"
     },
     "src/yuzu/qml/WebApplet.qml": {
       "summary": "Web Applet Qt Quick UI component (Item).",
@@ -17217,7 +17244,7 @@
         "src/yuzu/tests/game_library_ui.h"
       ],
       "owners": [],
-      "source_hash": "37cb157f2a9d96866018ae7a446c580039ae64c6c49fd3692b3da7c17c087ee3"
+      "source_hash": "9768ca81056fcc715b77e5c45ec2dbfff58960cd60722e157bd7f09f1cc99e2e"
     },
     "src/yuzu/tests/game_library_ui.h": {
       "summary": "game library ui desktop UI test declarations.",
@@ -17226,7 +17253,7 @@
         "src/yuzu/tests/game_library_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "cb9280f9759d1756b0ca9101070f6b95132c008a2423ac1fcfdb5c60518e32cf"
+      "source_hash": "e46d70712cda68809099e389b1e712df9abfae31cb9032fab2d119afb2709ae7"
     },
     "src/yuzu/tests/hardware_warning_ui.cpp": {
       "summary": "hardware warning ui desktop UI test implementation.",
@@ -17272,6 +17299,7 @@
         "Backend and V-Cache pinning",
         "Clocks & Memory",
         "CPU",
+        "GPU accuracy",
         "Memory layout and cold hint"
       ],
       "related": [
@@ -17310,7 +17338,7 @@
         "src/yuzu/tests/qml_menu_ui.h"
       ],
       "owners": [],
-      "source_hash": "80e04a56603672042347bd6d31529000c987a4f75a6a546510163ccaef6464c2"
+      "source_hash": "a0054a6da0ca3dac57bff8020890b86ddf47760eed9a89880ece3b83d9c6ba0b"
     },
     "src/yuzu/tests/qml_menu_ui.h": {
       "summary": "qml menu ui desktop UI test declarations.",
@@ -17319,7 +17347,7 @@
         "src/yuzu/tests/qml_menu_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "0ee851b373ae6c625ccc17b3e715715813ca3bb6c95885ca4ecb9675dfe53619"
+      "source_hash": "43cfd367995b8b04a50b96f5db13f6746a92d27b848c0f294ccfa6e92803fc0f"
     },
     "src/yuzu/tests/qml_tab_ui.cpp": {
       "summary": "qml tab ui desktop UI test implementation.",
