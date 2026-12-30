@@ -487,8 +487,8 @@ On the Ocarina of Time Hyrule Field route (`oot-hyrule-field-01`, emulated GPU L
 
 ## ScarletNX and NVN in Hyrule Field
 
-On the Ryzen 7 7840HS and RTX 4060 Laptop (Linux, NVIDIA 620.73.04), the automatic
-memory policy uses device-local mirrors. NVN downloaded roughly 66 MiB per frame.
+The initial Ryzen 7 7840HS and RTX 4060 Laptop runs (Linux, NVIDIA 620.73.04)
+used device-local mirrors. NVN downloaded roughly 66 MiB per frame.
 The old download cache discarded buffers over 16 MiB. Samples on `NvnReplay` led
 from submission finish to `AcquireDownload`. Each baseline logged 720 large
 allocations taking at least 4 ms over the final 720 presents. Those calls
@@ -638,6 +638,27 @@ in Hyrule Field with imports disabled and 46.56 with unrestricted imports.
 The latter reported 1,432 MiB of cumulative imports, compared with 447 and
 474 MiB in the bounded trials. Available system memory fell to 255 MiB with
 unrestricted imports. The import totals include allocations later released.
+
+### Rearming tracked uniform pools
+
+Hyrule Field registered 4,895 pools in one capture. Only 110 had a uniform
+write tracker. The recorder keeps their base addresses in order. At each
+present it looks up the current pool at each address and removes entries
+that no longer have a tracker. The `[snapshot-rearm]` test covers removal,
+replacement at the same address and writes after reuse.
+
+These pairs used the same cache and camera sweeps as the bounded import
+runs, with detailed frame timings and `EDEN_NX2_NVN_NO_HOST_IMPORT=0`
+for both builds. Each scene ran in original, updated, updated, original
+order. Rearm time covers the steady window in milliseconds per present.
+
+| Save | Rearm before | Rearm after | All presents/s before | All after | Steady before | Steady after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hyrule Field | 0.897 | 0.161 | 42.94 | 42.95 | 45.95 | 46.47 |
+| Kakariko Village | 0.956 | 0.193 | 39.36 | 41.30 | 41.29 | 43.80 |
+
+The recorder spent less time rearming pools. In Hyrule Field whole-run
+throughput was essentially unchanged.
 
 ## ScarletNX and the render follower on the experimental branch
 
