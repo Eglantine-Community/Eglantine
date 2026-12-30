@@ -434,9 +434,17 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
                         .count_ref = count,
                         .mesh_dims = p.dims};
     }
+    const u64 alignment = (std::max)(impl.device.GetUniformBufferAlignment(), storage_alignment);
     if (emulated) {
         count.range = COUNT_SIZE;
         for (u32 draw = 0; draw < call.max_draws; ++draw) {
+            u8* bank_cpu = nullptr;
+            const BufferRef bank = AllocArena(DRIVER_BANK_SIZE, alignment, &bank_cpu);
+            if (!bank.buffer) {
+                EndPass(BreakCause::MeshIndirectConvert);
+                host->HostFailed(call.op, "no arena space for the emulated mesh driver bank");
+                return;
+            }
             if (!host->HostBeginRenderCondition()) {
                 break;
             }
@@ -444,6 +452,8 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
             record.offset += static_cast<u64>(draw) * call.stride;
             record.range = MESH_TASKS_1D_COMMAND_SIZE;
             const MeshDraw mesh_draw{.arguments = record, .count = count, .draw_index = draw};
+            mesh_indirect_bank = bank;
+            mesh_indirect_bank_cpu = bank_cpu;
             PreparedDraw prepared;
             HostIndex host_index;
             if (PrepareDraw(MESH_DRAW_MODE, 0, nullptr, prepared, host_index, &mesh_draw)) {
@@ -453,6 +463,8 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
                     impl.stats.indirect_counted_draws.fetch_add(1, std::memory_order_relaxed);
                 }
             }
+            mesh_indirect_bank = {};
+            mesh_indirect_bank_cpu = nullptr;
             host->HostEndRenderCondition();
         }
         return;
@@ -461,7 +473,6 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
         AllocArena(static_cast<u64>(call.max_draws) * MESH_TASKS_3D_COMMAND_SIZE,
                    impl.device.GetStorageBufferAlignment(), nullptr);
     u8* bank_cpu = nullptr;
-    const u64 alignment = (std::max)(impl.device.GetUniformBufferAlignment(), storage_alignment);
     const BufferRef bank = AllocArena(bank_size, alignment, &bank_cpu);
     if (!converted.buffer) {
         EndPass(BreakCause::MeshIndirectConvert);

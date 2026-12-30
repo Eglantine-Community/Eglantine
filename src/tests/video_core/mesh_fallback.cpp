@@ -134,7 +134,7 @@ Profile MakeProfile() {
 
 std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
                              Profile profile = MakeProfile(), bool lane_id = false,
-                             bool ballot = false, bool half_word = false) {
+                             bool ballot = false, bool half_word = false, bool draw_id = false) {
     ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     IR::Program program;
@@ -151,6 +151,11 @@ std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
     program.info.uses_local_invocation_id = true;
     IR::IREmitter ir{block};
     ir.Prologue();
+    if (draw_id) {
+        program.info.loads.Set(IR::Attribute::DrawID);
+        ir.Reference(ir.GetAttributeU32(IR::Attribute::DrawID));
+        ir.Reference(ir.GetAttribute(IR::Attribute::DrawID));
+    }
     if (stage == Stage::Mesh) {
         const IR::U32 index{ballot    ? ir.SubgroupBallot(ir.Imm1(true))
                             : lane_id ? ir.LaneId()
@@ -459,6 +464,25 @@ TEST_CASE("Native mesh ballots use host subgroup lanes and export primitive cull
         return inst.op == spv::Op::OpLoad && inst.operands[2] == lane->operands[0];
     }));
     CHECK(HasBuiltIn(code, spv::BuiltIn::CullPrimitiveEXT));
+}
+
+TEST_CASE("Mesh compute dispatches use one draw per driver bank",
+          "[video_core][spirv][mesh_fallback]") {
+    for (const auto stage : {Stage::Mesh, Stage::Task}) {
+        const auto emit = [stage](bool compute) {
+            return EmitProgram(stage, compute, false, MakeProfile(), false, false, false, true);
+        };
+        const auto native = emit(false);
+        const auto fallback = emit(true);
+        Dump(native, stage == Stage::Mesh ? "native-mesh-draw-id" : "native-task-draw-id");
+        Dump(fallback, stage == Stage::Mesh ? "fallback-mesh-draw-id" : "fallback-task-draw-id");
+        CHECK(HasBuiltIn(native, spv::BuiltIn::DrawIndex));
+        CHECK_FALSE(HasBuiltIn(fallback, spv::BuiltIn::DrawIndex));
+    }
+    const auto clamp = SPIRV::EmitMeshEmulationIndirectClamp(MakeProfile());
+    Dump(clamp, "fallback-indirect-clamp");
+    CHECK(Model(clamp) == spv::ExecutionModel::GLCompute);
+    CHECK(Bindings(clamp) == std::vector<u32>{0, 1, 2, 3});
 }
 
 TEST_CASE("Mesh fallback blocks hold one index per point and two per line",

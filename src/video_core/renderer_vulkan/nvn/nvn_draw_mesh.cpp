@@ -183,10 +183,11 @@ bool DrawContext::PrepareEmulatedMesh(GraphicsPipeline& graphics, DrawPlan& plan
             const u64 skew = ref.offset % alignment;
             return VkDescriptorBufferInfo{ref.buffer, ref.offset - skew, ref.range + skew};
         };
-        const std::array<VkDescriptorBufferInfo, 3> buffers{{
+        const std::array<VkDescriptorBufferInfo, 4> buffers{{
             descriptor(draw.arguments),
             {.buffer = clamped.buffer, .offset = clamped.offset, .range = clamped.range},
             descriptor(draw.count.buffer ? draw.count : draw.arguments),
+            descriptor(mesh_indirect_bank),
         }};
         clamp_constants = {
             .max_groups = group_limit,
@@ -197,6 +198,7 @@ bool DrawContext::PrepareEmulatedMesh(GraphicsPipeline& graphics, DrawPlan& plan
                 sizeof(u32)),
             .draw_index = draw.draw_index,
             .counted = draw.count.buffer != VK_NULL_HANDLE ? 1u : 0u,
+            .first_word = VC::DriverMeshFirstOffset / sizeof(u32),
         };
         clamp_set = allocate_helper(*helpers->indirect_clamp_set_layout, buffers);
         if (clamp_set == VK_NULL_HANDLE) {
@@ -236,7 +238,7 @@ bool DrawContext::PrepareEmulatedMesh(GraphicsPipeline& graphics, DrawPlan& plan
         VkAccessFlags access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
         if (uses_indirect) {
             dst_stages |= VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
-            access |= VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+            access |= VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT;
         }
         host->HostCmd().PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, dst_stages, 0,
                                        VkMemoryBarrier{

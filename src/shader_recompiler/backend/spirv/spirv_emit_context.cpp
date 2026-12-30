@@ -2744,7 +2744,7 @@ void EmitContext::DefineInputs(const IR::Program& program) {
     } else if (loads[IR::Attribute::BaseVertex]) {
         base_vertex = DefineInput(*this, U32[1], true, spv::BuiltIn::BaseVertex);
     }
-    if (loads[IR::Attribute::DrawID]) {
+    if (loads[IR::Attribute::DrawID] && !runtime_info.mesh_as_compute) {
         draw_index = DefineInput(*this, U32[1], true, spv::BuiltIn::DrawIndex);
     }
     if (loads[IR::Attribute::FrontFace]) {

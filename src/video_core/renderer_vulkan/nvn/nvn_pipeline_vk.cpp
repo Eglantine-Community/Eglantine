@@ -503,7 +503,7 @@ const MeshEmulationHelpers* PipelineCache::Impl::GetMeshEmulationHelpers() {
         create(EmitMeshEmulationDistribution(profile, MeshDistribution::DedicatedOutputIndirect), 4,
                sizeof(MeshEmulationDistributionConstants), helpers->indirect_dist_set_layout,
                helpers->indirect_dist_layout, helpers->indirect_dist_pipeline);
-        create(EmitMeshEmulationIndirectClamp(profile), 3,
+        create(EmitMeshEmulationIndirectClamp(profile), 4,
                sizeof(MeshEmulationIndirectConstants), helpers->indirect_clamp_set_layout,
                helpers->indirect_clamp_layout, helpers->indirect_clamp_pipeline);
         mesh_helpers = std::move(helpers);

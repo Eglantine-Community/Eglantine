@@ -867,6 +867,7 @@ std::vector<u32> EmitMeshEmulationIndirectClamp(const Profile& profile) {
     const Id out_args{define_buffer(1, "out_args")};
 
     const Id draw_count{define_buffer(2, "draw_count")};
+    const Id driver_bank{define_buffer(3, "driver_bank")};
     constexpr u32 num_constants{sizeof(MeshEmulationIndirectConstants) / sizeof(u32)};
     std::array<Id, num_constants> members;
     members.fill(u32_type);
@@ -900,14 +901,13 @@ std::vector<u32> EmitMeshEmulationIndirectClamp(const Profile& profile) {
     const Id count_word{push(3)};
     const Id draw_index{push(4)};
     const Id counted{push(5)};
+    const Id first_word{push(6)};
     const Id groups{module.OpLoad(u32_type, word(in_args, argument_word))};
     const Id first{module.OpLoad(
         u32_type, word(in_args, module.OpIAdd(u32_type, argument_word, constant(1))))};
     const Id count{module.OpLoad(u32_type, word(draw_count, count_word))};
-    const Id enabled{module.OpLogicalAnd(
-        bool_type, module.OpIEqual(bool_type, first, constant(0)),
-        module.OpLogicalOr(bool_type, module.OpIEqual(bool_type, counted, constant(0)),
-                           module.OpULessThan(bool_type, draw_index, count)))};
+    const Id enabled{module.OpLogicalOr(bool_type, module.OpIEqual(bool_type, counted, constant(0)),
+                                        module.OpULessThan(bool_type, draw_index, count))};
     const Id clamped{module.OpSelect(u32_type, enabled,
                                      module.OpUMin(u32_type, groups, max_groups), constant(0))};
     module.OpStore(word(out_args, constant(0)), clamped);
@@ -918,6 +918,7 @@ std::vector<u32> EmitMeshEmulationIndirectClamp(const Profile& profile) {
     module.OpStore(word(out_args, constant(4)), constant(1));
     module.OpStore(word(out_args, constant(5)), constant(0));
     module.OpStore(word(out_args, constant(6)), constant(0));
+    module.OpStore(word(driver_bank, first_word), first);
     module.OpReturn();
     module.OpFunctionEnd();
     module.AddEntryPoint(spv::ExecutionModel::GLCompute, main, "main", interfaces);
