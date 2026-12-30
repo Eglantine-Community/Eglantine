@@ -1314,6 +1314,38 @@ copies. An asynchronous dispatch needs stable descriptor and buffer
 data for playback. Starting a list copy earlier must preserve pending
 callbacks and mapping changes.
 
+### Independent emulated GPU repeat on the Core i5-12450H
+
+The second RTX 4060 Laptop host ran Linux 7.0.0-56 with NVIDIA 620.73.04
+and one build of `bdebc7f6fe`. Each save and accuracy used two rounds of
+default, follower, follower, default. Each launch used a fresh copy of the
+same warm ScarletNX AOT profile, BC3, 1x, unlimited speed and no frame
+generation. The follower enabled `EDEN_NX2_RENDER_FOLLOWER` and
+`EDEN_NX2_RENDER_UNLEND` with mesh posting at its default. The memory
+limits differed from the 7840HS experiments.
+
+Each row pools the four runs per mode by elapsed time. The game rate is
+the median of the four run medians. Steady excludes the first of four
+240-present camera sweeps per run. The last two columns show the change
+in steady presents/s with the follower, relative to default within each
+order. SDL samples averaged multiple frames, so they cannot give individual
+present interval percentiles.
+
+| Save | Accuracy | Whole default / follower | Steady default / follower | Game FPS default / follower | Default first | Follower first |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Hyrule Field | Low | 39.03 / 36.91 | 40.49 / 39.00 | 39.96 / 37.95 | -5.87% | -1.48% |
+| Hyrule Field | High | 31.58 / 30.39 | 33.30 / 32.25 | 31.94 / 31.93 | -2.34% | -3.96% |
+| Kakariko | Low | 38.69 / 39.03 | 39.93 / 40.97 | 39.91 / 41.87 | +0.98% | +4.21% |
+| Kakariko | High | 34.17 / 35.39 | 35.62 / 37.38 | 35.92 / 37.91 | +5.08% | +4.81% |
+
+One Low and one High Kakariko follower run lost parts of the character
+and platform in the first capture. Both looked normal in the final
+capture. A separate High sequence showed the same intermittent loss
+after the fade with the follower. The default sequence retained the
+geometry. The visible errors rule out recommending the follower on the
+strength of the higher Kakariko rates. Both modes logged skipped draws
+and unmapped reads. These observations do not isolate a cause.
+
 ### Emulated GPU waits with multithreaded ScarletNX AOT
 
 Four diagnostic runs on the Ryzen 7 7840HS and RTX 4060 Laptop used
