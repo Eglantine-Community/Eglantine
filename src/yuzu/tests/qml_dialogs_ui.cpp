@@ -817,6 +817,51 @@ void QmlDialogsUiTest::lobbyModelFiltersAndSorts() {
     QCOMPARE(model.RoomAt(0)->port, static_cast<u16>(24872));
 }
 
+void QmlDialogsUiTest::recommendedSettingsActionsStayReachable() {
+    UISettings::values.custom_window_decoration = true;
+    WindowDecoration decoration{qApp};
+    TestRecommendedModel model;
+    TestRecommendedDialog model_dialog;
+    class RecommendedTestDialog final : public QmlDialog {
+    public:
+        explicit RecommendedTestDialog(QWidget* parent = nullptr) : QmlDialog(parent) {}
+        using QmlDialog::Expose;
+        using QmlDialog::LoadQml;
+    };
+    RecommendedTestDialog dialog;
+    dialog.Expose(QStringLiteral("recommended"), &model);
+    dialog.Expose(QStringLiteral("dialog"), &model_dialog);
+    dialog.LoadQml(QUrl{QStringLiteral("qrc:/qml/RecommendedSettings.qml")});
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    dialog.resize(dialog.width(), 340);
+    QTest::qWait(20);
+
+    QQuickItem* root = dialog.View()->rootObject();
+    auto* keep = FindItem(root, QStringLiteral("keepButton"));
+    auto* apply = FindItem(root, QStringLiteral("applyButton"));
+    QVERIFY(keep != nullptr);
+    QVERIFY(apply != nullptr);
+    for (QQuickItem* button : {keep, apply}) {
+        const QPointF bottom = button->mapToScene(QPointF{0.0, button->height()});
+        QVERIFY2(bottom.y() <= root->height(),
+                 qPrintable(QStringLiteral("%1 bottom %2 exceeds height %3")
+                                .arg(button->objectName())
+                                .arg(bottom.y())
+                                .arg(root->height())));
+    }
+
+    const QPointF keep_center = keep->mapToScene(keep->boundingRect().center());
+    QTest::mouseClick(dialog.View(), Qt::LeftButton, Qt::NoModifier, keep_center.toPoint());
+    QCOMPARE(model_dialog.keep_calls, 1);
+    const QPointF apply_center = apply->mapToScene(apply->boundingRect().center());
+    QTest::mouseClick(dialog.View(), Qt::LeftButton, Qt::NoModifier, apply_center.toPoint());
+    QCOMPARE(model_dialog.apply_calls, 1);
+    SaveScreenshot(&dialog, QStringLiteral("recommended-settings.png"));
+    dialog.close();
+}
+
 int main(int argc, char** argv) {
     QTemporaryDir scratch;
     if (!scratch.isValid()) {

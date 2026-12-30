@@ -11,6 +11,7 @@
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QScreen>
+#include <QShowEvent>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -213,6 +214,7 @@ RecommendedSettingsDialog::RecommendedSettingsDialog(const Settings::GamePreset&
       game_name{QString::fromUtf8(preset.name)}, can_save{can_save_} {
     setObjectName(QStringLiteral("recommendedSettingsDialog"));
     setWindowTitle(tr("Recommended settings for %1").arg(game_name));
+    setModal(true);
     Expose(QStringLiteral("recommended"), model);
     LoadQml(QUrl{QStringLiteral("qrc:/qml/RecommendedSettings.qml")});
 
@@ -240,9 +242,18 @@ RecommendedSettingsDialog::RecommendedSettingsDialog(const Settings::GamePreset&
         size = size.boundedTo(available);
     }
     resize(size);
+    View()->setFocus(Qt::OtherFocusReason);
 }
 
 RecommendedSettingsDialog::~RecommendedSettingsDialog() = default;
+
+void RecommendedSettingsDialog::showEvent(QShowEvent* event) {
+    QmlDialog::showEvent(event);
+    View()->setFocus(Qt::OtherFocusReason);
+    if (QQuickItem* root = View()->rootObject()) {
+        root->forceActiveFocus(Qt::OtherFocusReason);
+    }
+}
 
 std::set<std::string> RecommendedSettingsDialog::SelectedKeys() const {
     return model->SelectedKeys();

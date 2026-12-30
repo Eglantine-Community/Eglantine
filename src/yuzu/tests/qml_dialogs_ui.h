@@ -5,6 +5,8 @@
 
 #include <QObject>
 #include <QString>
+#include <QVariantList>
+#include <QVariantMap>
 
 class TestNewUserModel : public QObject {
     Q_OBJECT
@@ -60,6 +62,95 @@ signals:
     void imageChanged();
 };
 
+class TestRecommendedModel : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList rows READ rows CONSTANT)
+    Q_PROPERTY(bool hasChanges READ hasChanges CONSTANT)
+    Q_PROPERTY(bool anySelected READ anySelected CONSTANT)
+
+public:
+    explicit TestRecommendedModel(QObject* parent = nullptr) : QObject{parent} {}
+
+    [[nodiscard]] QVariantList rows() const {
+        QVariantList list;
+        for (int i = 0; i < 12; ++i) {
+            list.append(QVariantMap{
+                {QStringLiteral("key"), QStringLiteral("setting%1").arg(i)},
+                {QStringLiteral("label"), QStringLiteral("Recommended setting %1").arg(i)},
+                {QStringLiteral("current"), QStringLiteral("Current")},
+                {QStringLiteral("recommended"), QStringLiteral("Recommended")},
+                {QStringLiteral("alreadySet"), i >= 6},
+                {QStringLiteral("checked"), i < 6},
+            });
+        }
+        return list;
+    }
+    [[nodiscard]] bool hasChanges() const {
+        return true;
+    }
+    [[nodiscard]] bool anySelected() const {
+        return true;
+    }
+
+    Q_INVOKABLE bool isActive(int index) const {
+        return index >= 0 && index < 6;
+    }
+    Q_INVOKABLE void setChecked(int, bool) {}
+
+signals:
+    void rowsChanged();
+    void selectionChanged();
+};
+
+class TestRecommendedDialog : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString gameName READ gameName CONSTANT)
+    Q_PROPERTY(bool canSave READ canSave CONSTANT)
+    Q_PROPERTY(bool saveForGame READ saveForGame WRITE setSaveForGame NOTIFY optionsChanged)
+    Q_PROPERTY(bool skipPrompt READ skipPrompt WRITE setSkipPrompt NOTIFY optionsChanged)
+
+public:
+    explicit TestRecommendedDialog(QObject* parent = nullptr) : QObject{parent} {}
+
+    [[nodiscard]] QString gameName() const {
+        return QStringLiteral("Mario Kart World");
+    }
+    [[nodiscard]] bool canSave() const {
+        return true;
+    }
+    [[nodiscard]] bool saveForGame() const {
+        return save_for_game;
+    }
+    void setSaveForGame(bool value) {
+        save_for_game = value;
+        emit optionsChanged();
+    }
+    [[nodiscard]] bool skipPrompt() const {
+        return skip_prompt;
+    }
+    void setSkipPrompt(bool value) {
+        skip_prompt = value;
+        emit optionsChanged();
+    }
+
+    Q_INVOKABLE void apply() {
+        ++apply_calls;
+    }
+    Q_INVOKABLE void keep() {
+        ++keep_calls;
+    }
+
+    int apply_calls{};
+    int keep_calls{};
+
+signals:
+    void optionsChanged();
+
+private:
+    bool save_for_game{};
+    bool skip_prompt{};
+};
+
 class QmlDialogsUiTest : public QObject {
     Q_OBJECT
 
@@ -88,5 +179,6 @@ private slots:
     void messageBoxPromptsReturnInput();
     void iconChoiceSkipsUnreadableImages();
     void progressDialogBehavesLikeQProgressDialog();
+    void recommendedSettingsActionsStayReachable();
     void lobbyModelFiltersAndSorts();
 };

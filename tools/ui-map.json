@@ -6527,6 +6527,7 @@
       "text: root.summaryLines()"
     ],
     "src/yuzu/qml/RecommendedSettings.qml": [
+      "Component.onCompleted: keepButton.forceActiveFocus()",
       "Keys.onEnterPressed: dialog.apply()",
       "Keys.onEnterPressed: dialog.keep()",
       "Keys.onEscapePressed: dialog.reject()",
@@ -15890,12 +15891,13 @@
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/recommended_settings_dialog.cpp",
+        "src/yuzu/tests/qml_dialogs_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/recommended_settings_dialog.cpp"
       ],
-      "source_hash": "95635a349c0627d8138b815af0f9ffc548253aeb25eeb2d128a6ceae335944c3"
+      "source_hash": "9d833d4f9b27514c4c133907cfc0d6bac3cf88a1dca1f1397f0ff1b4a9e71a2f"
     },
     "src/yuzu/qml/RecommendedSettingsList.qml": {
       "summary": "Recommended Settings List Qt Quick UI component (Rectangle).",
@@ -17050,7 +17052,7 @@
         "src/yuzu/recommended_settings_dialog.h"
       ],
       "owners": [],
-      "source_hash": "83dc5fc4e6984b5bad4a1cad9aaf45b6513671a9892e82c3db57da2e9fb546b4"
+      "source_hash": "2cccd58cef2efb5aee523d85bd53d4a19add3897fe901cc0c630572de3d93bc4"
     },
     "src/yuzu/recommended_settings_dialog.h": {
       "summary": "recommended settings dialog desktop frontend declarations. Types: RecommendedSettingText, RecommendedSettingsDialog, RecommendedSettingsList, RecommendedSettingsModel.",
@@ -17059,7 +17061,7 @@
         "src/yuzu/recommended_settings_dialog.cpp"
       ],
       "owners": [],
-      "source_hash": "7c5ecaced7fd8bb6c5195050dbc100cc8d83c104da53fd08a338d13b63c25104"
+      "source_hash": "99e6c7840444544466a8c06c5be6e40f94d06e0b896cb6987e526bfa6c8841c9"
     },
     "src/yuzu/render/galaxy_mouse_overlay.cpp": {
       "summary": "galaxy mouse overlay desktop frontend implementation. Types: GalaxyMouseOverlay.",
@@ -17318,10 +17320,11 @@
       "keywords": [],
       "related": [
         "src/yuzu/qml/NewUser.qml",
+        "src/yuzu/qml/RecommendedSettings.qml",
         "src/yuzu/tests/qml_dialogs_ui.h"
       ],
       "owners": [],
-      "source_hash": "9045b487bf91327a1ae4cadbd2d234be0c0de37afa2e46d99bc4e8e8576439f6"
+      "source_hash": "afa9c791f077b1de34c8e1dd536ffb6b41d2d147b556df2fedb023505abb13c3"
     },
     "src/yuzu/tests/qml_dialogs_ui.h": {
       "summary": "qml dialogs ui desktop UI test declarations.",
@@ -17330,7 +17333,7 @@
         "src/yuzu/tests/qml_dialogs_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "7799e8561e4a2048a1aeab6b6d79b3d647afe3b21fb7f36f2511dc146bd0e127"
+      "source_hash": "d5bb0c218cdb8b795f07bf36ffe96babdc28f9a94b79c1394a3ea5a292c17164"
     },
     "src/yuzu/tests/qml_menu_ui.cpp": {
       "summary": "qml menu ui desktop UI test implementation.",
