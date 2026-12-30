@@ -167,6 +167,11 @@ if (declarative_sm86_ir)
 endif()
 
 set(ctil_build "${PROJECT_BINARY_DIR}/ctil")
+set(ctil_host_args)
+if (WIN32 AND NOT CMAKE_CROSSCOMPILING)
+    set(ctil_build "${PROJECT_BINARY_DIR}/ctil-ninja")
+    list(APPEND ctil_host_args -G Ninja "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}")
+endif()
 if (EXISTS "${ctil_build}/CMakeCache.txt")
     load_cache("${ctil_build}" READ_WITH_PREFIX ctil_cached_ CMAKE_HOME_DIRECTORY)
     if (NOT ctil_cached_CMAKE_HOME_DIRECTORY STREQUAL "${xspe_SOURCE_DIR}/tools/ctil/host")
@@ -175,11 +180,10 @@ if (EXISTS "${ctil_build}/CMakeCache.txt")
 endif()
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${xspe_SOURCE_DIR}/tools/ctil/host" -B "${ctil_build}"
-    OUTPUT_QUIET
+        ${ctil_host_args}
     COMMAND_ERROR_IS_FATAL ANY)
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --build "${ctil_build}" --config RelWithDebInfo --target ctil1
-    OUTPUT_QUIET
     COMMAND_ERROR_IS_FATAL ANY)
 file(GLOB_RECURSE ctil_programs "${ctil_build}/ctil/ctil1" "${ctil_build}/ctil/ctil1.exe")
 list(GET ctil_programs 0 ctil_program)

@@ -384,7 +384,7 @@ if (WIN32)
 endif()
 
 if(ANDROID)
-    target_link_libraries(common PRIVATE android)
+    target_link_libraries(common PRIVATE android PUBLIC tz)
 endif()
 
 create_target_directory_groups(common)

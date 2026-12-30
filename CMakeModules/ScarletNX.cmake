@@ -90,12 +90,17 @@ cmake_policy(PUSH)
 if (POLICY CMP0225)
     cmake_policy(SET CMP0225 NEW)
 endif()
+set(SCARLETNX_ARCHIVE "" CACHE FILEPATH "Pinned local ScarletNX archive")
+set(snx_url https://codeload.github.com/scarletnx/ScarletNX/tar.gz/e1ceb819bd2b48d11322bafc7852584c6c0a5c84)
+if (SCARLETNX_ARCHIVE)
+    set(snx_url "${SCARLETNX_ARCHIVE}")
+endif()
 ExternalProject_Add(scarletnx-project
     PREFIX "${snx_prefix}"
     SOURCE_DIR "${snx_source}"
     BINARY_DIR "${snx_build}"
     DOWNLOAD_NAME scarletnx-e1ceb81.tar.gz
-    URL https://codeload.github.com/scarletnx/ScarletNX/tar.gz/e1ceb819bd2b48d11322bafc7852584c6c0a5c84
+    URL "${snx_url}"
     URL_HASH SHA512=ad85cd27e1fc109ac753df0dbc5c3c78ca3aa85f0a440ecfefc0e3abedfaad4f01fdd3b587c9bc7d5d4208da8cf95b77ad52262ec8bddfdcb72839266dab8190
     PATCH_COMMAND ${snx_patch_commands}
     CMAKE_GENERATOR "${CMAKE_GENERATOR}"

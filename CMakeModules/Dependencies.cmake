@@ -216,6 +216,7 @@ if (ENABLE_QT)
     if (LINUX OR FREEBSD)
         list(APPEND YUZU_QT_COMPONENTS DBus)
         set(QT_NO_PRIVATE_MODULE_WARNING ON)
+        list(APPEND YUZU_QT_OPTIONAL GuiPrivate)
     endif()
 
     if (YUZU_USE_QT_MULTIMEDIA)

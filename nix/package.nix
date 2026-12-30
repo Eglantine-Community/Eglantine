@@ -52,6 +52,12 @@ let
 
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
 
+  scarletnxArchive = pkgs.fetchurl {
+    name = "scarletnx-e1ceb81.tar.gz";
+    url = "https://codeload.github.com/scarletnx/ScarletNX/tar.gz/e1ceb819bd2b48d11322bafc7852584c6c0a5c84";
+    sha512 = "ad85cd27e1fc109ac753df0dbc5c3c78ca3aa85f0a440ecfefc0e3abedfaad4f01fdd3b587c9bc7d5d4208da8cf95b77ad52262ec8bddfdcb72839266dab8190";
+  };
+
   # Runtime-loaded, never linked: the emulator dlopens it and falls back to its own rumble when it
   # is absent. Packaged here so the store carries the exact version the vendored header describes,
   # and so the binaries can reach it through RPATH instead of an environment variable.
@@ -253,6 +259,7 @@ buildEdenEmulator (
 
     cmakeFlags = [
       "-DCMAKE_BUILD_TYPE=Release"
+      "-DSCARLETNX_ARCHIVE=${scarletnxArchive}"
       "-DBUILD_TESTING=OFF"
       "-DYUZU_ROOM=OFF"
 
