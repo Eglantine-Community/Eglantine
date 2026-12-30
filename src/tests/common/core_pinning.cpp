@@ -258,7 +258,7 @@ TEST_CASE("NVN thread planning stays inside a restricted CPU mask", "[core_pinni
     CHECK(Common::PlanNvnThreadPinning(processors).guest.empty());
 }
 
-TEST_CASE("Four fast and four slow cores get neither the split nor the NVN plan",
+TEST_CASE("Four fast and four slow cores share fast cores across NVN guests",
           "[core_pinning]") {
     std::vector<Common::LogicalProcessor> hybrid;
     for (u32 cpu = 0; cpu < 12; ++cpu) {
@@ -267,11 +267,52 @@ TEST_CASE("Four fast and four slow cores get neither the split nor the NVN plan"
                           12288, 12});
     }
     CHECK_FALSE(IsSplit(hybrid));
-    CHECK(Common::PlanNvnThreadPinning(hybrid).guest.empty());
+    const auto nvn = Common::PlanNvnThreadPinning(hybrid);
+    REQUIRE(nvn.guest.size() == Common::NvnGuestCoreThreads);
+    for (const auto& mask : nvn.guest) {
+        CHECK(mask == std::vector<u32>{0, 1, 2, 3, 4, 5, 6, 7});
+    }
+    CHECK(nvn.replay == std::vector<u32>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
+    CHECK(nvn.encode == nvn.replay);
     const Common::GpuThreadPinning plan = Common::PlanGpuThreadPinning(hybrid);
     CHECK(plan.front == std::vector<u32>{2, 3});
     CHECK(plan.back == std::vector<u32>{4, 5});
     CHECK(plan.guest == std::vector<u32>{0, 1, 6, 7, 8, 9, 10, 11});
+}
+
+TEST_CASE("NVN shared performance cores require a complete hybrid cache domain", "[core_pinning]") {
+    std::vector<Common::LogicalProcessor> cpus;
+    for (u32 cpu = 0; cpu < 12; ++cpu) {
+        const bool fast = cpu >= 4;
+        cpus.push_back({cpu + 8, fast ? 4 + cpu % 4 : cpu, static_cast<u8>(fast), 8, 12288, 12});
+    }
+    const auto plan = Common::PlanNvnThreadPinning(cpus);
+    REQUIRE(plan.guest.size() == Common::NvnGuestCoreThreads);
+    CHECK(plan.guest[0] == std::vector<u32>{12, 13, 14, 15, 16, 17, 18, 19});
+    CHECK(plan.encode == std::vector<u32>{8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19});
+    SECTION("missing sibling") {
+        cpus.pop_back();
+    }
+    SECTION("two caches") {
+        cpus[0].cache_domain = 0;
+    }
+    SECTION("missing topology") {
+        cpus[3].cache_processors = 0;
+    }
+    SECTION("no efficiency classification") {
+        for (auto& cpu : cpus) {
+            cpu.efficiency_class = 1;
+        }
+    }
+    SECTION("shared core ID across performance classes") {
+        cpus.front().core = cpus.back().core;
+    }
+    SECTION("incomplete allowed cache") {
+        for (auto& cpu : cpus) {
+            cpu.cache_processors = 16;
+        }
+    }
+    CHECK(Common::PlanNvnThreadPinning(cpus).guest.empty());
 }
 
 TEST_CASE("The L3 cache is found by its level, not its position", "[core_pinning]") {
@@ -327,6 +368,7 @@ TEST_CASE("Only threads that inherited an NVN pin lose it", "[core_pinning]") {
     bool kept_before{};
     bool kept_after{};
     bool replay_kept{};
+    bool late_encode{};
     std::thread{[&] {
         const Common::NvnPinnedThread replay{Common::NvnPinnedThread::Replay};
         sched_setaffinity(0, sizeof(own), &own);
@@ -348,6 +390,12 @@ TEST_CASE("Only threads that inherited an NVN pin lose it", "[core_pinning]") {
         const cpu_set_t pin = affinity(0);
         pinned = !equal(pin, process);
         std::thread{[&] {
+            Common::SetCurrentThreadName("NvnEncode");
+            const Common::NvnPinnedThread encode{Common::NvnPinnedThread::Encode};
+            const auto mask = affinity(0);
+            late_encode = !equal(mask, process) && !equal(mask, pin);
+        }}.join();
+        std::thread{[&] {
             inherited = equal(affinity(0), pin);
             Common::SetCurrentThreadName("Late");
             cleared = equal(affinity(0), process);
@@ -368,5 +416,6 @@ TEST_CASE("Only threads that inherited an NVN pin lose it", "[core_pinning]") {
     CHECK(kept_before);
     CHECK(kept_after);
     CHECK(replay_kept);
+    CHECK(late_encode);
 }
 #endif
