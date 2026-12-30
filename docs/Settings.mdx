@@ -78,6 +78,13 @@ Choose the matching `Settings::Category` for the setting. `:default nil` is `fal
 
 Setting enums are declared in `src/common/settings.lisp` with `(defenum "Name" "First" "Second")`. A member written as `("Name" :value 1 :name "text")` fixes its number or the text it is saved as. A new category needs `(defcategory "Name" :section "IniSection")`.
 
+The generator writes the enum declarations to `common/settings_enums.inc`.
+Only `src/common/settings.cpp` includes `common/settings_enum_names.inc`.
+It compiles each read-only lookup table and instantiates `CanonicalizeEnum`
+and `ToEnum` once per declared enum. `Canonicalizations()` returns a span
+over the table in declaration order. Code using the lookups links against
+`common`.
+
 :::warning[Warning]
 
 The setting label is its serialized configuration key. Keep it stable and use the same key in frontend entries.

@@ -95,6 +95,7 @@ add_executable(tests
     common/frame_stats.cpp
     common/loading_signal.cpp
     common/game_presets.cpp
+    common/settings_enums.cpp
     common/settings_restart.cpp
     common/background_writer.cpp
     common/host_memory.cpp

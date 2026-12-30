@@ -7717,7 +7717,7 @@
         "src/common/settings.h"
       ],
       "owners": [],
-      "source_hash": "09265f46bd57d75d5c11c35430df0129619a2cbbae08f026642b7326f98c5296"
+      "source_hash": "dd6e51d1bf45f4cc4993581864083dccfc28ae4d61d48f9d39a7d7ba10326bb8"
     },
     "src/common/settings.h": {
       "summary": "Shared settings definitions and settings metadata.",
@@ -7928,7 +7928,7 @@
       "keywords": [],
       "related": [],
       "owners": [],
-      "source_hash": "5b147f923062fc804b9c19ac46b9df30c972f6278ddedba2460ab5f19ba40abd"
+      "source_hash": "109aaf8340d3f0f3f982b78b2801497da53a2dc7e83ce40cb319d497daad0b69"
     },
     "src/common/settings_input.cpp": {
       "summary": "Shared settings input definitions and settings metadata.",

@@ -33,6 +33,28 @@
 
 namespace Settings {
 
+template <typename Type>
+std::string_view CanonicalizeEnum(Type id) {
+    for (const auto& [name, value] : EnumMetadata<Type>::Canonicalizations()) {
+        if (value == id) {
+            return name;
+        }
+    }
+    return "unknown";
+}
+
+template <typename Type>
+Type ToEnum(const std::string& canonicalization) {
+    for (const auto& [name, value] : EnumMetadata<Type>::Canonicalizations()) {
+        if (name == canonicalization) {
+            return value;
+        }
+    }
+    return {};
+}
+
+#include "common/settings_enum_names.inc"
+
 template <>
 void Setting<CpuBackend, true>::LoadString(const std::string& input) {
     if (input == ToString(CpuBackend::Dynarmic)) {
