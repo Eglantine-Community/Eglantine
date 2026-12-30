@@ -170,7 +170,9 @@ set(ctil_build "${PROJECT_BINARY_DIR}/ctil")
 set(ctil_host_args)
 if (WIN32 AND NOT CMAKE_CROSSCOMPILING)
     set(ctil_build "${PROJECT_BINARY_DIR}/ctil-ninja")
-    list(APPEND ctil_host_args -G Ninja "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}")
+    get_filename_component(ctil_compiler_dir "${CMAKE_C_COMPILER}" DIRECTORY)
+    find_program(CTIL_HOST_CLANG NAMES clang HINTS "${ctil_compiler_dir}" REQUIRED)
+    list(APPEND ctil_host_args -G Ninja "-DCMAKE_C_COMPILER=${CTIL_HOST_CLANG}")
 endif()
 if (EXISTS "${ctil_build}/CMakeCache.txt")
     load_cache("${ctil_build}" READ_WITH_PREFIX ctil_cached_ CMAKE_HOME_DIRECTORY)
@@ -181,10 +183,16 @@ endif()
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${xspe_SOURCE_DIR}/tools/ctil/host" -B "${ctil_build}"
         ${ctil_host_args}
+    OUTPUT_QUIET
     COMMAND_ERROR_IS_FATAL ANY)
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --build "${ctil_build}" --config RelWithDebInfo --target ctil1
-    COMMAND_ERROR_IS_FATAL ANY)
+    OUTPUT_VARIABLE ctil_build_output
+    ERROR_VARIABLE ctil_build_output
+    RESULT_VARIABLE ctil_build_result)
+if (NOT ctil_build_result STREQUAL "0")
+    message(FATAL_ERROR "Building the ctil host tool failed (${ctil_build_result}):\n${ctil_build_output}")
+endif()
 file(GLOB_RECURSE ctil_programs "${ctil_build}/ctil/ctil1" "${ctil_build}/ctil/ctil1.exe")
 list(GET ctil_programs 0 ctil_program)
 

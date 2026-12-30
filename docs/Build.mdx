@@ -163,6 +163,8 @@ The single-configuration build types are `Debug`, `Release`, `RelWithDebInfo`, a
 3. Configure the project with the Ninja generator and specify `clang-cl` as both the C and C++ compiler (see the Windows command-line tab).
 4. Open the cloned directory as a CMake project in Visual Studio and build.
 
+During configure, CMake uses the `clang.exe` driver from the Visual Studio LLVM tools to build the `ctil1` host code generator with Ninja.
+
 </details>
 
 ## Troubleshooting

@@ -524,27 +524,28 @@ std::vector<CapturedThread> CaptureOtherThreads() {
 
 #elif defined(_WIN32)
 #if defined(_M_X64) || defined(__x86_64__)
-size_t UnwindContext(CONTEXT context, void** out, size_t maximum) {
+size_t UnwindContext(CONTEXT unwind_context, void** out, size_t maximum) {
     size_t count = 0;
-    while (count < maximum && context.Rip != 0) {
-        out[count++] = reinterpret_cast<void*>(static_cast<uintptr_t>(context.Rip));
+    while (count < maximum && unwind_context.Rip != 0) {
+        out[count++] = reinterpret_cast<void*>(static_cast<uintptr_t>(unwind_context.Rip));
         DWORD64 image_base = 0;
         const PRUNTIME_FUNCTION function =
-            RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
+            RtlLookupFunctionEntry(unwind_context.Rip, &image_base, nullptr);
         if (function != nullptr) {
             PVOID handler_data = nullptr;
             ULONG64 establisher_frame = 0;
-            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function, &context,
-                             &handler_data, &establisher_frame, nullptr);
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, unwind_context.Rip, function,
+                             &unwind_context, &handler_data, &establisher_frame, nullptr);
         } else {
             uintptr_t return_address = 0;
             if (!ReadProcessMemory(GetCurrentProcess(),
-                                   reinterpret_cast<LPCVOID>(static_cast<uintptr_t>(context.Rsp)),
+                                   reinterpret_cast<LPCVOID>(
+                                       static_cast<uintptr_t>(unwind_context.Rsp)),
                                    &return_address, sizeof(return_address), nullptr)) {
                 break;
             }
-            context.Rip = return_address;
-            context.Rsp += sizeof(return_address);
+            unwind_context.Rip = return_address;
+            unwind_context.Rsp += sizeof(return_address);
         }
     }
     return count;
@@ -600,10 +601,10 @@ std::vector<CapturedThread> CaptureOtherThreads() {
                 continue;
             }
 #if defined(_M_X64) || defined(__x86_64__)
-            CONTEXT context{};
-            context.ContextFlags = CONTEXT_FULL;
-            if (GetThreadContext(thread, &context)) {
-                item.count = UnwindContext(context, item.frames.data(), MaxThreadFrames);
+            CONTEXT thread_context{};
+            thread_context.ContextFlags = CONTEXT_FULL;
+            if (GetThreadContext(thread, &thread_context)) {
+                item.count = UnwindContext(thread_context, item.frames.data(), MaxThreadFrames);
             }
 #endif
             ResumeThread(thread);

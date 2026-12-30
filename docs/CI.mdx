@@ -75,6 +75,8 @@ Linux AppImages require glibc 2.39 or newer. The AppImage packager scans the fro
 
 CPM downloads and compiler objects (ccache or sccache, whichever the job uses) are restored and saved by `.github/actions/setup-build`. GitHub only lets a run restore caches from its own ref or the default branch, so the daily build is dispatched **on the default branch** even though it builds the daily branch's tip: it is the only frequent build, and writing its cache in the default-branch scope is what keeps release builds, branch builds, and pull requests warm. Each daily replaces the previous snapshot, and `restore-keys` pick the newest matching entry, so a build that runs after a daily compiles only what changed since then.
 
+Nix CI uses the same ccache version for its statistics and compiler invocations by resolving both from the flake lock.
+
 `NIGHTLY_BUILD` is deliberately not a global compile definition. The compiler cache hashes the command line, so a nightly build (dailies and branch builds) and a release build would otherwise never share objects. Nightly metadata lives in the generated `scm_rev.cpp` (`Common::g_is_nightly_build`); only the Android JNI target defines `NIGHTLY_BUILD`.
 
 ## Failure notifications

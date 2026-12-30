@@ -46,6 +46,7 @@ Defaults shown as “platform-dependent” vary according to the conditions in C
 | `ENABLE_LTO` | `OFF` | Enable link-time optimization. See [PGO and LTO builds](./developer/pgo-lto). |
 | `USE_CCACHE` | `OFF`; `ON` with the presets and `tools/configure.py` | Run the compiler through ccache, with cross-worktree cache sharing. |
 | `CCACHE_PATH` | `ccache` | ccache executable to use when `USE_CCACHE` is on. |
+| `SCARLETNX_ARCHIVE` | Empty (download the pinned archive) | Local path to the pinned ScarletNX tarball. CMake verifies it against the pinned SHA-512 digest. Nix supplies a prefetched archive. |
 | `USE_FASTER_LINKER` | `OFF`; `ON` with the release presets | Use lld or mold when one is installed. |
 | `ENABLE_LSFG` | `ON` | Enable LSFG and FSR 3 Fluid Motion frame generation. |
 | `ENABLE_RESHADE` | `ON` | Enable ReShade FX post-processing effects. |
