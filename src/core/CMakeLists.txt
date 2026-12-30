@@ -849,6 +849,7 @@ if (ENABLE_SCARLETNX)
         arm/scarletnx/scarletnx_dispatch_cache.h
         arm/scarletnx/scarletnx_fault.h
         arm/scarletnx/scarletnx_jit_budget.h
+        arm/scarletnx/scarletnx_module_metadata.h
         arm/scarletnx/scarletnx_process.cpp
         arm/scarletnx/scarletnx_process.h
         arm/scarletnx/scarletnx_stack.h)

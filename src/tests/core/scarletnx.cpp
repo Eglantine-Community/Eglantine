@@ -56,6 +56,7 @@
 #include "core/arm/scarletnx/scarletnx_aot_profile.h"
 #include "core/arm/scarletnx/scarletnx_dispatch_cache.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
+#include "core/arm/scarletnx/scarletnx_module_metadata.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
 #include "core/arm/scarletnx/scarletnx_x64_store.h"
 #include "core/core.h"
@@ -452,6 +453,239 @@ TEST_CASE("ScarletNX AOT image API discovers metadata and rodata jump tables", "
     CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x20) == nullptr);
     CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x40) != nullptr);
     CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x60) != nullptr);
+}
+
+TEST_CASE("ScarletNX MOD0 metadata extraction feeds full-module AOT", "[scarletnx][aot]") {
+    namespace Elf = Common::ELF;
+    constexpr u64 Base = 0x20000;
+    constexpr u64 TextOff = 0x0;
+    constexpr std::size_t TextSize = 0x1000;
+    constexpr std::size_t ImageSize = 0x3000;
+    constexpr u64 Mod0Off = 0x100;
+    constexpr u64 DynOff = 0x1000;
+    constexpr u64 SymOff = 0x1200;
+    constexpr u64 HashOff = 0x1300;
+    constexpr u64 StrOff = 0x1340;
+    constexpr u64 RelaOff = 0x1400;
+    constexpr u64 JmpRelOff = 0x1480;
+    constexpr u64 RelrOff = 0x1500;
+    constexpr u64 InitArrOff = 0x1580;
+    constexpr u64 FiniArrOff = 0x1590;
+    constexpr u64 GotOff = 0x2000;
+    constexpr u64 EhFrameOff = 0x2200;
+    constexpr u64 EhFrameHdrOff = 0x2300;
+
+    std::vector<u8> image(ImageSize, 0);
+    const auto put = [&](u64 off, const auto& value) {
+        std::memcpy(image.data() + off, &value, sizeof(value));
+    };
+
+    put(TextOff + 0x00, u32{0x14000008});
+    put(TextOff + 0x04, static_cast<u32>(Mod0Off));
+    put(TextOff + 0x20, u32{0xd2800020});
+    put(TextOff + 0x24, u32{0xd65f03c0});
+    put(TextOff + 0x40, u32{0xd2800040});
+    put(TextOff + 0x44, u32{0xd65f03c0});
+    put(TextOff + 0x60, u32{0xd2800060});
+    put(TextOff + 0x64, u32{0xd65f03c0});
+    put(TextOff + 0x80, u32{0xd2800080});
+    put(TextOff + 0x84, u32{0xd65f03c0});
+    put(TextOff + 0xa0, u32{0xd28000a0});
+    put(TextOff + 0xa4, u32{0xd65f03c0});
+    put(TextOff + 0xc0, u32{0xd28000c0});
+    put(TextOff + 0xc4, u32{0xd65f03c0});
+    put(TextOff + 0xe0, u32{0xd28000e0});
+    put(TextOff + 0xe4, u32{0xd65f03c0});
+    put(TextOff + 0x140, u32{0xd2800100});
+    put(TextOff + 0x144, u32{0xd65f03c0});
+
+    put(Mod0Off + 0, u32{0x30444F4D});
+    put(Mod0Off + 4, static_cast<s32>(DynOff - Mod0Off));
+    put(Mod0Off + 8, static_cast<s32>(0x2800 - Mod0Off));
+    put(Mod0Off + 12, static_cast<s32>(0x3000 - Mod0Off));
+    put(Mod0Off + 16, static_cast<s32>(EhFrameHdrOff - Mod0Off));
+    put(Mod0Off + 20, static_cast<s32>((EhFrameHdrOff + 0x20) - Mod0Off));
+
+    const std::array<Elf::Elf64_Sym, 5> syms{{
+        {0, 0, 0, 0, 0, 0},
+        {1, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeFunc), 0, 1, 0x40, 8},
+        {2, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeFunc), 0, Elf::ElfShnUndef, 0x20, 8},
+        {3, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeObject), 0, 1, 0x60, 8},
+        {4, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeFunc), 0, 1, 0x1040, 8},
+    }};
+    for (std::size_t i = 0; i < syms.size(); ++i) {
+        put(SymOff + i * sizeof(Elf::Elf64_Sym), syms[i]);
+    }
+    put(HashOff + 0, u32{1});
+    put(HashOff + 4, static_cast<u32>(syms.size()));
+
+    const std::array<Elf::Elf64_Rela, 2> relas{{
+        {GotOff, Elf::Elf64RelInfo(0, Elf::ElfAArch64Relative), 0x60},
+        {GotOff + 8, Elf::Elf64RelInfo(0, Elf::ElfAArch64Relative), 0x1020},
+    }};
+    for (std::size_t i = 0; i < relas.size(); ++i) {
+        put(RelaOff + i * sizeof(Elf::Elf64_Rela), relas[i]);
+    }
+
+    put(GotOff + 0x10, u64{0x80});
+    const Elf::Elf64_Rela jmprel{GotOff + 0x10, Elf::Elf64RelInfo(1, Elf::ElfAArch64JumpSlot), 0};
+    put(JmpRelOff, jmprel);
+
+    put(GotOff + 0x20, u64{0xa0});
+    put(GotOff + 0x30, u64{0xc0});
+    const std::array<u64, 2> relr{GotOff + 0x20, (u64{1} << 2) | 1};
+    put(RelrOff + 0, relr[0]);
+    put(RelrOff + 8, relr[1]);
+
+    put(InitArrOff, u64{0xe0});
+    put(FiniArrOff, u64{0x140});
+
+    const std::array<Elf::Elf64_Dyn, 19> dyns{{
+        {Elf::ElfDtSymtab, {SymOff}},
+        {Elf::ElfDtSyment, {sizeof(Elf::Elf64_Sym)}},
+        {Elf::ElfDtStrtab, {StrOff}},
+        {Elf::ElfDtStrsz, {0x20}},
+        {Elf::ElfDtHash, {HashOff}},
+        {Elf::ElfDtRela, {RelaOff}},
+        {Elf::ElfDtRelasz, {sizeof(relas)}},
+        {Elf::ElfDtRelaent, {sizeof(Elf::Elf64_Rela)}},
+        {Elf::ElfDtJmpRel, {JmpRelOff}},
+        {Elf::ElfDtPltRelSz, {sizeof(jmprel)}},
+        {Elf::ElfDtPltRel, {Elf::ElfDtRela}},
+        {Elf::ElfDtRelr, {RelrOff}},
+        {Elf::ElfDtRelrsz, {sizeof(relr)}},
+        {Elf::ElfDtRelrent, {sizeof(u64)}},
+        {Elf::ElfDtInitArray, {InitArrOff}},
+        {Elf::ElfDtInitArraySz, {sizeof(u64)}},
+        {Elf::ElfDtFiniArray, {FiniArrOff}},
+        {Elf::ElfDtFiniArraySz, {sizeof(u64)}},
+        {Elf::ElfDtNull, {0}},
+    }};
+    for (std::size_t i = 0; i < dyns.size(); ++i) {
+        put(DynOff + i * sizeof(Elf::Elf64_Dyn), dyns[i]);
+    }
+
+    const u64 cie_off = EhFrameOff;
+    put(cie_off + 0, u32{16});
+    put(cie_off + 4, u32{0});
+    image[cie_off + 8] = 1;
+    image[cie_off + 9] = 'z';
+    image[cie_off + 10] = 'R';
+    image[cie_off + 11] = 0;
+    image[cie_off + 12] = 4;
+    image[cie_off + 13] = 0x78;
+    image[cie_off + 14] = 30;
+    image[cie_off + 15] = 1;
+    image[cie_off + 16] = 0x1b;
+
+    const u64 fde_off = EhFrameOff + 20;
+    put(fde_off + 0, u32{12});
+    put(fde_off + 4, static_cast<u32>((fde_off + 4) - cie_off));
+    put(fde_off + 8, static_cast<s32>(0x140 - (fde_off + 8)));
+    put(fde_off + 12, u32{8});
+
+    image[EhFrameHdrOff + 0] = 1;
+    image[EhFrameHdrOff + 1] = 0x1b;
+    image[EhFrameHdrOff + 2] = 0x03;
+    image[EhFrameHdrOff + 3] = 0x3b;
+    put(EhFrameHdrOff + 4, static_cast<s32>(cie_off - (EhFrameHdrOff + 4)));
+    put(EhFrameHdrOff + 8, u32{1});
+    put(EhFrameHdrOff + 12, static_cast<s32>(0x140 - EhFrameHdrOff));
+    put(EhFrameHdrOff + 16, static_cast<s32>(fde_off - EhFrameHdrOff));
+
+    const auto meta = Core::ExtractScarletNxModuleMetadata(image, TextOff, TextSize);
+    REQUIRE(meta.has_mod0);
+    CHECK(meta.functions == std::vector<u64>{0x40, 0xe0, 0x140});
+    CHECK(meta.relptrs == std::vector<u64>{0x60, 0x80, 0xa0, 0xc0});
+    REQUIRE(meta.fdes.size() == 1);
+    CHECK(meta.fdes[0].start == 0x140);
+    CHECK(meta.fdes[0].size == 8);
+
+    std::vector<snx_fde_range> fdes;
+    fdes.reserve(meta.fdes.size());
+    for (const auto& fde : meta.fdes) {
+        fdes.push_back({fde.start, fde.size});
+    }
+    snx_code_image desc{};
+    desc.base = Base;
+    desc.image = image.data();
+    desc.image_size = image.size();
+    desc.text_off = TextOff;
+    desc.text_size = TextSize;
+    desc.functions = meta.functions.data();
+    desc.function_count = meta.functions.size();
+    desc.relptrs = meta.relptrs.data();
+    desc.relptr_count = meta.relptrs.size();
+    desc.fdes = fdes.data();
+    desc.fde_count = fdes.size();
+    desc.flags = SNX_CODE_IMAGE_NO_JIT;
+
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_images(compiler.get(), &desc, 1, nullptr, 0), &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+
+    for (const u64 offset : {u64{0x00}, u64{0x20}, u64{0x40}, u64{0x60}, u64{0x80}, u64{0xa0},
+                             u64{0xc0}, u64{0xe0}, u64{0x140}}) {
+        CAPTURE(offset);
+        CHECK(snx_recompiled_function(module.get(), Base + offset) != nullptr);
+    }
+
+    const auto gnu_hash_only = [&] {
+        std::vector<u8> gnu_img(0x1000, 0);
+        const auto put_g = [&](u64 off, const auto& value) {
+            std::memcpy(gnu_img.data() + off, &value, sizeof(value));
+        };
+        put_g(4, u32{0x100});
+        put_g(0x100, u32{0x30444F4D});
+        put_g(0x104, s32{0x300});
+        put_g(0x110, s32{0});
+        put_g(0x114, s32{0});
+
+        const std::array<Elf::Elf64_Sym, 3> gsyms{{
+            {0, 0, 0, 0, 0, 0},
+            {1, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeFunc), 0, 1, 0x20, 8},
+            {2, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeFunc), 0, 1, 0x40, 8},
+        }};
+        for (std::size_t i = 0; i < gsyms.size(); ++i) {
+            put_g(0x500 + i * sizeof(Elf::Elf64_Sym), gsyms[i]);
+        }
+        put_g(0x600 + 0, u32{2});
+        put_g(0x600 + 4, u32{1});
+        put_g(0x600 + 8, u32{1});
+        put_g(0x600 + 12, u32{0});
+        put_g(0x600 + 16, u64{0});
+        put_g(0x600 + 24, u32{1});
+        put_g(0x600 + 28, u32{0});
+        put_g(0x600 + 32, u32{0});
+        put_g(0x600 + 36, u32{1});
+
+        const std::array<Elf::Elf64_Dyn, 4> gdyns{{
+            {Elf::ElfDtSymtab, {0x500}},
+            {Elf::ElfDtSyment, {sizeof(Elf::Elf64_Sym)}},
+            {static_cast<Elf::Elf64_Sxword>(0x6ffffef5), {0x600}},
+            {Elf::ElfDtNull, {0}},
+        }};
+        for (std::size_t i = 0; i < gdyns.size(); ++i) {
+            put_g(0x400 + i * sizeof(Elf::Elf64_Dyn), gdyns[i]);
+        }
+        return Core::ExtractScarletNxModuleMetadata(gnu_img, 0, 0x100);
+    }();
+    REQUIRE(gnu_hash_only.has_mod0);
+    CHECK(gnu_hash_only.functions == std::vector<u64>{0x20, 0x40});
+
+    const std::array<u8, 16> garbage{};
+    const auto empty_meta = Core::ExtractScarletNxModuleMetadata(garbage, 0, garbage.size());
+    CHECK_FALSE(empty_meta.has_mod0);
+    CHECK(empty_meta.functions.empty());
+    CHECK(empty_meta.relptrs.empty());
+    CHECK(empty_meta.fdes.empty());
 }
 
 TEST_CASE("ScarletNX AOT compiles separate units on multiple workers", "[scarletnx][aot]") {
