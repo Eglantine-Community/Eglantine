@@ -12174,7 +12174,7 @@
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "72bd31ea890564f1fe56e0ca9095ba94c78f2c598e14173677df89ef1f4a7641"
+      "source_hash": "bb8d658e9938000c794cd43f403579062b3a464ea1c32aad499724da24414c54"
     },
     "src/yuzu/main_window.h": {
       "summary": "main window desktop frontend declarations. Types: AppletId, CabinetMode, EmulatedDirectoryTarget, MainWindow.",
