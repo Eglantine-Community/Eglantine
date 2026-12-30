@@ -131,6 +131,8 @@ ninja -C build-check video_core 2>&1 | tee check.log | grep -c "hash mismatch"
 
 `eglantine.profdata` is LLVM IR-level data merged from a 2026-10-31 recording and one of 2026-12-28 on the NVN path (Donkey Kong Bananza, NVIDIA, Linux). At one save spot in that game, the replay thread went from 17.0 ms per frame without PGO to 14.1 ms with it, and to 13.3 ms with LTO as well. Other games and the emulated GPU were not measured. NVN code changed after the recording, so the gain on current code can be smaller.
 
+At `9f5a01f111` the recording no longer fits much of the NVN replay thread. Weighted by a CPU profile of that thread in Ocarina of Time (Kakariko, ScarletNX, RADV), 35% of its time was in functions with a matching profile, 51% in functions that had changed or were missing, and 14% could not be compared. `DrawContext::BuildDescriptors`, the busiest function, had no profile. A profile merged with a new recording of that game was much faster than this one on the same code; see [the measurements](../nx2/perf-optimization-plan#pgo-with-a-new-recording-on-a-ryzen-7-5800x).
+
 Names of file-local functions hold only the file name, not a folder, so they match in any checkout. Every build that writes or reads the profile therefore needs `-mllvm -static-func-full-module-prefix=false`; without it those functions silently lose their profile.
 
 The Linux and Nix PGO builds in CI use this file and do not set `ENABLE_LTO`. Windows and macOS builds have no PGO. See [CI](../CI) for when the PGO variants are built.

@@ -717,6 +717,28 @@ Waiting in `PhysicalCore::Idle` with `Common::WaitForFlag` (MWAITX here) instead
 | off | 53.3, 52.9, 53.2 | 51.4, 51.6, 52.1 |
 | on | 55.6, 56.8, 56.3 | 56.1, 55.4, 55.8 |
 
+### PGO with a new recording on a Ryzen 7 5800X
+
+Same machine, game and method as above, at `9f5a01f111` with Clang 23. "Repository" is ThinLTO with
+`eglantine.profdata`. "New recording" is ThinLTO with that profile merged with one Hyrule Field run
+and one Kakariko run on the NVN path. Each cell lists the runs. P95 and replay CPU are means.
+
+| Scene | Placement | Build | Steady | P95 (ms) | Replay CPU (ms) |
+| --- | --- | --- | --- | ---: | ---: |
+| Hyrule Field | off | no PGO | 54.0, 53.7, 53.4 | 21.9 | 14.4 |
+| Hyrule Field | off | repository | 55.1, 55.0, 54.7 | 21.1 | 13.7 |
+| Hyrule Field | off | new recording | 56.8, 57.5, 57.0 | 20.0 | 12.5 |
+| Hyrule Field | on | no PGO | 55.5, 57.3 | 20.9 | 13.7 |
+| Hyrule Field | on | new recording | 59.7, 60.9 | 19.7 | 11.9 |
+| Kakariko Village | off | no PGO | 55.7, 56.6 | 22.7 | 13.6 |
+| Kakariko Village | off | new recording | 56.3, 57.9 | 21.8 | 12.4 |
+| Kakariko Village | on | no PGO | 58.2, 57.4 | 22.7 | 13.4 |
+| Kakariko Village | on | new recording | 61.2, 61.5 | 21.3 | 11.6 |
+
+With both, 40% of the steady frames in Hyrule Field and 24% in Kakariko still took longer than
+16.67 ms. Both scenes were in the recording, so other places can gain less. The new recording is not
+in the repository: no other game and no emulated GPU run has been checked with it.
+
 ### OOT performance after integrating `0bddc98f1a`
 
 The Ryzen 7 7840HS and RTX 4060 Laptop tests used Linux with NVIDIA
