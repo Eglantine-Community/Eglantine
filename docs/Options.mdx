@@ -51,7 +51,7 @@ Defaults shown as “platform-dependent” vary according to the conditions in C
 | `ENABLE_WERROR` | `ON` | Treat compiler warnings as errors, with selected warning exceptions. |
 | `ENABLE_LTO` | `OFF` | Enable link-time optimization. See [PGO and LTO builds](./developer/pgo-lto). |
 | `USE_CCACHE` | `OFF` by default, `ON` in all presets except `release-cold` | Run the compiler through ccache, with cross-worktree cache sharing. |
-| `CMAKE_DISABLE_PRECOMPILE_HEADERS` | `OFF` | Disable precompiled headers for all targets. On Linux, selected emulator targets use them when there is no C++ compiler launcher. See [cold builds](./Build#faster-cold-builds-on-linux). |
+| `CMAKE_DISABLE_PRECOMPILE_HEADERS` | `OFF` | Disable precompiled headers for all targets. Selected emulator targets use them by default on [Windows with clang-cl](./Build#precompiled-headers-on-windows) and on [Linux without a C++ compiler launcher](./Build#faster-cold-builds-on-linux). |
 | `CCACHE_PATH` | `ccache` | ccache executable to use when `USE_CCACHE` is on. |
 | `SCARLETNX_ARCHIVE` | Empty (download the pinned archive) | Local path to the pinned ScarletNX tarball. CMake verifies it against the pinned SHA-512 digest. Nix supplies a prefetched archive. |
 | `SCARLETNX_RTLIB_ELF_CC` | Empty (use ScarletNX compiler) | Darwin-only override for the embedded ELF and Mach-O runtime objects; Nix uses an unwrapped Clang. |

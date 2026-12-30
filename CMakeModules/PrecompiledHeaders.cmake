@@ -2,6 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 function(precompile_emulator_headers target)
+    if (WIN32 AND CXX_CLANG_CL)
+        get_target_property(launcher ${target} CXX_COMPILER_LAUNCHER)
+        if (launcher)
+            list(GET launcher 0 program)
+            get_filename_component(program "${program}" NAME)
+            string(TOLOWER "${program}" program)
+            if (program MATCHES "^s?ccache([.]exe)?$")
+                set_property(TARGET ${target} PROPERTY CXX_COMPILER_LAUNCHER "")
+            endif()
+        endif()
+    endif()
+
     target_precompile_headers(${target} PRIVATE
         <algorithm> <bitset> <chrono> <condition_variable> <deque> <filesystem>
         <functional> <future> <list> <map> <memory> <mutex> <numeric> <optional>

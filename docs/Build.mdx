@@ -246,6 +246,23 @@ The Qt application is built to:
 
 The optional SDL command-line frontend (`YUZU_CMD`, enabled by default on non-Android builds) is output as `eden-cli` in the same `build/bin` directory.
 
+## Precompiled headers on Windows
+
+The `windows-clang-cl` preset and Windows CI precompile headers for selected
+emulator targets by default. From a Visual Studio developer shell, run
+
+```sh
+cmake --preset windows-clang-cl
+cmake --build --preset windows-clang-cl --parallel
+```
+
+These targets invoke clang-cl directly when the C++ launcher is sccache or
+ccache. Other targets and C compilations keep their configured launchers.
+To use the compiler cache across all targets, configure with
+`-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`. This also disables precompiled
+headers in bundled dependencies. Remove the override with
+`-U CMAKE_DISABLE_PRECOMPILE_HEADERS`.
+
 ## Faster cold builds on Linux
 
 For a first build or a machine with an empty compiler cache, use the
