@@ -12,9 +12,10 @@ Rectangle {
     readonly property int mode: library.mode
     readonly property bool overlay: width < 900
     readonly property Item activeView: mode === 0 ? treeView : (mode === 1 ? gridView : carouselView)
-    readonly property int reserved: overlay ? 0
-                                            : (library.detailsOpen ? detailsPanel.targetWidth : 0)
-                                              + (library.customizeOpen ? customizePanel.targetWidth : 0)
+    readonly property real reserved: overlay ? 0 : detailsPanel.width + customizePanel.width
+    readonly property real gridReserved: overlay ? 0
+        : (library.detailsOpen ? detailsPanel.targetWidth : 0)
+          + (library.customizeOpen ? customizePanel.targetWidth : 0)
 
     Component.onCompleted: activeView.forceActiveFocus()
 
@@ -119,6 +120,7 @@ Rectangle {
 
         Item {
             id: views
+            clip: true
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: bar.bottom
@@ -151,7 +153,8 @@ Rectangle {
                 id: gridView
                 startupReveal: reveal
                 objectName: "gameGrid"
-                anchors.fill: parent
+                width: root.width - root.gridReserved
+                height: parent.height
                 tooltipHost: root
                 opacity: root.mode === 1 ? 1 : 0
                 visible: opacity > 0
@@ -201,7 +204,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.rightMargin: !root.overlay && library.detailsOpen ? detailsPanel.width : 0
+        anchors.rightMargin: root.overlay ? 0 : detailsPanel.width
         z: 2
         open: library.customizeOpen
         preferredWidth: library.customizeWidth

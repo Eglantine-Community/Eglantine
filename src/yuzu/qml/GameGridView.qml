@@ -26,7 +26,7 @@ GridView {
                                               Math.max(120, artworkWidth + 4 * cardMargin))
 
     model: library.flatRows
-    clip: true
+    readonly property bool reflowing: width !== parent.width
     focus: true
     activeFocusOnTab: true
     leftMargin: 8
@@ -108,6 +108,21 @@ GridView {
         height: view.cellHeight
         opacity: view.startupReveal.opacityAt(index)
         enabled: opacity > 0
+
+        property real centerX: x + width / 2
+        property real rowY: y
+        Behavior on centerX {
+            enabled: view.reflowing
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+        Behavior on rowY {
+            enabled: view.reflowing
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+        transform: Translate {
+            x: cell.centerX - cell.x - cell.width / 2
+            y: cell.rowY - cell.y
+        }
 
         MouseArea {
             id: cellMouse

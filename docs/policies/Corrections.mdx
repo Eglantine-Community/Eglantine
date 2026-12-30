@@ -13,6 +13,7 @@ strengthen it.
 
 | Correction | Guard |
 | --- | --- |
+| A smooth sidebar can still make game cards jump between rows | Lay out the grid at its final width and animate card positions. Track a card that wraps to another row through both opening and closing, including a change of two columns. |
 | Controller silhouettes and button positions must match the hardware from each angle | Compare the rendered single and paired views with the reference at Controls page size. Check stick heights, shoulder contours, rail orientation and click targets after switching models. |
 | Stay in the project's languages; no Java or other runtimes | `tools/stack-lint.py` in the hook and CI |
 | No code comments | `tools/comment-lint.py` in the hook and CI |
