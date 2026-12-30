@@ -39,14 +39,6 @@ QString Tr(const char* text) {
     return QCoreApplication::translate("HomeCustomizePanel", text);
 }
 
-u32 IconSizeAt(int step) {
-    return UISettings::MinGameIconSize + static_cast<u32>(step) * UISettings::GameIconSizeStep;
-}
-
-int IconSizeToStep(u32 size) {
-    return static_cast<int>((size - UISettings::MinGameIconSize) / UISettings::GameIconSizeStep);
-}
-
 QString LocalPath(const QVariant& urls) {
     const QList<QUrl> list = urls.value<QList<QUrl>>();
     if (list.size() == 1 && list.constFirst().isLocalFile()) {
@@ -130,27 +122,6 @@ int HomeCustomizeModel::CartridgeKind() const {
 
 bool HomeCustomizeModel::Borders() const {
     return UISettings::values.game_icon_borders.GetValue();
-}
-
-int HomeCustomizeModel::IconStep() const {
-    return IconSizeToStep(UISettings::GameIconSize(UISettings::values.game_list_mode.GetValue()));
-}
-
-int HomeCustomizeModel::IconStepMax() const {
-    return IconSizeToStep(
-        UISettings::MaxGameIconSizeForMode(UISettings::values.game_list_mode.GetValue()));
-}
-
-QString HomeCustomizeModel::iconSizeText(int step) const {
-    const u32 size = IconSizeAt(step);
-    const char* name = size == 64    ? QT_TRANSLATE_NOOP("HomeCustomizePanel", "Standard")
-                       : size == 128 ? QT_TRANSLATE_NOOP("HomeCustomizePanel", "Large")
-                       : size == 256 && UISettings::values.game_list_mode.GetValue() !=
-                                            Settings::GameListMode::CarouselView
-                           ? QT_TRANSLATE_NOOP("HomeCustomizePanel", "Full Size")
-                           : nullptr;
-    return name ? QStringLiteral("%1 (%2px)").arg(Tr(name)).arg(size)
-                : QStringLiteral("%1px").arg(size);
 }
 
 QVariantList HomeCustomizeModel::Recents() const {
@@ -259,12 +230,6 @@ void HomeCustomizeModel::setSideCount(int count) {
 void HomeCustomizeModel::setBannerBackground(bool show) {
     if (show != BannerBackground()) {
         emit CarouselBannerBackgroundRequested(show);
-    }
-}
-
-void HomeCustomizeModel::setIconStep(int step) {
-    if (step != IconStep()) {
-        emit GameIconSizeRequested(IconSizeAt(step));
     }
 }
 

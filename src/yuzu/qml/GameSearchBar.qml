@@ -65,20 +65,20 @@ Item {
         SettingsSlider {
             id: sizeSlider
             Layout.preferredWidth: 140
-            from: 0
-            to: library.iconStepMax
+            from: library.minIconPercent
+            to: library.maxIconPercent
             stepSize: 1
             snapMode: C.Slider.SnapAlways
-            value: library.iconStep
+            value: library.iconPercent
             hoverEnabled: true
             Accessible.name: sizeTip.text
-            onMoved: library.requestIconStep(Math.round(value))
+            onMoved: library.requestIconPercent(Math.round(value))
 
             Connections {
                 target: library
                 function onAppearanceChanged() {
                     if (!sizeSlider.pressed) {
-                        sizeSlider.value = library.iconStep;
+                        sizeSlider.value = library.iconPercent;
                     }
                 }
             }
@@ -88,8 +88,8 @@ Item {
                 host: root.tooltipHost
                 anchorItem: sizeSlider
                 active: sizeSlider.hovered || sizeSlider.pressed
-                text: qsTranslate("GameListSearchField", "Icon size: %1 px")
-                          .arg(library.minIconSize + Math.round(sizeSlider.value) * library.iconStepSize)
+                text: qsTranslate("GameListSearchField", "Icon size: %1%")
+                          .arg(Math.round(sizeSlider.value))
             }
         }
 

@@ -67,6 +67,7 @@ protected:
 
 private:
     void LoadBanner();
+    void ShowBanner(const QPixmap& banner);
     void PaintBackdrop(QPainter& painter, const QRectF& area, qreal dpr);
 
     QPointer<HomeBackground> background_;
@@ -83,5 +84,5 @@ private:
     int revision_ = 0;
     bool banner_mode_ = false;
     bool scrim_ = true;
-    bool banner_load_queued_ = false;
+    u64 banner_request_ = 0;
 };

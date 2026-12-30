@@ -157,26 +157,15 @@ u32 CalculateWidth(u32 height, Settings::AspectRatio ratio) {
     return height * 16 / 9;
 }
 
-Settings::Setting<u32, true>& GameIconSizeSetting(Settings::GameListMode mode) {
+Settings::Setting<u32, true>& IconPercentSetting(Settings::GameListMode mode) {
     switch (mode) {
     case Settings::GameListMode::GridView:
-        return values.grid_icon_size;
+        return values.grid_icon_percent;
     case Settings::GameListMode::CarouselView:
-        return values.carousel_icon_size;
+        return values.carousel_icon_percent;
     default:
-        return values.game_icon_size;
+        return values.tree_icon_percent;
     }
-}
-
-u32 GameIconSize(Settings::GameListMode mode) {
-    const u32 size = std::clamp(GameIconSizeSetting(mode).GetValue(), MinGameIconSize,
-                                MaxGameIconSizeForMode(mode));
-    return MinGameIconSize +
-           (size - MinGameIconSize + GameIconSizeStep / 2) / GameIconSizeStep * GameIconSizeStep;
-}
-
-u32 GameIconSize() {
-    return GameIconSize(values.game_list_mode.GetValue());
 }
 
 void SaveWindowState() {

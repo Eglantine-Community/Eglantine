@@ -71,11 +71,9 @@ class GameList : public QQuickWidget {
     Q_PROPERTY(QObject* customize READ Customize CONSTANT)
     Q_PROPERTY(int mode READ Mode NOTIFY viewChanged)
     Q_PROPERTY(int appearance READ Appearance NOTIFY appearanceChanged)
-    Q_PROPERTY(int iconSize READ IconSize NOTIFY appearanceChanged)
-    Q_PROPERTY(int iconStep READ IconStep NOTIFY appearanceChanged)
-    Q_PROPERTY(int iconStepMax READ IconStepMax NOTIFY appearanceChanged)
-    Q_PROPERTY(int iconStepSize READ IconStepSize CONSTANT)
-    Q_PROPERTY(int minIconSize READ MinIconSize CONSTANT)
+    Q_PROPERTY(int iconPercent READ IconPercent NOTIFY appearanceChanged)
+    Q_PROPERTY(int minIconPercent READ MinIconPercent NOTIFY appearanceChanged)
+    Q_PROPERTY(int maxIconPercent READ MaxIconPercent NOTIFY appearanceChanged)
     Q_PROPERTY(bool showNames READ ShowNames NOTIFY appearanceChanged)
     Q_PROPERTY(bool showPath READ ShowPath NOTIFY appearanceChanged)
     Q_PROPERTY(bool borders READ Borders NOTIFY appearanceChanged)
@@ -138,11 +136,9 @@ public:
     [[nodiscard]] int Appearance() const {
         return appearance;
     }
-    [[nodiscard]] int IconSize() const;
-    [[nodiscard]] int IconStep() const;
-    [[nodiscard]] int IconStepMax() const;
-    [[nodiscard]] int IconStepSize() const;
-    [[nodiscard]] int MinIconSize() const;
+    [[nodiscard]] int IconPercent() const;
+    [[nodiscard]] int MinIconPercent() const;
+    [[nodiscard]] int MaxIconPercent() const;
     [[nodiscard]] bool ShowNames() const;
     [[nodiscard]] bool ShowPath() const;
     [[nodiscard]] bool Borders() const;
@@ -179,7 +175,7 @@ public:
     Q_INVOKABLE void setCurrentRow(int row);
     Q_INVOKABLE void searchAccepted();
     Q_INVOKABLE void requestMode(int mode);
-    Q_INVOKABLE void requestIconStep(int step);
+    Q_INVOKABLE void requestIconPercent(int percent);
     Q_INVOKABLE void toggleShowNames();
     Q_INVOKABLE void sortMenu(qreal x, qreal y);
     Q_INVOKABLE void toggleCustomize();

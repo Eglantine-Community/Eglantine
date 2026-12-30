@@ -575,7 +575,7 @@ Item {
                 }
 
                 Text {
-                    text: customize.revision >= 0 ? customize.iconSizeText(Math.round(iconSlider.value)) : ""
+                    text: Math.round(iconSlider.value) + "%"
                     color: theme.windowText
                     font.pixelSize: theme.fontSize
                 }
@@ -584,19 +584,19 @@ Item {
             SettingsSlider {
                 id: iconSlider
                 Layout.fillWidth: true
-                from: 0
-                to: customize.iconStepMax
+                from: library.minIconPercent
+                to: library.maxIconPercent
                 stepSize: 1
                 snapMode: C.Slider.SnapAlways
-                value: customize.iconStep
+                value: library.iconPercent
                 Accessible.name: root.tr("Icon size")
-                onMoved: customize.setIconStep(Math.round(value))
+                onMoved: library.requestIconPercent(Math.round(value))
 
                 Connections {
-                    target: customize
-                    function onChanged() {
+                    target: library
+                    function onAppearanceChanged() {
                         if (!iconSlider.pressed) {
-                            iconSlider.value = customize.iconStep;
+                            iconSlider.value = library.iconPercent;
                         }
                     }
                 }

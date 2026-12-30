@@ -5,11 +5,16 @@
 
 #include <algorithm>
 
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPalette>
+#include <QPixmapCache>
 #include <QQuickWindow>
+#include <QtConcurrentRun>
+
+#include "qt_common/util/game_art.h"
 
 #include "yuzu/game/home_background.h"
 
@@ -112,41 +117,62 @@ void HomeBackdropItem::setBannerProgramId(const QString& program_id) {
     }
     banner_id_ = id;
     emit bannerChanged();
-    if (banner_load_queued_) {
-        return;
-    }
-    banner_load_queued_ = true;
-    QMetaObject::invokeMethod(
-        this,
-        [this] {
-            banner_load_queued_ = false;
-            banner_from_ = banner_to_;
-            const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
-            banner_to_ =
-                HomeBackground::ScaledHero(banner_id_, boundingRect().size().toSize(), dpr);
-            banner_alpha_ = banner_from_.isNull() && banner_to_.isNull() ? 1.0 : 0.0;
-            if (banner_alpha_ < 1.0) {
-                banner_anim_.stop();
-                banner_anim_.setStartValue(0.0);
-                banner_anim_.setEndValue(1.0);
-                banner_anim_.start();
-            }
-            update();
-        },
-        Qt::QueuedConnection);
+    LoadBanner();
 }
 
 void HomeBackdropItem::refreshBanner() {
-    const QString id = bannerProgramId();
-    banner_id_ = 0;
-    setBannerProgramId(id);
+    LoadBanner();
 }
 
 void HomeBackdropItem::LoadBanner() {
+    const u64 request = ++banner_request_;
+    if (!banner_mode_) {
+        banner_anim_.stop();
+        banner_from_ = {};
+        banner_to_ = {};
+        return;
+    }
+    const QSize area = boundingRect().size().toSize();
     const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
-    banner_to_ = HomeBackground::ScaledHero(banner_id_, boundingRect().size().toSize(), dpr);
-    banner_from_ = {};
-    banner_alpha_ = 1.0;
+    const QString path = QtCommon::GameArt::HeroPath(banner_id_);
+    const QFileInfo info(path);
+    if (!banner_id_ || area.isEmpty() || !info.isFile()) {
+        ShowBanner({});
+        return;
+    }
+    const QString key = QStringLiteral("eglantine-hero-backdrop-%1-%2x%3-%4-%5")
+                            .arg(banner_id_)
+                            .arg(area.width())
+                            .arg(area.height())
+                            .arg(dpr)
+                            .arg(info.lastModified().toMSecsSinceEpoch());
+    QPixmap cached;
+    if (QPixmapCache::find(key, &cached)) {
+        ShowBanner(cached);
+        return;
+    }
+    QtConcurrent::run(HomeBackground::ScaledHero, path, area, dpr)
+        .then(this, [this, request, key, dpr](QImage image) {
+            if (request != banner_request_) {
+                return;
+            }
+            QPixmap banner = QPixmap::fromImage(std::move(image));
+            if (!banner.isNull()) {
+                banner.setDevicePixelRatio(dpr);
+                QPixmapCache::insert(key, banner);
+            }
+            ShowBanner(banner);
+        });
+}
+
+void HomeBackdropItem::ShowBanner(const QPixmap& banner) {
+    banner_anim_.stop();
+    banner_from_ = banner_to_;
+    banner_to_ = banner;
+    banner_alpha_ = banner_from_.isNull() && banner_to_.isNull() ? 1.0 : 0.0;
+    if (banner_alpha_ < 1.0) {
+        banner_anim_.start();
+    }
     update();
 }
 
@@ -155,6 +181,7 @@ void HomeBackdropItem::setBannerMode(bool banner_mode) {
         return;
     }
     banner_mode_ = banner_mode;
+    LoadBanner();
     emit bannerChanged();
     update();
 }

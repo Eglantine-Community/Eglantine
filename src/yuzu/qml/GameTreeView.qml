@@ -25,7 +25,8 @@ ListView {
     readonly property int textHeight: boldMetrics.height
                                       + (library.showPath ? 3 : 2) * (lineGap + metrics.height)
                                       + (library.showPath ? 4 : 0)
-    readonly property int cardHeight: Math.max(library.iconSize, textHeight) + 2 * cardPadding
+    readonly property int iconSize: Math.max(1, Math.round(height * library.iconPercent / 100))
+    readonly property int cardHeight: Math.max(iconSize, textHeight + 2 * cardPadding)
     readonly property int gameRowHeight: cardHeight + 2 * cardMarginY
     readonly property int sectionRowHeight: Math.max(sectionIcon, boldMetrics.height) + 8
                                             + sectionTop + sectionBottom
@@ -224,8 +225,9 @@ ListView {
 
             GameArt {
                 id: art
-                width: Math.min(parent.height, parent.width)
-                height: parent.height
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(view.iconSize, parent.width)
+                height: width
                 style: GameArt.TreeIcon
                 radius: view.cardRadius
                 icon: row.icon

@@ -448,11 +448,10 @@ const int MainWindow::max_recent_files_item;
 
 namespace {
 
-constexpr std::array<std::pair<u32, const char*>, 3> default_game_icon_sizes{
-    std::make_pair(64, QT_TRANSLATE_NOOP("MainWindow", "Standard (64x64)")),
-    std::make_pair(128, QT_TRANSLATE_NOOP("MainWindow", "Large (128x128)")),
-    std::make_pair(256, QT_TRANSLATE_NOOP("MainWindow", "Full Size (256x256)")),
-};
+std::array<u32, 3> GameIconPresets() {
+    const auto range = UISettings::IconRange(UISettings::values.game_list_mode.GetValue());
+    return {range.minimum, range.normal, range.maximum};
+}
 
 #ifdef EGLANTINE_STREAMLINE
 void OfferNvidiaDlss(QWidget* parent, bool rtx_card) {
@@ -489,9 +488,6 @@ void OfferNvidiaDlss(QWidget* parent, bool rtx_card) {
 }
 #endif
 
-QString GetTranslatedGameIconSize(size_t index) {
-    return QCoreApplication::translate("MainWindow", default_game_icon_sizes[index].second);
-}
 
 }
 
@@ -2772,15 +2768,14 @@ void MainWindow::ConnectMenuEvents() {
     game_size_actions = new QActionGroup(this);
     game_size_actions->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);
 
-    for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-        const auto size = default_game_icon_sizes[i].first;
-        QAction* action = ui->menuGame_Icon_Size->addAction(GetTranslatedGameIconSize(i));
+    for (size_t i = 0; i < GameIconPresets().size(); i++) {
+        QAction* action = ui->menuGame_Icon_Size->addAction(QString{});
         action->setCheckable(true);
         game_size_actions->addAction(action);
 
-        connect(action, &QAction::triggered, this, [this, size](bool checked) {
+        connect(action, &QAction::triggered, this, [this, i](bool checked) {
             if (checked) {
-                SetGameIconSize(size);
+                SetGameIconSize(GameIconPresets()[i]);
             }
         });
     }
@@ -6188,16 +6183,18 @@ void MainWindow::SetCarouselView() {
 }
 
 void MainWindow::SetGameIconSize(u32 size) {
-    UISettings::GameIconSizeSetting(UISettings::values.game_list_mode.GetValue()).SetValue(size);
+    UISettings::IconPercentSetting(UISettings::values.game_list_mode.GetValue()).SetValue(size);
     SyncIconSizeActions();
     game_list->UpdateIconSizes();
 }
 
 void MainWindow::SyncIconSizeActions() {
-    const u32 size = UISettings::GameIconSize();
+    const u32 size = UISettings::IconPercentSetting(UISettings::values.game_list_mode.GetValue()).GetValue();
+    const auto presets = GameIconPresets();
     const auto actions = game_size_actions->actions();
-    for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-        actions.at(i)->setChecked(default_game_icon_sizes[i].first == size);
+    for (size_t i = 0; i < presets.size(); i++) {
+        actions.at(i)->setText(QStringLiteral("%1%").arg(presets[i]));
+        actions.at(i)->setChecked(presets[i] == size);
     }
 }
 
@@ -8660,11 +8657,6 @@ void MainWindow::LoadTranslation() {
 void MainWindow::OnLanguageChanged(const QString& locale) {
     if (UISettings::values.language.GetValue() != std::string("en"))
         qApp->removeTranslator(&translator);
-
-    QList<QAction*> actions = game_size_actions->actions();
-    for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-        actions.at(i)->setText(GetTranslatedGameIconSize(i));
-    }
 
     UISettings::values.language = locale.toStdString();
     LoadTranslation();
