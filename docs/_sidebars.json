@@ -197,6 +197,7 @@
             "nx2/flame-graph",
             "nx2/bindless-table",
             "nx2/separate-texture-arrays",
+            "nx2/gpu-thread-split",
             "nx2/perf-optimization-plan",
             "nx2/terrain-resource-trace"
           ]
