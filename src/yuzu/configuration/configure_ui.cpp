@@ -17,11 +17,7 @@
 #include <vector>
 
 #include <QCoreApplication>
-#include <QDir>
-#include <QDirIterator>
 #include <QFileDialog>
-#include <QLocale>
-#include <QSet>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -165,37 +161,10 @@ void ConfigureUi::RegisterSearchItems() {
 void ConfigureUi::InitializeLanguageComboBox() {
     language_locales_.clear();
     QStringList texts;
-    texts.push_back(tr("<System>"));
-    language_locales_.push_back(QString{});
-    texts.push_back(tr("English"));
-    language_locales_.push_back(QStringLiteral("en"));
-
-    QSet<QString> seen_locales;
-    seen_locales.insert(QStringLiteral("en"));
-
-    for (const auto& dir_path : GetLanguageSearchDirectories()) {
-        if (!dir_path.startsWith(QLatin1Char{':'}) && !QDir(dir_path).exists()) {
-            continue;
-        }
-        QDirIterator it(dir_path, {QStringLiteral("*.qm")}, QDir::Files);
-        while (it.hasNext()) {
-            it.next();
-            const QString locale = it.fileInfo().completeBaseName();
-            if (seen_locales.contains(locale)) {
-                continue;
-            }
-            const QLocale loc(locale);
-            if (loc.language() == QLocale::C) {
-                continue;
-            }
-            seen_locales.insert(locale);
-            const QString lang = QLocale::languageToString(loc.language());
-            const QString country = QLocale::territoryToString(loc.territory());
-            texts.push_back(QStringLiteral("%1 (%2)").arg(lang, country));
-            language_locales_.push_back(locale);
-        }
+    for (const auto& language : AvailableLanguages(tr("<System>"), tr("English"))) {
+        texts.push_back(language.name);
+        language_locales_.push_back(language.locale);
     }
-
     language_options_ = ToOptionList(texts);
 }
 

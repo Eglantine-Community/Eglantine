@@ -23,19 +23,6 @@
 #include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/shared_widget.h"
 
-namespace {
-
-QVariantList ToVariantList(const std::vector<ConfigurationShared::SettingRow*>& rows) {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(rows.size()));
-    for (auto* row : rows) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
-}
-
-}
-
 ConfigureGraphicsExtensions::ConfigureGraphicsExtensions(
     const Core::System& system_, std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
     const ConfigurationShared::Builder& builder, QWidget* parent)
@@ -179,13 +166,13 @@ void ConfigureGraphicsExtensions::ApplyConfiguration() {
 }
 
 QVariantList ConfigureGraphicsExtensions::extensionRows() const {
-    return ToVariantList(extension_rows);
+    return ConfigurationShared::ToVariantList(extension_rows);
 }
 
 QVariantList ConfigureGraphicsExtensions::unswizzleRows() const {
-    return ToVariantList(unswizzle_rows);
+    return ConfigurationShared::ToVariantList(unswizzle_rows);
 }
 
 QVariantList ConfigureGraphicsExtensions::hackRows() const {
-    return ToVariantList(hack_rows);
+    return ConfigurationShared::ToVariantList(hack_rows);
 }

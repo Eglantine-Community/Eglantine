@@ -172,7 +172,7 @@ void ConfigureDialog::ApplyConfiguration() {
     Settings::SettingsSnapshot current = CaptureState();
     const Settings::RestartChanges changes = Settings::CompareSettings(applied_settings, current);
     applied_settings = std::move(current);
-    RequestRestart(changes);
+    ConfigurationShared::RequestRestart(this, changes, system.IsPoweredOn());
 }
 
 Settings::SettingsSnapshot ConfigureDialog::CaptureState() const {
@@ -181,24 +181,6 @@ Settings::SettingsSnapshot ConfigureDialog::CaptureState() const {
     Settings::CaptureSettingValue(snapshot, "nx2_switches", performance_state->Fingerprint(),
                                   Settings::RestartRequirement::Emulator);
     return snapshot;
-}
-
-void ConfigureDialog::RequestRestart(const Settings::RestartChanges& changes) {
-    if (!changes.RequiresAnyRestart()) {
-        return;
-    }
-    const auto choice =
-        ConfigurationShared::AskRestart(this, changes, system.IsPoweredOn());
-    if (choice == ConfigurationShared::RestartChoice::Emulator) {
-        emit RestartEmulatorRequested();
-    } else if (choice == ConfigurationShared::RestartChoice::Game) {
-        emit RestartGameRequested();
-    } else {
-        return;
-    }
-    if (isVisible()) {
-        reject();
-    }
 }
 
 void ConfigureDialog::changeEvent(QEvent* event) {

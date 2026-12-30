@@ -19,16 +19,12 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 8
+        anchors.margins: theme.contentPadding
+        spacing: theme.spacing
 
-        Text {
+        DialogLabel {
             objectName: "iconChoicePrompt"
-            Layout.fillWidth: true
             text: dialog.prompt
-            color: theme.text
-            font.pixelSize: theme.fontSize
-            wrapMode: Text.WordWrap
         }
 
         Rectangle {

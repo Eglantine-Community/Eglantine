@@ -14,6 +14,7 @@ Item {
     property bool hovered: fieldHover.hovered
     property string toolTip: ""
     property Item tooltipHost: null
+    readonly property bool popupVisible: popup.visible
 
     readonly property string displayText: currentIndex >= 0 && currentIndex < options.length
                                            ? options[currentIndex].text
@@ -132,7 +133,7 @@ Item {
     SettingsToolTip {
         host: root.tooltipHost ? root.tooltipHost : root.parent
         anchorItem: root
-        active: fieldHover.hovered && root.toolTip.length > 0
+        active: !popup.visible && fieldHover.hovered && root.toolTip.length > 0
         text: root.toolTip
     }
 
@@ -151,12 +152,31 @@ Item {
 
     C.Popup {
         id: popup
+        objectName: "settingsComboPopup"
         x: 2
         y: root.height + 2
         width: Math.max(0, root.width - 4)
         height: Math.min(optionList.contentHeight + 8, 240)
         padding: theme.smallSpacing
         modal: true
+        dim: false
+        transformOrigin: C.Popup.Top
+        enter: Transition {
+            NumberAnimation {
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: theme.hoverDuration
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                property: "scale"
+                from: 0.97
+                to: 1
+                duration: theme.slideDuration
+                easing.type: Easing.OutCubic
+            }
+        }
         closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
         background: Rectangle {
             color: theme.window

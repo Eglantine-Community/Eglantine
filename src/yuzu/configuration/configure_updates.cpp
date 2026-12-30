@@ -102,12 +102,7 @@ void ConfigureUpdates::ApplyConfiguration() {
 void ConfigureUpdates::SetConfiguration() {}
 
 QVariantList ConfigureUpdates::rows() const {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(row_list.size()));
-    for (auto* row : row_list) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
+    return ConfigurationShared::ToVariantList(row_list);
 }
 
 QObject* ConfigureUpdates::updates() const {

@@ -611,21 +611,11 @@ ConfigureShaders::ConfigureShaders(
 ConfigureShaders::~ConfigureShaders() = default;
 
 QVariantList ConfigureShaders::compilationRows() const {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(compilation_rows.size()));
-    for (auto* row : compilation_rows) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
+    return ConfigurationShared::ToVariantList(compilation_rows);
 }
 
 QVariantList ConfigureShaders::cacheRows() const {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(cache_rows.size()));
-    for (auto* row : cache_rows) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
+    return ConfigurationShared::ToVariantList(cache_rows);
 }
 
 bool ConfigureShaders::IsShaderSetting(u32 id) {

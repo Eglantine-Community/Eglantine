@@ -4,18 +4,12 @@
 import QtQuick
 
 SettingsPage {
-    spacing: 12
+    spacing: theme.contentPadding
 
     SettingsCard {
         title: qsTr("Console")
 
-        Repeater {
-            model: page.systemRows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.systemRows }
 
         Text {
             visible: page.localeWarning.length > 0
@@ -30,13 +24,7 @@ SettingsPage {
     SettingsCard {
         title: qsTr("Emulation & Speed")
 
-        Repeater {
-            model: page.coreRows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.coreRows }
     }
 
     Item {

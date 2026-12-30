@@ -79,19 +79,7 @@ GridView {
         font.bold: true
     }
 
-    footer: MouseArea {
-        width: view.width
-        height: 24
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onPressed: (mouse) => {
-            view.forceActiveFocus();
-            library.pressedEmpty();
-            if (mouse.button === Qt.RightButton) {
-                const pos = mapToItem(null, mouse.x, mouse.y);
-                library.contextMenu(-1, pos.x, pos.y);
-            }
-        }
-    }
+    footer: GameViewFooter { hostView: view }
 
     delegate: Item {
         id: cell
@@ -169,7 +157,7 @@ GridView {
             text: cell.toolTip
         }
 
-        Rectangle {
+        GameCard {
             id: card
             x: Math.floor((cell.width - view.cardWidth) / 2 + view.cardMargin / 2)
             y: view.cardMargin
@@ -179,9 +167,6 @@ GridView {
             color: cell.current ? theme.withAlpha(theme.highlight, 110 / 255)
                  : cellMouse.overCard ? theme.withAlpha(theme.highlight, 45 / 255)
                  : "transparent"
-            Behavior on color {
-                ColorAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
-            }
 
             GameArt {
                 id: art

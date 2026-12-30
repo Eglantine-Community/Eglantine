@@ -4,19 +4,13 @@
 import QtQuick
 
 SettingsPage {
-    spacing: 12
+    spacing: theme.contentPadding
 
     SettingsCard {
         visible: page.extensionRows.length > 0
         title: qsTr("Vulkan Extensions")
 
-        Repeater {
-            model: page.extensionRows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.extensionRows }
     }
 
     SettingsCard {
@@ -24,13 +18,7 @@ SettingsPage {
         title: qsTr("GPU Unswizzle")
         subtitle: qsTr("Compute-assisted BCn 3D texture decoding. Disable if you hit driver timeouts or glitches.")
 
-        Repeater {
-            model: page.unswizzleRows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.unswizzleRows }
     }
 
     SettingsCard {
@@ -38,13 +26,7 @@ SettingsPage {
         title: qsTr("Hacks")
         subtitle: qsTr("Changing these options from their defaults may cause instability or visual issues.")
 
-        Repeater {
-            model: page.hackRows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.hackRows }
     }
 
     Item {

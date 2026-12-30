@@ -20,19 +20,6 @@
 #include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/shared_widget.h"
 
-namespace {
-
-QVariantList ToVariantList(const std::vector<ConfigurationShared::SettingRow*>& rows) {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(rows.size()));
-    for (auto* row : rows) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
-}
-
-}
-
 ConfigureCpu::ConfigureCpu(const Core::System& system_,
                            std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
                            const ConfigurationShared::Builder& builder, QWidget* parent)
@@ -90,9 +77,9 @@ void ConfigureCpu::ApplyConfiguration() {
 }
 
 QVariantList ConfigureCpu::cpuRows() const {
-    return ToVariantList(cpu_rows_);
+    return ConfigurationShared::ToVariantList(cpu_rows_);
 }
 
 QVariantList ConfigureCpu::memoryRows() const {
-    return ToVariantList(memory_rows_);
+    return ConfigurationShared::ToVariantList(memory_rows_);
 }

@@ -8,46 +8,25 @@ import QtQuick.Controls.Basic as C
 SettingsPage {
     id: graphicsRoot
 
-    spacing: 12
+    spacing: theme.contentPadding
 
     SettingsCard {
         title: qsTr("Vulkan")
 
-        Repeater {
-            model: page.apiRows
-            delegate: SettingRow {
-                required property var modelData
-                width: parent ? parent.width : 0
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.apiRows }
     }
 
     SettingsCard {
         visible: page.pathRows.length > 0
         title: qsTr("Switch 2 Graphics Path")
 
-        Repeater {
-            model: page.pathRows
-            delegate: SettingRow {
-                required property var modelData
-                width: parent ? parent.width : 0
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.pathRows }
     }
 
     SettingsCard {
         title: qsTr("Display & Resolution")
 
-        Repeater {
-            model: page.displayRows
-            delegate: SettingRow {
-                required property var modelData
-                width: parent ? parent.width : 0
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.displayRows }
 
         RowLayout {
             width: parent.width

@@ -19,6 +19,7 @@ class InputSubsystem;
 
 namespace InputBinding {
 
+[[nodiscard]] QString GetKeyName(int key_code);
 void SetAnalogParam(const Common::ParamPackage& input_param, Common::ParamPackage& analog_param,
                     const std::string& button_name);
 QString ButtonToText(const InputCommon::InputSubsystem& input, const Common::ParamPackage& param);

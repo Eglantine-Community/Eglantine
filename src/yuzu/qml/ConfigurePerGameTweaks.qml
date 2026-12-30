@@ -7,12 +7,12 @@ import QtQuick.Layouts
 SettingsPage {
     id: pageRoot
 
-    spacing: 12
+    spacing: theme.contentPadding
 
     SettingsCard {
         visible: page.hasRecommended
         title: qsTr("Recommended Settings")
-        spacing: 8
+        spacing: theme.spacing
 
         Text {
             width: parent.width
@@ -24,122 +24,22 @@ SettingsPage {
 
         Rectangle {
             width: parent.width
-            height: recommendationGrid.implicitHeight + 16
+            height: recommendationGrid.implicitHeight + 2 * theme.spacing
             radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
 
-            GridLayout {
+            RecommendedSettingsTable {
                 id: recommendationGrid
                 objectName: "recommendationGrid"
-                x: 12
-                y: 8
-                width: parent.width - 24
-                columns: 4
-                columnSpacing: 16
-                rowSpacing: 6
+                x: theme.contentPadding
+                y: theme.spacing
+                width: parent.width - 2 * x
                 enabled: !page.running
-
-                Text {
-                    Layout.fillWidth: true
-                    text: qsTr("Setting")
-                    color: theme.text
-                    font.pixelSize: theme.fontSize
-                    font.bold: true
-                }
-
-                Text {
-                    text: qsTr("Current")
-                    color: theme.text
-                    font.pixelSize: theme.fontSize
-                    font.bold: true
-                }
-
-                Item {
-                    Layout.preferredWidth: 1
-                }
-
-                Text {
-                    text: qsTr("Recommended")
-                    color: theme.text
-                    font.pixelSize: theme.fontSize
-                    font.bold: true
-                }
-
-                Rectangle {
-                    Layout.columnSpan: 4
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: theme.mid
-                }
-
-                Repeater {
-                    model: page.recommendations
-
-                    delegate: SettingsCheckBox {
-                        required property var modelData
-                        required property int index
-
-                        Layout.row: index + 2
-                        Layout.column: 0
-                        Layout.fillWidth: true
-                        text: modelData.label
-                        checked: modelData.checked
-                        enabled: !modelData.alreadySet
-                        toolTip: modelData.toolTip
-                        tooltipHost: pageRoot
-                        onToggled: page.setRecommendationChecked(index, checked)
-                    }
-                }
-
-                Repeater {
-                    model: page.recommendations
-
-                    delegate: Text {
-                        required property var modelData
-                        required property int index
-
-                        Layout.row: index + 2
-                        Layout.column: 1
-                        text: modelData.current
-                        color: modelData.alreadySet ? theme.disabledText : theme.text
-                        font.pixelSize: theme.fontSize
-                    }
-                }
-
-                Repeater {
-                    model: page.recommendations
-
-                    delegate: Text {
-                        required property var modelData
-                        required property int index
-
-                        Layout.row: index + 2
-                        Layout.column: 2
-                        text: "\u2192"
-                        color: modelData.alreadySet || !modelData.checked ? theme.disabledText
-                                                                          : theme.text
-                        font.pixelSize: theme.fontSize
-                    }
-                }
-
-                Repeater {
-                    model: page.recommendations
-
-                    delegate: Text {
-                        required property var modelData
-                        required property int index
-
-                        Layout.row: index + 2
-                        Layout.column: 3
-                        text: modelData.recommended
-                        color: modelData.alreadySet || !modelData.checked ? theme.disabledText
-                                                                          : theme.text
-                        font.pixelSize: theme.fontSize
-                        font.bold: !modelData.alreadySet
-                    }
-                }
+                entries: page.recommendations
+                tooltipHost: pageRoot
+                onRowToggled: (index, checked) => page.setRecommendationChecked(index, checked)
             }
         }
 
@@ -158,7 +58,7 @@ SettingsPage {
             height: 30
 
             Row {
-                spacing: 8
+                spacing: theme.spacing
 
                 SettingsButton {
                     objectName: "selectAllButton"
@@ -197,13 +97,7 @@ SettingsPage {
             wrapMode: Text.WordWrap
         }
 
-        Repeater {
-            model: page.tweakRows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.tweakRows }
     }
 
     Item {
