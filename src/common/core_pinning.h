@@ -9,6 +9,8 @@
 #pragma once
 
 #include <cstddef>
+#include <filesystem>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -61,6 +63,7 @@ enum class PinnedRole : u32 {
 [[nodiscard]] bool GpuThreadPinningEnabled();
 void PinCurrentThread(PinnedRole role);
 
+[[nodiscard]] std::optional<u32> L3CacheDomain(const std::filesystem::path& cpu_directory);
 [[nodiscard]] NvnThreadPinning PlanNvnThreadPinning(std::span<const LogicalProcessor> processors);
 void PinNvnThreads();
 void ClearInheritedNvnPin();

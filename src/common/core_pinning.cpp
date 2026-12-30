@@ -14,8 +14,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <system_error>
@@ -29,8 +31,6 @@
 #include "common/switches.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
-#include <fstream>
-#include <optional>
 #include <sched.h>
 #include <unistd.h>
 #endif
@@ -201,6 +201,23 @@ std::vector<u32> ParseCpuList(std::string_view list) {
     return cpus;
 }
 
+std::optional<u32> L3CacheDomain(const std::filesystem::path& cpu_directory) {
+    std::error_code error;
+    for (std::filesystem::directory_iterator cache{cpu_directory / "cache", error}, end;
+         !error && cache != end; cache.increment(error)) {
+        u32 level{};
+        std::string list;
+        if (std::ifstream{cache->path() / "level"} >> level && level == 3 &&
+            std::ifstream{cache->path() / "shared_cpu_list"} >> list) {
+            const std::vector<u32> cpus = ParseCpuList(list);
+            if (!cpus.empty()) {
+                return cpus.front();
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 #if defined(__linux__) && !defined(__ANDROID__)
 namespace {
 
@@ -284,14 +301,15 @@ void SetCurrentThreadAffinity(const std::vector<u32>& cpus) {
 const NvnThreadPinning& LinuxNvnPinningPlan() {
     static const NvnThreadPinning plan = [] {
         std::vector<LogicalProcessor> processors = LinuxProcessors();
-        for (LogicalProcessor& processor : processors) {
-            std::ifstream file{"/sys/devices/system/cpu/cpu" + std::to_string(processor.id) +
-                               "/cache/index3/id"};
-            file >> processor.cache_domain;
-        }
+        std::erase_if(processors, [](LogicalProcessor& processor) {
+            const auto domain =
+                L3CacheDomain("/sys/devices/system/cpu/cpu" + std::to_string(processor.id));
+            processor.cache_domain = domain.value_or(0);
+            return !domain;
+        });
         const NvnThreadPinning result = PlanNvnThreadPinning(processors);
         if (result.guest.empty()) {
-            LOG_INFO(Common, "NVN thread pinning: needs {} fast cores that share a cache",
+            LOG_INFO(Common, "NVN thread pinning: needs {} fast cores that share an L3 cache",
                      NvnGuestCoreThreads + 2);
         } else {
             LOG_INFO(Common, "NVN thread pinning: guest {} replay {} encode {} logical processors",
@@ -303,6 +321,7 @@ const NvnThreadPinning& LinuxNvnPinningPlan() {
     return plan;
 }
 
+std::atomic<u32> placed_roles{};
 std::atomic<bool> nvn_threads_pinned{};
 std::mutex nvn_threads_mutex;
 std::array<pid_t, NvnPinnedThread::Slots> nvn_threads{};
@@ -323,14 +342,26 @@ const GpuThreadPinning& LinuxPinningPlan() {
     return plan;
 }
 
+const std::vector<u32>& RoleProcessors(PinnedRole role) {
+    const GpuThreadPinning& plan = LinuxPinningPlan();
+    return role == PinnedRole::GpuFront    ? plan.front
+           : role == PinnedRole::GpuBack   ? plan.back
+           : role == PinnedRole::GpuRender ? plan.render
+                                           : plan.guest;
+}
+
 void ReleaseGpuThreadPlacement() {
     cpu_set_t process;
     if (sched_getaffinity(getpid(), sizeof(process), &process) != 0) {
         return;
     }
-    const GpuThreadPinning& plan = LinuxPinningPlan();
-    const std::array placed{CpuSet(plan.front), CpuSet(plan.back), CpuSet(plan.render),
-                            CpuSet(plan.guest)};
+    std::vector<cpu_set_t> placed;
+    for (const PinnedRole role : {PinnedRole::GpuFront, PinnedRole::GpuBack, PinnedRole::GpuRender,
+                                  PinnedRole::GuestCore}) {
+        if ((placed_roles & (1U << static_cast<u32>(role))) != 0) {
+            placed.push_back(CpuSet(RoleProcessors(role)));
+        }
+    }
     std::error_code error;
     for (std::filesystem::directory_iterator task{"/proc/self/task", error}, end;
          !error && task != end; task.increment(error)) {
@@ -338,7 +369,7 @@ void ReleaseGpuThreadPlacement() {
         cpu_set_t current;
         if (sched_getaffinity(tid, sizeof(current), &current) == 0 &&
             std::ranges::any_of(placed, [&](const cpu_set_t& set) {
-                return CPU_COUNT(&set) != 0 && CPU_EQUAL(&set, &current);
+                return CPU_EQUAL(&set, &current);
             })) {
             sched_setaffinity(tid, sizeof(process), &process);
         }
@@ -363,12 +394,13 @@ void PinCurrentThread(PinnedRole role) {
         return;
     }
 #if defined(__linux__) && !defined(__ANDROID__)
-    const GpuThreadPinning& plan = LinuxPinningPlan();
-    const std::vector<u32>& cpus = role == PinnedRole::GpuFront    ? plan.front
-                                   : role == PinnedRole::GpuBack   ? plan.back
-                                   : role == PinnedRole::GpuRender ? plan.render
-                                                                   : plan.guest;
+    if (nvn_threads_pinned) {
+        ClearInheritedNvnPin();
+        return;
+    }
+    const std::vector<u32>& cpus = RoleProcessors(role);
     if (!cpus.empty()) {
+        placed_roles |= 1U << static_cast<u32>(role);
         SetCurrentThreadAffinity(cpus);
     }
 #else
@@ -399,8 +431,13 @@ NvnPinnedThread::~NvnPinnedThread() {
 
 void ClearInheritedNvnPin() {
 #if defined(__linux__) && !defined(__ANDROID__)
+    if (!nvn_threads_pinned) {
+        return;
+    }
+    std::scoped_lock lock{nvn_threads_mutex};
     cpu_set_t process;
-    if (nvn_threads_pinned && sched_getaffinity(getpid(), sizeof(process), &process) == 0) {
+    if (std::ranges::find(nvn_threads, gettid()) == nvn_threads.end() &&
+        sched_getaffinity(getpid(), sizeof(process), &process) == 0) {
         sched_setaffinity(0, sizeof(process), &process);
     }
 #endif
@@ -411,8 +448,8 @@ void PinNvnThreads() {
     if (!GpuThreadPinningEnabled() || LinuxNvnPinningPlan().guest.empty()) {
         return;
     }
-    ReleaseGpuThreadPlacement();
     nvn_threads_pinned = true;
+    ReleaseGpuThreadPlacement();
     const NvnThreadPinning& plan = LinuxNvnPinningPlan();
     std::scoped_lock lock{nvn_threads_mutex};
     for (std::size_t slot = 0; slot < nvn_threads.size(); ++slot) {

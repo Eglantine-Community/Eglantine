@@ -3,7 +3,11 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <fstream>
+#include <optional>
 #include <random>
+#include <string>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -122,4 +126,26 @@ TEST_CASE("NVN thread planning needs eight fast cores behind one cache", "[core_
     REQUIRE(plan.guest.size() == Common::NvnGuestCoreThreads);
     CHECK(plan.guest.front() == std::vector<u32>{4});
     CHECK(plan.encode == std::vector<u32>{11});
+}
+
+TEST_CASE("The L3 cache is found by its level, not its position", "[core_pinning]") {
+    namespace fs = std::filesystem;
+    const fs::path cpu = fs::temp_directory_path() /
+                         ("eglantine-l3-test-" + std::to_string(std::random_device{}()));
+    const auto cache = [&](const char* index, const char* level, const char* shared) {
+        fs::create_directories(cpu / "cache" / index);
+        std::ofstream{cpu / "cache" / index / "level"} << level << '\n';
+        if (shared != nullptr) {
+            std::ofstream{cpu / "cache" / index / "shared_cpu_list"} << shared << '\n';
+        }
+    };
+    CHECK(Common::L3CacheDomain(cpu) == std::nullopt);
+    cache("index0", "1", "8,24");
+    cache("index3", "2", "8,24");
+    CHECK(Common::L3CacheDomain(cpu) == std::nullopt);
+    cache("index2", "3", nullptr);
+    CHECK(Common::L3CacheDomain(cpu) == std::nullopt);
+    cache("index2", "3", "8-15,24-31");
+    CHECK(Common::L3CacheDomain(cpu) == 8U);
+    fs::remove_all(cpu);
 }

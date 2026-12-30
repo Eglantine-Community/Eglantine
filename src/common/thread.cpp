@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "common/adpf.h"
+#include "common/core_pinning.h"
 #include "common/error.h"
 #include "common/event_wait.h"
 #include "common/logging.h"
@@ -1046,6 +1047,7 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
 }
 
 void SetCurrentThreadName(const char* name) {
+    ClearInheritedNvnPin();
 #ifdef _WIN32
     using SetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
     if (const auto set_description = reinterpret_cast<SetThreadDescriptionFn>(

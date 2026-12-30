@@ -3007,8 +3007,8 @@ each cache exact:
   cores. `EDEN_NX2_REPLAY_CORE=0` turns it off. On Linux, `pin_gpu_threads` gives the six guest
   cores, `NvnReplay` and `NvnEncode` one physical core each (`Common::PinNvnThreads`). It runs at
   the first replayed present: Linux threads inherit the affinity of the thread that starts them, so
-  pinning when `NvnReplay` starts put about 60 pipeline and decode workers on its core. Workers that
-  start later call `Common::ClearInheritedNvnPin`.
+  pinning when `NvnReplay` starts put about 60 pipeline and decode workers on its core. Threads that
+  start later lose the inherited pin in `Common::SetCurrentThreadName`.
 - **Pipeline backlog.** When more compiles wait than there are `NvnPipelineAsync` workers, up to
   four background `NvnPipelineHelper` threads (half the hardware threads less the workers) take
   jobs from the same queue (`PipelineCache::Impl::HelpAsyncBacklog`). They have no queue order of
