@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLayout>
+#include <QMouseEvent>
 #include <QPalette>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -30,6 +31,26 @@
 #include "yuzu/util/theme_icon_provider.h"
 
 namespace ConfigurationShared {
+
+namespace {
+
+class ProfileSwitcherPopup final : public QQuickWidget {
+public:
+    using QQuickWidget::QQuickWidget;
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override {
+        if (!rect().contains(event->position().toPoint())) {
+            setAttribute(Qt::WA_NoMouseReplay);
+            hide();
+            event->accept();
+            return;
+        }
+        QQuickWidget::mousePressEvent(event);
+    }
+};
+
+}
 
 SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSearch* search_,
                              bool apply_visible_, ProfileSidebarSource* profile_manager,
@@ -344,7 +365,7 @@ void SettingsFrame::CreateProfileSwitcher() {
     if (profile_popup_ != nullptr || profile_manager_ == nullptr) {
         return;
     }
-    auto* popup = new QQuickWidget(dialog);
+    auto* popup = new ProfileSwitcherPopup(dialog);
     popup->setObjectName(QStringLiteral("settingsProfileSwitcher"));
     popup->setWindowFlags(Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
     popup->setAttribute(Qt::WA_TranslucentBackground);

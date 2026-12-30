@@ -728,6 +728,14 @@ void QmlMenuUiTest::settingsSidebarProfileSwitcher() {
     QVERIFY(list != nullptr);
     QCOMPARE(list->property("count").toInt(), 2);
 
+    QTest::mouseClick(popup, Qt::LeftButton, Qt::NoModifier,
+                      QPoint{popup->width() + 20, popup->height() / 2});
+    QVERIFY(!popup->isVisible());
+    QVERIFY(profile.selected.isEmpty());
+    QVERIFY(dialog.isVisible());
+    ClickQuickItem(sidebar, profile_button);
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+
     QQuickItem* second_row = nullptr;
     for (QQuickItem* row : FindItems(popup_root, QStringLiteral("profileSwitcherRow"))) {
         if (row->property("index").toInt() == 1) {
