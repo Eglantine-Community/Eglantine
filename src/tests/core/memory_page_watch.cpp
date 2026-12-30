@@ -144,7 +144,7 @@ TEST_CASE("ScarletNX can write repeatedly uncached fastmem pages", "[core][memor
 }
 
 TEST_CASE("Memory keeps protection of repeatedly cached pages", "[core][memory]") {
-    if (Common::HostPageSize != PAGE) {
+    if (Common::HostPage.size != PAGE) {
         SKIP("Needs host pages of the guest page size");
     }
     WithFastmemMemory(3, [](Core::Memory::Memory& memory, Common::PageTable& table) {

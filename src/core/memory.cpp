@@ -610,7 +610,7 @@ struct Memory::Impl final : PageClaimSink {
                     state.store(value + 1, std::memory_order_relaxed);
                     continue;
                 }
-                if (Common::HostPageSize != YUZU_PAGESIZE) {
+                if (Common::HostPage.size != YUZU_PAGESIZE) {
                     continue;
                 }
                 state.store(value | WatchHeld, std::memory_order_relaxed);

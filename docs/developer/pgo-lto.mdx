@@ -48,6 +48,13 @@ ninja -C build-fast yuzu
 
 With Clang, `ENABLE_LTO` uses ThinLTO (`-flto=thin`). Linking then takes more time and memory; if memory runs short, limit the build with `ninja -j8`. `src/core/CMakeLists.txt` leaves `kernel.cpp` out of LTO on purpose.
 
+When mixing ThinLTO and ordinary objects, check startup with the linked emulator as well as the tests.
+In a Linux Clang 23 build, the CLI entered `main` with a 4096-byte host page size and a zero
+page mask. The test executable from the same build passed. The CLI logged failures in
+`SparseLargeVector::CommitPage` before the debug server started. The host page size, shift and mask
+now share a single initializer in `src/common/sparse_large_vector.h`. Run
+`./build/bin/tests "[sparse_page],SparseLargeVector*"` to check the layout and page writes.
+
 ## Train the profile
 
 Train again when the profiled code changed a lot or a game takes paths the profile does not cover.
