@@ -343,7 +343,11 @@ struct System::Impl {
         service_manager = std::make_shared<Service::SM::ServiceManager>(kernel);
         services.emplace(service_manager, system, stop_event.get_token());
 
-        is_stop_requested.store(false, std::memory_order_release);
+        {
+            std::scoped_lock lock{stop_request_mutex};
+            is_stop_requested.store(false, std::memory_order_release);
+            stop_phase = StopPhase::Running;
+        }
         is_powered_on = true;
         exit_locked = false;
         exit_requested = false;
@@ -507,6 +511,12 @@ struct System::Impl {
         is_powered_on = false;
         exit_locked = false;
         exit_requested = false;
+        {
+            std::scoped_lock lock{stop_request_mutex};
+            if (stop_phase == StopPhase::Running) {
+                stop_phase = StopPhase::GpuStopping;
+            }
+        }
         if (gpu_core)
             gpu_core->NotifyShutdown();
 
@@ -537,7 +547,11 @@ struct System::Impl {
         Core::NvnHle::Hle::Runtime::Instance().Release();
         debugger.reset();
         kernel.Shutdown();
-        stop_event = {};
+        {
+            std::scoped_lock lock{stop_request_mutex};
+            stop_phase = StopPhase::Inactive;
+            stop_event = {};
+        }
         Network::RestartSocketOperations();
 
         if (auto room_member = Network::GetRoomMember().lock()) {
@@ -567,13 +581,25 @@ struct System::Impl {
     }
 
     void RequestStop() {
-        if (is_stop_requested.exchange(true, std::memory_order_acq_rel)) {
-            return;
+        std::stop_source source{std::nostopstate};
+        {
+            std::scoped_lock lock{stop_request_mutex};
+            if (stop_phase == StopPhase::Inactive ||
+                is_stop_requested.exchange(true, std::memory_order_acq_rel)) {
+                return;
+            }
+            source = stop_event;
         }
-        stop_event.request_stop();
-        core_timing.RequestStop();
-        if (gpu_core) {
-            gpu_core->RequestStop();
+        source.request_stop();
+        {
+            std::scoped_lock lock{stop_request_mutex};
+            if (stop_phase == StopPhase::Inactive || source != stop_event) {
+                return;
+            }
+            core_timing.RequestStop();
+            if (stop_phase == StopPhase::Running && gpu_core) {
+                gpu_core->RequestStop();
+            }
         }
     }
 
@@ -636,6 +662,9 @@ struct System::Impl {
     std::shared_ptr<Service::SM::ServiceManager> service_manager;
     std::unique_ptr<FileSys::ContentProviderUnion> content_provider;
     std::unique_ptr<Loader::AppLoader> app_loader;
+    enum class StopPhase { Inactive, Running, GpuStopping };
+    std::mutex stop_request_mutex;
+    StopPhase stop_phase{StopPhase::Inactive};
     std::stop_source stop_event;
 
     mutable std::mutex suspend_guard;
