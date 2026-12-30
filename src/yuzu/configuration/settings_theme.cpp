@@ -12,6 +12,8 @@
 #include <QPalette>
 #include <QUrl>
 
+#include "qt_common/config/uisettings.h"
+
 namespace {
 double Luminance(const QColor& color) {
     const auto linear = [](double c) {
@@ -39,8 +41,8 @@ SettingsTheme::SettingsTheme(QObject* parent) : QObject(parent) {
 }
 
 QColor SettingsTheme::Border(const QPalette& palette) {
-    const QColor window = palette.color(QPalette::Window);
-    if (window == QColor(Qt::black) || window == QColor(Qt::white)) {
+    const UISettings::Theme* theme = UISettings::ThemeForPalette(palette);
+    if (theme != nullptr && theme->high_contrast) {
         return palette.color(QPalette::WindowText);
     }
     return QColor{0, 0, 0, 0};
@@ -81,20 +83,36 @@ void SettingsTheme::Update(const QPalette& palette) {
     font_family_ = font.family();
     font_size_ = font.pixelSize() > 0 ? font.pixelSize() : QFontInfo(font).pixelSize();
     dark_mode_ = qGray(window_.rgb()) < qGray(window_text_.rgb());
-    if (dark_mode_) {
+    const UISettings::Theme* matched = UISettings::ThemeForPalette(palette);
+    const auto override_color = [matched](u32 field) {
+        return matched != nullptr && UISettings::HasThemeColor(field)
+                   ? QColor::fromRgb(static_cast<QRgb>(field))
+                   : QColor{};
+    };
+    const bool high_contrast = matched != nullptr && matched->high_contrast;
+    if (high_contrast) {
+        border_ = Border(palette);
+        border_light_ = border_;
+    } else if (dark_mode_) {
         border_ = Mix(mid_, window_, 0.55);
         border_light_ = Mix(mid_, window_, 0.35);
-        muted_ = Mix(text_, window_, 0.38);
     } else {
         border_ = mid_;
         border_light_ = Mix(mid_, text_, 0.15);
+    }
+    if (dark_mode_) {
+        muted_ = Mix(text_, window_, 0.38);
+    } else {
         muted_ = disabled_text_;
     }
-    const bool briar = window_ == QColor{0x18, 0x17, 0x19} &&
-                       highlight_ == QColor{0xef, 0xa4, 0xb5};
-    focus_ = briar ? QColor{0xff, 0xe1, 0xc8} : highlight_;
-    if (briar) {
-        muted_ = QColor{0xbc, 0xb2, 0xb8};
+    const QColor muted_override = override_color(matched ? matched->muted_color : 0);
+    if (muted_override.isValid()) {
+        muted_ = muted_override;
+    }
+    focus_ = highlight_;
+    const QColor focus_override = override_color(matched ? matched->focus_color : 0);
+    if (focus_override.isValid()) {
+        focus_ = focus_override;
     }
     const std::array surfaces{window_, base_, alternate_base_, button_};
     const auto status = [&](QColor candidate) {
@@ -109,8 +127,10 @@ void SettingsTheme::Update(const QPalette& palette) {
         }
         return text_;
     };
-    success_ = status(briar ? QColor{0xa6, 0xd4, 0xae}
-                            : (dark_mode_ ? QColor{0x4a, 0xde, 0x80} : QColor{0x18, 0x75, 0x39}));
+    const QColor success_override = override_color(matched ? matched->success_color : 0);
+    success_ = status(success_override.isValid()
+                          ? success_override
+                          : (dark_mode_ ? QColor{0x4a, 0xde, 0x80} : QColor{0x18, 0x75, 0x39}));
     warning_ = status(dark_mode_ ? QColor{0xe0, 0xa8, 0x00} : QColor{0x8a, 0x55, 0x00});
     error_ = status(dark_mode_ ? QColor{0xf8, 0x71, 0x71} : QColor{0xb3, 0x22, 0x22});
     on_success_ = Contrast(window_, success_) >= Contrast(text_, success_) ? window_ : text_;
@@ -122,9 +142,15 @@ void SettingsTheme::Update(const QPalette& palette) {
     if (Contrast(accent_pressed_, highlighted_text_) < 4.5) {
         accent_pressed_ = highlight_;
     }
-    if (briar) {
-        accent_hover_ = QColor{0xfa, 0xc0, 0xcd};
-        accent_pressed_ = QColor{0xdb, 0x8f, 0xa4};
+    const QColor accent_hover_override =
+        override_color(matched ? matched->accent_hover_color : 0);
+    if (accent_hover_override.isValid()) {
+        accent_hover_ = accent_hover_override;
+    }
+    const QColor accent_pressed_override =
+        override_color(matched ? matched->accent_pressed_color : 0);
+    if (accent_pressed_override.isValid()) {
+        accent_pressed_ = accent_pressed_override;
     }
     library_card_ = button_;
     const auto libraryState = [&](qreal amount) {
@@ -137,7 +163,12 @@ void SettingsTheme::Update(const QPalette& palette) {
         return library_card_;
     };
     library_hover_ = libraryState(0.12);
-    library_selected_ = briar ? QColor{0x39, 0x28, 0x31} : libraryState(0.30);
+    library_selected_ = libraryState(0.30);
+    const QColor library_selected_override =
+        override_color(matched ? matched->library_selected_color : 0);
+    if (library_selected_override.isValid()) {
+        library_selected_ = library_selected_override;
+    }
     library_unfocused_ = libraryState(0.18);
     const std::array library_surfaces{library_card_, library_hover_, library_selected_,
                                       library_unfocused_};

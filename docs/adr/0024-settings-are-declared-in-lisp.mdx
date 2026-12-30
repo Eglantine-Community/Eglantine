@@ -29,7 +29,10 @@ file with `defmember`.
 `settings.lisp` also declares the setting enums (`defenum`), the categories with
 their INI section names (`defcategory`), and the restart and specialization
 enums (`defplainenum`). The same generator writes them to `settings_enums.inc`,
-`settings_categories.inc` and `settings_sections.inc`.
+`settings_categories.inc` and `settings_sections.inc`. The enum lookup
+definitions go in `settings_enum_names.inc` so only `settings.cpp` compiles
+the constant name and value tables and instantiates the conversion functions.
+Callers iterate a read-only span without allocating a vector for each lookup.
 
 ## Consequences
 

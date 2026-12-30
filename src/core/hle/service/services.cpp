@@ -10,7 +10,6 @@
 #include <thread>
 
 #include "common/logging.h"
-#include "common/settings.h"
 #include "core/hle/service/server_manager.h"
 
 #include "core/hle/service/acc.h"

@@ -208,7 +208,7 @@ Windows and Linux packages. Configure with Clang, C++26 and tests enabled:
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-  -DENABLE_SCARLETNX=ON -DYUZU_TESTS=ON
+  -DYUZU_TESTS=ON
 cmake --build build --parallel --target eden-cli yuzu tests
 ```
 
@@ -216,9 +216,19 @@ cmake --build build --parallel --target eden-cli yuzu tests
 native Windows x86-64 with clang-cl, native FreeBSD x86-64 and native macOS
 ARM64. It downloads the pinned ScarletNX archive, applies the patches listed in
 `externals/scarletnx/`, and builds `ScarletNX::recompiler` with two parallel
-build steps. The recompiler's build needs Clang and GNU `patch`/`gpatch`. Look
-for `ScarletNX CPU backend: ON` in the configure log
-and `Using ScarletNX for process ... (native Sail)` in the run log.
+jobs. The recompiler's build needs Clang and GNU `patch`/`gpatch`.
+
+On native Linux x86-64 and ARM64, `native-targets.patch` uses the pinned
+recompiler's existing unavailable-host stubs for RISC-V, PowerPC, MIPS,
+LoongArch and s390x. Eglantine requests `SNX_RECOMPILER_FLAG_NATIVE`, so
+those code generators cannot be selected on these hosts. The x86-64 and
+ARM64 implementations and the Dynarmic fallback remain in the build.
+
+With the single-configuration Ninja generator, emulator sources can compile
+as soon as ScarletNX configuration writes its public header. The final link
+depends on the archive declared in `BUILD_BYPRODUCTS`. Other generators wait
+for the full external project. Look for
+`Using ScarletNX for process ... (native Sail)` in the run log.
 
 ### Tests and checks
 

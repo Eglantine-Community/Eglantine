@@ -1463,10 +1463,11 @@ void MainWindow::UpdateMcpStatusLabel() {
     if (!mcp_status_label) {
         return;
     }
+    const SettingsTheme semantic_theme;
     if (!mcp_server) {
         mcp_status_label->setVisible(!mcp_last_error.empty());
         mcp_status_label->setText(tr("MCP failed"));
-        mcp_status_label->setTextColor(QColor{0xe0, 0x55, 0x55});
+        mcp_status_label->setTextColor(semantic_theme.error());
         mcp_status_label->setToolTip(QString::fromStdString(mcp_last_error));
         return;
     }
@@ -1506,8 +1507,8 @@ void MainWindow::UpdateMcpStatusLabel() {
         parts << tr("last: %1").arg(QString::fromStdString(a.last_tool));
     }
     mcp_status_label->setText(parts.join(QStringLiteral(" · ")));
-    mcp_status_label->setTextColor(a.recording ? QColor{0xe0, 0x55, 0x55}
-                                   : active    ? QColor{0x4a, 0xa3, 0xff}
+    mcp_status_label->setTextColor(a.recording ? semantic_theme.error()
+                                   : active    ? semantic_theme.link()
                                                : QColor{});
     QString tip = tr("MCP server %1\nClients: %2\nWrites: %3\nControl: %4\nTool calls: %5")
                       .arg(QString::fromStdString(s.url))
@@ -3296,7 +3297,6 @@ void MainWindow::FinishBootLoad() {
     connect(QtCommon::emu_thread.get(), &QThread::finished, this, &MainWindow::OnEmulationStopped,
             Qt::QueuedConnection);
     emit EmulationStarting();
-    QtCommon::emu_thread->start();
 
     QtCommon::system->RegisterExecuteProgramCallback(
         [this](std::size_t program_index_) { render_window->ExecuteProgram(program_index_); });
@@ -3386,7 +3386,6 @@ void MainWindow::FinishBootLoad() {
 
     loading_screen->show();
 
-    emulation_running = true;
     session_timer.start();
     UpdateSessionTimer();
     status_bar_update_timer.start(500);
@@ -3405,6 +3404,8 @@ void MainWindow::FinishBootLoad() {
             ResetWindowSize720();
         }
     }
+    emulation_running = true;
+    QtCommon::emu_thread->start();
     OnStartGame();
     FinishBootCleanup();
 }
@@ -8414,9 +8415,11 @@ static QString WriteKdeDecorationScheme(const UISettings::Theme& theme, const QP
     const QColor accent_text = palette.color(QPalette::HighlightedText);
     const QColor link = palette.color(QPalette::Link);
     const QColor visited = palette.color(QPalette::LinkVisited);
-    const QColor negative(0xda, 0x44, 0x53);
-    const QColor neutral(0xf6, 0x9c, 0x2c);
-    const QColor positive(0x2e, 0xc4, 0x6b);
+    SettingsTheme semantic_theme;
+    semantic_theme.Update(palette);
+    const QColor negative = semantic_theme.error();
+    const QColor neutral = semantic_theme.warning();
+    const QColor positive = semantic_theme.success();
 
     const auto group = [&](const QString& section, const QColor& background,
                            const QColor& background_alt, const QColor& foreground,
@@ -8528,8 +8531,8 @@ void MainWindow::UpdateUITheme() {
         const bool palette_dark = qGray(system_palette.color(QPalette::Window).rgb()) <
                                   qGray(system_palette.color(QPalette::WindowText).rgb());
         if ((preference == 1 && !palette_dark) || (preference == 2 && palette_dark)) {
-            auto fallback = theme;
-            fallback.dark = preference == 1;
+            const auto& fallback =
+                UISettings::GetTheme(preference == 1 ? "default_dark" : "default_light");
             qApp->setPalette(UISettings::MakePalette(fallback));
         }
     }
@@ -8540,11 +8543,11 @@ void MainWindow::UpdateUITheme() {
     const bool window_color_changed = theme_window_color != window;
     theme_window_color = window;
     {
-        const bool badge_tint = theme.gpu_fast_color != 0 && theme.gpu_accurate_color != 0;
-        const std::string_view id = theme.id;
-        const QColor accurate_text = id == "default_dark"    ? QColor{Qt::white}
-                                     : id == "default_light" ? QColor{Qt::black}
-                                                             : QColor{};
+        const bool badge_tint = UISettings::HasThemeColor(theme.gpu_fast_color) &&
+                                UISettings::HasThemeColor(theme.gpu_accurate_color);
+        const QColor accurate_text = UISettings::HasThemeColor(theme.gpu_accurate_text_color)
+                                         ? QColor(theme.gpu_accurate_text_color)
+                                         : QColor{};
         ui->statusbar->SetBadgeColors(badge_tint ? QColor(theme.gpu_accurate_color) : QColor{},
                                       badge_tint ? QColor(theme.gpu_fast_color) : QColor{},
                                       accurate_text);
@@ -8598,6 +8601,9 @@ void MainWindow::UpdateUITheme() {
         qGray(window.rgb()) < qGray(palette.color(QPalette::WindowText).rgb());
     RemoveTitlebarFilter();
     ApplyGlobalDarkTitlebar(titlebar_dark);
+#endif
+#ifdef YUZU_ENABLE_MCP
+    UpdateMcpStatusLabel();
 #endif
 }
 

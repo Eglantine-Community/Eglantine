@@ -9,7 +9,6 @@
 
 #include <cstring>
 
-#include "common/settings.h"
 #include "common/switches.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/engines/maxwell_3d.h"

@@ -173,6 +173,41 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
         return streamer->GetQuery(location.query_id.Value());
     }
 
+    struct ReportTarget {
+        u8* value;
+        u8* stamp;
+
+        bool operator==(const ReportTarget&) const = default;
+    };
+
+    ReportTarget ResolveReportTarget(DAddr address, bool timestamped) {
+        auto* const value = device_memory.GetSpan(address, timestamped ? sizeof(u64) : sizeof(u32));
+        auto* const stamp = timestamped && value
+                                ? device_memory.GetSpan(address + sizeof(u64), sizeof(u64))
+                                : nullptr;
+        return {value, stamp};
+    }
+
+    bool WriteReport(DAddr address, ReportTarget target, u64 value, bool write_value) {
+        const bool timestamped = target.stamp != nullptr;
+        const u64 timestamp = timestamped ? gpu.GetTicks() : 0;
+        const auto lock = device_memory.LockMappingsForRead();
+        const auto current = ResolveReportTarget(address, timestamped);
+        if (current != target) {
+            return false;
+        }
+        if (timestamped) {
+            std::memcpy(current.stamp, &timestamp, sizeof(timestamp));
+            if (write_value) {
+                std::memcpy(current.value, &value, sizeof(value));
+            }
+        } else if (write_value) {
+            const u32 payload = static_cast<u32>(value);
+            std::memcpy(current.value, &payload, sizeof(payload));
+        }
+        return true;
+    }
+
     QueryCacheBase<Traits>* owner;
     VideoCore::RasterizerInterface& rasterizer;
     Tegra::MaxwellDeviceMemoryManager& device_memory;
@@ -291,25 +326,27 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     if (!cpu_addr_opt) [[unlikely]] {
         return;
     }
-    DAddr cpu_addr = *cpu_addr_opt;
+    const DAddr cpu_addr = *cpu_addr_opt;
+    const auto target = [&] {
+        const auto lock = impl->device_memory.LockMappingsForRead();
+        return impl->ResolveReportTarget(cpu_addr, has_timestamp);
+    }();
+    if (!target.value || (has_timestamp && !target.stamp)) {
+        if (posted && posted->pending_noted) {
+            NoteReportLanded(cpu_addr);
+        }
+        return;
+    }
     if (!posted && (is_fence || Settings::IsGPULevelHigh())) {
         GpuSplit::Get().NoteFencedWrite(cpu_addr, has_timestamp ? 16 : 4);
     }
-    u8* const pointer = impl->device_memory.template GetPointer<u8>(cpu_addr);
     if constexpr (requires { impl->runtime.InvalidateHostQuery(cpu_addr); }) {
         impl->runtime.InvalidateHostQuery(cpu_addr);
     }
     if (!is_fence && !Settings::IsGPULevelHigh() && counter_type == QueryType::Payload) {
-        if (has_timestamp) {
-            const u64 timestamp = impl->gpu.GetTicks();
-            const u64 value = static_cast<u64>(payload);
-            u8* const pointer_timestamp = impl->device_memory.template GetPointer<u8>(cpu_addr + 8);
-            std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
-            std::memcpy(pointer, &value, sizeof(value));
-        } else {
-            std::memcpy(pointer, &payload, sizeof(payload));
+        if (impl->WriteReport(cpu_addr, target, payload, true)) {
+            Tegra::Nx2SemaphoreWaiters::Get().OnWrite(cpu_addr, payload);
         }
-        Tegra::Nx2SemaphoreWaiters::Get().OnWrite(cpu_addr, payload);
         if (posted && posted->pending_noted) {
             NoteReportLanded(cpu_addr);
         }
@@ -339,7 +376,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     const u64 operation_data = static_cast<u64>(query_location.raw) |
                                (static_cast<u64>(settle_slot) << 32) |
                                (static_cast<u64>(is_synced) << 48);
-    auto operation_fn = [this, operation_data, report_addr = cpu_addr] {
+    auto operation_fn = [this, operation_data, report_addr = cpu_addr, target] {
         const QueryLocation location{
             .raw = static_cast<u32>(operation_data)};
         const u16 completion_slot = static_cast<u16>(operation_data >> 32);
@@ -381,21 +418,19 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         query_base->value += op_streamer->GetAmendValue();
         op_streamer->SetAccumulationValue(query_base->value);
         const DAddr query_cpu_addr = query_base->guest_address;
-        u8* const report_pointer = impl->device_memory.template GetPointer<u8>(query_cpu_addr);
         const bool write_result = !HostQueryReadbackEnabled() ||
             False(query_base->flags &
                   (QueryFlagBits::IsHostReadPublished | QueryFlagBits::IsRewritten));
-        if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
-            const u64 timestamp = impl->gpu.GetTicks();
-            u8* const pointer_timestamp =
-                impl->device_memory.template GetPointer<u8>(query_cpu_addr + 8);
-            std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
-            if (write_result) {
-                std::memcpy(report_pointer, &query_base->value, sizeof(query_base->value));
+        if ((target.stamp || write_result) &&
+            !impl->WriteReport(query_cpu_addr, target, query_base->value, write_result)) {
+            query_base->flags |= QueryFlagBits::IsInvalidated;
+            Tegra::Nx2SemaphoreWaiters::Get().Note(
+                query_cpu_addr, static_cast<u32>(query_base->value),
+                Tegra::Nx2SemaphoreWaiters::Event::Dropped);
+            if (!synced) {
+                impl->pending_unregister.push_back(location);
             }
-        } else if (write_result) {
-            const u32 value = static_cast<u32>(query_base->value);
-            std::memcpy(report_pointer, &value, sizeof(value));
+            return;
         }
         if (write_result ||
             (HostQueryReadbackEnabled() &&
@@ -565,6 +600,9 @@ bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
             it_current = it_current_2;
         }
         auto* query = impl->ObtainQuery(it_current->second);
+        if (!query || True(query->flags & QueryFlagBits::IsInvalidated)) {
+            return VideoCommon::LookupData{.address = cpu_addr, .found_query = nullptr};
+        }
         qc_dirty |= True(query->flags & QueryFlagBits::IsHostManaged) &&
                     False(query->flags & QueryFlagBits::IsGuestSynced);
         return VideoCommon::LookupData{
@@ -717,7 +755,7 @@ void QueryCacheBase<Traits>::InvalidateQuery(QueryCacheBase<Traits>::QueryLocati
 template <typename Traits>
 bool QueryCacheBase<Traits>::IsQueryDirty(QueryCacheBase<Traits>::QueryLocation location) {
     auto* query_base = impl->ObtainQuery(location);
-    if (!query_base) {
+    if (!query_base || True(query_base->flags & QueryFlagBits::IsInvalidated)) {
         return false;
     }
     return True(query_base->flags & QueryFlagBits::IsHostManaged) &&
@@ -727,7 +765,7 @@ bool QueryCacheBase<Traits>::IsQueryDirty(QueryCacheBase<Traits>::QueryLocation 
 template <typename Traits>
 bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLocation location) {
     auto* query_base = impl->ObtainQuery(location);
-    if (!query_base) {
+    if (!query_base || True(query_base->flags & QueryFlagBits::IsInvalidated)) {
         return false;
     }
     if (HostQueryReadbackEnabled() &&

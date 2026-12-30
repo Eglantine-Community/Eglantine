@@ -28,6 +28,18 @@ ImageInfo Surface() {
     info.maybe_unaligned_layer_stride = CalculateLayerSize(info);
     return info;
 }
+
+Tegra::Texture::TICEntry Sampled2DTic() {
+    using namespace Tegra::Texture;
+    TICEntry tic{};
+    tic.texture_type.Assign(TextureType::Texture2D);
+    tic.format.Assign(TextureFormat::B10G11R11);
+    tic.r_type.Assign(ComponentType::FLOAT);
+    tic.g_type.Assign(ComponentType::FLOAT);
+    tic.b_type.Assign(ComponentType::FLOAT);
+    tic.a_type.Assign(ComponentType::FLOAT);
+    return tic;
+}
 }
 
 TEST_CASE("Native single-layer padding does not split an otherwise exact image identity",
@@ -220,9 +232,30 @@ TEST_CASE("A single-layer color mip chain can grow without splitting its backing
                                     {}, false, false);
     REQUIRE(mip);
     CHECK(mip->level == 1);
+    const auto tic = Sampled2DTic();
+    const ImageViewInfo mip_view{tic, *mip};
+    CHECK(mip_view.range.base.level == 1);
+    CHECK(mip_view.range.extent.levels == 1);
 
     long_chain.resources.layers = 2;
     CHECK_FALSE(IsLayerStrideCompatible(short_chain, long_chain));
+}
+
+TEST_CASE("Sampled texture views preserve the matched level and layer",
+          "[video_core][native_image_matching]") {
+    auto tic = Sampled2DTic();
+    tic.max_mip_level.Assign(3);
+    tic.res_min_mip_level.Assign(1);
+    tic.res_max_mip_level.Assign(2);
+    const ImageViewInfo plain{tic, {}};
+    CHECK(plain.range.base.level == 1);
+    CHECK(plain.range.base.layer == 0);
+    CHECK(plain.range.extent.levels == 2);
+
+    const ImageViewInfo nested{tic, {.level = 2, .layer = 3}};
+    CHECK(nested.range.base.level == 3);
+    CHECK(nested.range.base.layer == 3);
+    CHECK(nested.range.extent.levels == 2);
 }
 
 TEST_CASE("An image starting inside a mip chain matches the mip it starts at",

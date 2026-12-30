@@ -28,7 +28,8 @@ inline std::atomic<bool> g_nx2_ampere{false};
 inline std::atomic<bool> g_nx2_compute_mapping_sized{false};
 
 inline constexpr u64 Nx2WrittenPageBits = 12;
-inline std::array<std::atomic<u64>, (u64{1} << (36 - Nx2WrittenPageBits)) / 64> g_nx2_gpu_written_pages{};
+using Nx2PageBitmap = std::array<std::atomic<u64>, (u64{1} << (36 - Nx2WrittenPageBits)) / 64>;
+extern Nx2PageBitmap g_nx2_gpu_written_pages;
 inline std::atomic<u64> g_nx2_gpu_written_generation{1};
 
 [[nodiscard]] inline u64 Nx2GpuWrittenGeneration() noexcept {
@@ -78,7 +79,7 @@ inline void Nx2MarkGpuWritten(u64 device_address, u64 size) {
     }
 }
 
-inline std::array<std::atomic<u64>, (u64{1} << (36 - Nx2WrittenPageBits)) / 64> g_nx2_command_list_pages{};
+extern Nx2PageBitmap g_nx2_command_list_pages;
 inline std::atomic<bool> g_nx2_has_command_list_pages{false};
 
 inline constexpr size_t Nx2WriterShaderBits = 65536;
@@ -136,7 +137,7 @@ inline void Nx2BumpCodeEpoch() {
     g_nx2_code_epoch.fetch_add(1, std::memory_order_acq_rel);
 }
 
-inline std::array<std::atomic<u64>, (u64{1} << (36 - Nx2WrittenPageBits)) / 64> g_nx2_proven_code_pages{};
+extern Nx2PageBitmap g_nx2_proven_code_pages;
 inline std::atomic<bool> g_nx2_has_proven_code{false};
 
 inline void Nx2MarkProvenCode(u64 device_address, u64 size) {
@@ -243,9 +244,10 @@ inline void Nx2ClearGpuWrittenPages() {
 }
 
 inline constexpr u64 Nx2AsyncReportSlots = u64{1} << 16;
-inline std::array<std::atomic<u32>, Nx2AsyncReportSlots> g_nx2_async_reports_issued{};
-inline std::array<std::atomic<u32>, Nx2AsyncReportSlots> g_nx2_async_reports_completed{};
-inline std::atomic<u64> g_nx2_async_reports_pending{};
+using Nx2AsyncReports = std::array<std::atomic<u32>, Nx2AsyncReportSlots>;
+extern Nx2AsyncReports g_nx2_async_reports_issued;
+extern Nx2AsyncReports g_nx2_async_reports_completed;
+extern std::atomic<u64> g_nx2_async_reports_pending;
 
 inline void Nx2ClearAsyncReports() {
     for (auto& count : g_nx2_async_reports_issued) {

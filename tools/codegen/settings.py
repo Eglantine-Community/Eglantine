@@ -126,13 +126,13 @@ def enum_definition(form, index):
         f'        {{"{options.get("name", member)}", {name}::{member}}}'
         for member, options in members
     )
+    signature = (
+        f"template <>\nstd::span<const std::pair<std::string_view, {name}>> "
+        f"EnumMetadata<{name}>::Canonicalizations()"
+    )
     lines = [
         f"enum class {name} : u32 {{\n{listed},\n}};",
-        "template <>",
-        "inline std::vector<std::pair<std::string_view, "
-        f"{name}>> EnumMetadata<{name}>::Canonicalizations() {{",
-        f"    return {{\n{pairs},\n    }};",
-        "}",
+        f"{signature};",
     ]
     for kind, function, body in (
         ("u32", "Index", str(index)),
@@ -145,7 +145,14 @@ def enum_definition(form, index):
             f"    return {body};",
             "}",
         ]
-    return "\n".join(lines)
+    lookup = (
+        f"{signature} {{\n"
+        f"    static constexpr std::pair<std::string_view, {name}> names[]{{\n"
+        f"{pairs},\n    }};\n    return names;\n}}\n"
+        f"template std::string_view CanonicalizeEnum({name});\n"
+        f"template {name} ToEnum<{name}>(const std::string&);"
+    )
+    return "\n".join(lines), lookup
 
 
 SWITCH_TYPES = {
@@ -248,7 +255,8 @@ def declarations(source):
     plain = [plain_enum(form) for form in forms if form[0] == "defplainenum"]
     definitions = [enum_definition(form, index) for index, form in enumerate(enums)]
     return {
-        "enums": header(source) + "\n".join(definitions) + "\n",
+        "enums": header(source) + "\n".join(decl for decl, _ in definitions) + "\n",
+        "enum_names": header(source) + "\n".join(lookup for _, lookup in definitions) + "\n",
         "categories": header(source) + "\n".join([category, *plain]) + "\n",
         "sections": header(source) + sections(declared) + "\n",
         "switches": header(source) + switches(forms),

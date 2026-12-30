@@ -7,18 +7,15 @@
 #include <algorithm>
 #include <array>
 #include <boost/algorithm/string/case_conv.hpp>
-#include <boost/algorithm/string/find.hpp>
 #include <cstring>
 #include <filesystem>
 #include <fmt/ranges.h>
-#include <ranges>
 
 #include "common/common_types.h"
 #include "common/fs/file.h"
 #include "common/fs/fs.h"
 #include "common/fs/fs_types.h"
 #include "common/fs/path_util.h"
-#include "common/fs/symlink.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/stb.h"
@@ -26,7 +23,6 @@
 #include "common/swap.h"
 #include "core/constants.h"
 #include "core/core.h"
-#include "core/core_timing.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/savedata_factory.h"

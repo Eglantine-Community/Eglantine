@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <chrono>
 #include <optional>
 
 #include "common/boot_counter.h"
@@ -13,7 +12,6 @@
 #include "common/settings.h"
 #include "common/switches.h"
 #include "core/core.h"
-#include "core/core_timing.h"
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/hle/nvn/thunk_encoding.h"

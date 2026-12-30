@@ -23,6 +23,10 @@ add_executable(yuzu
     crash_report.h
     crash_report_dialog.cpp
     crash_report_dialog.h
+    main_window.h main_window.cpp main_window_ui.h
+    util/icon_search.cpp
+    util/icon_search.h
+    updater/download.h updater/download.cpp
     applets/qt_amiibo_settings.cpp
     applets/qt_amiibo_settings.h
     applets/qt_controller.cpp
@@ -383,8 +387,6 @@ add_executable(yuzu
     util/util.h
     util/icon_choice_dialog.cpp
     util/icon_choice_dialog.h
-    util/icon_search.cpp
-    util/icon_search.h
 
     user_data_migration.h user_data_migration.cpp
 
@@ -399,7 +401,6 @@ add_executable(yuzu
     deps_dialog.cpp deps_dialog.h
 
     data_dialog.h data_dialog.cpp
-    main_window.h main_window.cpp main_window_ui.h
     hardware_warning.h hardware_warning.cpp
     hardware_warning_dialog.h hardware_warning_dialog.cpp
     recommended_settings_dialog.h recommended_settings_dialog.cpp
@@ -415,7 +416,6 @@ add_executable(yuzu
     render/perf_metrics.h
     render/perf_overlay_layout.h
     render/perf_sampler.h render/perf_sampler.cpp
-    updater/download.h updater/download.cpp
     updater/update_dialog.h updater/update_dialog.cpp
     game/common.h
     game/home_background.h game/home_background.cpp
@@ -558,11 +558,15 @@ else()
     set(LANGUAGES)
 endif()
 
-target_sources(yuzu
-    PRIVATE
-        ${ICONS}
-        ${LANGUAGES}
-        ${THEMES})
+if (CMAKE_GENERATOR STREQUAL "Ninja")
+    set_target_properties(yuzu PROPERTIES AUTORCC OFF)
+    add_library(yuzu_resources OBJECT yuzu.qrc ${ICONS} ${LANGUAGES} ${THEMES})
+    set_target_properties(yuzu_resources PROPERTIES AUTOMOC OFF)
+    target_link_libraries(yuzu_resources PRIVATE Qt6::Core)
+    target_link_libraries(yuzu PRIVATE yuzu_resources)
+else()
+    target_sources(yuzu PRIVATE ${ICONS} ${LANGUAGES} ${THEMES})
+endif()
 
 if (APPLE)
     target_sources(yuzu PRIVATE util/macos_sleep.cpp util/macos_sleep.h)

@@ -137,6 +137,8 @@ when the value reaches the maximum, Cancel or Escape hides it and sets
 `WasCanceled` without deleting a dialog marked delete-on-close (only `close()`
 does), a dialog without a cancel button ignores Escape but still closes from
 code, and the range can change after creation.
+It also loads the recommended-settings dialog at a clamped height, checks its
+Keep and Apply buttons stay inside the view, and clicks both through the QQuickWidget.
 For the public room browser model (`LobbyRoomModel`) it checks the default
 sort by game, sorting by players in both directions, the player count text
 and colour, the member lines, and the Hide Empty, Hide Full, search and Games

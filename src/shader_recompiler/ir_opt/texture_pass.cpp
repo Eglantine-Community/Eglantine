@@ -22,7 +22,6 @@
 
 #include "common/logging.h"
 #include "common/scope_exit.h"
-#include "common/settings.h"
 #include "common/env_gate.h"
 #include "shader_recompiler/bindless_table.h"
 #include "shader_recompiler/environment.h"

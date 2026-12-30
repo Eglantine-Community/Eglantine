@@ -8,12 +8,6 @@ import QtQuick.Controls.Basic as C
 Rectangle {
     id: root
 
-    readonly property color mutedText: Qt.rgba((theme.text.r * 3 + theme.window.r) / 4,
-                                               (theme.text.g * 3 + theme.window.g) / 4,
-                                               (theme.text.b * 3 + theme.window.b) / 4, 1)
-    readonly property color calloutColor: Qt.rgba((theme.window.r + theme.base.r) / 2,
-                                                  (theme.window.g + theme.base.g) / 2,
-                                                  (theme.window.b + theme.base.b) / 2, 1)
     readonly property var rows: hdRumble.rows
 
     implicitWidth: 640
@@ -33,7 +27,7 @@ Rectangle {
     component Note: Text {
         Layout.fillWidth: true
         width: parent ? parent.width : 0
-        color: root.mutedText
+        color: theme.muted
         font.pixelSize: theme.fontSize
         wrapMode: Text.WordWrap
         textFormat: Text.StyledText
@@ -52,7 +46,7 @@ Rectangle {
         Layout.fillWidth: true
         implicitHeight: calloutRow.implicitHeight + 12
         radius: theme.smallRadius
-        color: root.calloutColor
+        color: theme.alternateBase
         border.width: 1
         border.color: theme.border
 

@@ -60,6 +60,7 @@ void RecordIpcCall(std::string_view service, std::string_view function, u32 comm
                    u32 result);
 std::vector<IpcCall> RecentIpcCalls();
 void RecordGpuSubmit(u64 tick, std::string_view result);
+void RecordGpuSubmitFailure(u64 tick, std::string_view result);
 void RecordGpuFence(std::string_view api, u64 tick, std::string_view result);
 void RecordGpuAllocation(std::string_view api, std::string_view result, u64 bytes);
 void RecordGpuPipeline(std::string_view api, u64 hash, std::string_view result);

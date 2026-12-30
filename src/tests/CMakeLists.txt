@@ -90,6 +90,7 @@ add_executable(tests
     common/cityhash.cpp
     common/container_hash.cpp
     common/core_pinning.cpp
+    common/crash_diagnostics.cpp
     common/cpu_backend_settings.cpp
     common/cpu_layout.cpp
     common/renderer_backend_settings.cpp
@@ -98,6 +99,7 @@ add_executable(tests
     common/frame_stats.cpp
     common/loading_signal.cpp
     common/game_presets.cpp
+    common/settings_enums.cpp
     common/settings_restart.cpp
     common/background_writer.cpp
     common/host_memory.cpp

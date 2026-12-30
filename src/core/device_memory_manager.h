@@ -101,6 +101,10 @@ public:
         TrackContinuityImpl(address, virtual_address, size, asid);
     }
 
+    [[nodiscard]] auto LockMappingsForRead() {
+        return std::shared_lock{mapping_guard};
+    }
+
     template <typename T>
     T* GetPointer(DAddr address);
 

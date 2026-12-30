@@ -31,6 +31,10 @@ namespace Core {
 class System;
 }
 
+namespace Kernel {
+class KTransferMemory;
+}
+
 namespace Service::HID {
 class ResourceManager;
 

@@ -114,14 +114,12 @@ let
           && !(lib.hasSuffix ".md" base)
           && !(builtins.elem base [
             ".mcp.json"
-            "relower_words.cpp"
             ".clang-format"
             ".clang-tidy"
             ".editorconfig"
             ".gitattributes"
             ".gitignore"
             ".shellcheckrc"
-            "Doxyfile"
             "flake.lock"
             "flake.nix"
             "shell.nix"

@@ -16,7 +16,6 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/switches.h"
-#include "core/core.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/control.h"

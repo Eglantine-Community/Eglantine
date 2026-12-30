@@ -1470,7 +1470,7 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
             }
             std::string_view rest = value;
             const std::string_view seconds = NextToken(rest);
-            const std::string_view kind = NextToken(rest);
+            const std::string_view breadcrumb_kind = NextToken(rest);
             const std::string_view api = NextToken(rest);
             const std::string_view result = NextToken(rest);
             const std::string_view hash_text = NextToken(rest);
@@ -1483,7 +1483,7 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
             u64 budget_bytes = 0;
             u64 tick = 0;
             if (!ParseU64(seconds, seconds_value) || seconds_value > 86400 ||
-                !Holds(GpuBreadcrumbKinds, kind) || !IsGpuToken(api, 64) ||
+                !Holds(GpuBreadcrumbKinds, breadcrumb_kind) || !IsGpuToken(api, 64) ||
                 !IsGpuToken(result, 64) || !ParseHexU64(hash_text, hash) ||
                 !ParseU64(size_text, size_bytes) || size_bytes > (u64{1} << 50) ||
                 !ParseU64(budget_text, budget_bytes) || budget_bytes > (u64{1} << 50) ||
@@ -1492,7 +1492,7 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
             }
             gpu_breadcrumbs.push_back({
                 {"at_s", seconds_value},
-                {"kind", std::string{kind}},
+                {"kind", std::string{breadcrumb_kind}},
                 {"api", std::string{api}},
                 {"result", std::string{result}},
                 {"hash", hash_text},
@@ -1612,35 +1612,35 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
         where = Source(where);
         const std::string thread =
             Thread(first_failure.value("thread", std::string{}));
-        std::string access = first_failure.value("access", std::string{});
-        std::string error = first_failure.value("error", std::string{});
-        if (!Holds(FaultAccessValues, access)) {
-            access.clear();
+        std::string first_access = first_failure.value("access", std::string{});
+        std::string first_error = first_failure.value("error", std::string{});
+        if (!Holds(FaultAccessValues, first_access)) {
+            first_access.clear();
         }
-        if (!Holds(FaultErrorValues, error)) {
-            error.clear();
+        if (!Holds(FaultErrorValues, first_error)) {
+            first_error.clear();
         }
         if (first_kind == "crash") {
-            if (error.empty()) {
-                error = DefaultFaultError(first_code);
+            if (first_error.empty()) {
+                first_error = DefaultFaultError(first_code);
             }
-            if (access.empty()) {
-                access = "unknown";
+            if (first_access.empty()) {
+                first_access = "unknown";
             }
         } else {
-            access.clear();
-            error.clear();
+            first_access.clear();
+            first_error.clear();
         }
-        std::string gpu_fault = first_failure.value("gpu_fault", std::string{});
-        if (!Holds(GpuFaultValues, gpu_fault)) {
-            gpu_fault.clear();
+        std::string first_gpu_fault = first_failure.value("gpu_fault", std::string{});
+        if (!Holds(GpuFaultValues, first_gpu_fault)) {
+            first_gpu_fault.clear();
         }
         if (first_kind == "device_lost") {
-            if (gpu_fault.empty()) {
-                gpu_fault = "unavailable";
+            if (first_gpu_fault.empty()) {
+                first_gpu_fault = "unavailable";
             }
         } else {
-            gpu_fault.clear();
+            first_gpu_fault.clear();
         }
         if (!first_code.empty()) {
             report.body["first_failure"] = {
@@ -1648,9 +1648,9 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
                 {"code", first_code},
                 {"where", where},
                 {"thread", thread},
-                {"access", access},
-                {"error", error},
-                {"gpu_fault", gpu_fault},
+                {"access", first_access},
+                {"error", first_error},
+                {"gpu_fault", first_gpu_fault},
                 {"at_s", first_failure.value("at_s", 0)},
             };
         }

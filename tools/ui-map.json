@@ -6527,6 +6527,7 @@
       "text: root.summaryLines()"
     ],
     "src/yuzu/qml/RecommendedSettings.qml": [
+      "Component.onCompleted: keepButton.forceActiveFocus()",
       "Keys.onEnterPressed: dialog.apply()",
       "Keys.onEnterPressed: dialog.keep()",
       "Keys.onEscapePressed: dialog.reject()",
@@ -7717,7 +7718,7 @@
         "src/common/settings.h"
       ],
       "owners": [],
-      "source_hash": "09265f46bd57d75d5c11c35430df0129619a2cbbae08f026642b7326f98c5296"
+      "source_hash": "dd6e51d1bf45f4cc4993581864083dccfc28ae4d61d48f9d39a7d7ba10326bb8"
     },
     "src/common/settings.h": {
       "summary": "Shared settings definitions and settings metadata.",
@@ -7928,7 +7929,7 @@
       "keywords": [],
       "related": [],
       "owners": [],
-      "source_hash": "5b147f923062fc804b9c19ac46b9df30c972f6278ddedba2460ab5f19ba40abd"
+      "source_hash": "109aaf8340d3f0f3f982b78b2801497da53a2dc7e83ce40cb319d497daad0b69"
     },
     "src/common/settings_input.cpp": {
       "summary": "Shared settings input definitions and settings metadata.",
@@ -8306,7 +8307,7 @@
       ],
       "related": [],
       "owners": [],
-      "source_hash": "edc730122d4cc3497a9d13abf321f125b2bbca916ee1c097328c42079e0d090d"
+      "source_hash": "26d4ffb0338cd6850226ad983a64dadf56b70118b4163558677123675c844a1d"
     },
     "src/qt_common/config/uisettings.cpp": {
       "summary": "uisettings shared Qt frontend implementation.",
@@ -8315,7 +8316,7 @@
         "src/qt_common/config/uisettings.h"
       ],
       "owners": [],
-      "source_hash": "15f73d138362fa6e740cbd618081a0db9e7c5e36a3842a5d36cf1e6823808c38"
+      "source_hash": "56f3e1fe7f9f1bcf6047ced6a6234fcf3d1be0df1ef833f2c8a141843b75607c"
     },
     "src/qt_common/config/uisettings.h": {
       "summary": "uisettings shared Qt frontend declarations. Types: ContextualShortcut, GameDir, GameEntry, IconSizeRange.",
@@ -8324,7 +8325,7 @@
         "src/qt_common/config/uisettings.cpp"
       ],
       "owners": [],
-      "source_hash": "ba38eccb01323d7b6ba60c19bd0ca46c2e31b683bf103e56e91e5f08b218bfb8"
+      "source_hash": "26be80e4bf107b9e38bd5cb4430bb6284b76a9d884ac7d146a8e5485673cbd27"
     },
     "src/qt_common/config/uisettings.lisp": {
       "summary": "uisettings frontend definitions and metadata.",
@@ -8606,7 +8607,7 @@
         "src/qt_common/render/emu_thread.h"
       ],
       "owners": [],
-      "source_hash": "f694ed91aa184c111d7e5b1626cef8e625dd7417146d84660871a562604b894a"
+      "source_hash": "970e77b7b1c35a54bee2fa7e57e5312b1336202a53372e66b42251b11f818037"
     },
     "src/qt_common/render/emu_thread.h": {
       "summary": "emu thread shared Qt frontend declarations. Types: EmuThread.",
@@ -9677,7 +9678,7 @@
         "src/yuzu/configuration/configure_galaxy_mouse.h"
       ],
       "owners": [],
-      "source_hash": "7c25e126e1c0e46437fe0265659543beb6717a3d10509fda26fc9820b2778c80"
+      "source_hash": "3ced833d6175a89db2100678812a36f451a02824be0631eee271b4653b4d7d53"
     },
     "src/yuzu/configuration/configure_galaxy_mouse.h": {
       "summary": "configure galaxy mouse desktop frontend declarations. Types: ConfigureGalaxyMouse.",
@@ -9686,7 +9687,7 @@
         "src/yuzu/configuration/configure_galaxy_mouse.cpp"
       ],
       "owners": [],
-      "source_hash": "fdd96c56751beb5e89f3c1ea37bfefcb2746fad4b86b1ef72d84e4110c99da14"
+      "source_hash": "390e901cb2fea678ffd036cce883a686f95e749e8724461f5543d5a8ae608abb"
     },
     "src/yuzu/configuration/configure_general.cpp": {
       "summary": "configure general desktop frontend implementation. Types: ConfigurationShared, ConfigureGeneral, Settings.",
@@ -11090,7 +11091,7 @@
         "src/yuzu/configuration/nvidia_dlss_panel.h"
       ],
       "owners": [],
-      "source_hash": "d4ce43ce8c181588b9ee0ab37ed3b3f995648c76fde8bfb92daf08447be0e82b"
+      "source_hash": "ef6487a375e7e37d6078cbd0dc1c54c8ad6125f87b9588468fcbc736559b6c5d"
     },
     "src/yuzu/configuration/nvidia_dlss_panel.h": {
       "summary": "nvidia dlss panel desktop frontend declarations. Types: NvidiaDlssPanel.",
@@ -11099,7 +11100,7 @@
         "src/yuzu/configuration/nvidia_dlss_panel.cpp"
       ],
       "owners": [],
-      "source_hash": "9059d93dd38c29a2289490173d34e6ae736503401b0951848eb7dbe1724a2464"
+      "source_hash": "9fe5aa726588c1d2b6348968dd195ab3bd2e30c9b1f3b8a11526c7ce799431e3"
     },
     "src/yuzu/configuration/profile_sidebar.h": {
       "summary": "profile sidebar desktop frontend declarations. Types: ProfileSidebarSource.",
@@ -11184,7 +11185,7 @@
         "src/yuzu/configuration/settings_theme.h"
       ],
       "owners": [],
-      "source_hash": "59b669df10c191b29913ec8fd803d2cd62c336bf7fe178cf5ec49f26db2e96ea"
+      "source_hash": "d76a1d9d7ebabeab08c5a0cdc580ec47cb5115975430a61a4c8ea10dab7ff931"
     },
     "src/yuzu/configuration/settings_theme.h": {
       "summary": "settings theme desktop frontend declarations. Types: SettingsTheme.",
@@ -11265,7 +11266,7 @@
         "src/yuzu/crash_report.h"
       ],
       "owners": [],
-      "source_hash": "0fac2af4f81e2bcb6c6a67dc01747fc38422a0f21e2810e2c39f42b9b7e260ce"
+      "source_hash": "49fc73c671255663130d4d75693e0feb4b706601cf66753dc2a369dbd88881b7"
     },
     "src/yuzu/crash_report.h": {
       "summary": "crash report desktop frontend declarations. Types: Attachment, ManualReport, PendingReport, ReportCapture.",
@@ -11792,7 +11793,7 @@
         "src/yuzu/hardware_warning_dialog.h"
       ],
       "owners": [],
-      "source_hash": "bc328a1edd0d654873c9992328c77ac033cc9d3f80794eca47dfe219dc82bc16"
+      "source_hash": "14dea0683b9957b20e46d94f7c77753fa38376d5127ff6202d323684f82d576a"
     },
     "src/yuzu/hardware_warning_dialog.h": {
       "summary": "hardware warning dialog desktop frontend declarations. Types: HardwareWarningDialog.",
@@ -12174,7 +12175,7 @@
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "a18ed0776cdc036b6cee64ee95a00076860e1d4bbade57f007d4ea9d11d4f1f9"
+      "source_hash": "bb8d658e9938000c794cd43f403579062b3a464ea1c32aad499724da24414c54"
     },
     "src/yuzu/main_window.h": {
       "summary": "main window desktop frontend declarations. Types: AppletId, CabinetMode, EmulatedDirectoryTarget, MainWindow.",
@@ -13333,7 +13334,7 @@
       "owners": [
         "src/yuzu/configuration/configure_hd_rumble.cpp"
       ],
-      "source_hash": "07ec4984b32be9a7fcf0b8407b56703f05d1a34926d83a21634cf169e7fbba4d"
+      "source_hash": "0ae943e80d6aa024787bc05ebbecb35129cbf6da980b62535c16ec8241069d2f"
     },
     "src/yuzu/qml/ConfigureHotkeys.qml": {
       "summary": "Configure Hotkeys Qt Quick UI component (Item). Controls: MouseArea, SettingsButton.",
@@ -14883,7 +14884,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "3ae92b0f9c12da7c16b2c4b7e8c7ce5dbdc03be99de2dcf54750d6847ce051a2"
+      "source_hash": "8543f71d4ad2a1ad277658933d21ffbeeb77945ef014900bbca05681c34f5dcd"
     },
     "src/yuzu/qml/GameGridView.qml": {
       "summary": "Game Grid View Qt Quick UI component (GridView). Controls: MouseArea.",
@@ -15890,12 +15891,13 @@
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/recommended_settings_dialog.cpp",
+        "src/yuzu/tests/qml_dialogs_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/recommended_settings_dialog.cpp"
       ],
-      "source_hash": "95635a349c0627d8138b815af0f9ffc548253aeb25eeb2d128a6ceae335944c3"
+      "source_hash": "9d833d4f9b27514c4c133907cfc0d6bac3cf88a1dca1f1397f0ff1b4a9e71a2f"
     },
     "src/yuzu/qml/RecommendedSettingsList.qml": {
       "summary": "Recommended Settings List Qt Quick UI component (Rectangle).",
@@ -15950,7 +15952,7 @@
       "owners": [
         "src/yuzu/configuration/configure_hd_rumble.cpp"
       ],
-      "source_hash": "c64693c288e481e683540e03e414f015d14c0dfc3173e1fa84aa3eaecc8ab98d"
+      "source_hash": "dda4790de5daa1f774bf4c389fcee5c25e225babfe7bb61ebf4779d2d7bebc57"
     },
     "src/yuzu/qml/RenHDrumWarning.qml": {
       "summary": "Ren HDrum Warning Qt Quick UI component (Rectangle). Controls: SettingsButton.",
@@ -17050,7 +17052,7 @@
         "src/yuzu/recommended_settings_dialog.h"
       ],
       "owners": [],
-      "source_hash": "83dc5fc4e6984b5bad4a1cad9aaf45b6513671a9892e82c3db57da2e9fb546b4"
+      "source_hash": "2cccd58cef2efb5aee523d85bd53d4a19add3897fe901cc0c630572de3d93bc4"
     },
     "src/yuzu/recommended_settings_dialog.h": {
       "summary": "recommended settings dialog desktop frontend declarations. Types: RecommendedSettingText, RecommendedSettingsDialog, RecommendedSettingsList, RecommendedSettingsModel.",
@@ -17059,7 +17061,7 @@
         "src/yuzu/recommended_settings_dialog.cpp"
       ],
       "owners": [],
-      "source_hash": "7c5ecaced7fd8bb6c5195050dbc100cc8d83c104da53fd08a338d13b63c25104"
+      "source_hash": "99e6c7840444544466a8c06c5be6e40f94d06e0b896cb6987e526bfa6c8841c9"
     },
     "src/yuzu/render/galaxy_mouse_overlay.cpp": {
       "summary": "galaxy mouse overlay desktop frontend implementation. Types: GalaxyMouseOverlay.",
@@ -17318,10 +17320,11 @@
       "keywords": [],
       "related": [
         "src/yuzu/qml/NewUser.qml",
+        "src/yuzu/qml/RecommendedSettings.qml",
         "src/yuzu/tests/qml_dialogs_ui.h"
       ],
       "owners": [],
-      "source_hash": "52990b3cc790fb335432d43b6a7a10f0573187f21cb8e1aa78e7f5686b76d5e2"
+      "source_hash": "afa9c791f077b1de34c8e1dd536ffb6b41d2d147b556df2fedb023505abb13c3"
     },
     "src/yuzu/tests/qml_dialogs_ui.h": {
       "summary": "qml dialogs ui desktop UI test declarations.",
@@ -17330,7 +17333,7 @@
         "src/yuzu/tests/qml_dialogs_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "7799e8561e4a2048a1aeab6b6d79b3d647afe3b21fb7f36f2511dc146bd0e127"
+      "source_hash": "d5bb0c218cdb8b795f07bf36ffe96babdc28f9a94b79c1394a3ea5a292c17164"
     },
     "src/yuzu/tests/qml_menu_ui.cpp": {
       "summary": "qml menu ui desktop UI test implementation.",
@@ -18097,7 +18100,7 @@
         "src/yuzu/util/qml_dialog.cpp"
       ],
       "owners": [],
-      "source_hash": "31094729242d4edd9af91c0c4bd11eec5f7cff128e7248e9a7cc6e3a7ccd0e5c"
+      "source_hash": "5bd0ad23a3d136bbf4ed5bfa51fff023714d0c4ebd6c64e4e07e0b5a3a2a9f72"
     },
     "src/yuzu/util/qml_image_item.cpp": {
       "summary": "qml image item desktop frontend implementation.",
@@ -18164,7 +18167,7 @@
         "src/yuzu/util/qml_message_box.h"
       ],
       "owners": [],
-      "source_hash": "5a6af2f32794c5b35dce20429f21941661f4053149194a03ae1286169ff15347"
+      "source_hash": "fbb3cbffe6c80b869136e1f9dc44de724d5399219b7a1beb788c00563b1467de"
     },
     "src/yuzu/util/qml_message_box.h": {
       "summary": "qml message box desktop frontend declarations. Types: ButtonEntry, Icon, Input, Role.",

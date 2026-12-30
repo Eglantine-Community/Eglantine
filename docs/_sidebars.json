@@ -153,6 +153,7 @@
             "developer/knowledge-check",
             "developer/portability-check",
             "developer/agent-guard",
+            "developer/swarm",
             "developer/commit-guard",
             "developer/opencode-hooks",
             "developer/map-hook",
@@ -197,6 +198,7 @@
             "nx2/flame-graph",
             "nx2/bindless-table",
             "nx2/separate-texture-arrays",
+            "nx2/gpu-thread-split",
             "nx2/perf-optimization-plan",
             "nx2/terrain-resource-trace"
           ]

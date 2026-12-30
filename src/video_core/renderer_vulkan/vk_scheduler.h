@@ -27,7 +27,6 @@
 #include "common/common_types.h"
 #include "common/polyfill_thread.h"
 #include "common/progress_counter.h"
-#include "common/settings.h"
 #include "video_core/gpu_split.h"
 #include "video_core/nx2_gpu_side.h"
 #include "video_core/renderer_vulkan/fragment_barrier_state.h"
@@ -416,55 +415,7 @@ public:
         master_semaphore->CheckWait(TryWait(tick, target_fps, may_flush));
     }
 
-    [[nodiscard]] VkResult TryWait(u64 tick, double target_fps = 0.0, bool may_flush = true) {
-        auto& split = VideoCommon::GpuSplit::Get();
-        if (tick > 0 && !VideoCommon::GpuSplit::OnBackThread() && split.BackRunning()) {
-            if (!WaitSubmitted(tick) && !split.BackRunning() &&
-                tick >= master_semaphore->CurrentTick()) {
-                if (const VkResult result = FlushForWait(tick); result != VK_SUCCESS) {
-                    return result;
-                }
-            }
-            if (const VkResult result = master_semaphore->TryWait(tick); result != VK_SUCCESS) {
-                return result;
-            }
-        } else if (tick > 0 && (may_flush || WaitForSubmission(tick))) {
-            if (tick >= master_semaphore->CurrentTick()) {
-                if (const VkResult result = FlushForWait(tick); result != VK_SUCCESS) {
-                    return result;
-                }
-            }
-            if (const VkResult result = master_semaphore->TryWait(tick); result != VK_SUCCESS) {
-                return result;
-            }
-        }
-        if (Settings::values.use_speed_limit.GetValue() && target_fps > 0.0) {
-            auto now = std::chrono::steady_clock::now();
-            if (last_target_fps != target_fps) {
-                frame_interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / target_fps));
-                max_frame_count = static_cast<int>(0.1 * target_fps);
-                last_target_fps = target_fps;
-                frame_counter = 0;
-                start_time = now;
-            }
-            frame_counter++;
-            auto target_time = start_time + frame_interval * frame_counter;
-            if (target_time >= now) {
-                constexpr auto spin_tail = std::chrono::milliseconds(1);
-                auto sleep_time = target_time - now;
-                if (sleep_time > spin_tail * 2) {
-                    std::this_thread::sleep_for(sleep_time - spin_tail);
-                }
-                while (std::chrono::steady_clock::now() < target_time) {
-                    std::this_thread::yield();
-                }
-            } else if (frame_counter > max_frame_count) {
-                frame_counter = 0;
-                start_time = now;
-            }
-        }
-        return VK_SUCCESS;
-    }
+    [[nodiscard]] VkResult TryWait(u64 tick, double target_fps = 0.0, bool may_flush = true);
 
     [[nodiscard]] MasterSemaphore& GetMasterSemaphore() const noexcept {
         return *master_semaphore;

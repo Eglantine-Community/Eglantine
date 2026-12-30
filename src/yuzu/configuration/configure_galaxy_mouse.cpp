@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -28,6 +29,7 @@
 #include "common/settings.h"
 #include "frontend_common/config.h"
 #include "input_common/drivers/raw_mouse_win.h"
+#include "yuzu/configuration/settings_theme.h"
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
 #include "input_common/drivers/switch2_native.h"
 #endif
@@ -105,7 +107,7 @@ void ConfigureGalaxyMouse::BuildUi() {
 
     status_warn_label = new QLabel(host);
     status_warn_label->setWordWrap(true);
-    status_warn_label->setStyleSheet(QStringLiteral("color: #f59e0b; font-weight: 600;"));
+    UpdateWarningStyle();
     status_warn_label->setVisible(false);
     v->addWidget(status_warn_label);
 
@@ -643,6 +645,24 @@ void ConfigureGalaxyMouse::RefreshHardwareBadges() {
             .arg(FormatBatteryBadge("P1 Left", b1l))
             .arg(FormatBatteryBadge("P1 Right", b1r))
             .arg(FormatBatteryBadge("P2 Co-Star", b2)));
+}
+
+void ConfigureGalaxyMouse::changeEvent(QEvent* event) {
+    if (event->type() == QEvent::PaletteChange ||
+        event->type() == QEvent::ApplicationPaletteChange) {
+        UpdateWarningStyle();
+    }
+    QWidget::changeEvent(event);
+}
+
+void ConfigureGalaxyMouse::UpdateWarningStyle() {
+    if (status_warn_label == nullptr) {
+        return;
+    }
+    SettingsTheme theme;
+    theme.Update(palette());
+    status_warn_label->setStyleSheet(
+        QStringLiteral("color: %1; font-weight: 600;").arg(theme.warning().name()));
 }
 
 void ConfigureGalaxyMouse::CopyToOtherGalaxyTitle() {

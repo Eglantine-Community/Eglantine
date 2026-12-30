@@ -62,12 +62,18 @@ The opt-in crash reporter sends reports to the Eglantine report service at
   `kind`, `code`, `where`, `thread`, `access`, `error`, `gpu_fault` and `at_s`) and `ipc`, up to
   24 recent guest service calls with `at_s`, `service`, `function`, `command` and `result`.
   The list exposes `first_failure_kind`, `first_failure_code` and `ipc_count` summary fields.
+  NVN device loss captures its first-failure source and thread before requesting shutdown;
+  the fault category is filled when the asynchronous device-loss report is written.
 - Automatic reports may carry `gpu_breadcrumbs`, up to 24 recent graphics events with `at_s`,
   `kind` (`submit`, `fence`, `allocation`, `pipeline`, `vram`), `api`, `result`, `hash`,
   `size_bytes`, `budget_bytes` and `tick`. The list exposes `gpu_breadcrumb_count`,
   `gpu_last_kind`, `gpu_last_api` and `gpu_last_result` summary fields.
+  An NVN `vkQueueSubmit` device loss records its replay submission sequence (the last one
+  in a batched submit) as `tick`. Capture is best effort; its first captured failed submit is
+  retained even if later allocation breadcrumbs fill the list. The remaining entries are recent events.
 - Automatic reports may carry `failed_api` (`api`, `result` and exact `allocation_bytes`) when
-  a graphics or allocation call failed. Windows reports also include rounded
+  a graphics or allocation call failed. A captured NVN queue-submit device loss takes
+  precedence over other API failures in `failed_api` because it triggers the stop. Windows reports also include rounded
   `hardware.commit_used_gib` and `hardware.commit_limit_gib`. Every report may carry `graphics`,
   a map of allowlisted effective graphics setting names (`GRAPHICS_SETTING_NAMES`, including
   `nvn_hle`) to boolean or integer values, including defaults. The list exposes `failed_api`,

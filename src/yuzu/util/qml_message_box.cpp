@@ -10,6 +10,8 @@
 #include <QUrl>
 #include <QVariantMap>
 
+#include "yuzu/configuration/settings_theme.h"
+
 namespace {
 
 struct StandardButtonInfo {
@@ -384,11 +386,11 @@ QString QmlMessageBox::iconColor() const {
     switch (icon_) {
     case Icon::Information:
     case Icon::Question:
-        return QStringLiteral("#1f6feb");
+        return Theme()->link().name();
     case Icon::Warning:
-        return QStringLiteral("#d29922");
+        return Theme()->warning().name();
     case Icon::Critical:
-        return QStringLiteral("#d32f2f");
+        return Theme()->error().name();
     case Icon::None:
         break;
     }

@@ -33,6 +33,7 @@
 #include "core/frontend/framebuffer_layout.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/nvn/hle_running.h"
+#include "core/hle/service/nvnflinger_types.h"
 #include "core/memory.h"
 #include "hid_core/hid_core.h"
 #include "video_core/gpu.h"

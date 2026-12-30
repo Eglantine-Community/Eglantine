@@ -18,6 +18,7 @@
 #include "yuzu/util/qml_panel.h"
 
 class ControllerNavigation;
+class QShowEvent;
 
 namespace Core::HID {
 class HIDCore;
@@ -133,6 +134,9 @@ public:
 
 signals:
     void optionsChanged();
+
+protected:
+    void showEvent(QShowEvent* event) override;
 
 private:
     RecommendedSettingsModel* model;

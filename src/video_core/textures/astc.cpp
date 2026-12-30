@@ -18,12 +18,9 @@
 #include <utility>
 #include <vector>
 
-#include <boost/container/static_vector.hpp>
-
 #include "common/alignment.h"
 #include "common/common_types.h"
 #include "common/swap.h"
-#include <ranges>
 #include "video_core/textures/astc.h"
 #include "video_core/textures/xspe_texfmt.h"
 #include "video_core/textures/workers.h"

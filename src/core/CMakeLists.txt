@@ -546,6 +546,7 @@ add_library(core STATIC
     hle/service/ns.cpp
     hle/service/ns.h
     hle/service/nvdrv.cpp
+    hle/service/nv_fence.h
     hle/service/nvdrv_types.h
     hle/service/nvdrv.h
     hle/service/nvnflinger.h

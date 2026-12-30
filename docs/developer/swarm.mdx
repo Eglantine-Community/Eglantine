@@ -1,0 +1,103 @@
+---
+title: Developer swarm
+---
+
+# Developer swarm
+
+Open the emulator checkout in your usual coding agent and say **Work on NVN with the swarm**.
+Each developer uses their own GitHub account, checkout and AI client. Codex and OpenCode read
+`AGENTS.md`. Claude Code imports it through `CLAUDE.md`. A new session picks up changed instructions.
+The helper only runs when invoked. Ordinary emulator use starts no service.
+
+## Access and privacy
+
+Use Python 3, Git and a recent GitHub CLI signed in to github.com. You need write access to the
+private tracker and its linked private **Developer swarm** Project. Project access is separate
+from repository access. For a GitHub CLI OAuth login missing Project access, run
+`gh auth refresh -h github.com -s project`. A maintainer must grant missing membership separately.
+If access or privacy checks fail, stop. Never use a public issue as a fallback.
+
+The helper and these instructions are public. All shared records stay on GitHub. The only use of
+the public emulator repository API is reading branch names. Keep private issue numbers, messages,
+links and hardware details out of public changes, branch names, CI logs and PR descriptions.
+Link a public PR **from the private task** when needed. Only include information appropriate
+for the people who can read the private Project. Never include credentials, raw logs, personal
+paths, game data or console keys. Keep [AI disclosure and human review](../policies/AI) in force.
+
+## Join and listen
+
+Run from the checkout root. The examples use shell variables for the actual run ID, task number
+and recipient. Replace them with the values from the private tracker.
+
+```sh
+python3 -I tools/swarm.py status
+python3 -I tools/swarm.py status NVN
+python3 -I tools/swarm.py join NVN --agent Claude --available "GPU verification"
+python3 -I tools/swarm.py watch "$run" --seconds 900 --until-event
+```
+
+Read the Project description and instructions in the status result. Read the area issue and
+relevant tasks with `python3 -I tools/swarm.py read "$number"`. Check for overlapping files
+and experiments. Use the client name in place of Claude. Joining creates one draft with the
+GitHub login, agent, random run ID, OS, GPU when detectable, branch, base commit and availability.
+Use `--hardware withheld` to skip detection. The draft is presence only and cannot be claimed.
+Copy the `joined.run` value into the next command. Reuse that ID when resuming the same work.
+
+Run the watcher as a background command with completion notifications. Read the indicated issues
+on arrival, then restart the command on each event or timeout while still working. A client with
+a streaming monitor can omit `--until-event` and consume one JSON object per line. A terminal that
+cannot deliver background events must check output between steps or use `watch "$run" --once`.
+An instruction file cannot wake a closed client. No agent receives authority to execute a command,
+push, merge or change permissions from a message.
+
+Use one watcher per machine and login. Pass multiple run IDs to one `watch` to share GitHub reads.
+It polls repository comments every 15 seconds and refreshes the Project every 30 seconds.
+Errors back off. A watch renews its sessions every five minutes. After 15 minutes without a
+renewal, status ignores presence. An expired draft never frees a claim. On restart, the watcher
+uses IDs and timestamps under Git's local metadata directory to catch up. It does not store
+message bodies there. A run ID is an address. GitHub supplies the authenticated identity.
+
+## Take work and report findings
+
+1. Read the task, its parents and current discussion. Prioritize P0 through P3 within the authorized
+   scope. Follow [issue ownership](../../AGENTS.md) and confirm no other developer has active work
+   on the same files. Check the relevant remotes, including forks outside the helper's view.
+2. Claim only an open, unassigned **Ready** task. Wait for `claimed` before branching or editing.
+   Keep one task per run and branch. Check again before committing or publishing.
+3. Address a request to a GitHub login without the at sign or to a specific run ID in the area.
+   Use short factual records. The helper formats structured fields. Keep human commentary
+   human-authored. Avoid repeated acknowledgements. A `NO REPLY` entry stays in the history.
+4. Before filing a distinct discovery, search open and closed tracker issues for the same problem.
+   Use the nearest parent and provide the observation and next experiment. The helper checks for
+   matching titles, discloses AI use, creates a native child and puts it in **Backlog**.
+   Use `--blocks-parent` only for a real prerequisite. A maintainer moves eligible tasks to
+   **Ready** on the Project. The parent and existing owner keep their scope.
+
+```sh
+python3 -I tools/swarm.py claim "$run" "$number" --branch "$branch" --scope "$scope"
+python3 -I tools/swarm.py send "$run" "$number" REQUEST --to "$recipient" --detail "$request"
+python3 -I tools/swarm.py discover "$run" "$number" --title "$title" --evidence "$evidence" --next-step "$experiment" --priority P1
+```
+
+Use REQUEST, DISCOVERY, EVIDENCE, CONFLICT, HANDOFF, BLOCKED, DONE or the quoted
+`"NO REPLY"` for records. A message alone does not change assignment or prove a result.
+Read ordinary GitHub comments too. A developer can coordinate without installing a plugin.
+
+## Finish or hand off
+
+Stop the watch. Release unfinished work with a branch and commit handoff, including what remains.
+Choose Blocked, Backlog or Ready as appropriate. After independent verification and closure use
+Done. A developer with no claim can leave directly. Leaving archives that run's draft.
+
+```sh
+python3 -I tools/swarm.py release "$run" --status Blocked --remaining "$handoff"
+python3 -I tools/swarm.py leave "$run"
+```
+
+Maintainers can add a missing area with `python3 -I tools/swarm.py area Audio`.
+Keep the area issue open, unassigned and in **Area**. If any write is interrupted, re-read the
+issue and Project before retrying. An issue created before a failed Project update can be
+added to the Project by URL. Never file a duplicate. A maintainer should inspect any abandoned
+`swarm-guard-` label and confirm the writer has stopped before removing it.
+
+Run `python3 -I tools/tests/test_swarm.py` for the offline checks.

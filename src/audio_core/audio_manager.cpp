@@ -11,7 +11,6 @@
 
 #include "audio_core/audio_manager.h"
 #include "common/thread.h"
-#include "core/core.h"
 #include "core/hle/service/audio_types.h"
 
 namespace AudioCore {

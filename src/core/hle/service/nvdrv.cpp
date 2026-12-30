@@ -60,6 +60,7 @@
 #include "core/savestate/enabled.h"
 #include "frontend_common/firmware_manager.h"
 #include "video_core/control.h"
+#include "video_core/framebuffer_config.h"
 #include "video_core/gpu.h"
 #include "video_core/front_qmd.h"
 #include "video_core/host1x/host1x.h"

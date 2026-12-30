@@ -13,6 +13,7 @@
 #include "core/hle/kernel/k_shared_memory.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/psc.h"
+#include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/xspe/hshl.h"
 #include "core/hle/service/xspe/ins.h"

@@ -14,7 +14,6 @@
 #include "common/galaxy_mouse.h"
 #include "common/joycon2_mouse.h"
 #include "common/logging.h"
-#include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_readable_event.h"

@@ -60,6 +60,9 @@ set(snx_patches
     sail-prune-dlopen.patch
     sail-loader-auto.patch
     sail-fastmem-regs.patch)
+if (LINUX AND NOT ANDROID)
+    list(APPEND snx_patches native-targets.patch)
+endif()
 if (ARCHITECTURE_arm64)
     list(APPEND snx_patches sail-arm64.patch)
 endif()
@@ -141,7 +144,12 @@ add_library(ScarletNX::recompiler STATIC IMPORTED GLOBAL)
 set_target_properties(ScarletNX::recompiler PROPERTIES
     IMPORTED_LOCATION "${snx_archive}"
     INTERFACE_LINK_LIBRARIES "Threads::Threads;${snx_system_libs}")
-add_dependencies(ScarletNX::recompiler scarletnx-project)
+if (CMAKE_GENERATOR STREQUAL "Ninja")
+    ExternalProject_Add_StepTargets(scarletnx-project configure)
+    add_dependencies(ScarletNX::recompiler scarletnx-project-configure)
+else()
+    add_dependencies(ScarletNX::recompiler scarletnx-project)
+endif()
 
 set(SCARLETNX_INCLUDE_DIRS "${snx_build}/recompiler/include;${snx_source}/src")
 install(FILES "${snx_source}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/eglantine/scarletnx")

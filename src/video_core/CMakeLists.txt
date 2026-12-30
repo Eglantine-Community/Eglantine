@@ -172,6 +172,7 @@ add_library(video_core STATIC
     native_query_trace.h
     nvn_draw_probe.cpp
     nvn_draw_probe.h
+    nx2.cpp
     nx2.h
     nx2_debug_control.cpp
     nx2_debug_control.h
@@ -202,6 +203,7 @@ add_library(video_core STATIC
     query_cache/stable_slots.h
     query_cache/types.h
     query_cache.h
+    rasterizer_interface.cpp
     rasterizer_interface.h
     renderer_base.cpp
     savestate_channel.cpp
@@ -260,12 +262,9 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_binding_repeats.h
     renderer_vulkan/nvn/nvn_command_stream.cpp
     renderer_vulkan/nvn/nvn_command_stream.h
-    renderer_vulkan/nvn/nvn_compute.cpp
     renderer_vulkan/nvn/nvn_condition_lookahead.h
     renderer_vulkan/nvn/nvn_condition_prefetch.h
-    renderer_vulkan/nvn/nvn_context.cpp
     renderer_vulkan/nvn/nvn_context.h
-    renderer_vulkan/nvn/nvn_costsplit.cpp
     renderer_vulkan/nvn/nvn_costsplit.h
     renderer_vulkan/nvn/nvn_counters.cpp
     renderer_vulkan/nvn/nvn_counters.h
@@ -273,27 +272,13 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_debug_capture.cpp
     renderer_vulkan/nvn/nvn_debug_capture.h
     renderer_vulkan/nvn/nvn_debug_read.h
-    renderer_vulkan/nvn/nvn_debug_requests.cpp
     renderer_vulkan/nvn/nvn_debug.h
     renderer_vulkan/nvn/nvn_diag_textures.cpp
     renderer_vulkan/nvn/nvn_diag_textures.h
-    renderer_vulkan/nvn/nvn_draw.cpp
     renderer_vulkan/nvn/nvn_draw.h
-    renderer_vulkan/nvn/nvn_draw_clear.cpp
-    renderer_vulkan/nvn/nvn_draw_capture.cpp
-    renderer_vulkan/nvn/nvn_draw_debug.cpp
-    renderer_vulkan/nvn/nvn_draw_probe.cpp
-    renderer_vulkan/nvn/nvn_bindless.cpp
-    renderer_vulkan/nvn/nvn_draw_descriptors.cpp
-    renderer_vulkan/nvn/nvn_draw_indirect.cpp
-    renderer_vulkan/nvn/nvn_draw_log.cpp
-    renderer_vulkan/nvn/nvn_draw_mesh.cpp
     renderer_vulkan/nvn/nvn_draw_plan.h
     renderer_vulkan/nvn/nvn_pipeline_backlog.h
-    renderer_vulkan/nvn/nvn_draw_resources.cpp
     renderer_vulkan/nvn/nvn_draw_resources.h
-    renderer_vulkan/nvn/nvn_draw_shadow.cpp
-    renderer_vulkan/nvn/nvn_exec.cpp
     renderer_vulkan/nvn/nvn_features.h
     renderer_vulkan/nvn/nvn_format.cpp
     renderer_vulkan/nvn/nvn_format.h
@@ -319,7 +304,6 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_quad_indirect.h
     renderer_vulkan/nvn/nvn_pass_segments.h
     renderer_vulkan/nvn/nvn_pass_state.h
-    renderer_vulkan/nvn/nvn_pathdiff.cpp
     renderer_vulkan/nvn/nvn_pending_write_index.h
     renderer_vulkan/nvn/nvn_pipeline_cache.cpp
     renderer_vulkan/nvn/nvn_pipeline_cache.h
@@ -346,36 +330,26 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_pipeline_state.h
     renderer_vulkan/nvn/nvn_pipeline_vk.cpp
     ${NVN_TRANSLATION_EPOCH_SOURCE}
-    renderer_vulkan/nvn/nvn_pool_mirror.cpp
     renderer_vulkan/nvn/nvn_pool_mirror.h
     renderer_vulkan/nvn/nvn_present_chain.cpp
     renderer_vulkan/nvn/nvn_present_chain.h
-    renderer_vulkan/nvn/nvn_rescale.cpp
     renderer_vulkan/nvn/nvn_rescale.h
-    renderer_vulkan/nvn/nvn_resources.cpp
     renderer_vulkan/nvn/nvn_sampler_aniso.h
-    renderer_vulkan/nvn/nvn_save_state.cpp
     renderer_vulkan/nvn/nvn_screenshot.cpp
     renderer_vulkan/nvn/nvn_screenshot.h
     renderer_vulkan/nvn/nvn_settings_notice.h
-    renderer_vulkan/nvn/nvn_sparse.cpp
     renderer_vulkan/nvn/nvn_sparse.h
-    renderer_vulkan/nvn/nvn_sparse_layout.cpp
     renderer_vulkan/nvn/nvn_sparse_layout.h
-    renderer_vulkan/nvn/nvn_storage.cpp
     renderer_vulkan/nvn/nvn_texture_layout.cpp
     renderer_vulkan/nvn/nvn_target_history.h
     renderer_vulkan/nvn/nvn_texture_layout.h
     renderer_vulkan/nvn/nvn_fault_ranges.h
-    renderer_vulkan/nvn/nvn_uniform_snapshot.cpp
     renderer_vulkan/nvn/nvn_uniform_snapshot.h
     renderer_vulkan/nvn/nvn_untile_gpu.cpp
     renderer_vulkan/nvn/nvn_untile_gpu.h
-    renderer_vulkan/nvn/nvn_upload.cpp
     renderer_vulkan/nvn/nvn_upload.h
     renderer_vulkan/nvn/nvn_camera_motion.cpp
     renderer_vulkan/nvn/nvn_camera_motion.h
-    renderer_vulkan/nvn/nvn_upscale.cpp
     renderer_vulkan/nvn/nvn_vertex_stage.h
     renderer_vulkan/nvn/nvn_vertex_stage_gpu.cpp
     renderer_vulkan/nvn/nvn_vertex_stage_gpu.h
@@ -615,6 +589,7 @@ if (ENABLE_RESHADE)
             ${BUNDLED_FX_DIR} ${BUNDLED_FX_HEADER}
         DEPENDS ${BUNDLED_FX_FILES}
             ${CMAKE_CURRENT_SOURCE_DIR}/post_processing/GenerateBundledEffects.cmake
+        DEPENDS_EXPLICIT_ONLY
     )
 
     set(BUNDLED_PRESET_DIR ${CMAKE_SOURCE_DIR}/dist/post_presets)
@@ -628,6 +603,7 @@ if (ENABLE_RESHADE)
             ${BUNDLED_PRESET_DIR} ${BUNDLED_PRESET_HEADER}
         DEPENDS ${BUNDLED_PRESET_FILES}
             ${CMAKE_CURRENT_SOURCE_DIR}/post_processing/GenerateBundledPresets.cmake
+        DEPENDS_EXPLICIT_ONLY
     )
 
     target_sources(video_core PRIVATE
@@ -769,6 +745,52 @@ if (ENABLE_NVIDIA_DLSS)
     target_link_libraries(video_core PRIVATE version wintrust crypt32)
     target_compile_definitions(video_core PUBLIC EGLANTINE_STREAMLINE)
     message(STATUS "NVIDIA DLSS through Streamline: ${STREAMLINE_INCLUDE_DIR}")
+endif()
+
+set(nvn_context_sources
+    renderer_vulkan/nvn/nvn_bindless.cpp
+    renderer_vulkan/nvn/nvn_compute.cpp
+    renderer_vulkan/nvn/nvn_context.cpp
+    renderer_vulkan/nvn/nvn_costsplit.cpp
+    renderer_vulkan/nvn/nvn_debug_requests.cpp
+    renderer_vulkan/nvn/nvn_draw.cpp
+    renderer_vulkan/nvn/nvn_draw_capture.cpp
+    renderer_vulkan/nvn/nvn_draw_clear.cpp
+    renderer_vulkan/nvn/nvn_draw_debug.cpp
+    renderer_vulkan/nvn/nvn_draw_descriptors.cpp
+    renderer_vulkan/nvn/nvn_draw_indirect.cpp
+    renderer_vulkan/nvn/nvn_draw_log.cpp
+    renderer_vulkan/nvn/nvn_draw_mesh.cpp
+    renderer_vulkan/nvn/nvn_draw_probe.cpp
+    renderer_vulkan/nvn/nvn_draw_resources.cpp
+    renderer_vulkan/nvn/nvn_draw_shadow.cpp
+    renderer_vulkan/nvn/nvn_exec.cpp
+    renderer_vulkan/nvn/nvn_pathdiff.cpp
+    renderer_vulkan/nvn/nvn_pool_mirror.cpp
+    renderer_vulkan/nvn/nvn_rescale.cpp
+    renderer_vulkan/nvn/nvn_resources.cpp
+    renderer_vulkan/nvn/nvn_save_state.cpp
+    renderer_vulkan/nvn/nvn_sparse.cpp
+    renderer_vulkan/nvn/nvn_sparse_layout.cpp
+    renderer_vulkan/nvn/nvn_storage.cpp
+    renderer_vulkan/nvn/nvn_uniform_snapshot.cpp
+    renderer_vulkan/nvn/nvn_upload.cpp
+    renderer_vulkan/nvn/nvn_upscale.cpp
+)
+
+if (EMULATOR_PRECOMPILE_HEADERS)
+    add_library(video_core_nvn OBJECT ${nvn_context_sources})
+    get_target_property(video_dependencies video_core MANUALLY_ADDED_DEPENDENCIES)
+    add_dependencies(video_core_nvn ${video_dependencies})
+    foreach(property IN ITEMS COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES)
+        set_property(TARGET video_core_nvn PROPERTY ${property}
+            "$<TARGET_PROPERTY:video_core,${property}>")
+    endforeach()
+    target_include_directories(video_core_nvn SYSTEM PRIVATE
+        "$<TARGET_PROPERTY:video_core,SYSTEM_INCLUDE_DIRECTORIES>")
+    target_sources(video_core PRIVATE $<TARGET_OBJECTS:video_core_nvn>)
+else()
+    target_sources(video_core PRIVATE ${nvn_context_sources})
 endif()
 
 create_target_directory_groups(video_core)

@@ -18,11 +18,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
-#include <numeric>
 
-#include "common/alignment.h"
-#include "common/assert.h"
-#include "common/settings.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/memory_manager.h"
 
