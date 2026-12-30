@@ -455,6 +455,9 @@ public:
                       u32 mask, bool is_integer);
     void ClearBuffer(u64 cmd_va, u64 address, u64 size, u32 value);
     void CopyBufferToBuffer(u64 cmd_va, u64 src, u64 dst, u64 size, u32 flags);
+    void BuildAccelerationStructures(u64 cmd_va, u32 count, u64 builds_va, u32 counter_count,
+                                     u64 counters_va);
+    void CopyAccelerationStructure(u64 cmd_va, u64 src, u64 dst);
     void CopyBufferToTexture(u64 cmd_va, u64 src_address, u64 texture_va, u64 view_va,
                              u64 region_va, u32 flags);
     void CopyTextureToBuffer(u64 cmd_va, u64 texture_va, u64 view_va, u64 region_va,
@@ -503,6 +506,9 @@ public:
     void BindHandles(u64 cmd_va, Op kind, u32 stage, s32 first, s32 count, u64 handles_va,
                      bool deferred);
     void BindHandle(u64 cmd_va, Op kind, u32 stage, s32 index, u64 handle);
+    void BindAccelerationStructure(u64 cmd_va, u32 stage, s32 index, u64 address);
+    void BindAccelerationStructures(u64 cmd_va, u32 stage, s32 first, s32 count,
+                                    u64 addresses_va);
     void SetTexturePool(u64 cmd_va, u64 texture_pool_va);
     void SetSamplerPool(u64 cmd_va, u64 sampler_pool_va);
     void SetStencil(u64 cmd_va, s32 face, u32 which, s32 value);

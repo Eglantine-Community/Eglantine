@@ -770,6 +770,27 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
                                VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
     }
 
+    const bool ray_query_supported =
+        nvn_hle_device_address && instance_version >= VK_API_VERSION_1_2 &&
+        SupportedSpirvVersion() >= 0x00010400 && IsDescriptorAliasingSupported() &&
+        extensions.ray_query && extensions.acceleration_structure &&
+        extensions.deferred_host_operations && features.features.shaderInt64 &&
+        features.ray_query.rayQuery && features.acceleration_structure.accelerationStructure;
+    extensions.acceleration_structure = ray_query_supported;
+    extensions.ray_query = ray_query_supported;
+    extensions.deferred_host_operations = ray_query_supported;
+    features.acceleration_structure.accelerationStructureCaptureReplay = VK_FALSE;
+    features.acceleration_structure.accelerationStructureIndirectBuild = VK_FALSE;
+    features.acceleration_structure.accelerationStructureHostCommands = VK_FALSE;
+    features.acceleration_structure.descriptorBindingAccelerationStructureUpdateAfterBind = VK_FALSE;
+    RemoveExtensionFeatureIfUnsuitable(extensions.ray_query, features.ray_query,
+                                       VK_KHR_RAY_QUERY_EXTENSION_NAME);
+    RemoveExtensionFeatureIfUnsuitable(extensions.acceleration_structure,
+                                       features.acceleration_structure,
+                                       VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+    RemoveExtensionIfUnsuitable(extensions.deferred_host_operations,
+                                VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+
     float16_math = features.shader_float16_int8.shaderFloat16;
     if (extensions.cooperative_matrix) {
         features.shader_float16_int8.shaderFloat16 = VK_TRUE;

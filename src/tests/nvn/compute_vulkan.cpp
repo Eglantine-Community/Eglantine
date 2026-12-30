@@ -289,6 +289,7 @@ struct Counts {
     u32 storage{};
     u32 textures{};
     u32 images{};
+    u32 acceleration{};
 };
 
 VC::ProgramDesc MakeProgram(u64 serial, std::span<const Inst> program, Counts counts) {
@@ -310,10 +311,11 @@ VC::ProgramDesc MakeProgram(u64 serial, std::span<const Inst> program, Counts co
     control[0xb2] = static_cast<u8>(counts.storage);
     control[0xb3] = static_cast<u8>(counts.textures);
     control[0xb6] = static_cast<u8>(counts.images);
+    control[0xb7] = static_cast<u8>(counts.acceleration);
     const u32 align = VC::ComputeEntryTableAlign;
     const u32 tables = (0x10 + counts.push_words * 4 + align - 1) / align * align;
     const u32 total = tables + (counts.uniform + counts.storage) * 0x10 +
-                      (counts.textures + counts.images) * VC::HandleStride;
+                      (counts.textures + counts.images + counts.acceleration) * VC::HandleStride;
     control[0xba] = static_cast<u8>(total);
     control[0xbb] = static_cast<u8>(total >> 8);
     std::vector<u8> code(c1_offset, 0);
@@ -449,6 +451,137 @@ TEST_CASE("NVN compute: an indirect dispatch reads its group counts from memory"
     }
     SECTION("mirror") {
         RunFill(*vulkan, false, true);
+    }
+}
+
+TEST_CASE("NVN compute: ray traversal intersects only a bound and visible instance",
+          "[nvn][compute][acceleration]") {
+    const bool resume = GENERATE(false, true);
+    CAPTURE(resume);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan || !vulkan->device->IsRayQuerySupported()) {
+        SKIP("no ray query device");
+    }
+    constexpr u64 blas = POOL_VA + 0x4000;
+    constexpr u64 tlas = POOL_VA + 0x5000;
+    constexpr u64 copy = POOL_VA + 0x6000;
+    FakeMemory memory;
+    u8* data = memory.Add(POOL_VA, 64_KiB);
+    std::memset(data, 0, 64_KiB);
+    const std::array<f32, 9> vertices{0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const std::array<f32, 12> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    const u32 mask = 0x01000000U;
+    std::memcpy(data + 0x2000, vertices.data(), sizeof(vertices));
+    std::memcpy(data + 0x3000, identity.data(), sizeof(identity));
+    std::memcpy(data + 0x3030, &mask, sizeof(mask));
+    std::memcpy(data + 0x3038, &blas, sizeof(blas));
+    std::memset(data + 0x1000, 0xcd, 0x400);
+
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                 {.allow_host_import = false});
+    context.SetGuestMemory(&memory);
+    context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
+                        .flags = POOL_CPU_CACHED});
+    const auto store = [](u32 word, u32 rd) {
+        return Inst{{0x02007386U, rd | (word << 10), 0x0010a900U, Sched}};
+    };
+    const auto ttu_store = [](u32 address, u32 low, u32 high, u32 guard = 7U) {
+        return Inst{{0x000003d1U | (guard << 12), (address << 8) | high, low, Sched}};
+    };
+    const auto branch = [](size_t from, size_t to, u32 guard) {
+        const u64 displacement = (to - from - 1) * 16;
+        return Inst{{0x00000947U | (guard << 12), static_cast<u32>(displacement),
+                     0x03800000U | static_cast<u32>((displacement >> 32) & 0x3ffffU), Sched}};
+    };
+    const u32 slot = resume ? 12U : 0U;
+    const u32 binding = 0x50 + 8 * slot;
+    std::vector<Inst> program{
+        MovC0(2, 0x40), MovC0(3, 0x44), MovC0(4, binding), MovC0(5, binding + 4), MovC0(6, 0x10),
+        MovC0(7, 0x14), MovC0(8, 0x20), MovC0(9, 0x24), MovC0(10, 0x28), MovC0(11, 0x2c),
+        MovC0(12, 0x30), MovC0(13, 0x34), MovC0(14, 0x38), MovC0(15, 0x3c), MovC0(22, 0x18)};
+    const size_t open = program.size();
+    if (resume) {
+        program.push_back(Inst{{0x1600780cU, 1U, 0x03f06000U, Sched}});
+    }
+    program.insert(program.end(), {
+        Inst{{0x000073d0U, 0, 0x100, Sched}}, Inst{{0x000079d4U, 0xe00, 0, Sched}},
+        ttu_store(0, 6, 255), ttu_store(0x40, 8, 10), ttu_store(0x50, 12, 14),
+        ttu_store(0x200, 4, 255, resume ? 8U : 7U), Inst{{0x000073d3U, 0, 0, Sched}},
+        Inst{{0x001473d2U, 0x32000U, 0x000e00ffU, Sched}},
+        Inst{{0x001073d2U, 0x30000U, 0x000e0412U, Sched}}});
+    if (resume) {
+        const size_t done = program.size();
+        program.push_back(Inst{});
+        program.insert(program.end(), {store(5, 17), Inst{{0x001473d2U, 0x38000U, 0x000e00ffU, Sched}},
+                                       store(6, 21), MovC0(15, 0x14), MovC0(22, 0x1c)});
+        program.push_back(branch(program.size(), open, 7U));
+        program[done] = branch(done, program.size(), 0U);
+    }
+    program.insert(program.end(), {store(0, 16), store(1, 17), store(2, 18),
+                                   store(3, 19), store(4, 21), Exit});
+    auto desc = MakeProgram(PROGRAM, program,
+                            {.push_words = 12, .storage = 1, .acceleration = slot + 1});
+    desc.control[5][0x4c] = 24;
+    context.CreateProgram(desc);
+
+    std::vector<u64> list;
+    const auto build = [&](u64 result, const VC::AccelerationInput& input) {
+        Push(list, VC::Op::BuildAccelerationStructure,
+             VC::BuildAccelerationStructurePayload{.result = result,
+                                                    .result_size = 0x1000,
+                                                    .input_count = 1},
+             {reinterpret_cast<const u8*>(&input), sizeof(input)});
+    };
+    build(blas, {.address = POOL_VA + 0x2000, .type = 1, .count = 3, .index_type = 3,
+                 .format = 0x22, .stride = 12, .flags = resume ? 0U : 1U});
+    build(tlas, {.address = POOL_VA + 0x3000, .type = 3, .count = 1});
+    Push(list, VC::Op::CopyAccelerationStructure,
+         VC::CopyAccelerationStructurePayload{.src = tlas, .dst = copy});
+    const auto trace = [&](u32 offset, u64 bound, u32 ray_mask, f32 distance = 1.0f) {
+        BindCompute(list, PROGRAM, POOL_VA + offset, 0x100);
+        Push(list, VC::Op::BindAccelerationStructures,
+             VC::BindAccelerationStructuresPayload{.stage = 5, .first = slot, .count = 1},
+             {reinterpret_cast<const u8*>(&bound), sizeof(bound)});
+        const std::array<u32, 12> push{ray_mask, std::bit_cast<u32>(distance), 0, 1,
+                                       std::bit_cast<u32>(0.25f), std::bit_cast<u32>(0.25f),
+                                       std::bit_cast<u32>(-1.0f), 0, 0, 0,
+                                       std::bit_cast<u32>(1.0f), std::bit_cast<u32>(4.0f)};
+        Push(list, VC::Op::PushConstants,
+             VC::PushConstantsPayload{.compute = 1, .offset = 0, .size = sizeof(push)},
+             {reinterpret_cast<const u8*>(push.data()), sizeof(push)});
+        Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 1, .y = 1, .z = 1});
+    };
+    trace(0x1000, copy, 0x01000000U);
+    trace(0x1100, tlas, 0x02000000U);
+    trace(0x1200, blas, 0x01000000U);
+    if (resume) {
+        trace(0x1300, copy, 0x01000000U, 4.0f);
+    }
+    PushEnd(list);
+    context.Submit(MakeSubmission(1, std::move(list), {PROGRAM, 1}));
+    REQUIRE(context.Wait(1, 60s));
+    REQUIRE(context.Stats().ops_failed == 0);
+    REQUIRE(context.Stats().ops_unsupported == 0);
+    const auto read = [&](u32 offset) {
+        std::array<u32, 7> result{};
+        std::memcpy(result.data(), data + offset, sizeof(result));
+        return result;
+    };
+    const auto hit = read(0x1000);
+    CHECK(hit[0] == 0U);
+    CHECK(hit[1] == std::bit_cast<u32>(1.0f));
+    CHECK((hit[2] & 0x7fffffffU) == std::bit_cast<u32>(0.25f));
+    CHECK(hit[3] == std::bit_cast<u32>(0.25f));
+    CHECK(hit[4] == 1U);
+    CHECK(read(0x1100)[3] == 0xe0000000U);
+    CHECK(read(0x1200)[3] == 0xe0000000U);
+    if (resume) {
+        CHECK(hit[5] == std::bit_cast<u32>(-1.0f));
+        CHECK(hit[6] == 1U);
+        const auto rejected = read(0x1300);
+        CHECK(rejected[5] == std::bit_cast<u32>(-1.0f));
+        CHECK(rejected[6] == 1U);
+        CHECK(rejected[3] == 0xe0000000U);
     }
 }
 

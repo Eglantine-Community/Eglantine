@@ -962,6 +962,11 @@ private:
                              u32 width, u32 height, const VC::ClearTexturePayload& p);
     void ClearBuffer(const VC::ClearBufferPayload& p);
     void CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p);
+    bool ResolveAddress(u64 address, u64 size, Pool*& pool, GuestRange& range,
+                        std::string_view op);
+    void BuildAccelerationStructure(const VC::BuildAccelerationStructurePayload& p,
+                                    std::span<const VC::AccelerationInput> inputs);
+    void CopyAccelerationStructure(const VC::CopyAccelerationStructurePayload& p);
     void CopyBufferToTexture(const VC::CopyBufferTexturePayload& p);
     void CopyTextureToBuffer(const VC::CopyBufferTexturePayload& p);
     void CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p);
@@ -6764,6 +6769,141 @@ void Recorder::CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p) {
     MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
 }
 
+bool Recorder::ResolveAddress(u64 address, u64 size, Pool*& pool, GuestRange& range,
+                              std::string_view op) {
+    u64 offset{};
+    if (!ResolvePoolRange(address, size, pool, offset, op)) {
+        return false;
+    }
+    if (offset > pool->size || size > pool->size - offset) {
+        Failed(op, fmt::format("{:#x}+{:#x} leaves the memory pool", address, size));
+        return false;
+    }
+    const VkBuffer buffer = pool->Handle();
+    const u64 device_address = impl.device.GetLogical().GetBufferDeviceAddress(buffer);
+    if (!device_address) {
+        Failed(op, "pool has no device address");
+        return false;
+    }
+    range = {buffer, offset, device_address + offset, pool->serial};
+    return true;
+}
+
+void Recorder::BuildAccelerationStructure(const VC::BuildAccelerationStructurePayload& p,
+                                          std::span<const VC::AccelerationInput> inputs) {
+    constexpr std::string_view op = "BuildAccelerationStructure";
+    AccelerationStructures* const structures = impl.Acceleration();
+    if (!structures) {
+        return;
+    }
+    bool structure_built = false;
+    SCOPE_EXIT {
+        if (!structure_built && p.result != 0) {
+            structures->Forget(p.result, 1);
+        }
+    };
+    const std::optional<u64> size = VC::AccelerationStructureSize(inputs);
+    if (!size || *size > p.result_size) {
+        Unsupported(op, fmt::format("{} inputs need {:#x} bytes, the result has {:#x}",
+                                    inputs.size(), size.value_or(0), p.result_size));
+        return;
+    }
+    const auto resolve = [&](u64 address, u64 bytes, u64& out) {
+        if (address == 0 || bytes == 0) {
+            out = 0;
+            return true;
+        }
+        Pool* pool{};
+        GuestRange range;
+        if (!ResolveAddress(address, bytes, pool, range, op)) {
+            return false;
+        }
+        UploadRange(*pool, range.offset, bytes);
+        out = range.address;
+        return true;
+    };
+    std::vector<ResolvedAccelerationInput> resolved;
+    resolved.reserve(inputs.size());
+    for (const VC::AccelerationInput& input : inputs) {
+        ResolvedAccelerationInput& entry = resolved.emplace_back();
+        entry.input = input;
+        if (input.type == static_cast<u32>(VC::AccelerationInputType::Instances)) {
+            if (!resolve(input.address, u64{input.count} * VC::AccelerationInstanceBytes,
+                         entry.vertices)) {
+                return;
+            }
+            entry.input.count = entry.vertices != 0 ? input.count : 0;
+            continue;
+        }
+        const u32 vertex_bytes = VC::AccelerationVertexBytes(input.format);
+        if (vertex_bytes == 0 || (input.indices != 0 && input.index_type > 2)) {
+            Unsupported(op, fmt::format("vertex format {:#x}, index type {}", input.format,
+                                        input.index_type));
+            return;
+        }
+        const u64 vertices =
+            input.count != 0 ? u64{input.count - 1} * input.stride + vertex_bytes : 0;
+        if (!resolve(input.address, vertices, entry.vertices) ||
+            (input.indices != 0 &&
+             !resolve(input.indices, u64{input.index_count} << input.index_type, entry.indices)) ||
+            !resolve(input.transform, 12 * sizeof(f32), entry.transform)) {
+            return;
+        }
+        if (entry.vertices == 0) {
+            entry.input.count = 0;
+        }
+    }
+    Pool* pool{};
+    GuestRange result;
+    if (!ResolveAddress(p.result, *size, pool, result, op)) {
+        return;
+    }
+    FlushPending();
+    try {
+        structures->Build(Cmd(), queue_index, p.result, result, p.flags, resolved,
+                          [this](u64 bytes, u64 alignment) {
+                              const StagingRange staging = AllocStaging(bytes, alignment);
+                              return UploadSlice{staging.buffer, staging.offset, staging.pointer};
+                          });
+        structure_built = true;
+    } catch (const vk::Exception& exception) {
+        Failed(op, exception.what());
+        return;
+    }
+    NotePoolWrite(*pool, result.offset, *size);
+    MarkWritten(ALL_STAGES, ALL_WRITES);
+}
+
+void Recorder::CopyAccelerationStructure(const VC::CopyAccelerationStructurePayload& p) {
+    constexpr std::string_view op = "CopyAccelerationStructure";
+    AccelerationStructures* const structures = impl.Acceleration();
+    if (!structures || p.src == p.dst) {
+        return;
+    }
+    const u64 size = structures->GuestSize(p.src);
+    if (size == 0) {
+        Failed(op, fmt::format("no acceleration structure at {:#x}", p.src));
+        return;
+    }
+    if (p.src < p.dst + size && p.dst < p.src + size) {
+        Unsupported(op, "overlapping source and destination");
+        return;
+    }
+    Pool* source_pool{};
+    Pool* pool{};
+    GuestRange source;
+    GuestRange destination;
+    if (!ResolveAddress(p.src, size, source_pool, source, op) ||
+        !ResolveAddress(p.dst, size, pool, destination, op)) {
+        return;
+    }
+    UploadRange(*source_pool, source.offset, size);
+    FlushPending();
+    structures->Copy(Cmd(), p.src, source, p.dst, destination);
+    NotePoolWrite(*pool, destination.offset, size);
+    MarkWritten(ALL_STAGES, ALL_WRITES);
+}
+
 void Recorder::CopyBufferToTexture(const VC::CopyBufferTexturePayload& p) {
     Storage* storage{};
     std::shared_ptr<Storage> owner;
@@ -8083,6 +8223,19 @@ void Recorder::LogOp(VC::Op op, const void* payload, size_t payload_size) {
             line(fmt::format("CopyBufferToBuffer {:#x} -> {:#x} +{:#x}", p->src, p->dst, p->size));
         }
         break;
+    case VC::Op::BuildAccelerationStructure:
+        if (payload_size >= sizeof(VC::BuildAccelerationStructurePayload)) {
+            const auto* p = static_cast<const VC::BuildAccelerationStructurePayload*>(payload);
+            line(fmt::format("BuildAccelerationStructure {:#x} flags {:#x} inputs {}", p->result,
+                             p->flags, p->input_count));
+        }
+        break;
+    case VC::Op::CopyAccelerationStructure:
+        if (payload_size >= sizeof(VC::CopyAccelerationStructurePayload)) {
+            const auto* p = static_cast<const VC::CopyAccelerationStructurePayload*>(payload);
+            line(fmt::format("CopyAccelerationStructure {:#x} -> {:#x}", p->src, p->dst));
+        }
+        break;
     case VC::Op::UpdateUniformBuffer:
         if (payload_size >= sizeof(VC::UpdateUniformBufferPayload)) {
             const auto* p = static_cast<const VC::UpdateUniformBufferPayload*>(payload);
@@ -8222,9 +8375,11 @@ std::optional<Common::FrameStats::Cause> ReplayCauseOf(VC::Op op) {
         return Cause::ReplayDraw;
     case VC::Op::Dispatch:
     case VC::Op::EvaluateDlss:
+    case VC::Op::BuildAccelerationStructure:
         return Cause::ReplayDispatch;
     case VC::Op::ClearTexture:
     case VC::Op::ClearBuffer:
+    case VC::Op::CopyAccelerationStructure:
     case VC::Op::CopyBufferToBuffer:
     case VC::Op::CopyBufferToTexture:
     case VC::Op::CopyTextureToBuffer:
@@ -8389,6 +8544,30 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
                                           GpuProf::Tag{.kind = GpuProf::Kind::Copy,
                                                        .count = static_cast<u32>(copy.size)}};
                 CopyBufferToBuffer(copy);
+            }
+            break;
+        case VC::Op::BuildAccelerationStructure:
+            if (require(sizeof(VC::BuildAccelerationStructurePayload))) {
+                const auto& build =
+                    *static_cast<const VC::BuildAccelerationStructurePayload*>(payload);
+                if (require(sizeof(build) +
+                            u64{build.input_count} * sizeof(VC::AccelerationInput))) {
+                    const GpuProf::Scope prof{flight.gpu_prof.get(), Cmd(),
+                                              GpuProf::Tag{.kind = GpuProf::Kind::Copy,
+                                                           .count = build.input_count}};
+                    BuildAccelerationStructure(
+                        build, {reinterpret_cast<const VC::AccelerationInput*>(&build + 1),
+                                build.input_count});
+                }
+            }
+            break;
+        case VC::Op::CopyAccelerationStructure:
+            if (require(sizeof(VC::CopyAccelerationStructurePayload))) {
+                const auto& copy =
+                    *static_cast<const VC::CopyAccelerationStructurePayload*>(payload);
+                const GpuProf::Scope prof{flight.gpu_prof.get(), Cmd(),
+                                          GpuProf::Tag{.kind = GpuProf::Kind::Copy, .count = 1}};
+                CopyAccelerationStructure(copy);
             }
             break;
         case VC::Op::CopyBufferToTexture:

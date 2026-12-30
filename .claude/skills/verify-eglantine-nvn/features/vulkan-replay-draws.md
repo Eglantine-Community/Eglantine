@@ -11,7 +11,7 @@
   `nvn_draw_plan.h`, `nvn_target_history.h`, `nvn_absent_shapes.h`,
   `nvn_pipeline_backlog.h`, `nvn_pass_state.h`, `nvn_vertex_stage.h`,
   `nvn_vertex_stage_gpu.*`, `nvn_mesh_indirect.*`, `nvn_quad_indirect.*`,
-  `nvn_alias_gpu.*`, `nvn_bindless.*`
+  `nvn_acceleration.*`, `nvn_alias_gpu.*`, `nvn_bindless.*`
 - Sync and hazards: `nvn_barrier.h`, `nvn_barrier_track.h`, `nvn_gpu_writes.h`,
   `nvn_condition_prefetch.h`, `nvn_line_guard.*`, `nvn_counter*`
 - Present and scaling: `src/core/hle/nvn/present_pacing.h`,
@@ -221,6 +221,7 @@ with `[nvn]`.
 | `nvn_game_dlss.*` | `cpu-only` for the request defaults and `skipped` for Streamline `Evaluate`/`FreeViewport` on both devices; the DLSS fallback through `EvaluateDlss` is `verified` on both | `nvn_game_dlss.cpp` compiles only with `ENABLE_NVIDIA_DLSS` (Windows x86_64 with clang-cl or MSVC, `EGLANTINE_STREAMLINE`); Linux skips both Streamline calls with that reason | Run `[nvn][game-dlss]` on a Windows Streamline build and check mode/preset selection and fallback |
 | `nvn_mesh_indirect.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `MeshIndirectGpu::Convert` compares 1D and 3D commands, zero and maximum groups, offsets, strides and a seeded bulk table against a CPU reference | `-`; `Convert` returns early for `draws == 0` (#1071) |
 | `nvn_quad_indirect.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `QuadIndirectGpu` generated index buffer and `Convert` compare zero, partial and maximum-clamped counts and seeded bulk commands against a CPU reference | `-` |
+| `nvn_acceleration.*` | `gap` | `AccelerationStructures` builds a bottom and a top level structure, copies it and compares the guest layout with a CPU reference; `[nvn][gpu-conversion][acceleration]` | Run the test on both devices and trace rays through a recompiled shader |
 | `nvn_vertex_stage_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `VertexStageGpu::Copy` compares unaligned regions, non-zero source and task offsets, first task, zero count and a task table past 65,535 against the CPU staging reference | `-` |
 | `nvn_alias_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `AliasTransferGpu` scatter and gather compare block-linear, pitch-linear, clipped, slow-path bpp and tile-aligned pieces against a CPU reference and CPU `SwizzleTexture` | `-` |
 | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp` | `gap` | Diagnostic paths run only in live sessions | Parse/format units where they have pure logic; otherwise record as diagnostic-only |

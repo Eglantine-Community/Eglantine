@@ -677,6 +677,7 @@ std::optional<EmitError> EmitSPIRVImpl(const Profile& profile, const RuntimeInfo
     Bindings next_bindings = bindings;
     EmitContext ctx{profile, runtime_info, program, next_bindings};
     DefineSoftwareMatrixFunctions(ctx, program);
+    DefineRayTraversal(ctx, program);
     if (ctx.error) {
         return std::move(ctx.error);
     }
@@ -698,6 +699,9 @@ std::optional<EmitError> EmitSPIRVImpl(const Profile& profile, const RuntimeInfo
     RewriteOpcodes(next_code, ctx.opcode_rewrites);
     if (!PatchMeshInstructions(next_code, ctx)) {
         return EmitError{EmitError::Kind::Logic, "Mesh instruction markers not found"};
+    }
+    if (ctx.ray_traversal) {
+        PatchRayTraversal(next_code, *ctx.ray_traversal);
     }
     if (ctx.cooperative_hmma) {
         PatchCooperativeHmma(next_code, *ctx.cooperative_hmma);

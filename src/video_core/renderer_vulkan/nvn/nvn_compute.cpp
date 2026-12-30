@@ -25,6 +25,8 @@
 #include "common/switches.h"
 
 #include "shader_recompiler/frontend/ampere/instruction.h"
+#include "shader_recompiler/profile.h"
+#include "shader_recompiler/ray_traversal.h"
 #include "video_core/upscaler.h"
 #include "video_core/shader_log.h"
 #include "video_core/nvn/shader/nvn_compute_bank.h"
@@ -44,6 +46,10 @@ static_assert(sizeof(BufferBinding) == sizeof(VC::BufferRange));
 
 }
 
+u64 DrawContext::AccelerationGeneration() const noexcept {
+    return impl.acceleration ? impl.acceleration->Generation() : 0;
+}
+
 void DrawContext::FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out) const {
     const StageBindings& bound = stages[STAGE_COMPUTE];
     std::array<VC::BufferRange, 32> uniform;
@@ -52,7 +58,10 @@ void DrawContext::FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out
         uniform[i] = {bound.uniform[i].address, bound.uniform[i].size};
         storage[i] = {bound.storage[i].address, bound.storage[i].size};
     }
-    const VC::ComputeBankInputs inputs{
+    namespace Table = Shader::RayTraversalTable;
+    static_assert(Table::Offset + Table::MaxBindings * Table::EntryBytes <=
+                  Shader::Profile::RAW_GLOBAL_TABLE_OFFSET);
+    VC::ComputeBankInputs inputs{
         .uniform_buffers = uniform,
         .storage_buffers = storage,
         .push_constants = PushConstants(true),
@@ -61,8 +70,33 @@ void DrawContext::FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out
         .group_counts = compute_groups,
         .separate_textures = bound.separate_texture,
         .separate_samplers = bound.separate_sampler,
+        .acceleration_structures = {},
     };
-    VC::FillComputeDriverBank(layout, inputs, std::span<u8>{out, DRIVER_BANK_SIZE});
+    const std::span<u8> bank{out, DRIVER_BANK_SIZE};
+    if (!impl.acceleration || layout.acceleration_count == 0 || layout.end_offset > Table::Offset) {
+        VC::FillComputeDriverBank(layout, inputs, bank);
+        return;
+    }
+    std::array<u64, Table::MaxBindings> acceleration{};
+    std::array<u64, Table::MaxBindings> host_addresses{};
+    for (u32 i = 0; i < layout.acceleration_count && i < acceleration.size(); ++i) {
+        const u64 address = impl.acceleration->TopLevelAddress(bound.acceleration[i]);
+        if (address != 0) {
+            acceleration[i] = bound.acceleration[i];
+            host_addresses[i] = address;
+        }
+    }
+    inputs.acceleration_structures = acceleration;
+    VC::FillComputeDriverBank(layout, inputs, bank);
+    u32 count = 0;
+    for (u32 i = 0; i < layout.acceleration_count && i < acceleration.size(); ++i) {
+        if (host_addresses[i] != 0) {
+            const std::array entry{acceleration[i], host_addresses[i]};
+            static_assert(sizeof(entry) == Table::EntryBytes);
+            std::memcpy(out + Table::Offset + count * Table::EntryBytes, entry.data(), sizeof(entry));
+            ++count;
+        }
+    }
 }
 
 void DrawContext::PrefetchBoundCompute(u64 skip_hash) {

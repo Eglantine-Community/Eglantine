@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/present/sgsr.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
@@ -902,6 +903,8 @@ Context::Impl::~Impl() {
     large_staging_cache.Clear();
     download_cache = {};
     quad_indirect.reset();
+    acceleration.reset();
+    acceleration_failed = false;
     camera_motion_pass.reset();
     game_fsr3.clear();
     fsr3_gpu.reset();
@@ -1533,6 +1536,33 @@ MeshIndirectGpu* Context::Impl::MeshIndirect() {
         }
     }
     return mesh_indirect.get();
+}
+
+AccelerationStructures* Context::Impl::Acceleration() {
+    if (!acceleration && !acceleration_failed) {
+        if (!SupportsRayQuery(device)) {
+            acceleration_failed = true;
+            LOG_WARNING(Render_Vulkan, "[nvn] the GPU has no ray queries: acceleration structures "
+                                       "stay empty");
+            return nullptr;
+        }
+        try {
+            acceleration = std::make_unique<AccelerationStructures>(
+                device,
+                [this](u64 size, VkBufferUsageFlags usage) {
+                    return CreateHostBuffer(size, usage, MemoryUsage::DeviceLocal);
+                },
+                [this](std::shared_ptr<const void> object) {
+                    retired.push_back({replay_seq.load(std::memory_order_relaxed),
+                                       [object]() mutable { object.reset(); }});
+                });
+        } catch (const std::exception& exception) {
+            acceleration_failed = true;
+            LOG_ERROR(Render_Vulkan, "[nvn] acceleration structures unavailable: {}",
+                      exception.what());
+        }
+    }
+    return acceleration.get();
 }
 
 QuadIndirectGpu* Context::Impl::QuadIndirect() {

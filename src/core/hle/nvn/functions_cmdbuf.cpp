@@ -486,6 +486,41 @@ void nvnCommandBufferWaitEvent(Call& c) {
     c.rec.WaitEvent(cmd, event, mode, c.args.NextU32());
 }
 
+void nvnCommandBufferBuildAccelerationStructures(Call& c) {
+    const u64 cmd = c.args.NextPointer();
+    const u32 count = c.args.NextU32();
+    const u64 builds = c.args.NextPointer();
+    const u32 counter_count = c.args.NextU32();
+    c.rec.BuildAccelerationStructures(cmd, count, builds, counter_count, c.args.NextPointer());
+}
+
+void nvnCommandBufferCompactAccelerationStructure(Call& c) {
+    const u64 cmd = c.args.NextPointer();
+    const u64 src = c.args.NextU64();
+    c.rec.CopyAccelerationStructure(cmd, src, c.args.NextU64());
+}
+
+void nvnCommandBufferCopyAccelerationStructure(Call& c) {
+    const u64 cmd = c.args.NextPointer();
+    const u64 src = c.args.NextU64();
+    c.rec.CopyAccelerationStructure(cmd, src, c.args.NextU64());
+}
+
+void nvnCommandBufferBindAccelerationStructure(Call& c) {
+    const u64 cmd = c.args.NextPointer();
+    const u32 stage = c.args.NextU32();
+    const s32 index = c.args.NextS32();
+    c.rec.BindAccelerationStructure(cmd, stage, index, c.args.NextU64());
+}
+
+void nvnCommandBufferBindAccelerationStructures(Call& c) {
+    const u64 cmd = c.args.NextPointer();
+    const u32 stage = c.args.NextU32();
+    const s32 first = c.args.NextS32();
+    const s32 count = c.args.NextS32();
+    c.rec.BindAccelerationStructures(cmd, stage, first, count, c.args.NextPointer());
+}
+
 void nvnCommandBufferReportValue(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u32 value = c.args.NextU32();
@@ -790,6 +825,11 @@ void RegisterCommandBufferFunctions(Registry& registry) {
     NVN_HLE(registry, nvnDirtyTileMapParametersSetOutputs);
     NVN_HLE(registry, nvnDirtyTileMapParametersSetTexture);
     NVN_HLE(registry, nvnCommandBufferCopyBufferToBuffer);
+    NVN_HLE(registry, nvnCommandBufferBuildAccelerationStructures);
+    NVN_HLE(registry, nvnCommandBufferCompactAccelerationStructure);
+    NVN_HLE(registry, nvnCommandBufferCopyAccelerationStructure);
+    NVN_HLE(registry, nvnCommandBufferBindAccelerationStructure);
+    NVN_HLE(registry, nvnCommandBufferBindAccelerationStructures);
     NVN_HLE(registry, nvnCommandBufferCopyBufferToTexture);
     NVN_HLE(registry, nvnCommandBufferCopyTextureToBuffer);
     NVN_HLE(registry, nvnCommandBufferCopyTextureToTexture);

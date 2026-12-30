@@ -1660,6 +1660,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                         const u64 raw_generation = raw_table ? raw_table->generation + 1 : 0;
                         const void* raw_device = raw_table ? raw_table->device.get() : nullptr;
                         if (binding.stage == VC::ShaderStage::Compute) {
+                            const u64 acceleration_generation =
+                                pipe.compute_layout.acceleration_count ? AccelerationGeneration() : 0;
                             ComputeBankCache& cache = compute_driver_bank;
                             if (cache.seq != seq || cache.uniform_gen != compute_uniform_gen ||
                                 cache.storage_gen != storage_gen[STAGE_COMPUTE] ||
@@ -1668,6 +1670,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 cache.raw_device != raw_device ||
                                 cache.coverage_ring != coverage_ring ||
                                 cache.alias_gen != alias_generation ||
+                                cache.acceleration_gen != acceleration_generation ||
                                 cache.groups != compute_groups ||
                                 cache.layout != pipe.compute_layout) {
                                 u8* destination = nullptr;
@@ -1690,6 +1693,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 cache.raw_device = raw_device;
                                 cache.coverage_ring = coverage_ring;
                                 cache.alias_gen = alias_generation;
+                                cache.acceleration_gen = acceleration_generation;
                                 cache.groups = compute_groups;
                                 cache.layout = pipe.compute_layout;
                             }

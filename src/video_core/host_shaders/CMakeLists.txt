@@ -56,6 +56,8 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/full_screen_triangle.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/fxaa.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/fxaa.vert
+    ${CMAKE_CURRENT_SOURCE_DIR}/nvn_acceleration_instances.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/nvn_acceleration_triangles.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_alias_transfer.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_counter.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_mesh_indirect.comp

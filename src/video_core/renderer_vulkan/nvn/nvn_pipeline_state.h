@@ -24,6 +24,8 @@
 namespace Vulkan::Nvn {
 
 [[nodiscard]] Shader::Profile MakeProfile(const Device& device);
+[[nodiscard]] bool SupportsRayQuery(const Device& device);
+
 [[nodiscard]] Shader::HostTranslateInfo MakeHostInfo(const Device& device,
                                                      const Shader::Profile& profile);
 [[nodiscard]] bool CooperativeMatrixLoweringEnabled(bool device_cooperative_matrix,

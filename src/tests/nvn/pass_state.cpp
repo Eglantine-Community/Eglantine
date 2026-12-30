@@ -1118,6 +1118,9 @@ TEST_CASE("NVN pass state: state ops keep the pass, the provoking vertex too",
     CHECK(DrawContext::OpKeepsPass(VC::Op::SetProvokingVertex));
     CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::Dispatch));
     CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::EvaluateDlss));
+    CHECK(DrawContext::OpKeepsPass(VC::Op::BindAccelerationStructures));
+    CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::BuildAccelerationStructure));
+    CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::CopyAccelerationStructure));
 }
 
 TEST_CASE("NVN draw plan: collisions preserve separate images and merge repeated uses",

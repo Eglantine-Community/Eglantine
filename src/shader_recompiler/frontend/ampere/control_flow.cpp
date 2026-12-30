@@ -14,6 +14,7 @@
 #include "shader_recompiler/frontend/ir/attribute.h"
 #include "shader_recompiler/frontend/ir/patch.h"
 #include "shader_recompiler/frontend/ir/reg.h"
+#include "shader_recompiler/ray_traversal.h"
 
 namespace Shader::Ampere {
 namespace {
@@ -1121,6 +1122,58 @@ struct AmpereBranchTableInfo {
         return std::nullopt;
     }
     return std::nullopt;
+}
+
+[[nodiscard]] bool ValidateRayTraversalInstruction(std::span<const Instruction> code, u32 index,
+                                                   std::string_view& error) noexcept {
+    const Instruction& insn = code[index];
+    const Sm86::Opcode opcode = Sm86::OpcodeOf(insn);
+    const auto fail = [&](std::string_view msg) {
+        error = msg;
+        return false;
+    };
+    const auto mode_at = [&](u32 position) {
+        while (position > 0U && Sm86::OpcodeOf(code[position]) != Sm86::Opcode::TTUOPEN) {
+            --position;
+        }
+        return Sm86::OpcodeOf(code[position]) == Sm86::Opcode::TTUOPEN ? code[position].words[1] : 0U;
+    };
+    const auto valid_pair = [](u32 reg) { return reg == 255U || reg < 254U; };
+    switch (opcode) {
+    case Sm86::Opcode::TTUCCTL:
+        return !insn.Bits(16, 16) && !insn.words[1] && !(insn.words[2] & ~0x100U)
+                   ? true
+                   : fail("native ray traversal control mode");
+    case Sm86::Opcode::TTUOPEN:
+        return !insn.Bits(16, 16) && !insn.words[2] &&
+                       (insn.words[1] == RayTraversalMode::Trace ||
+                        insn.words[1] == RayTraversalMode::FetchTriangle ||
+                        insn.words[1] == RayTraversalMode::TestTriangle)
+                   ? true
+                   : fail("native ray traversal mode");
+    case Sm86::Opcode::TTUST: {
+        const u32 address = insn.Bits(40, 24);
+        return !insn.Bits(16, 16) && !(insn.words[2] & ~0xffU) &&
+                       valid_pair(insn.Bits(32, 8)) && valid_pair(insn.Bits(64, 8)) &&
+                       (RayTraversalStoreWord(address) || IsRayTraversalStateStore(address))
+                   ? true
+                   : fail("native ray traversal store");
+    }
+    case Sm86::Opcode::TTULD: {
+        const u32 address = insn.Bits(40, 24);
+        return !insn.Bits(24, 16) && (insn.words[2] & ~0x4ffU) == 0xe0000U &&
+                       valid_pair(insn.Bits(16, 8)) && valid_pair(insn.Bits(64, 8)) &&
+                       (RayTraversalLoadWord(address) || IsRayTraversalStateLoad(address)) &&
+                       (mode_at(index) != RayTraversalMode::TestTriangle ||
+                        (insn.Bits(16, 8) == 255U && insn.Bits(64, 8) == 255U))
+                   ? true
+                   : fail("native ray traversal load");
+    }
+    default:
+        return !insn.Bits(16, 16) && !insn.words[1] && !insn.words[2] && mode_at(index) != 0U
+                   ? true
+                   : fail("native ray traversal start");
+    }
 }
 
 [[nodiscard]] bool ValidateTier2Instruction(std::span<const Instruction> code, u32 index,
@@ -2466,6 +2519,8 @@ bool IsDirectTier2Opcode(u32 opcode) noexcept {
     case Sm86::Opcode::SHFL_RI: case Sm86::Opcode::SHFL_IR: case Sm86::Opcode::SHFL_II:
     case Sm86::Opcode::MATCH:
     case Sm86::Opcode::MOVM: case Sm86::Opcode::HMMA: case Sm86::Opcode::LDSM:
+    case Sm86::Opcode::TTUOPEN: case Sm86::Opcode::TTUST: case Sm86::Opcode::TTULD:
+    case Sm86::Opcode::TTUGO: case Sm86::Opcode::TTUCCTL:
         return true;
     default:
         return false;
@@ -2781,6 +2836,14 @@ ProgramAnalysis AnalyzeProgram(std::span<const Instruction> code, const Lowering
                 return fail(index, "native trap mode");
             }
             break;
+        case Sm86::Opcode::TTUOPEN: case Sm86::Opcode::TTUST: case Sm86::Opcode::TTULD:
+        case Sm86::Opcode::TTUGO: case Sm86::Opcode::TTUCCTL: {
+            std::string_view traversal_error;
+            if (!ValidateRayTraversalInstruction(code, index, traversal_error)) {
+                return fail(index, traversal_error);
+            }
+            break;
+        }
         default: {
             if (IsDirectTier1Opcode(opcode)) {
                 std::string_view tier1_error;

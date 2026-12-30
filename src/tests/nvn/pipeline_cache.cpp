@@ -493,7 +493,7 @@ TEST_CASE("Shader cache identity includes the compute driver bank layout",
     control[0x56] = static_cast<u8>(VC::ShaderStage::Compute);
     const std::vector<u8> code = PatternBytes(0x100, 9);
     const u64 base = HashOf(control, code);
-    for (const size_t offset : {0xa9, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xba, 0xbb}) {
+    for (const size_t offset : {0xa9, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xba, 0xbb}) {
         INFO("control offset " << offset);
         auto changed = control;
         changed[offset] = 1;

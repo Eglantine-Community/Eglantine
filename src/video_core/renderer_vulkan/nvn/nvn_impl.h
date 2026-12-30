@@ -50,6 +50,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_depth_resample.h"
 #include "video_core/renderer_vulkan/nvn/nvn_scaled_copy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
+#include "video_core/renderer_vulkan/nvn/nvn_acceleration.h"
 #include "video_core/renderer_vulkan/nvn/nvn_quad_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
@@ -1527,6 +1528,9 @@ struct Context::Impl {
     std::unique_ptr<QuadIndirectGpu> quad_indirect;
     bool quad_indirect_failed{false};
     [[nodiscard]] QuadIndirectGpu* QuadIndirect();
+    std::unique_ptr<AccelerationStructures> acceleration;
+    bool acceleration_failed{false};
+    [[nodiscard]] AccelerationStructures* Acceleration();
     std::unique_ptr<VertexStageGpu> vertex_stage;
     bool vertex_stage_failed{false};
     [[nodiscard]] VertexStageGpu* VertexStage();

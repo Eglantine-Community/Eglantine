@@ -154,6 +154,10 @@ public:
     [[nodiscard]] U1 GetSparseFromOp(const Value& op);
     [[nodiscard]] U1 GetInBoundsFromOp(const Value& op);
 
+    void SetRayTraversalWord(u32 word, const U32& value);
+    [[nodiscard]] U32 GetRayTraversalWord(u32 word);
+    void RunRayTraversal(u32 site);
+
     [[nodiscard]] Value TensorMulAdd(const Value& a, const Value& b, const Value& c, u32 depth);
     [[nodiscard]] Value CompositeConstruct(const Value& e1, const Value& e2);
     [[nodiscard]] Value CompositeConstruct(const Value& e1, const Value& e2, const Value& e3);

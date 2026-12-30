@@ -29,6 +29,7 @@ add_library(shader_recompiler STATIC
     backend/spirv/emit_spirv_shared_memory.cpp
     backend/spirv/emit_spirv_mesh.cpp
     backend/spirv/emit_spirv_special.cpp
+    backend/spirv/emit_spirv_ray_traversal.cpp
     backend/spirv/emit_spirv_tensor.cpp
     backend/spirv/emit_spirv_undefined.cpp
     backend/spirv/emit_spirv_warp.cpp
@@ -74,6 +75,7 @@ add_library(shader_recompiler STATIC
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/surface_tex_tensor.cpp
     frontend/ampere/translate/impl/impl.cpp
     frontend/ampere/translate/impl/impl.h
+    frontend/ampere/translate/impl/ray_traversal.cpp
     frontend/ampere/translate/translate.cpp
     frontend/ampere/translate/translate.h
     frontend/ampere/translate_program.cpp

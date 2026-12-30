@@ -82,6 +82,7 @@ struct Profile {
     bool has_broken_spirv_subgroup_mask_vector_extract_dynamic{};
     bool has_broken_spirv_subgroup_shuffle{};
     bool support_cooperative_hmma{};
+    bool support_ray_query{};
     bool has_broken_spirv_fragment_shuffle{};
     u32 max_subgroup_size{};
 

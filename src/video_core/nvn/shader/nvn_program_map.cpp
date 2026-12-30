@@ -313,6 +313,7 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
         layout.separate_texture_count = control[0xb4];
         layout.separate_sampler_count = control[0xb5];
         layout.image_count = control[0xb6];
+        layout.acceleration_count = control[0xb7];
         layout.declared_total = ReadU16(control, 0xba);
         layout.uniform_offset = Common::AlignUp(
             layout.push_constant_offset + layout.push_constant_words * 4, ComputeEntryTableAlign);
@@ -324,7 +325,9 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
             layout.separate_texture_offset + layout.separate_texture_count * HandleStride;
         layout.image_offset =
             layout.separate_sampler_offset + layout.separate_sampler_count * HandleStride;
-        layout.end_offset = layout.image_offset + layout.image_count * HandleStride;
+        layout.acceleration_offset = layout.image_offset + layout.image_count * HandleStride;
+        layout.end_offset =
+            layout.acceleration_offset + layout.acceleration_count * HandleStride;
         layout.total_matches = layout.end_offset == layout.declared_total;
         if (layout.declared_total == 0 && layout.end_offset == layout.push_constant_offset) {
             layout.storage_offset = StorageBufferBase(ShaderStage::Compute);

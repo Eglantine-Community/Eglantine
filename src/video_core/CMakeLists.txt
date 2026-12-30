@@ -137,6 +137,7 @@ add_library(video_core STATIC
     nvn/nvn_types.h
     nvn/queue_sync.cpp
     nvn/queue_sync.h
+    nvn/acceleration_structure.h
     nvn/record.h
     nvn/recorder.cpp
     nvn/recorder.h
@@ -292,6 +293,8 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_line_guard.h
     renderer_vulkan/nvn/nvn_mesh_indirect.cpp
     renderer_vulkan/nvn/nvn_mesh_indirect.h
+    renderer_vulkan/nvn/nvn_acceleration.cpp
+    renderer_vulkan/nvn/nvn_acceleration.h
     renderer_vulkan/nvn/nvn_quad_indirect.cpp
     renderer_vulkan/nvn/nvn_quad_indirect.h
     renderer_vulkan/nvn/nvn_pass_segments.h

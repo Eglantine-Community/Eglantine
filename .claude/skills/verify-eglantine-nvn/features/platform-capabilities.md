@@ -19,6 +19,15 @@
   `src/tests/nvn/vulkan_fixture.cpp`
 - Android Gradle settings: `src/android/app/build.gradle.kts`
 
+## Compute ray query coverage
+
+`[nvn][acceleration]` checks guest geometry, bindings, copies and a native traversal in
+`src/tests/nvn/compute.cpp`, `src/tests/nvn/compute_vulkan.cpp` and
+`src/tests/nvn/gpu_conversions.cpp`. The GPU cases request NVN HLE and require
+`VK_KHR_acceleration_structure`, `VK_KHR_deferred_host_operations` and
+`VK_KHR_ray_query`, int64, buffer device addresses, descriptor aliasing and SPIR-V 1.4.
+Record skips separately when checking a device without those capabilities.
+
 ## Behavior and risk
 
 The Catch2 `tests` target compiles all NVN tests into one executable with

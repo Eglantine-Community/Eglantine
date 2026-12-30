@@ -1791,6 +1791,9 @@ void Context::Impl::DestroyNow(u64 serial) {
                 sparse_pages->DropParked(pool->address, pool->size, GpuContentLoss::PoolGone);
             }
         }
+        if (acceleration && !pool->IsVirtual()) {
+            acceleration->ForgetPool(serial);
+        }
         {
             std::scoped_lock backing_lock{backing_mutex};
             pool->released.store(true, std::memory_order_relaxed);
@@ -1827,6 +1830,9 @@ void Context::Impl::DestroyNow(u64 serial) {
         }
         const auto by_address = pools_by_address.find(pool->address);
         if (by_address != pools_by_address.end() && by_address->second == pool) {
+            if (acceleration && pool->IsVirtual()) {
+                acceleration->Forget(pool->address, pool->size);
+            }
             const auto next = pools_by_address.erase(by_address);
             if (next != pools_by_address.begin()) {
                 std::prev(next)->second->next_pool_generation = ~u64{0};

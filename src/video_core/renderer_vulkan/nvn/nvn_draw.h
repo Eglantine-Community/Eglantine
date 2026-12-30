@@ -70,6 +70,7 @@ struct StageBindings {
     std::array<u64, 128> separate_texture{};
     std::array<u64, 128> separate_sampler{};
     std::array<u64, 32> image{};
+    std::array<u64, 32> acceleration{};
     u64 program_serial{};
 };
 
@@ -363,7 +364,7 @@ public:
         }
         const u16 value = static_cast<u16>(op);
         return value >= static_cast<u16>(Op::SetRenderTargets) &&
-               value <= static_cast<u16>(Op::SetPatchSize);
+               value <= static_cast<u16>(Op::BindAccelerationStructures);
     }
 
     bool PrepareDraw(u32 mode, u32 element_count, const IndexRange* index, PreparedDraw& out,
@@ -494,6 +495,8 @@ private:
     void BindVertexBuffers(const VC::RecordHeader* header);
     void BindBuffers(const VC::RecordHeader* header, bool uniform);
     void BindHandles(const VC::RecordHeader* header, VC::Op op);
+    void BindAccelerationStructures(const VC::RecordHeader* header);
+    [[nodiscard]] u64 AccelerationGeneration() const noexcept;
     void PushConstantsOp(const VC::RecordHeader* header);
     void UpdateUniformBuffer(const VC::RecordHeader* header);
     void Draw(const VC::DrawPayload& p);
@@ -1270,6 +1273,7 @@ private:
         const void* raw_device{};
         u64 coverage_ring{};
         u64 alias_gen{};
+        u64 acceleration_gen{};
         std::array<u32, 3> groups{};
         VC::ComputeDriverLayout layout{};
         BufferRef ref;

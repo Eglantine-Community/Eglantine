@@ -322,6 +322,7 @@ struct Info {
     bool uses_subgroup_invocation_id{};
     bool uses_subgroup_shuffles{};
     bool uses_quad_shuffles{};
+    bool uses_ray_traversal{};
     std::array<bool, 30> uses_patches{};
 
     std::array<Interpolation, 32> interpolation{};

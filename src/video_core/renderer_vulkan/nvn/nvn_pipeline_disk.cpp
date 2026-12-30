@@ -462,7 +462,8 @@ void WriteComputeLayout(Writer& w, const VC::ComputeDriverLayout& c) {
                         c.uniform_count, c.storage_offset, c.storage_count, c.texture_offset,
                         c.texture_count, c.separate_texture_offset, c.separate_texture_count,
                         c.separate_sampler_offset, c.separate_sampler_count, c.image_offset,
-                        c.image_count, c.end_offset, c.declared_total}) {
+                        c.image_count, c.acceleration_offset, c.acceleration_count, c.end_offset,
+                        c.declared_total}) {
         w.U32(v);
     }
     w.U8(c.total_matches ? 1 : 0);
@@ -484,6 +485,8 @@ VC::ComputeDriverLayout ReadComputeLayout(Reader& r) {
     c.separate_sampler_count = r.U32();
     c.image_offset = r.U32();
     c.image_count = r.U32();
+    c.acceleration_offset = r.U32();
+    c.acceleration_count = r.U32();
     c.end_offset = r.U32();
     c.declared_total = r.U32();
     c.total_matches = r.U8() != 0;

@@ -2643,6 +2643,31 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   storage ranges. An async lookup that answers "not ready" calls `NoteAsyncSkip(base key)`.
   `ShaderLog::NoteFrame()` runs once per present in `Context::Impl::ExecutePresent`.
 
+## Ray tracing (`nvn_acceleration.{h,cpp}`, `host_shaders/nvn_acceleration_*.comp`, tests `gpu_conversions.cpp`)
+
+NVN ray tracing is inline: the game's shaders carry the traversal loop and talk to the TTU. The
+recompiler replaces the loop with `VK_KHR_ray_query`; the hits come back in the layout the loop reads.
+
+- `Op::BuildAccelerationStructure` builds a host structure and writes a guest structure of our own
+  layout at the result address: a 0x180 byte header, then 0x40 bytes per instance, or a geometry
+  table, a primitive map and blocks of three triangles. Shaders read triangles and instance matrices
+  from there. A structure the game made offline has another layout and is not supported.
+- The top level root offset is zero. The guest shader adds the root offset to its bound guest
+  address. The host compute driver bank maps those guest addresses to current top level structures
+  at 0xD00 in a dense table of up to 32 entries. Lookup stops at the first empty slot and
+  never reads the raw memory table at 0xF00. Neither a guest buffer nor the traversal instruction
+  can supply a device address to a host ray query.
+- An update is a full build. Compaction reports the full size and is a copy; a copy shares the host
+  structure, so the next build of either address makes a new one.
+- `AccelerationStructures` keeps the host structures by guest address. A top level build keeps the
+  bottom level structures it can reference alive. Rebuilding a shared structure allocates new
+  storage. An empty instance list holds no references. Destroying the backing pool removes its
+  entries by serial, including virtual aliases. A changed virtual mapping drops entries overlapping
+  its address range. A failed build invalidates the entry at the requested destination.
+- Without ray query, int64 or buffer device address, the compiler reports unsupported ray queries.
+  The implementation handles compute shaders with up to 32 bindings and a driver layout ending at
+  or below 0xD00.
+
 ## Compute driver bank (c0) and the tensor upscaler (`nvn_compute.cpp`, `nvn_compute_bank.*`)
 
 - c0 of a compute dispatch: `+0x00` the declared bank size, `+0x04/+0x08/+0x0c` the group counts

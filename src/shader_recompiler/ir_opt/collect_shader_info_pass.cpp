@@ -458,6 +458,18 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::WriteLocal:
         info.uses_local_memory = true;
         break;
+    case IR::Opcode::SetRayTraversalWord:
+    case IR::Opcode::GetRayTraversalWord:
+        info.uses_ray_traversal = true;
+        break;
+    case IR::Opcode::RunRayTraversal:
+        info.uses_int64 = true;
+        info.uses_ray_traversal = true;
+        info.used_constant_buffer_types |= IR::Type::U32 | IR::Type::U32x2;
+        AddConstantBufferDescriptor(info, 0, 1);
+        info.constant_buffer_used_sizes[0] =
+            (std::max)(info.constant_buffer_used_sizes[0], 0x1000u);
+        break;
     default:
         break;
     }

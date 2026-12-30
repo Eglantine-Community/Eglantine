@@ -471,6 +471,20 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         case Sm86::Family::HMMA:
             visitor.HMMA(insn);
             break;
+        case Sm86::Family::TTUCCTL:
+            break;
+        case Sm86::Family::TTUOPEN:
+            visitor.OpenRayTraversal();
+            break;
+        case Sm86::Family::TTUST:
+            visitor.StoreRayTraversal(insn);
+            break;
+        case Sm86::Family::TTULD:
+            visitor.LoadRayTraversal(insn);
+            break;
+        case Sm86::Family::TTUGO:
+            visitor.RunRayTraversal(code, index);
+            break;
         case Sm86::Family::LDSM:
             visitor.LDSM(insn);
             break;

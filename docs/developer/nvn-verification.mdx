@@ -188,6 +188,24 @@ feature file and `features/platform-capabilities.md`. Run the doctor, the focuse
 test tag, `python3 -I tools/comment-lint.py --check` and `git diff --check`
 before handing off.
 
+## Compute ray traversal
+
+Run `tests "[nvn][acceleration]"` on a Vulkan device with buffer device addresses,
+shader int64, descriptor aliasing, acceleration structures and ray queries. The CPU
+cases check driver bank offsets, full 64-bit bindings and allocation bounds. The
+headless cases inspect transformed vertices, packed signed positions, inactive
+triangles and pool release. They submit a native compute shader against one
+triangle and check a hit through a copied top level structure, a masked ray and
+a bottom level address bound in its place. The second pass uses slot 12 and
+resumes a non-opaque candidate with and without accepting its distance.
+
+The runtime builds triangle and instance structures from command buffer inputs.
+Updates rebuild them. Copies share host storage until a new build replaces one copy.
+Only bound top level structures provide device addresses for a compute traversal.
+The driver bank holds up to 32 bindings. Its guest entries must end by 0xD00.
+Offline structures, procedural geometry and graphics-stage queries remain unsupported.
+Without the required host features, shaders containing traversal queries are rejected.
+
 ## Amberlith runs
 
 Amberlith's graphics family (the NRO, on the emulated GPU) and its NVN family

@@ -500,6 +500,18 @@ void IREmitter::WriteLocal(const IR::U32& word_offset, const IR::U32& value) {
     Inst(Opcode::WriteLocal, word_offset, value);
 }
 
+void IREmitter::SetRayTraversalWord(u32 word, const U32& value) {
+    Inst(Opcode::SetRayTraversalWord, Imm32(word), value);
+}
+
+U32 IREmitter::GetRayTraversalWord(u32 word) {
+    return Inst<U32>(Opcode::GetRayTraversalWord, Imm32(word));
+}
+
+void IREmitter::RunRayTraversal(u32 site) {
+    Inst(Opcode::RunRayTraversal, Imm32(site));
+}
+
 Value IREmitter::LoadShared(int bit_size, bool is_signed, const IR::U32& offset) {
     switch (bit_size) {
     case 8:

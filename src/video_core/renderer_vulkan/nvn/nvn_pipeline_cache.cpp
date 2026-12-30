@@ -39,6 +39,7 @@
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/program_header.h"
+#include "shader_recompiler/ray_traversal.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/nx2_knobs.h"
@@ -88,6 +89,10 @@ u64 HashProgramStage(std::span<const u8> control, std::span<const u8> code) {
         }
         control_hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(layout.data()),
                                                   layout.size(), control_hash);
+        if (control.size() >= VC::ComputeControlBytes && control[0xb7] != 0) {
+            control_hash = Common::CityHash64WithSeed(
+                reinterpret_cast<const char*>(&control[0xb7]), 1, control_hash);
+        }
     }
     const u64 hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(code.data()),
                                                 code.size(), control_hash);
@@ -292,12 +297,9 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     buf.Add(profile.min_ssbo_alignment);
     buf.Add(profile.max_user_clip_distances);
     buf.Add(profile.support_raw_global_memory);
-    if (profile.support_cooperative_hmma) {
-        buf.Add(profile.support_cooperative_hmma);
-    }
-    if (profile.mesh_global_load_output_parameters) {
-        buf.Add(profile.mesh_global_load_output_parameters);
-    }
+    buf.Add(profile.support_cooperative_hmma);
+    buf.Add(profile.support_ray_query);
+    buf.Add(profile.mesh_global_load_output_parameters);
     buf.Add(Shader::Profile::RAW_GLOBAL_TABLE_ADDRESS_OFFSET);
     buf.Add(Shader::Profile::RAW_GLOBAL_TABLE_ENTRY_SIZE);
     buf.Add(host.nvn_bindless_table);
@@ -1317,6 +1319,14 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
 
         VC::DescriptorLayout layout;
         try {
+            if (is_compute && program.info.uses_ray_traversal) {
+                const auto& compute = lowered_programs[stage].program->control.compute;
+                if (compute.end_offset > Shader::RayTraversalTable::Offset ||
+                    compute.acceleration_count > Shader::RayTraversalTable::MaxBindings) {
+                    reject(source.hash, stage, "layout", "ray traversal bindings exceed driver bank");
+                    return false;
+                }
+            }
             const VC::StageInfo info{static_cast<VC::ShaderStage>(stage), program.info,
                                      is_compute ? &lowered_programs[stage].program->control.compute
                                                 : nullptr};

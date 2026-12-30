@@ -366,6 +366,11 @@ bool DrawContext::Handle(const VC::RecordHeader* header) {
             BindHandles(header, op);
         }
         return true;
+    case Op::BindAccelerationStructures:
+        if (fits(sizeof(VC::BindAccelerationStructuresPayload))) {
+            BindAccelerationStructures(header);
+        }
+        return true;
     case Op::SetStencil:
         if (fits(sizeof(VC::SetStencilPayload))) {
             SetStencil(*VC::RecordPayload<VC::SetStencilPayload>(header));
@@ -766,6 +771,25 @@ void DrawContext::BindHandles(const VC::RecordHeader* header, VC::Op op) {
     }
     if (Debug::Get().no_state_elide || changed) {
         handle_gen[p->stage] = ++bank_clock;
+    }
+}
+
+void DrawContext::BindAccelerationStructures(const VC::RecordHeader* header) {
+    const auto* p = VC::RecordPayload<VC::BindAccelerationStructuresPayload>(header);
+    if (p->stage >= BIND_STAGES) {
+        host->HostFailed("BindAccelerationStructures", fmt::format("stage {}", p->stage));
+        return;
+    }
+    const auto addresses =
+        Array<VC::BindAccelerationStructuresPayload, u64>(header, p, p->count);
+    auto& table = stages[p->stage].acceleration;
+    bool changed = false;
+    for (u32 i = 0; i < addresses.size() && p->first + i < table.size(); ++i) {
+        changed |= table[p->first + i] != addresses[i];
+        table[p->first + i] = addresses[i];
+    }
+    if (Debug::Get().no_state_elide || changed) {
+        storage_gen[p->stage] = ++bank_clock;
     }
 }
 
@@ -3457,6 +3481,9 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         case Op::SignalEvent:
         case Op::ClearBuffer:
         case Op::CopyBufferToBuffer:
+        case Op::BuildAccelerationStructure:
+        case Op::CopyAccelerationStructure:
+        case Op::BindAccelerationStructures:
         case Op::CopyTextureToBuffer:
         case Op::ReportValue:
         case Op::ReportCounter:

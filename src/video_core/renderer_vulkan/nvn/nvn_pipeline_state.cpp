@@ -1007,6 +1007,10 @@ static bool RawGlobalMemorySupported(const Device& device) {
     return supported;
 }
 
+bool SupportsRayQuery(const Device& device) {
+    return device.IsRayQuerySupported() && RawGlobalMemorySupported(device);
+}
+
 bool CooperativeMatrixLoweringEnabled(bool device_cooperative_matrix, const char* tensor_mode) {
     return device_cooperative_matrix && TensorModeAllowsCooperativeMatrix(tensor_mode);
 }
@@ -1124,6 +1128,7 @@ Shader::Profile MakeProfile(const Device& device) {
             CooperativeMatrixLoweringEnabled(device.IsCooperativeHmmaSupported(),
                                              Common::Switch::Get("EDEN_NX2_TENSOR")) &&
             TestCooperativeHmma(device),
+        .support_ray_query = SupportsRayQuery(device),
         .has_broken_spirv_fragment_shuffle =
             (subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0 &&
             device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_BALLOT_BIT) &&
