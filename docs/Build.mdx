@@ -248,7 +248,20 @@ The optional SDL command-line frontend (`YUZU_CMD`, enabled by default on non-An
 
 ## Faster rebuilds
 
-`USE_CCACHE=ON` — the default for the CMake presets and `tools/configure.py` — runs the compiler through [ccache](https://ccache.dev/). The module rewrites absolute paths under the checkout to paths relative to the build directory before hashing, and keeps the working directory and compiler timestamp out of the key, so the same sources compiled in another git worktree hit the shared cache and a fresh worktree mostly links instead of compiling. Entries only match when the build directory sits at the checkout root with the same name (`build`), as the presets and `tools/configure.py` do.
+`USE_CCACHE=ON` runs the compiler through [ccache](https://ccache.dev/).
+The presets request it. The launcher rewrites paths
+under the checkout relative to the build directory and checks compiler
+contents. For cache sharing across worktrees, use matching compiler flags
+and the same relative build directory in each checkout.
+
+With ccache 4.8 or newer, CMake passes the cache settings directly to ccache,
+saving one process per compile. Older versions and compiler symlinks to ccache
+use the environment wrapper.
+
+If `ccache -sv` reports many precompiled header misses for bundled SDL3,
+try `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON` for repeated clean builds with
+a warm cache. This affects all targets and can slow down cold builds.
+Reconfigure with `-U CMAKE_DISABLE_PRECOMPILE_HEADERS` to restore the defaults.
 
 Give the cache room. The 5 GiB default fills up on this project and constantly evicts useful objects:
 
