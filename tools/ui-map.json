@@ -16432,7 +16432,7 @@
       "owners": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
-      "source_hash": "893e67ebb34ddb07ae37f8ecb28d0c7cfee50573d499dc2f10250b536ddf7dec"
+      "source_hash": "4135f2e6ac2a3e1a1f7f9de40c2676bb968841affb2e865bba680f534f67d310"
     },
     "src/yuzu/qml/SettingsNavigationHandler.qml": {
       "summary": "Settings Navigation Handler Qt Quick UI component (TapHandler). Controls: TapHandler.",

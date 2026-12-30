@@ -25,7 +25,9 @@ Rectangle {
 
     Rectangle {
         anchors.left: parent.left
+        anchors.leftMargin: 14
         anchors.right: parent.right
+        anchors.rightMargin: 14
         anchors.bottom: parent.bottom
         height: 1
         color: theme.border
