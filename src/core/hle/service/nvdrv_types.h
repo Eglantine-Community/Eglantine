@@ -29,6 +29,7 @@
 #include "common/container/unordered_map.h"
 #include "common/logging.h"
 #include "core/device_memory_manager.h"
+#include "core/hle/service/nv_fence.h"
 #include "core/savestate/enabled.h"
 
 namespace Service::Nvidia {
@@ -38,12 +39,6 @@ constexpr u32 MaxNvEvents = 64;
 using DeviceFD = s32;
 
 constexpr DeviceFD INVALID_NVDRV_FD = -1;
-
-struct NvFence {
-    s32 id;
-    u32 value;
-};
-static_assert(sizeof(NvFence) == 8, "NvFence has wrong size");
 
 #undef Success
 #undef BadValue

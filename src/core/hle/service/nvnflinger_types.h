@@ -12,7 +12,7 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/math_util.h"
-#include "core/hle/service/nvdrv_types.h"
+#include "core/hle/service/nv_fence.h"
 
 namespace Service::android {
 
