@@ -22,6 +22,8 @@ First update the GPU driver from the vendor's official source, restart the emula
 
 For a Vulkan crash, check `eglantine_log.txt` for critical `Render.Vulkan` messages near the crash report. Presentation and queue failures can include the Vulkan result, frame slot and dimensions, or GPU tick. The last lines may still be in the log file when redirected terminal output ends abruptly.
 
+A game that immediately reuses a GPU fence event can hit a race while the previous signal is still completing. Eden reported this as a crash in _Super Mario Party Jamboree_. Eglantine waits for the previous signal to finish before checking whether the event slot is available. [Upstream patch](https://git.eden-emu.dev/John/eden/commit/2e4957a798f8280a241eed1a5faaf67a87d66efd?lang=en)
+
 <Tabs>
 <TabItem value="amd" label="AMD">
 
