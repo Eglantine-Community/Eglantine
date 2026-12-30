@@ -225,7 +225,8 @@ that ran a game thread with little CPU time was blocked in the emulator or pause
 `jit_compile` is the time spent translating game code when a core first needs it, and `jit_wait` is
 the time the other cores stood still for it, added up over the cores. `file_read` is the time game
 file reads took. `vram_alloc` and `vram_free` are the driver calls that allocate and free video
-memory; a call of 4 ms or more also gets a `slow memory call` line. `slow presentation call` names a
+memory; a call of 4 ms or more also gets a `slow memory call` line, which says how much of it was spent
+waiting for earlier frees. `slow presentation call` names a
 swapchain step of 50 ms or more. `slow completion` means the GPU result came at least 100 ms after
 the emulator began to wait for it; `slow release` means freeing a finished submission took 20 ms or
 more. Frees normally run on their own

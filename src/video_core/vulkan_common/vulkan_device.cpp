@@ -814,15 +814,16 @@ std::atomic<PFN_vkFreeMemory> free_memory{};
 std::atomic<u64> memory_calls{};
 
 void NoteMemoryCall(const char* what, u64 bytes, u32 type,
-                    std::chrono::steady_clock::time_point start) {
+                    std::chrono::steady_clock::time_point start,
+                    std::chrono::steady_clock::duration release_wait = {}) {
+    using Milliseconds = std::chrono::duration<double, std::milli>;
     const u64 calls = memory_calls.fetch_add(1, std::memory_order_relaxed) + 1;
-    const auto ms = std::chrono::duration<double, std::milli>(
-                        std::chrono::steady_clock::now() - start)
-                        .count();
+    const auto ms = Milliseconds(std::chrono::steady_clock::now() - start).count();
     if (ms >= 4.0) {
         LOG_INFO(Render_Vulkan,
-                 "slow memory call: {} {} KiB of type {} in {:.1f} ms ({} calls so far)", what,
-                 bytes >> 10, type, ms, calls);
+                 "slow memory call: {} {} KiB of type {} in {:.1f} ms, {:.1f} ms of it waiting for "
+                 "earlier frees ({} calls so far)",
+                 what, bytes >> 10, type, ms, Milliseconds(release_wait).count(), calls);
     }
 }
 
@@ -914,12 +915,19 @@ VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
                                                    VkDeviceMemory* memory) {
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::VramAllocate};
     const auto start = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration release_wait{};
     const auto allocate = allocate_memory.load(std::memory_order_relaxed);
     constexpr u64 MAX_WAITING_BYTES = u64{64} << 20;
     auto& releaser = MemoryReleaser::Get();
-    releaser.Drain(MAX_WAITING_BYTES);
+    const auto drain = [&](u64 allowed_bytes) {
+        const auto begin = std::chrono::steady_clock::now();
+        const bool waited = releaser.Drain(allowed_bytes);
+        release_wait += std::chrono::steady_clock::now() - begin;
+        return waited;
+    };
+    drain(MAX_WAITING_BYTES);
     VkResult result = allocate(device, info, callbacks, memory);
-    if (result != VK_SUCCESS && releaser.Drain()) {
+    if (result != VK_SUCCESS && drain(0)) {
         result = allocate(device, info, callbacks, memory);
     }
     if (result == VK_SUCCESS) {
@@ -928,7 +936,7 @@ VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
         Common::CrashDiagnostics::RecordApiFailure("vkAllocateMemory", string_VkResult(result),
                                                    info->allocationSize);
     }
-    NoteMemoryCall("allocated", info->allocationSize, info->memoryTypeIndex, start);
+    NoteMemoryCall("allocated", info->allocationSize, info->memoryTypeIndex, start, release_wait);
     return result;
 }
 
