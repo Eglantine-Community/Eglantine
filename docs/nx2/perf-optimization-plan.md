@@ -444,7 +444,12 @@ bytes for unaligned starts and lengths.
 
 ## NVN buffer span tracking
 
-`Recorder::BufferInitialize` and `BufferFinalize` used chunk vectors and removed a finalised buffer by scanning every span in each covered chunk under the recorder span lock. During Ocarina of Time Hyrule Field streaming, emulated CPU cores freed and recreated buffers in parallel and stopped in `BufferFinalize`/`BufferInitialize` on that lock for most of the route. Chunk spans and large spans are now keyed by buffer serial, so finalisation erases in O(1) without scanning the chunk. On the OOT Hyrule Field route, HLE presents/s rose from 25.00 to 29.34 and median game FPS from 27.54 to 33.74 (route elapsed 130.6 s to 127.2 s).
+An earlier version keyed chunk spans and large spans by buffer serial after
+profiling showed that parallel buffer finalization stalled on the recorder
+span lock. On the OOT Hyrule Field route, HLE presents/s rose from 25.00 to
+29.34 and median game FPS from 27.54 to 33.74 (route elapsed 130.6 s to
+127.2 s). The current recorder uses sharded chunk vectors with a
+[first-chunk index](#removing-nvn-buffer-spans).
 
 ## NVN mesh-task indirect conversion inside the pass
 
@@ -687,6 +692,28 @@ order. Rearm time covers the steady window in milliseconds per present.
 
 The recorder spent less time rearming pools. In Hyrule Field whole-run
 throughput was essentially unchanged.
+
+### Removing NVN buffer spans
+
+In a Hyrule Field trace, the recorder inspected 829 entries per removal
+on average across 900,000 removals. Each shard now indexes the first
+chunk of a buffer by slab slot. It checks the full serial, including the
+generation, and updates the moved span's position on removal. Other
+chunks can still search by serial. The `[buffer-spans]` test exercises
+overlapping buffers, chunk boundaries, out-of-order removal and slot reuse.
+
+A CPU benchmark replaced 65,536 buffers per batch in a single 1 MiB
+chunk. Median time across five batches fell from 80 to 79 ns per
+replacement with 64 live buffers, 114 to 85 ns with 2,048, and 378 to
+116 ns with 32,768. Each replacement includes both finalization and
+initialization.
+
+Hyrule Field used the same warm ScarletNX AOT profile, unrestricted
+imports, BC compression and Low GPU accuracy at 1x. Four runs of each
+build in A-B-B-A then B-A-A-B order averaged 38.47 and 39.17 presents/s
+over five camera sweeps, or 44.63 and 44.94 after the first
+sweep. Individual comparisons went in both directions. The measured
+benefit is lower CPU cost for removing buffers in crowded chunks.
 
 ### Remembering small GPU writes
 

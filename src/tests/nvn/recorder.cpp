@@ -1203,7 +1203,7 @@ TEST_CASE("nvn recorder: BufferBytesFrom tracks overlapping spans across initial
 }
 
 TEST_CASE("nvn recorder: buffer spans crossing chunks and crowded chunks finalize",
-          "[nvn]") {
+          "[nvn][buffer-spans]") {
     Fixture f;
     constexpr u64 CROSS_POOL_VA = 0x4000'0000'0000ULL + 0xFF000ULL;
     REQUIRE(f.recorder.MemoryPoolInitialize(Obj(10), CROSS_POOL_VA, 0x20000, 0));
@@ -1231,8 +1231,22 @@ TEST_CASE("nvn recorder: buffer spans crossing chunks and crowded chunks finaliz
     CHECK(draw_count_at(CROSS_POOL_VA + 0x800) == 0);
     CHECK(draw_count_at(CROSS_POOL_VA + 0x1000) == 0x400);
     CHECK(draw_count_at(CROSS_POOL_VA + 0x1400) == 0);
+    std::array<bool, 48> removed{};
+    for (u32 i = 0; i < 48; ++i) {
+        const u32 index = (i * 17) % 48;
+        const u64 address = CROSS_POOL_VA + 0x12000 + index * 0x400;
+        CHECK(draw_count_at(address) == 0x800);
+        f.recorder.BufferFinalize(Obj(40 + index));
+        removed[index] = true;
+        const u32 remaining = index != 0 && !removed[index - 1] ? 0x400 : 0;
+        CHECK(draw_count_at(address) == remaining);
+        const u64 offset = 0x5000 + index * 0x100;
+        REQUIRE(f.recorder.BufferInitialize(Obj(40 + index), Obj(10), offset, 0x100));
+        CHECK(draw_count_at(CROSS_POOL_VA + offset) == 0x100);
+    }
     for (u32 i = 0; i < 48; ++i) {
         f.recorder.BufferFinalize(Obj(40 + i));
+        CHECK(draw_count_at(CROSS_POOL_VA + 0x5000 + i * 0x100) == 0);
     }
     CHECK(draw_count_at(CROSS_POOL_VA + 0x12000) == 0);
     CHECK(draw_count_at(CROSS_POOL_VA + 0x12000 + 40 * 0x400) == 0);
