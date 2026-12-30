@@ -690,6 +690,33 @@ time worsened. Applying these masks before pipeline initialization can
 also restrict compiler workers that inherit the replay thread's mask.
 The experiment left normal placement unchanged.
 
+### Core placement and idle waiting on a Ryzen 7 5800X
+
+Ocarina of Time on ScarletNX AOT, Ryzen 7 5800X (8 cores, one L3), RX 9070 XT, RADV Mesa 26.3.3,
+Fedora 45, 2026-12-30. Uncapped, visible window, alternating order. Steady is presents/s
+over the last 720 frames. Each cell lists the runs.
+
+| Scene | Placement | Steady | Game FPS |
+| --- | --- | --- | --- |
+| Hyrule Field, warm cache | off | 52.5, 53.8, 53.5 | 51.9, 53.8, 53.9 |
+| Hyrule Field, warm cache | on | 56.1, 56.4, 56.6 | 55.9, 55.9, 57.9 |
+| Kakariko Village, warm cache | off | 54.9, 55.3, 55.7 | 55.9, 55.9, 56.0 |
+| Kakariko Village, warm cache | on | 58.5, 58.7, 57.7 | 59.9, 59.9, 59.9 |
+| Hyrule Field, empty shader cache | off | 49.8, 49.6 | 49.9, 49.9 |
+| Hyrule Field, empty shader cache | on | 53.0, 51.9 | 53.9, 52.9 |
+
+"On" is `EDEN_NX2_PIN_GPU_THREADS=1`, which gives each guest core, `NvnReplay` and `NvnEncode` one
+physical core. P95 fell by about 1 ms in the warm Hyrule Field runs and did not improve in the other
+two cases. It stays opt-in: it has only been measured in this game.
+
+Waiting in `PhysicalCore::Idle` with `Common::WaitForFlag` (MWAITX here) instead of the
+`EDEN_NX2_IDLE_SPIN_US` spin was not worth keeping. Warm Hyrule Field, steady:
+
+| Placement | Spin | MWAITX |
+| --- | --- | --- |
+| off | 53.3, 52.9, 53.2 | 51.4, 51.6, 52.1 |
+| on | 55.6, 56.8, 56.3 | 56.1, 55.4, 55.8 |
+
 ### OOT performance after integrating `0bddc98f1a`
 
 The Ryzen 7 7840HS and RTX 4060 Laptop tests used Linux with NVIDIA

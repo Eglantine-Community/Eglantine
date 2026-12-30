@@ -321,6 +321,15 @@ const NvnThreadPinning& LinuxNvnPinningPlan() {
     return plan;
 }
 
+bool IsNvnPin(const cpu_set_t& set) {
+    const NvnThreadPinning& plan = LinuxNvnPinningPlan();
+    const auto matches = [&](const std::vector<u32>& cpus) {
+        const cpu_set_t pin = CpuSet(cpus);
+        return CPU_EQUAL(&pin, &set);
+    };
+    return std::ranges::any_of(plan.guest, matches) || matches(plan.replay) || matches(plan.encode);
+}
+
 std::atomic<u32> placed_roles{};
 std::atomic<bool> nvn_threads_pinned{};
 std::mutex nvn_threads_mutex;
@@ -435,8 +444,10 @@ void ClearInheritedNvnPin() {
         return;
     }
     std::scoped_lock lock{nvn_threads_mutex};
+    cpu_set_t current;
     cpu_set_t process;
     if (std::ranges::find(nvn_threads, gettid()) == nvn_threads.end() &&
+        sched_getaffinity(0, sizeof(current), &current) == 0 && IsNvnPin(current) &&
         sched_getaffinity(getpid(), sizeof(process), &process) == 0) {
         sched_setaffinity(0, sizeof(process), &process);
     }
@@ -445,7 +456,7 @@ void ClearInheritedNvnPin() {
 
 void PinNvnThreads() {
 #if defined(__linux__) && !defined(__ANDROID__)
-    if (!GpuThreadPinningEnabled() || LinuxNvnPinningPlan().guest.empty()) {
+    if (LinuxNvnPinningPlan().guest.empty()) {
         return;
     }
     nvn_threads_pinned = true;

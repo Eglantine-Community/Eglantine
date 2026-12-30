@@ -3,15 +3,23 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <random>
 #include <string>
+#include <thread>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/core_pinning.h"
+#include "common/thread.h"
+
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <sched.h>
+#include <unistd.h>
+#endif
 
 TEST_CASE("CPU list parser accepts sysfs lists and rejects malformed ones", "[core_pinning]") {
     CHECK(Common::ParseCpuList("0-3,8,10-11") ==
@@ -149,3 +157,70 @@ TEST_CASE("The L3 cache is found by its level, not its position", "[core_pinning
     CHECK(Common::L3CacheDomain(cpu) == 8U);
     fs::remove_all(cpu);
 }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+TEST_CASE("Only threads that inherited an NVN pin lose it", "[core_pinning]") {
+    const auto affinity = [](pid_t tid) {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        sched_getaffinity(tid, sizeof(set), &set);
+        return set;
+    };
+    const auto equal = [](const cpu_set_t& a, const cpu_set_t& b) { return CPU_EQUAL(&a, &b) != 0; };
+    const cpu_set_t process = affinity(getpid());
+    cpu_set_t own;
+    CPU_ZERO(&own);
+    for (int cpu = 0; cpu < CPU_SETSIZE && CPU_COUNT(&own) < 3; ++cpu) {
+        if (CPU_ISSET(cpu, &process)) {
+            CPU_SET(cpu, &own);
+        }
+    }
+    bool pinned{};
+    bool inherited{};
+    bool cleared{};
+    bool kept_before{};
+    bool kept_after{};
+    bool replay_kept{};
+    std::thread{[&] {
+        const Common::NvnPinnedThread replay{Common::NvnPinnedThread::Replay};
+        sched_setaffinity(0, sizeof(own), &own);
+        std::atomic<bool> release{};
+        std::atomic<pid_t> bound_tid{};
+        std::thread bound{[&] {
+            bound_tid = gettid();
+            while (!release) {
+                std::this_thread::yield();
+            }
+            Common::SetCurrentThreadName("Bound");
+            kept_before = equal(affinity(0), own);
+        }};
+        while (bound_tid == 0) {
+            std::this_thread::yield();
+        }
+        sched_setaffinity(0, sizeof(process), &process);
+        Common::PinNvnThreads();
+        const cpu_set_t pin = affinity(0);
+        pinned = !equal(pin, process);
+        std::thread{[&] {
+            inherited = equal(affinity(0), pin);
+            Common::SetCurrentThreadName("Late");
+            cleared = equal(affinity(0), process);
+            sched_setaffinity(0, sizeof(own), &own);
+            Common::SetCurrentThreadName("Own");
+            kept_after = equal(affinity(0), own);
+        }}.join();
+        Common::SetCurrentThreadName("Replay");
+        replay_kept = equal(affinity(0), pin);
+        release = true;
+        bound.join();
+    }}.join();
+    if (!pinned) {
+        SKIP("this CPU has no NVN placement");
+    }
+    CHECK(inherited);
+    CHECK(cleared);
+    CHECK(kept_before);
+    CHECK(kept_after);
+    CHECK(replay_kept);
+}
+#endif

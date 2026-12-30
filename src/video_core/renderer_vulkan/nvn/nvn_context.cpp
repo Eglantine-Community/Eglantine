@@ -1253,7 +1253,9 @@ void Context::Impl::Dispatch(Command& command) {
         void operator()(CmdPresent& c) const {
             if (!impl.threads_pinned) {
                 impl.threads_pinned = true;
-                Common::PinNvnThreads();
+                if (Common::GpuThreadPinningEnabled()) {
+                    Common::PinNvnThreads();
+                }
             }
             impl.ProcessPresent(std::move(c));
         }
