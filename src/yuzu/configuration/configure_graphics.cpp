@@ -76,19 +76,8 @@ ConfigureGraphics::ConfigureGraphics(
 
     Setup(builder);
 
-    if (api_row_ != nullptr) {
-        connect(api_row_, &ConfigurationShared::SettingRow::currentIndexChanged, this, [this] {
-            UpdateAPILayout();
-            PopulateVSyncModeSelection(false);
-        });
-        connect(api_row_, &ConfigurationShared::SettingRow::customizedChanged, this, [this] {
-            UpdateAPILayout();
-            PopulateVSyncModeSelection(false);
-        });
-    }
     if (vulkan_row_ != nullptr) {
         connect(vulkan_row_, &ConfigurationShared::SettingRow::currentIndexChanged, this, [this] {
-            UpdateDeviceSelection(vulkan_row_->currentIndex());
             PopulateVSyncModeSelection(false);
         });
     }
@@ -111,12 +100,11 @@ ConfigureGraphics::ConfigureGraphics(
                 &ConfigureGraphics::UpdateDlssLayout);
     }
 
-    if (api_row_ != nullptr && UISettings::values.has_broken_vulkan) {
-        api_row_->setEnabled(false);
+    if (vulkan_row_ != nullptr) {
+        vulkan_row_->setEnabled(!system.IsPoweredOn());
     }
-
     UpdatePathOptions();
-    UpdateAPILayout();
+    UpdateVtxHle();
     PopulateVSyncModeSelection(false);
     UpdateDlssLayout();
 
@@ -157,7 +145,8 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
     std::vector<u32> remaining_ids;
 
     for (auto* setting : Settings::values.linkage.by_category[Settings::Category::Renderer]) {
-        if (ConfigureFrameGeneration::IsFrameGenerationSetting(setting->Id())) {
+        if (setting->Id() == Settings::values.renderer_backend.Id() ||
+            ConfigureFrameGeneration::IsFrameGenerationSetting(setting->Id())) {
             continue;
         }
 #ifdef _WIN32
@@ -195,9 +184,7 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         }
 
         const u32 id = setting->Id();
-        if (id == Settings::values.renderer_backend.Id()) {
-            api_row_ = row;
-        } else if (id == Settings::values.vulkan_device.Id()) {
+        if (id == Settings::values.vulkan_device.Id()) {
             vulkan_row_ = row;
         } else if (id == Settings::values.vsync_mode.Id()) {
             vsync_row_ = row;
@@ -262,9 +249,8 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         built.erase(it);
     };
 
-    const QString api_group = tr("API & Device");
+    const QString api_group = tr("Vulkan");
     const std::array api_order{
-        Settings::values.renderer_backend.Id(),
         Settings::values.vulkan_device.Id(),
         Settings::values.use_asynchronous_gpu_emulation.Id(),
     };
@@ -323,7 +309,7 @@ void ConfigureGraphics::PopulateVSyncModeSelection(bool use_setting) {
         return;
     }
 
-    const Settings::RendererBackend backend = GetCurrentGraphicsBackend();
+    const auto backend = Settings::values.renderer_backend.GetValue();
     if (backend == Settings::RendererBackend::Null) {
         vsync_row_->setControlEnabled(false);
         return;
@@ -414,26 +400,6 @@ void ConfigureGraphics::configurePostProcessing() {
 #endif
 }
 
-void ConfigureGraphics::UpdateAPILayout() {
-    if (api_row_ == nullptr) {
-        return;
-    }
-
-    const bool runtime_lock = !system.IsPoweredOn();
-    const bool need_global = !Settings::IsConfiguringGlobal() && !api_row_->customized();
-    vulkan_device_ = Settings::values.vulkan_device.GetValue(need_global);
-
-    if (vulkan_row_ != nullptr) {
-        vulkan_row_->setEnabled(!need_global && runtime_lock);
-        vulkan_row_->setVisible(true);
-        if (static_cast<int>(vulkan_device_) < vulkan_row_->options().size()) {
-            vulkan_row_->SetOptionValueProgrammatic(vulkan_device_);
-        }
-    }
-
-    UpdateVtxHle();
-}
-
 void ConfigureGraphics::UpdatePathOptions() {
     if (path_row_ == nullptr) {
         return;
@@ -490,13 +456,6 @@ void ConfigureGraphics::UpdateDlssLayout() {
 #endif
 }
 
-void ConfigureGraphics::UpdateDeviceSelection(int device) {
-    if (device == -1) {
-        return;
-    }
-    vulkan_device_ = static_cast<u32>(device);
-}
-
 void ConfigureGraphics::NotifyAspectRatioChanged() {
     if (aspect_row_ == nullptr || resolution_row_ == nullptr) {
         return;
@@ -540,11 +499,13 @@ void ConfigureGraphics::ApplyConfiguration() {
         }
     }
 
-    Settings::values.vulkan_device.SetGlobal(true);
-    if (Settings::IsConfiguringGlobal() || api_row_->customized()) {
-        Settings::values.vulkan_device.SetGlobal(Settings::IsConfiguringGlobal());
-        const int device = vulkan_row_ != nullptr ? vulkan_row_->currentIndex() : 0;
-        Settings::values.vulkan_device.SetValue(static_cast<u32>(std::max(0, device)));
+    if (!powered_on && vulkan_row_ != nullptr) {
+        auto& device = Settings::values.vulkan_device;
+        const bool global = Settings::IsConfiguringGlobal();
+        device.SetGlobal(global || !vulkan_row_->customized());
+        if ((global || vulkan_row_->customized()) && vulkan_row_->currentIndex() >= 0) {
+            device.SetValue(vulkan_row_->currentOptionValue());
+        }
     }
 }
 
@@ -576,10 +537,4 @@ void ConfigureGraphics::RetrieveVulkanDevices() {
             expose_compute_option();
         }
     }
-}
-
-Settings::RendererBackend ConfigureGraphics::GetCurrentGraphicsBackend() const {
-    return api_row_ != nullptr
-               ? static_cast<Settings::RendererBackend>(api_row_->currentOptionValue())
-               : Settings::values.renderer_backend.GetValue();
 }

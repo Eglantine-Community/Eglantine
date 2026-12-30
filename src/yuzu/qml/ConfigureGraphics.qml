@@ -11,7 +11,7 @@ SettingsPage {
     spacing: 12
 
     SettingsCard {
-        title: qsTr("API & Device")
+        title: qsTr("Vulkan")
 
         Repeater {
             model: page.apiRows
