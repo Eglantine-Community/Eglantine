@@ -580,6 +580,11 @@ The original SDK exports, return trampoline, counting modes and save-state
 sessions keep their existing layouts. The `[nvn-direct]` test compares
 guest bytes with the compiler's copy and checks the slot map after restore.
 
+Program binds still try scalar dispatch first. If the command buffer
+has yet to retain the program, the direct handler can perform the full
+bind and retain the reference. The scalar guard stays in place. The
+measurements below predate this additional handler.
+
 Two instrumented Hyrule Field runs sampled complete two-second windows
 covering 20 seconds of steady play each. Calls leaving ScarletNX fell
 from about 12,508 to 1,235 per present. Direct calls rose from 500 to
@@ -600,6 +605,37 @@ Both pairs favored direct returns. Steady throughput increased by 7.3%.
 Guest CPU time sums the emulated core threads after the first sweep.
 GPU busy time averaged 14.83 and 14.99 ms per present. The second direct
 run had more memory throttling and page faults than the other three.
+
+### NVN reads from frequently rewritten uniform pools
+
+Some imported pools provide both uniform data and read-only storage
+descriptors. Once repeated CPU writes make a uniform pool dynamic, a
+storage read can still use a current copy in VRAM. A stale range stays
+on the imported buffer. A later write can promote the mirror to writable
+storage and collect the dirty pages. Live shadows and overlapping writes
+still take precedence. The `[dynamic-mirror]` test checks the GPU result
+across repeated reads, a CPU edit and a subsequent ordered GPU write.
+
+The 7840HS ran eight Hyrule Field trials in A-B-C-D-D-C-B-A order with
+the same Low, 1x, BC and multithreaded ScarletNX AOT settings as the
+direct-return comparison. Each trial used five sweeps and a fresh copy
+of the same warm cache. Frame counters and page protection statistics
+were active. Each variant changed one part of the direct-return build.
+
+| Variant | Presents/s | Steady presents/s | Median game FPS | Pass preparation (ms) | Replay CPU (ms) | GPU busy (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A. Direct returns | 39.62 | 46.25 | 45.84 | 3.42 | 13.70 | 14.99 |
+| B. Earlier initial submit | 41.37 | 45.98 | 44.87 | 3.43 | 13.80 | 14.83 |
+| C. Dynamic pool reads | 43.33 | 48.86 | 47.90 | 2.34 | 12.38 | 14.40 |
+| D. Per-core placement | 44.17 | 48.72 | 47.91 | 3.21 | 12.87 | 15.10 |
+
+The timing columns average milliseconds per steady present. The dynamic
+pool change reduced mirror copy runs from 331 to 214 and copied data
+from 1.79 to 1.15 MiB per present. Both steady runs improved, though
+memory pressure varied. The two placement trials assigned six guest
+workers, replay and encoding to separate physical cores after startup.
+This avoids making compiler workers inherit a single core during loading.
+The placement experiment and earlier submission used test settings only.
 
 ### Hyrule Field at two scene resolutions
 

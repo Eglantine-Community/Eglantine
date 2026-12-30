@@ -1448,6 +1448,44 @@ public:
     Submission submitted{};
 };
 
+TEST_CASE("NVN program binds can use direct dispatch after a scalar reference miss",
+          "[nvn][bridge][nvn-direct]") {
+    constexpr std::array<std::string_view, 2> names{"nvnCommandBufferBindProgram",
+                                                     "nvnBootstrapLoader"};
+    const bool enabled = GENERATE(true, false);
+    BridgeFixture fx{Config{.hle = true, .direct_calls = enabled}, "bind-program", {}};
+    fx.bridge->SetFunctionNames(names);
+    fx.bridge->SetBackendProbe(&BackendAvailable);
+    fx.bridge->RegisterHle(0, &IncrementBody,
+                           &Core::NvnHle::Hle::Registry::Record<ScalarCommand::BindProgram>);
+    fx.image = MakeSdkImage(BridgeFixture::DefaultSymbols());
+    fx.bridge->PrepareSdk({fx.image, SyntheticRegionOffset, LoadBase, "synthetic"});
+    fx.bridge->Activate(&fx.owner, RegionBase, TitleId);
+    fx.port.PutString(NamePointer, std::string{names[0]});
+    fx.port.ctx.r[0] = NamePointer;
+    REQUIRE(fx.Call(FindSlot(*fx.bridge, "nvnBootstrapLoader")));
+    const u64 address = fx.port.ctx.r[0];
+    REQUIRE(address >= RegionBase);
+    const u32 svc = Thunk::SvcBase + static_cast<u32>((address - RegionBase) / Thunk::SlotBytes);
+    ScalarMemory memory;
+    ScalarSink sink;
+    Recorder recorder{memory, sink};
+    constexpr u64 program = ScalarBuffer + 0x400;
+    REQUIRE(recorder.CommandBufferInitialize(ScalarBuffer));
+    REQUIRE(recorder.ProgramInitialize(program));
+    recorder.AddCommandMemory(ScalarBuffer, 0, 0, 4096);
+    recorder.BeginRecording(ScalarBuffer);
+    Context ctx{};
+    ctx.pc = address + sizeof(u32);
+    ctx.r[0] = ScalarBuffer;
+    REQUIRE(fx.bridge->TryDispatchScalar(&fx.owner, svc, ctx.pc, recorder, ctx.r[0], {0, 0}));
+    REQUIRE_FALSE(fx.bridge->TryDispatchScalar(&fx.owner, svc, ctx.pc, recorder, ctx.r[0],
+                                                {program, 2}));
+    CHECK(ctx.r[0] == ScalarBuffer);
+    CHECK(fx.bridge->TryDispatchDirect(fx.system, &fx.owner, svc, ctx) == enabled);
+    CHECK(ctx.r[0] == ScalarBuffer + (enabled ? 1000 : 0));
+}
+
 TEST_CASE("NVN scalar buffer queries re-read guest offsets and check both serials",
           "[nvn][nvn-scalar]") {
     BridgeFixture fx{Config{.hle = true}, "scalar-buffers", {}};

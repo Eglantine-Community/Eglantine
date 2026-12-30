@@ -420,7 +420,7 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
                 impl.MirrorMarkPrefetch(*use.pool, use.offset, use.size);
             }
         }
-        if (!allow_create) {
+        if (!allow_create || (mirror->ubo_dynamic && !mirror->storage)) {
             const bool current = impl.MirrorCurrent(*use.pool, use.offset, use.size);
             if (reuse_prefetch) {
                 mirror->MarkWanted(use.pool->size, use.offset, use.size, current);
