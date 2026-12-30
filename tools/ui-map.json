@@ -116,6 +116,7 @@
       "SettingsPage::Web: return {web_tab.get()};",
       "connect(filesystem_tab.get(), &ConfigureFilesystem::ExternalContentDirsChanged, this, &ConfigureDialog::ExternalContentDirsChanged)",
       "connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this, &ConfigureDialog::HandleApplyButtonClicked)",
+      "connect(frame, &ConfigurationShared::SettingsFrame::pageHovered, this, &ConfigurationShared::QmlTab::PreparePage)",
       "connect(general_tab.get(), &ConfigureGeneral::LaunchExperimentalBuildRequested, this, [this](const QString& install_dir) { emit LaunchExperimentalBuildRequested(install_dir); accept(); })",
       "connect(general_tab.get(), &ConfigureGeneral::OpenVersionManagerRequested, this, [this] { emit OpenVersionManagerRequested(); accept(); })",
       "connect(ui_tab.get(), &ConfigureUi::LanguageChanged, this, &ConfigureDialog::OnLanguageChanged)",
@@ -636,6 +637,7 @@
       "addImageProvider(QStringLiteral(\"pergame\"), icon_store)",
       "connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this, &ConfigurePerGame::HandleApplyButtonClicked)",
       "connect(frame, &ConfigurationShared::SettingsFrame::currentChanged, this, &ConfigurePerGame::OnPageChanged)",
+      "connect(frame, &ConfigurationShared::SettingsFrame::pageHovered, this, &ConfigurationShared::QmlTab::PreparePage)",
       "connect(tweaks_tab.get(), &ConfigurePerGameTweaks::ApplyRecommendedRequested, this, &ConfigurePerGame::ApplyRecommendedSettings)",
       "setAccessibleName(ConfigurePerGame::tr(\"Details\"))",
       "setWindowTitle(tr(\"Properties\"))",
@@ -1125,6 +1127,7 @@
       "Q_INVOKABLE void apply()",
       "Q_INVOKABLE void closeProfileSwitcher()",
       "Q_INVOKABLE void openProfileManager()",
+      "Q_INVOKABLE void preparePage(int category, int tab = -1)",
       "Q_INVOKABLE void reject()",
       "Q_INVOKABLE void selectCategory(int category)",
       "Q_INVOKABLE void selectProfile(int index)",
@@ -1204,12 +1207,15 @@
       "Q_PROPERTY(int controlSpacing READ controlSpacing CONSTANT)",
       "Q_PROPERTY(int focusWidth READ focusWidth CONSTANT)",
       "Q_PROPERTY(int fontSize READ fontSize NOTIFY changed)",
+      "Q_PROPERTY(int hoverDuration READ hoverDuration CONSTANT)",
       "Q_PROPERTY(int indicatorSize READ indicatorSize CONSTANT)",
       "Q_PROPERTY(int panelRadius READ panelRadius CONSTANT)",
       "Q_PROPERTY(int revision READ revision NOTIFY changed)",
+      "Q_PROPERTY(int slideDuration READ slideDuration CONSTANT)",
       "Q_PROPERTY(int smallRadius READ smallRadius CONSTANT)",
       "Q_PROPERTY(int smallSpacing READ smallSpacing CONSTANT)",
       "Q_PROPERTY(int spacing READ spacing CONSTANT)",
+      "Q_PROPERTY(int transitionDuration READ transitionDuration CONSTANT)",
       "Q_PROPERTY(qreal disabledOpacity READ disabledOpacity CONSTANT)"
     ],
     "src/yuzu/configuration/update_settings_panel.cpp": [
@@ -1964,8 +1970,6 @@
       "Keys.onEnterPressed: dialog.accept()",
       "Keys.onEscapePressed: dialog.reject()",
       "Keys.onReturnPressed: dialog.accept()",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsTextField",
       "control: SettingsTextField",
       "control: SettingsTextField",
@@ -1978,7 +1982,6 @@
       "objectName: \"amiiboDataGroup\"",
       "objectName: \"amiiboImage\"",
       "objectName: \"amiiboInfoGroup\"",
-      "objectName: \"cancelButton\"",
       "objectName: \"creationDateField\"",
       "objectName: \"customNameField\"",
       "objectName: \"descriptionLabel\"",
@@ -1988,15 +1991,10 @@
       "objectName: \"gameIdLabel\"",
       "objectName: \"modificationDateField\"",
       "objectName: \"mountAmiiboGroup\"",
-      "objectName: \"okButton\"",
       "objectName: \"ownerField\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onTextEdited: amiibo.customName = text",
       "onTextEdited: amiibo.filePath = text",
       "onTextEdited: amiibo.owner = text",
-      "qsTr(\"Cancel\")",
-      "qsTr(\"OK\")",
       "qsTranslate(\"QtAmiiboSettingsDialog\", \"Amiibo Data\")",
       "qsTranslate(\"QtAmiiboSettingsDialog\", \"Amiibo Info\")",
       "qsTranslate(\"QtAmiiboSettingsDialog\", \"Creation Date\")",
@@ -2020,8 +2018,6 @@
       "text: amiibo.modificationDate",
       "text: amiibo.owner",
       "text: amiibo.series",
-      "text: qsTr(\"Cancel\")",
-      "text: qsTr(\"OK\")",
       "text: qsTranslate(\"QtAmiiboSettingsDialog\", \"Creation Date\")",
       "text: qsTranslate(\"QtAmiiboSettingsDialog\", \"Custom Name\")",
       "text: qsTranslate(\"QtAmiiboSettingsDialog\", \"File Path\")",
@@ -2073,20 +2069,11 @@
       "Keys.onEnterPressed: dialog.accept()",
       "Keys.onEscapePressed: dialog.reject()",
       "Keys.onReturnPressed: dialog.accept()",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsCheckBox",
-      "objectName: \"acceptButton\"",
-      "objectName: \"cancelButton\"",
       "objectName: \"checklist\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onToggled: dialog.setChecked(index, checked)",
-      "qsTr(\"Cancel\")",
-      "text: dialog.acceptText",
       "text: dialog.prompt",
-      "text: modelData.text",
-      "text: qsTr(\"Cancel\")"
+      "text: modelData.text"
     ],
     "src/yuzu/qml/ClientRoom.qml": [
       "Keys.onEscapePressed: dialog.reject()",
@@ -2120,34 +2107,24 @@
       "Keys.onEscapePressed: dialog.reject()",
       "control: SettingsButton",
       "control: SettingsButton",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsComboBox",
-      "objectName: \"cancelButton\"",
       "objectName: \"irSensorComboBox\"",
-      "objectName: \"okButton\"",
       "objectName: \"previewBox\"",
       "objectName: \"previewButton\"",
       "objectName: \"restoreDefaultsButton\"",
       "onActivated: function(index) { camera.deviceIndex = index; }",
       "onClicked: camera.previewCamera()",
       "onClicked: camera.restoreDefaults()",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "qsTr(\"Camera Image Source:\")",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Click to preview\")",
       "qsTr(\"Input device:\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Preview\")",
       "qsTr(\"Resolution: 320*240\")",
       "qsTr(\"Restore Defaults\")",
       "qsTr(\"Select where the image of the emulated camera comes from. It may be a virtual camera or a real camera.\")",
       "text: name",
-      "text: qsTr(\"Cancel\")",
       "text: qsTr(\"Click to preview\")",
       "text: qsTr(\"Input device:\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"Resolution: 320*240\")",
       "text: qsTr(\"Restore Defaults\")",
       "text: qsTr(\"Select where the image of the emulated camera comes from. It may be a virtual camera or a real camera.\")",
@@ -2494,23 +2471,17 @@
       "control: SettingsButton",
       "control: SettingsButton",
       "control: SettingsButton",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsCheckBox",
       "control: SettingsComboBox",
       "control: SettingsSlider",
       "control: SettingsSlider",
       "control: SettingsSpinBox",
       "control: SettingsSpinBox",
-      "objectName: \"cancelButton\"",
       "objectName: \"defaultsButton\"",
-      "objectName: \"okButton\"",
       "objectName: \"supportedHardwareButton\"",
       "objectName: \"testRumbleButton\"",
       "onActivated: function(index) { hdRumble.setValue(optionRow.row.key, index); }",
       "onClicked: collapsible.open = !collapsible.open",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onClicked: hdRumble.enableRawInput()",
       "onClicked: hdRumble.restoreDefaults()",
       "onClicked: hdRumble.runSw2RumbleTest(modelData.kind)",
@@ -2533,7 +2504,6 @@
       "qsTr(\"<a href=\\\"https://github.com/trzz1214/RenHDrum\\\">Powered by RenHDrum</a>\")",
       "qsTr(\"A third-party controller's PS5 / Switch / Xbox mode only says which protocol it speaks: it does not mean the pad carries the hardware this feature drives. The mode makes the emulator try; the motors have to be there.\")",
       "qsTr(\"Advanced\")",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Click a connected controller for a short vibrate pulse, press and hold (>250 ms)",
       "qsTr(\"Defaults\")",
       "qsTr(\"Eglantine bundles RenHDrum on its own. You can supply your own build by pointing the <code>RENHDRUM_LIBRARY</code> switch (--set)",
@@ -2543,7 +2513,6 @@
       "qsTr(\"Joy-Con 2 HD Rumble 2 Strength:\")",
       "qsTr(\"Native Switch 2 HD Rumble 2 Ready (switch2_native)",
       "qsTr(\"No compatible controller detected. Connect a compatible controller to use this feature.\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Other controllers\")",
       "qsTr(\"Pro Controller 2 HD Rumble 2 Strength:\")",
       "qsTr(\"Ring 5s\")",
@@ -2568,7 +2537,6 @@
       "text: optionRow.row.label",
       "text: qsTr(\"<a href=\\\"https://github.com/trzz1214/RenHDrum\\\">Powered by RenHDrum</a>\")",
       "text: qsTr(\"A third-party controller's PS5 / Switch / Xbox mode only says which protocol it speaks: it does not mean the pad carries the hardware this feature drives. The mode makes the emulator try; the motors have to be there.\")",
-      "text: qsTr(\"Cancel\")",
       "text: qsTr(\"Click a connected controller for a short vibrate pulse, press and hold (>250 ms) for the audible HD Rumble 2 locating chirp, or click Ring 5s for a 5-second hands-free chime.\")",
       "text: qsTr(\"Defaults\")",
       "text: qsTr(\"Eglantine bundles RenHDrum on its own. You can supply your own build by pointing the <code>RENHDRUM_LIBRARY</code> switch (--set) at it, or by dropping it next to the emulator as %1. Using a different version of the library may make the settings not line up.\").arg(hdRumble.libraryNames)",
@@ -2576,7 +2544,6 @@
       "text: qsTr(\"HD Rumble\")",
       "text: qsTr(\"Native Switch 2 HD Rumble 2 Ready (switch2_native)\") + \"\\n\" + hdRumble.sw2StatusSummary",
       "text: qsTr(\"No compatible controller detected. Connect a compatible controller to use this feature.\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"Supported hardware\")",
       "text: qsTr(\"Test rumble\")",
       "text: qsTr(\"This controller has no trigger motors.\")",
@@ -2596,18 +2563,13 @@
       "Accessible.role: Accessible.ListItem",
       "Keys.onPressed: function(event) { const groups = page.hotkeyGroups; if (groups.length === 0) { return; } if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) { const visible = hotkeysRoot.visibleActions(); if (visible.length === 0) { event.accepted = true; return; } let position = -1; for (let i = 0; i < visible.length; ++i) { if (visible[i].group === hotkeysRoot.selectedGroup && visible[i].action === hotkeysRoot.selectedAction) { position = i; break; } } let next = 0; if (event.key === Qt.Key_Down) { next = position < 0 ? 0 : Math.min(visible.length - 1, position + 1); } else { next = position < 0 ? visible.length - 1 : Math.max(0, position - 1); } hotkeysRoot.selectAction(visible[next].group, visible[next].action); event.accepted = true; return; } if (event.key === Qt.Key_Home || event.key === Qt.Key_End) { const visible = hotkeysRoot.visibleActions(); if (visible.length > 0) { const target = event.key === Qt.Key_Home ? visible[0] : visible[visible.length - 1]; hotkeysRoot.selectAction(target.group, target.action); } event.accepted = true; return; } if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { hotkeysRoot.activateSelectedAction(); event.accepted = true; return; } if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) { hotkeysRoot.showSelectedContextMenu(); event.accepted = true; } }",
       "control: MouseArea",
-      "control: MouseArea",
-      "control: MouseArea",
       "control: SettingsButton",
       "control: SettingsButton",
-      "onClicked: function(mouse) { hotkeysRoot.selectAction(groupDelegate.index, actionRow.index); if (mouse.button === Qt.RightButton) { const point = mapToGlobal(mouse.x, mouse.y); page.showContextMenu( groupDelegate.index, actionRow.index, 0, Math.round(point.x), Math.round(point.y)); } }",
-      "onClicked: function(mouse) { hotkeysRoot.selectAction(groupDelegate.index, actionRow.index); if (mouse.button === Qt.RightButton) { const point = mapToGlobal(mouse.x, mouse.y); page.showContextMenu( groupDelegate.index, actionRow.index, 1, Math.round(point.x), Math.round(point.y)); } }",
-      "onClicked: function(mouse) { hotkeysRoot.selectAction(groupDelegate.index, actionRow.index); if (mouse.button === Qt.RightButton) { const point = mapToGlobal(mouse.x, mouse.y); page.showContextMenu( groupDelegate.index, actionRow.index, 2, Math.round(point.x), Math.round(point.y)); } }",
+      "objectName: \"hotkeyCell\" + column",
+      "onClicked: function(mouse) { hotkeysRoot.selectAction(parent.groupIndex, parent.actionIndex); if (mouse.button === Qt.RightButton) { const point = mapToGlobal(mouse.x, mouse.y); page.showContextMenu(parent.groupIndex, parent.actionIndex, parent.column, Math.round(point.x), Math.round(point.y)); } }",
       "onClicked: page.clearAll()",
       "onClicked: page.restoreDefaults()",
-      "onDoubleClicked: { hotkeysRoot.selectAction(groupDelegate.index, actionRow.index); page.configureController( groupDelegate.index, actionRow.index); }",
-      "onDoubleClicked: { hotkeysRoot.selectAction(groupDelegate.index, actionRow.index); page.configureHotkey(groupDelegate.index, actionRow.index); }",
-      "onDoubleClicked: { hotkeysRoot.selectAction(groupDelegate.index, actionRow.index); page.configureHotkey(groupDelegate.index, actionRow.index); }",
+      "onDoubleClicked: { hotkeysRoot.selectAction(parent.groupIndex, parent.actionIndex); if (parent.column === 2) page.configureController(parent.groupIndex, parent.actionIndex); else page.configureHotkey(parent.groupIndex, parent.actionIndex); }",
       "qsTr(\"Action\")",
       "qsTr(\"Clear All\")",
       "qsTr(\"Controller Hotkey\")",
@@ -2615,10 +2577,8 @@
       "qsTr(\"Hotkey Settings\")",
       "qsTr(\"Hotkey\")",
       "qsTr(\"Restore Defaults\")",
-      "text: actionRow.modelData.actionName",
-      "text: actionRow.modelData.controllerHotkey",
-      "text: actionRow.modelData.hotkey",
       "text: groupDelegate.modelData.name",
+      "text: parent.caption",
       "text: qsTr(\"Action\")",
       "text: qsTr(\"Clear All\")",
       "text: qsTr(\"Controller Hotkey\")",
@@ -2805,6 +2765,9 @@
     ],
     "src/yuzu/qml/ConfigureInputAdvanced.qml": [
       "control: Button",
+      "control: ExtraButtonComboBox",
+      "control: ExtraButtonComboBox",
+      "control: ExtraButtonComboBox",
       "control: SettingsButton",
       "control: SettingsButton",
       "control: SettingsButton",
@@ -2834,9 +2797,6 @@
       "control: SettingsCheckBox",
       "control: SettingsCheckBox",
       "control: SettingsCheckBox",
-      "control: SettingsComboBox",
-      "control: SettingsComboBox",
-      "control: SettingsComboBox",
       "control: SettingsComboBox",
       "control: SettingsComboBox",
       "control: SettingsComboBox",
@@ -2902,14 +2862,12 @@
       "onValueModified: function(v) { page.setSw2Int(\"mouseSensitivity\", v) }",
       "onValueModified: function(v) { page.setSw2Int(\"pro2Strength\", v) }",
       "onValueModified: function(v) { page.setSw2Int(\"weakBoost\", v) }",
-      "qsTr(\"A\")",
       "qsTr(\"Advanced\")",
       "qsTr(\"Aimed to disable SDL GUIDE button hack: synthetic GUIDE(HOME)",
       "qsTr(\"Allows unlimited uses of the same Amiibo in games that would otherwise limit you to one use.\")",
       "qsTr(\"Always search for new controllers\")",
       "qsTr(\"Automatic (Joy-Con 2 or PC mouse)",
       "qsTr(\"Automatic\")",
-      "qsTr(\"B\")",
       "qsTr(\"Balanced\")",
       "qsTr(\"C button action\")",
       "qsTr(\"Capture the mouse and hide cursor\")",
@@ -2920,14 +2878,7 @@
       "qsTr(\"Configure\")",
       "qsTr(\"Configure\")",
       "qsTr(\"Controller navigation\")",
-      "qsTr(\"Custom chord\")",
-      "qsTr(\"Cycle mouse sensitivity\")",
-      "qsTr(\"D-pad down\")",
-      "qsTr(\"D-pad left\")",
-      "qsTr(\"D-pad right\")",
-      "qsTr(\"D-pad up\")",
       "qsTr(\"Debug Controller\")",
-      "qsTr(\"Default\")",
       "qsTr(\"Disable SDL WGI/XInput (Requires restart)",
       "qsTr(\"Emulate Analog with Keyboard Input\")",
       "qsTr(\"Emulated Devices\")",
@@ -2949,10 +2900,8 @@
       "qsTr(\"Keyboard\")",
       "qsTr(\"L Body\")",
       "qsTr(\"L Button\")",
-      "qsTr(\"L\")",
       "qsTr(\"Left Joy-Con 2\")",
       "qsTr(\"Left click acts as R and right click acts as ZR while PC mouse input is active.\")",
-      "qsTr(\"Left stick click\")",
       "qsTr(\"Lets a Joy-Con 2 optical sensor move the in-game pointer. You can still use your PC mouse.\")",
       "qsTr(\"Lift-off distance\")",
       "qsTr(\"Light vibration boost\")",
@@ -2960,7 +2909,6 @@
       "qsTr(\"Match the desktop cursor to the game pointer, or capture the mouse in the game window.\")",
       "qsTr(\"Match the game cursor\")",
       "qsTr(\"Maximum smoothing\")",
-      "qsTr(\"Minus (-)",
       "qsTr(\"Motion / Touch\")",
       "qsTr(\"Mouse hand\")",
       "qsTr(\"Mouse input\")",
@@ -2977,22 +2925,16 @@
       "qsTr(\"PC mouse only\")",
       "qsTr(\"Pick which Joy-Con 2 is used as the mouse.\")",
       "qsTr(\"Player %1\")",
-      "qsTr(\"Plus (+)",
       "qsTr(\"Press F9 to toggle PC mouse input. Esc releases the mouse.\")",
       "qsTr(\"Pro Controller 2 vibration strength\")",
       "qsTr(\"R Body\")",
       "qsTr(\"R Button\")",
-      "qsTr(\"R\")",
       "qsTr(\"Requires restarting Eglantine\")",
       "qsTr(\"Requires restarting Eglantine\")",
       "qsTr(\"Requires restarting Eglantine\")",
       "qsTr(\"Right Joy-Con 2 only\")",
       "qsTr(\"Right Joy-Con 2\")",
-      "qsTr(\"Right Joy-Con mouse mode\")",
-      "qsTr(\"Right stick click\")",
       "qsTr(\"Ring Controller\")",
-      "qsTr(\"SL\")",
-      "qsTr(\"SR\")",
       "qsTr(\"Search for Switch 2 controllers in pairing mode.\")",
       "qsTr(\"Search only when I press Find Controllers\")",
       "qsTr(\"Show advanced settings\")",
@@ -3005,29 +2947,21 @@
       "qsTr(\"Switch 2 Controllers\")",
       "qsTr(\"Switch 2 settings, diagnostics and vibration tests\")",
       "qsTr(\"Switch between one combined Joy-Con 2 pair and two separate controllers.\")",
-      "qsTr(\"Switch mouse hand\")",
-      "qsTr(\"Toggle both Joy-Con motion\")",
       "qsTr(\"Touchscreen\")",
       "qsTr(\"Use Joy-Con 2 as a mouse\")",
       "qsTr(\"Use WASD as the left stick\")",
       "qsTr(\"Use random Amiibo ID\")",
       "qsTr(\"WASD moves the left control stick while PC mouse input is active.\")",
       "qsTr(\"When searching for controllers\")",
-      "qsTr(\"X\")",
-      "qsTr(\"Y\")",
-      "qsTr(\"ZL\")",
-      "qsTr(\"ZR\")",
       "text: \"\"",
       "text: colorCell.index === 0 ? qsTr(\"L Body\")",
       "text: page.sw2ScannerBadge",
       "text: page.sw2Scanning ? qsTr(\"Stop Searching\") : qsTr(\"Find Controllers\")",
       "text: page.sw2StatusText",
-      "text: qsTr(\"A\")",
       "text: qsTr(\"Advanced\")",
       "text: qsTr(\"Always search for new controllers\")",
       "text: qsTr(\"Automatic (Joy-Con 2 or PC mouse)\")",
       "text: qsTr(\"Automatic\")",
-      "text: qsTr(\"B\")",
       "text: qsTr(\"Balanced\")",
       "text: qsTr(\"C button action\")",
       "text: qsTr(\"Capture the mouse and hide cursor\")",
@@ -3037,14 +2971,7 @@
       "text: qsTr(\"Configure\")",
       "text: qsTr(\"Configure\")",
       "text: qsTr(\"Controller navigation\")",
-      "text: qsTr(\"Custom chord\")",
-      "text: qsTr(\"Cycle mouse sensitivity\")",
-      "text: qsTr(\"D-pad down\")",
-      "text: qsTr(\"D-pad left\")",
-      "text: qsTr(\"D-pad right\")",
-      "text: qsTr(\"D-pad up\")",
       "text: qsTr(\"Debug Controller\")",
-      "text: qsTr(\"Default\")",
       "text: qsTr(\"Disable SDL WGI/XInput (Requires restart)\")",
       "text: qsTr(\"Emulate Analog with Keyboard Input\")",
       "text: qsTr(\"Enable UDP controllers (not needed for motion)\")",
@@ -3061,15 +2988,12 @@
       "text: qsTr(\"Joy-Con 2 vibration strength\")",
       "text: qsTr(\"Keep motion level horizontally\")",
       "text: qsTr(\"Keyboard\")",
-      "text: qsTr(\"L\")",
       "text: qsTr(\"Left Joy-Con 2\")",
-      "text: qsTr(\"Left stick click\")",
       "text: qsTr(\"Lift-off distance\")",
       "text: qsTr(\"Light vibration boost\")",
       "text: qsTr(\"Map mouse clicks to R / ZR\")",
       "text: qsTr(\"Match the game cursor\")",
       "text: qsTr(\"Maximum smoothing\")",
-      "text: qsTr(\"Minus (-)\")",
       "text: qsTr(\"Motion / Touch\")",
       "text: qsTr(\"Mouse hand\")",
       "text: qsTr(\"Mouse input\")",
@@ -3083,17 +3007,11 @@
       "text: qsTr(\"PC mouse cursor\")",
       "text: qsTr(\"PC mouse only\")",
       "text: qsTr(\"Player %1\").replace(\"%1\", playerTile.index + 1)",
-      "text: qsTr(\"Plus (+)\")",
       "text: qsTr(\"Press F9 to toggle PC mouse input. Esc releases the mouse.\")",
       "text: qsTr(\"Pro Controller 2 vibration strength\")",
-      "text: qsTr(\"R\")",
       "text: qsTr(\"Right Joy-Con 2 only\")",
       "text: qsTr(\"Right Joy-Con 2\")",
-      "text: qsTr(\"Right Joy-Con mouse mode\")",
-      "text: qsTr(\"Right stick click\")",
       "text: qsTr(\"Ring Controller\")",
-      "text: qsTr(\"SL\")",
-      "text: qsTr(\"SR\")",
       "text: qsTr(\"Search only when I press Find Controllers\")",
       "text: qsTr(\"Show advanced settings\")",
       "text: qsTr(\"Smooth mouse movement\")",
@@ -3101,17 +3019,11 @@
       "text: qsTr(\"Stop after controllers connect\")",
       "text: qsTr(\"Swap left and right\")",
       "text: qsTr(\"Switch 2 settings, diagnostics and vibration tests\")",
-      "text: qsTr(\"Switch mouse hand\")",
-      "text: qsTr(\"Toggle both Joy-Con motion\")",
       "text: qsTr(\"Touchscreen\")",
       "text: qsTr(\"Use Joy-Con 2 as a mouse\")",
       "text: qsTr(\"Use WASD as the left stick\")",
       "text: qsTr(\"Use random Amiibo ID\")",
       "text: qsTr(\"When searching for controllers\")",
-      "text: qsTr(\"X\")",
-      "text: qsTr(\"Y\")",
-      "text: qsTr(\"ZL\")",
-      "text: qsTr(\"ZR\")",
       "title: qsTr(\"Emulated Devices\")",
       "title: qsTr(\"Joycon Colors\")",
       "title: qsTr(\"Other\")",
@@ -3594,39 +3506,29 @@
       "control: InputBindingButton",
       "control: SettingsButton",
       "control: SettingsButton",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsSlider",
-      "objectName: \"cancelButton\"",
       "objectName: \"enableRingControllerButton\"",
       "objectName: \"labelRingAnalogDeadzone\"",
-      "objectName: \"okButton\"",
       "objectName: \"restoreDefaultsButton\"",
       "objectName: \"ringControllerSensorValue\"",
       "objectName: \"sliderRingAnalogDeadzone\"",
       "objectName: index === 0 ? \"buttonRingAnalogPull\" : \"buttonRingAnalogPush\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onClicked: ringcon.configureAnalog(index)",
       "onClicked: ringcon.enableRingController()",
       "onClicked: ringcon.restoreDefaults()",
       "onMenuRequested: function(globalX, globalY) { ringcon.showAnalogMenu(index, globalX, globalY); }",
       "onMoved: ringcon.deadzone = Math.round(value)",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Deadzone: %1%\")",
       "qsTr(\"Direct Joycon Driver\")",
       "qsTr(\"Enable Ring Input\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Pull\")",
       "qsTr(\"Push\")",
       "qsTr(\"Restore Defaults\")",
       "qsTr(\"Ring Sensor Value\")",
       "qsTr(\"To use Ring-Con, configure player 1 as right Joy-Con (both physical and emulated)",
       "qsTr(\"Virtual Ring Sensor Parameters\")",
-      "text: qsTr(\"Cancel\")",
       "text: qsTr(\"Deadzone: %1%\").arg(ringcon.deadzone)",
       "text: qsTr(\"Enable Ring Input\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"Restore Defaults\")",
       "text: qsTr(\"Ring Sensor Value\")",
       "text: qsTr(\"To use Ring-Con, configure player 1 as right Joy-Con (both physical and emulated), and player 2 as left Joy-Con (left physical and dual emulated) before starting the game.\")",
@@ -3656,23 +3558,17 @@
     "src/yuzu/qml/ConfigureTas.qml": [
       "Keys.onEscapePressed: dialog.reject()",
       "control: SettingsButton",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsCheckBox",
       "control: SettingsCheckBox",
       "control: SettingsCheckBox",
       "control: SettingsCheckBox",
       "control: SettingsTextField",
-      "objectName: \"cancelButton\"",
-      "objectName: \"okButton\"",
       "objectName: \"tasEnableCheckBox\"",
       "objectName: \"tasLoopScriptCheckBox\"",
       "objectName: \"tasPathButton\"",
       "objectName: \"tasPathEdit\"",
       "objectName: \"tasPauseOnLoadCheckBox\"",
       "objectName: \"tasShowRecordingDialogCheckBox\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onClicked: tas.browse()",
       "onTextEdited: tas.path = text",
       "onToggled: tas.loopScript = checked",
@@ -3681,10 +3577,8 @@
       "onToggled: tas.tasEnabled = checked",
       "qsTr(\"...\")",
       "qsTr(\"<html><head/><body><p>Reads controller input from scripts in the same format as TAS-nx scripts.<br/>For a more detailed explanation, please consult the user handbook.</p></body></html>\")",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Enable TAS features\")",
       "qsTr(\"Loop script\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Path\")",
       "qsTr(\"Pause execution during loads\")",
       "qsTr(\"Script Directory\")",
@@ -3695,10 +3589,8 @@
       "qsTr(\"WARNING: This is an experimental feature.<br/>It will not play back scripts frame perfectly with the current, imperfect syncing method.\")",
       "text: modelData",
       "text: qsTr(\"...\")",
-      "text: qsTr(\"Cancel\")",
       "text: qsTr(\"Enable TAS features\")",
       "text: qsTr(\"Loop script\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"Path\")",
       "text: qsTr(\"Pause execution during loads\")",
       "text: qsTr(\"Show recording dialog\")",
@@ -3783,19 +3675,11 @@
       "Keys.onEscapePressed: dialog.reject()",
       "Keys.onReturnPressed: dialog.accept()",
       "control: SettingsButton",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsSpinBox",
-      "objectName: \"cancelButton\"",
-      "objectName: \"okButton\"",
       "objectName: \"restoreDefaultsButton\"",
       "objectName: parameterRow.modelData.field + \"SpinBox\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onClicked: touchscreen.restoreDefaults()",
       "onValueModified: function(value) { touchscreen[parameterRow.modelData.field] = value; }",
-      "qsTr(\"Cancel\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Restore Defaults\")",
       "qsTr(\"Rotational Angle\")",
       "qsTr(\"Touch Diameter X\")",
@@ -3803,8 +3687,6 @@
       "qsTr(\"Touch Parameters\")",
       "qsTr(\"Warning: The settings in this page affect the inner workings of Eglantine's emulated touchscreen. Changing them may result in undesirable behavior, such as the touchscreen partially or not working. You should only use this page if you know what you are doing.\")",
       "text: parameterRow.modelData.label",
-      "text: qsTr(\"Cancel\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"Restore Defaults\")",
       "text: qsTr(\"Warning: The settings in this page affect the inner workings of Eglantine's emulated touchscreen. Changing them may result in undesirable behavior, such as the touchscreen partially or not working. You should only use this page if you know what you are doing.\")",
       "title: qsTr(\"Touch Parameters\")"
@@ -3993,23 +3875,17 @@
     "src/yuzu/qml/ConfigureVibration.qml": [
       "Keys.onEscapePressed: dialog.reject()",
       "control: SettingsButton",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsCheckBox",
       "control: SettingsCheckBox",
       "control: SettingsRadioButton",
       "control: SettingsRadioButton",
       "control: SettingsSpinBox",
-      "objectName: \"cancelButton\"",
       "objectName: \"checkBoxAccurateVibration\"",
       "objectName: \"hdRumbleRadio\"",
       "objectName: \"hdRumbleSettingsButton\"",
-      "objectName: \"okButton\"",
       "objectName: \"regularRumbleRadio\"",
       "objectName: \"vibrationGroupPlayer\" + (playerBox.index + 1)",
       "objectName: \"vibrationSpinPlayer\" + (playerBox.index + 1)",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onClicked: vibration.openHdRumbleSettings()",
       "onToggled: if (checked) vibration.hdRumble = false",
       "onToggled: if (checked) vibration.hdRumble = true",
@@ -4017,21 +3893,17 @@
       "onToggled: vibration.setPlayerEnabled(playerBox.index, checked)",
       "onValueModified: function(value) { vibration.setPlayerStrength(playerBox.index, value); }",
       "qsTr(\"%\")",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Enable Accurate Vibration\")",
       "qsTr(\"HD Rumble for Pro Controller / Joy-Con and DualSense haptics (RenHDrum)",
       "qsTr(\"HD rumble\")",
       "qsTr(\"Not used while HD Rumble is on: the HD Rumble engine paces packets itself.\\nOtherwise, off drops vibrations that arrive less than 15 ms apart.\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Player %1\")",
       "qsTr(\"Press any controller button to vibrate the controller.\")",
       "qsTr(\"Regular rumble\")",
       "qsTr(\"RenHDrum settings\")",
       "qsTr(\"Vibration\")",
-      "text: qsTr(\"Cancel\")",
       "text: qsTr(\"Enable Accurate Vibration\")",
       "text: qsTr(\"HD rumble\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"Player %1\").arg(playerBox.index + 1)",
       "text: qsTr(\"Press any controller button to vibrate the controller.\")",
       "text: qsTr(\"Regular rumble\")",
@@ -4138,6 +4010,9 @@
       "text: hover.control.toolTip"
     ],
     "src/yuzu/qml/ControllerAdvancedView.qml": [
+      "control: ExtraButtonComboBox",
+      "control: ExtraButtonComboBox",
+      "control: ExtraButtonComboBox",
       "control: MouseArea",
       "control: SettingsButton",
       "control: SettingsButton",
@@ -4173,9 +4048,6 @@
       "control: SettingsCheckBox",
       "control: SettingsCheckBox",
       "control: SettingsCheckBox",
-      "control: SettingsComboBox",
-      "control: SettingsComboBox",
-      "control: SettingsComboBox",
       "control: SettingsComboBox",
       "control: SettingsComboBox",
       "control: SettingsComboBox",
@@ -4271,7 +4143,6 @@
       "onValueModified: function(v) { root.setSw2Int(\"weakBoost\", v) }",
       "qsTr(\" ms\")",
       "qsTr(\"A + B\")",
-      "qsTr(\"A\")",
       "qsTr(\"Adds legacy controllers to the Type lists.\")",
       "qsTr(\"Advanced\")",
       "qsTr(\"Allows unlimited uses of the same Amiibo in games that would otherwise limit you to one use.\")",
@@ -4280,7 +4151,6 @@
       "qsTr(\"Auto on Motion\")",
       "qsTr(\"Automatic (Joy-Con 2 or PC mouse)",
       "qsTr(\"Automatic\")",
-      "qsTr(\"B\")",
       "qsTr(\"Balanced\")",
       "qsTr(\"Bind Mice & Live Test…\")",
       "qsTr(\"Bind each PC mouse or hybrid Joy-Con 1 per player and hand, and test live movement.\")",
@@ -4297,14 +4167,7 @@
       "qsTr(\"Configure\")",
       "qsTr(\"Controller navigation\")",
       "qsTr(\"Custom / Per-Hand Settings\")",
-      "qsTr(\"Custom chord\")",
-      "qsTr(\"Cycle mouse sensitivity\")",
-      "qsTr(\"D-pad down\")",
-      "qsTr(\"D-pad left\")",
-      "qsTr(\"D-pad right\")",
-      "qsTr(\"D-pad up\")",
       "qsTr(\"Debug Controller\")",
-      "qsTr(\"Default\")",
       "qsTr(\"Disable SDL WGI/XInput\")",
       "qsTr(\"Disables SDL's GUIDE button hack and may affect trigger, rumble and other SDL features.\")",
       "qsTr(\"Dual Hybrid: 2x Joy-Con 1 + 2x PC Mice\")",
@@ -4333,17 +4196,14 @@
       "qsTr(\"Keeps scanning for new controllers while the page is open.\")",
       "qsTr(\"Keyboard\")",
       "qsTr(\"L + R\")",
-      "qsTr(\"L\")",
       "qsTr(\"Left Joy-Con 2\")",
       "qsTr(\"Left hand PC/trackpad sensitivity\")",
-      "qsTr(\"Left stick click\")",
       "qsTr(\"Lets a Joy-Con 2 optical sensor move the in-game pointer. You can still use your PC mouse.\")",
       "qsTr(\"Lift-off distance\")",
       "qsTr(\"Light vibration boost\")",
       "qsTr(\"Map mouse clicks to R / ZR\")",
       "qsTr(\"Match the game cursor\")",
       "qsTr(\"Maximum smoothing\")",
-      "qsTr(\"Minus (-)",
       "qsTr(\"Mouse hand\")",
       "qsTr(\"Mouse input\")",
       "qsTr(\"Mouse movement stabilizer\")",
@@ -4362,11 +4222,9 @@
       "qsTr(\"PC mouse cursor\")",
       "qsTr(\"PC mouse only\")",
       "qsTr(\"Play a 5-second locating chirp\")",
-      "qsTr(\"Plus (+)",
       "qsTr(\"Plus + Minus\")",
       "qsTr(\"Press F9 to toggle PC mouse input. Esc releases the mouse.\")",
       "qsTr(\"Pro Controller 2 vibration strength\")",
-      "qsTr(\"R\")",
       "qsTr(\"Required for CemuhookUDP motion input. Motion / Touch is configured from the Gyro badge on the Controllers view.\")",
       "qsTr(\"Requires restart\")",
       "qsTr(\"Requires restarting Eglantine\")",
@@ -4374,13 +4232,9 @@
       "qsTr(\"Requires restarting Eglantine\")",
       "qsTr(\"Right Joy-Con 2 only\")",
       "qsTr(\"Right Joy-Con 2\")",
-      "qsTr(\"Right Joy-Con mouse mode\")",
       "qsTr(\"Right hand PC/trackpad sensitivity\")",
-      "qsTr(\"Right stick click\")",
       "qsTr(\"Ring 5s\")",
       "qsTr(\"Ring Controller\")",
-      "qsTr(\"SL\")",
-      "qsTr(\"SR\")",
       "qsTr(\"Scans only when Find Controllers is pressed.\")",
       "qsTr(\"Search for Switch 2 controllers in pairing mode.\")",
       "qsTr(\"Search only when I press Find Controllers\")",
@@ -4398,31 +4252,23 @@
       "qsTr(\"Swap left and right\")",
       "qsTr(\"Switch 2 Controllers\")",
       "qsTr(\"Switch between one combined Joy-Con 2 pair and two separate controllers.\")",
-      "qsTr(\"Switch mouse hand\")",
       "qsTr(\"Toggle (F9)",
-      "qsTr(\"Toggle both Joy-Con motion\")",
       "qsTr(\"Touchscreen\")",
       "qsTr(\"Use Joy-Con 2 as a mouse\")",
       "qsTr(\"Use WASD as the left stick\")",
       "qsTr(\"Use random Amiibo ID\")",
       "qsTr(\"When searching for controllers\")",
       "qsTr(\"X + Y\")",
-      "qsTr(\"X\")",
-      "qsTr(\"Y\")",
       "qsTr(\"ZL + ZR\")",
-      "qsTr(\"ZL\")",
-      "qsTr(\"ZR\")",
       "text: modelData.active ? qsTr(\"Stop\") : qsTr(\"Ring 5s\")",
       "text: modelData.label",
       "text: qsTr(\"A + B\")",
-      "text: qsTr(\"A\")",
       "text: qsTr(\"Advanced\")",
       "text: qsTr(\"Always Active\")",
       "text: qsTr(\"Always search for new controllers\")",
       "text: qsTr(\"Auto on Motion\")",
       "text: qsTr(\"Automatic (Joy-Con 2 or PC mouse)\")",
       "text: qsTr(\"Automatic\")",
-      "text: qsTr(\"B\")",
       "text: qsTr(\"Balanced\")",
       "text: qsTr(\"Bind Mice & Live Test…\")",
       "text: qsTr(\"Bond controllers to this PC (opt-in)\")",
@@ -4438,14 +4284,7 @@
       "text: qsTr(\"Configure\")",
       "text: qsTr(\"Controller navigation\")",
       "text: qsTr(\"Custom / Per-Hand Settings\")",
-      "text: qsTr(\"Custom chord\")",
-      "text: qsTr(\"Cycle mouse sensitivity\")",
-      "text: qsTr(\"D-pad down\")",
-      "text: qsTr(\"D-pad left\")",
-      "text: qsTr(\"D-pad right\")",
-      "text: qsTr(\"D-pad up\")",
       "text: qsTr(\"Debug Controller\")",
-      "text: qsTr(\"Default\")",
       "text: qsTr(\"Disable SDL WGI/XInput\")",
       "text: qsTr(\"Dual Hybrid: 2x Joy-Con 1 + 2x PC Mice\")",
       "text: qsTr(\"Dual PC Mice (Left + Right Independent)\")",
@@ -4469,16 +4308,13 @@
       "text: qsTr(\"Keep motion level horizontally\")",
       "text: qsTr(\"Keyboard\")",
       "text: qsTr(\"L + R\")",
-      "text: qsTr(\"L\")",
       "text: qsTr(\"Left Joy-Con 2\")",
       "text: qsTr(\"Left hand PC/trackpad sensitivity\")",
-      "text: qsTr(\"Left stick click\")",
       "text: qsTr(\"Lift-off distance\")",
       "text: qsTr(\"Light vibration boost\")",
       "text: qsTr(\"Map mouse clicks to R / ZR\")",
       "text: qsTr(\"Match the game cursor\")",
       "text: qsTr(\"Maximum smoothing\")",
-      "text: qsTr(\"Minus (-)\")",
       "text: qsTr(\"Mouse hand\")",
       "text: qsTr(\"Mouse input\")",
       "text: qsTr(\"Mouse movement stabilizer\")",
@@ -4493,20 +4329,14 @@
       "text: qsTr(\"Open Settings…\")",
       "text: qsTr(\"PC mouse cursor\")",
       "text: qsTr(\"PC mouse only\")",
-      "text: qsTr(\"Plus (+)\")",
       "text: qsTr(\"Plus + Minus\")",
       "text: qsTr(\"Press F9 to toggle PC mouse input. Esc releases the mouse.\")",
       "text: qsTr(\"Pro Controller 2 vibration strength\")",
-      "text: qsTr(\"R\")",
       "text: qsTr(\"Requires restart\")",
       "text: qsTr(\"Right Joy-Con 2 only\")",
       "text: qsTr(\"Right Joy-Con 2\")",
-      "text: qsTr(\"Right Joy-Con mouse mode\")",
       "text: qsTr(\"Right hand PC/trackpad sensitivity\")",
-      "text: qsTr(\"Right stick click\")",
       "text: qsTr(\"Ring Controller\")",
-      "text: qsTr(\"SL\")",
-      "text: qsTr(\"SR\")",
       "text: qsTr(\"Search only when I press Find Controllers\")",
       "text: qsTr(\"Single PC Mouse / Laptop Trackpad (Right Hand)\")",
       "text: qsTr(\"Smooth mouse movement\")",
@@ -4514,20 +4344,14 @@
       "text: qsTr(\"Standard gyro\")",
       "text: qsTr(\"Stop after controllers connect\")",
       "text: qsTr(\"Swap left and right\")",
-      "text: qsTr(\"Switch mouse hand\")",
       "text: qsTr(\"Toggle (F9)\")",
-      "text: qsTr(\"Toggle both Joy-Con motion\")",
       "text: qsTr(\"Touchscreen\")",
       "text: qsTr(\"Use Joy-Con 2 as a mouse\")",
       "text: qsTr(\"Use WASD as the left stick\")",
       "text: qsTr(\"Use random Amiibo ID\")",
       "text: qsTr(\"When searching for controllers\")",
       "text: qsTr(\"X + Y\")",
-      "text: qsTr(\"X\")",
-      "text: qsTr(\"Y\")",
       "text: qsTr(\"ZL + ZR\")",
-      "text: qsTr(\"ZL\")",
-      "text: qsTr(\"ZR\")",
       "text: root.advanced && root.advanced.sw2Scanning ? qsTr(\"Stop Searching\") : qsTr(\"Find Controllers\")",
       "text: root.advanced ? root.advanced.sw2ScannerBadge : \"\"",
       "text: root.advanced ? root.advanced.sw2StatusText : \"\"",
@@ -4815,7 +4639,6 @@
       "onTriggered: { stepContent.opacity = 1; stepContent.x = 0; }",
       "qsTr(\"%1 inputs\")",
       "qsTr(\"%1 · Pair\")",
-      "qsTr(\"%1 · Pair\")",
       "qsTr(\"%1 · Test\")",
       "qsTr(\"%1s remaining · %2\")",
       "qsTr(\"A USB-C cable works too — plug in and skip pairing entirely.\")",
@@ -4956,17 +4779,13 @@
       "signal finished(string modelId)",
       "signal toast(string message, bool error)",
       "text: index + 1",
-      "text: index + 1",
       "text: modelCard.modelData.note ?? \"\"",
       "text: modelCard.modelData.text",
-      "text: modelData.detail",
       "text: modelData.detail",
       "text: modelData.device.text",
       "text: modelData.label",
       "text: modelData.title",
-      "text: modelData.title",
       "text: qsTr(\"%1 inputs\").arg(root.testedHistory.length)",
-      "text: qsTr(\"%1 · Pair\").arg(root.selectedModel.label)",
       "text: qsTr(\"%1 · Pair\").arg(root.selectedModel.label)",
       "text: qsTr(\"%1 · Test\").arg(root.selectedModel.label)",
       "text: qsTr(\"Back\")",
@@ -4985,8 +4804,6 @@
       "text: root.footnote",
       "text: root.guide.caption",
       "text: root.guide.tip",
-      "text: root.guide.tip",
-      "text: root.guide.title",
       "text: root.guide.title",
       "text: root.nextLabel",
       "text: root.pairJoined ? qsTr(\"Split Joy-Con 2\") : qsTr(\"Join Joy-Con 2\")",
@@ -5152,6 +4969,18 @@
       "text: row.modelData.name",
       "text: row.modelData.version"
     ],
+    "src/yuzu/qml/DialogActions.qml": [
+      "control: SettingsButton",
+      "control: SettingsButton",
+      "objectName: \"cancelButton\"",
+      "objectName: \"okButton\"",
+      "onClicked: root.targetDialog.accept()",
+      "onClicked: root.targetDialog.reject()",
+      "qsTr(\"Cancel\")",
+      "qsTr(\"OK\")",
+      "text: qsTr(\"Cancel\")",
+      "text: qsTr(\"OK\")"
+    ],
     "src/yuzu/qml/DirectConnect.qml": [
       "Keys.onEscapePressed: dialog.reject()",
       "control: SettingsButton",
@@ -5194,6 +5023,57 @@
       "toolTip: qsTr(\"Port number the host is listening on\")",
       "toolTip: qsTr(\"Server address of the host\")"
     ],
+    "src/yuzu/qml/ExtraButtonComboBox.qml": [
+      "control: SettingsComboBox",
+      "qsTr(\"A\")",
+      "qsTr(\"B\")",
+      "qsTr(\"Custom chord\")",
+      "qsTr(\"Cycle mouse sensitivity\")",
+      "qsTr(\"D-pad down\")",
+      "qsTr(\"D-pad left\")",
+      "qsTr(\"D-pad right\")",
+      "qsTr(\"D-pad up\")",
+      "qsTr(\"Default\")",
+      "qsTr(\"L\")",
+      "qsTr(\"Left stick click\")",
+      "qsTr(\"Minus (-)",
+      "qsTr(\"Plus (+)",
+      "qsTr(\"R\")",
+      "qsTr(\"Right Joy-Con mouse mode\")",
+      "qsTr(\"Right stick click\")",
+      "qsTr(\"SL\")",
+      "qsTr(\"SR\")",
+      "qsTr(\"Switch mouse hand\")",
+      "qsTr(\"Toggle both Joy-Con motion\")",
+      "qsTr(\"X\")",
+      "qsTr(\"Y\")",
+      "qsTr(\"ZL\")",
+      "qsTr(\"ZR\")",
+      "text: qsTr(\"A\")",
+      "text: qsTr(\"B\")",
+      "text: qsTr(\"Custom chord\")",
+      "text: qsTr(\"Cycle mouse sensitivity\")",
+      "text: qsTr(\"D-pad down\")",
+      "text: qsTr(\"D-pad left\")",
+      "text: qsTr(\"D-pad right\")",
+      "text: qsTr(\"D-pad up\")",
+      "text: qsTr(\"Default\")",
+      "text: qsTr(\"L\")",
+      "text: qsTr(\"Left stick click\")",
+      "text: qsTr(\"Minus (-)\")",
+      "text: qsTr(\"Plus (+)\")",
+      "text: qsTr(\"R\")",
+      "text: qsTr(\"Right Joy-Con mouse mode\")",
+      "text: qsTr(\"Right stick click\")",
+      "text: qsTr(\"SL\")",
+      "text: qsTr(\"SR\")",
+      "text: qsTr(\"Switch mouse hand\")",
+      "text: qsTr(\"Toggle both Joy-Con motion\")",
+      "text: qsTr(\"X\")",
+      "text: qsTr(\"Y\")",
+      "text: qsTr(\"ZL\")",
+      "text: qsTr(\"ZR\")"
+    ],
     "src/yuzu/qml/FieldBackground.qml": [],
     "src/yuzu/qml/FittedCheckBox.qml": [
       "control: SettingsCheckBox",
@@ -5209,7 +5089,6 @@
       "control: LibraryIconButton",
       "control: SettingsButton",
       "objectName: \"carouselNext\"",
-      "objectName: \"carouselPagerBackground\"",
       "objectName: \"carouselPrevious\"",
       "objectName: \"gameCarousel\"",
       "onActivated: (row) => library.activate(row)",
@@ -5319,17 +5198,12 @@
     ],
     "src/yuzu/qml/GameGridView.qml": [
       "Accessible.name: qsTranslate(\"GameList\", \"Games\")",
-      "Accessible.name: title",
-      "Accessible.onPressAction: library.activate(index)",
       "Accessible.role: Accessible.List",
-      "Accessible.role: Accessible.ListItem",
-      "Accessible.selected: current",
       "Component.onCompleted: updateFooterHeight()",
       "Keys.onPressed: (event) => { if (library.handleKey(event.key, currentIndex)) { event.accepted = true; } }",
       "control: MouseArea",
       "control: MouseArea",
       "objectName: \"GameCard\"",
-      "objectName: \"gameGridCard_\" + cell.index",
       "onClicked: (mouse) => { if (mouse.button === Qt.LeftButton && card.contains(mapToItem(card, mouse.x, mouse.y))) { const pos = mapToItem(null, mouse.x, mouse.y); library.clicked(cell.index, pos.x, pos.y); } }",
       "onContentHeightChanged: updateFooterHeight()",
       "onCurrentIndexChanged: library.setCurrentRow(currentIndex)",
@@ -5406,21 +5280,12 @@
     ],
     "src/yuzu/qml/GameTreeView.qml": [
       "Accessible.name: qsTranslate(\"GameList\", \"Games\")",
-      "Accessible.name: title",
-      "Accessible.onPressAction: { if (row.game || row.kind === 2) library.activate(row.index); else if (row.hasChildren) library.treeRows.toggleExpanded(row.index); }",
       "Accessible.role: Accessible.Tree",
-      "Accessible.role: Accessible.TreeItem",
-      "Accessible.selected: current",
       "Component.onCompleted: updateFooterHeight()",
       "Keys.onPressed: (event) => { if (library.handleKey(event.key, currentIndex)) { event.accepted = true; return; } const item = currentItem; if (!item || item.kind !== 1) { return; } if ((event.key === Qt.Key_Left && item.expanded) || (event.key === Qt.Key_Right && !item.expanded && item.hasChildren)) { library.treeRows.toggleExpanded(currentIndex); event.accepted = true; } }",
       "control: MouseArea",
       "control: MouseArea",
       "control: MouseArea",
-      "objectName: \"gameTreeCard_\" + row.index",
-      "objectName: \"gameTreeFocus_\" + row.index",
-      "objectName: \"gameTreeRow_\" + index",
-      "objectName: \"gameTreeSectionIcon_\" + row.index",
-      "objectName: \"gameTreeSection_\" + row.index",
       "onClicked: (mouse) => { if (mouse.button !== Qt.LeftButton || !row.game || !insideCard(mouse)) { return; } if (pathMouse.containsMouse) { library.revealInFileManager(row.path); return; } const pos = mapToItem(null, mouse.x, mouse.y); library.clicked(row.index, pos.x, pos.y); }",
       "onContentHeightChanged: updateFooterHeight()",
       "onCurrentIndexChanged: library.setCurrentRow(currentIndex)",
@@ -5621,50 +5486,30 @@
       "Keys.onEscapePressed: dialog.reject()",
       "Keys.onReturnPressed: dialog.accept()",
       "control: MouseArea",
-      "control: SettingsButton",
-      "control: SettingsButton",
-      "objectName: \"cancelButton\"",
       "objectName: \"iconChoice\" + index",
       "objectName: \"iconChoiceGrid\"",
       "objectName: \"iconChoicePrompt\"",
-      "objectName: \"okButton\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onClicked: { grid.forceActiveFocus(); grid.currentIndex = cell.index; }",
       "onCurrentIndexChanged: dialog.currentIndex = currentIndex",
       "onDoubleClicked: { grid.currentIndex = cell.index; dialog.accept(); }",
-      "qsTr(\"Cancel\")",
-      "qsTr(\"OK\")",
       "text: cell.modelData.label",
-      "text: dialog.prompt",
-      "text: qsTr(\"Cancel\")",
-      "text: qsTr(\"OK\")"
+      "text: dialog.prompt"
     ],
     "src/yuzu/qml/IconCrop.qml": [
       "Keys.onEnterPressed: dialog.accept()",
       "Keys.onEscapePressed: dialog.reject()",
       "Keys.onReturnPressed: dialog.accept()",
       "control: MouseArea",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsSlider",
-      "objectName: \"cancelButton\"",
       "objectName: \"cropArea\"",
-      "objectName: \"okButton\"",
       "objectName: \"zoomSlider\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onMoved: dialog.setZoom(Math.round(value))",
       "onPositionChanged: function(mouse) { if (!(mouse.buttons & Qt.LeftButton)) { return; } dialog.moveBy((mouse.x - last.x) / root.fitScale, (mouse.y - last.y) / root.fitScale); last = Qt.point(mouse.x, mouse.y); }",
       "onPressed: function(mouse) { last = Qt.point(mouse.x, mouse.y); pressedAt = last; }",
       "onReleased: function(mouse) { if (mouse.x === pressedAt.x && mouse.y === pressedAt.y) { dialog.centerAt(mouse.x / root.fitScale, mouse.y / root.fitScale); } }",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Click or drag to move the square. Zoom to keep a smaller part.\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Zoom:\")",
-      "text: qsTr(\"Cancel\")",
       "text: qsTr(\"Click or drag to move the square. Zoom to keep a smaller part.\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"Zoom:\")"
     ],
     "src/yuzu/qml/IconDropZone.qml": [
@@ -5707,22 +5552,13 @@
     "src/yuzu/qml/InstallFiles.qml": [
       "Component.onCompleted: { let widest = 0; for (const entry of dialog.files) { metrics.text = entry.name; widest = Math.max(widest, metrics.advanceWidth); } longestName = widest; }",
       "Keys.onEscapePressed: dialog.reject()",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsCheckBox",
-      "objectName: \"cancelButton\"",
       "objectName: \"fileList\"",
-      "objectName: \"installButton\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onToggled: dialog.setChecked(index, checked)",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Install\")",
       "qsTr(\"Installing an Update or DLC will overwrite the previously installed one.\")",
       "qsTr(\"Please confirm these are the files you wish to install.\")",
       "text: modelData.name",
-      "text: qsTr(\"Cancel\")",
-      "text: qsTr(\"Install\")",
       "text: qsTr(\"Installing an Update or DLC will overwrite the previously installed one.\")",
       "text: qsTr(\"Please confirm these are the files you wish to install.\")",
       "toolTip: modelData.path"
@@ -5742,22 +5578,12 @@
       "Keys.onEnterPressed: root.tryAccept()",
       "Keys.onEscapePressed: dialog.reject()",
       "Keys.onReturnPressed: root.tryAccept()",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsTextField",
-      "objectName: \"cancelButton\"",
       "objectName: \"invalidLabel\"",
-      "objectName: \"okButton\"",
       "objectName: \"textEntry\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onTextEdited: { const result = dialog.edit(text, cursorPosition); if (result.text !== text) { text = result.text; cursorPosition = result.cursor; } }",
-      "qsTr(\"Cancel\")",
-      "qsTr(\"OK\")",
       "text: dialog.invalidText",
-      "text: dialog.labelText",
-      "text: qsTr(\"Cancel\")",
-      "text: qsTr(\"OK\")"
+      "text: dialog.labelText"
     ],
     "src/yuzu/qml/LoadingScreen.qml": [
       "objectName: \"banner\"",
@@ -5919,26 +5745,22 @@
       "text: modelData.text",
       "text: root.hasIcon ? root.iconGlyphs[messageBox.iconName] : \"\""
     ],
+    "src/yuzu/qml/MetadataField.qml": [
+      "control: SettingsTextField",
+      "objectName: field + \"Field\"",
+      "onTextEdited: metadata[field] = text",
+      "text: metadata[field]"
+    ],
     "src/yuzu/qml/ModSelect.qml": [
-      "Keys.onEnterPressed: okButton.clicked()",
+      "Keys.onEnterPressed: dialog.accept()",
       "Keys.onEscapePressed: dialog.reject()",
-      "Keys.onReturnPressed: okButton.clicked()",
-      "control: SettingsButton",
-      "control: SettingsButton",
+      "Keys.onReturnPressed: dialog.accept()",
       "control: SettingsCheckBox",
-      "objectName: \"cancelButton\"",
       "objectName: \"modCheck\" + modRow.index",
       "objectName: \"modList\"",
-      "objectName: \"okButton\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onToggled: modSelect.setChecked(modRow.index, checked)",
-      "qsTr(\"Cancel\")",
-      "qsTr(\"OK\")",
       "qsTr(\"The specified folder or archive contains the following mods. Select which ones to install.\")",
       "text: modRow.modelData.name",
-      "text: qsTr(\"Cancel\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"The specified folder or archive contains the following mods. Select which ones to install.\")",
       "toolTip: modRow.modelData.path"
     ],
@@ -5981,36 +5803,29 @@
       "control: SettingsButton",
       "control: SettingsButton",
       "control: SettingsButton",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsCheckBox",
       "control: SettingsComboBox",
       "control: SettingsRadioButton",
       "control: SettingsRadioButton",
       "control: SettingsTextField",
       "objectName: \"browseButton\"",
-      "objectName: \"cancelButton\"",
       "objectName: \"coverChooseButton\"",
       "objectName: \"coverLabel\"",
       "objectName: \"coverResetButton\"",
       "objectName: \"encodingCombo\"",
-      "objectName: \"extractButton\"",
       "objectName: \"kindBox\" + index",
       "objectName: \"layoutFlat\"",
       "objectName: \"layoutTree\"",
       "objectName: \"outDirField\"",
       "onActivated: function(index) { dialog.encodingIndex = index; }",
-      "onClicked: dialog.accept()",
       "onClicked: dialog.browse()",
       "onClicked: dialog.chooseCover()",
-      "onClicked: dialog.reject()",
       "onClicked: dialog.resetCover()",
       "onTextEdited: dialog.outDir = text",
       "onToggled: dialog.setKindChecked(index, checked)",
       "onToggled: if (checked) dialog.flatLayout = false",
       "onToggled: if (checked) dialog.flatLayout = true",
       "qsTr(\"Browse...\")",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Choose...\")",
       "qsTr(\"Cover art:\")",
       "qsTr(\"Encoding:\")",
@@ -6026,11 +5841,9 @@
       "text: dialog.outDir",
       "text: modelData.text",
       "text: qsTr(\"Browse...\")",
-      "text: qsTr(\"Cancel\")",
       "text: qsTr(\"Choose...\")",
       "text: qsTr(\"Cover art:\")",
       "text: qsTr(\"Encoding:\")",
-      "text: qsTr(\"Extract\")",
       "text: qsTr(\"Extract:\")",
       "text: qsTr(\"Flat - every track directly in the output folder\")",
       "text: qsTr(\"Only unencrypted formats are supported. NSP files and any format that requires decryption keys can't be used.\\n\\nExtracted audio is for your personal use only and remains the property of Nintendo. Eglantine does not support or allow its distribution.\")",
@@ -6098,27 +5911,15 @@
       "Keys.onEscapePressed: dialog.reject()",
       "Keys.onReturnPressed: dialog.accept()",
       "control: IconButton",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsTextField",
       "control: SettingsTextField",
-      "control: SettingsTextField",
-      "control: SettingsTextField",
-      "objectName: \"cancelButton\"",
       "objectName: \"localizedPanel\"",
       "objectName: \"localizedToggle\"",
       "objectName: \"localized_\" + modelData.tag",
-      "objectName: \"nameField\"",
       "objectName: \"pathLabel\"",
-      "objectName: \"publisherField\"",
-      "objectName: \"saveButton\"",
       "objectName: \"versionField\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onExtraClicked: dialog.clearIcon()",
       "onImplicitHeightChanged: dialog.fitHeight(implicitHeight)",
-      "onTextEdited: dialog.name = text",
-      "onTextEdited: dialog.publisher = text",
       "onTextEdited: dialog.setLocalized(index, text)",
       "onTextEdited: dialog.version = text",
       "onToggled: root.localizedShown = checked",
@@ -6126,7 +5927,6 @@
       "placeholderText: qsTr(\"Name shown in the game list\")",
       "placeholderText: qsTr(\"Publisher shown in the game list\")",
       "placeholderText: qsTr(\"e.g. 1.2.0\")",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Empty fields remove that metadata. The change is written in place; game data is untouched.\")",
       "qsTr(\"Icon\")",
       "qsTr(\"Localized names (%1 set)",
@@ -6140,18 +5940,14 @@
       "qsTr(\"Save\")",
       "qsTr(\"Version\")",
       "qsTr(\"e.g. 1.2.0\")",
-      "text: dialog.name",
       "text: dialog.pathText",
-      "text: dialog.publisher",
       "text: dialog.version",
       "text: modelData.label",
       "text: modelData.text",
-      "text: qsTr(\"Cancel\")",
       "text: qsTr(\"Empty fields remove that metadata. The change is written in place; game data is untouched.\")",
       "text: qsTr(\"Icon\")",
       "text: qsTr(\"Name\")",
       "text: qsTr(\"Publisher\")",
-      "text: qsTr(\"Save\")",
       "text: qsTr(\"Version\")",
       "toolTip: dialog.localizedSet > 0"
     ],
@@ -6182,29 +5978,17 @@
       "Keys.onEnterPressed: dialog.accept()",
       "Keys.onEscapePressed: dialog.reject()",
       "Keys.onReturnPressed: dialog.accept()",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsCheckBox",
       "control: SettingsRadioButton",
       "control: SettingsRadioButton",
       "control: SettingsTextField",
-      "control: SettingsTextField",
-      "control: SettingsTextField",
-      "objectName: \"cancelButton\"",
-      "objectName: \"convertButton\"",
       "objectName: \"lowStorageCheck\"",
-      "objectName: \"nameField\"",
       "objectName: \"pathsLabel\"",
-      "objectName: \"publisherField\"",
       "objectName: \"spaceLabel\"",
       "objectName: \"versionAuto\"",
       "objectName: \"versionField\"",
       "objectName: \"versionManual\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onExtraClicked: dialog.resetIcon()",
-      "onTextEdited: dialog.name = text",
-      "onTextEdited: dialog.publisher = text",
       "onTextEdited: dialog.version = text",
       "onToggled: dialog.deleteSources = checked",
       "onToggled: if (checked) dialog.versionManual = false",
@@ -6212,7 +5996,6 @@
       "placeholderText: qsTr(\"Name shown in the game list\")",
       "placeholderText: qsTr(\"Publisher shown in the game list\")",
       "placeholderText: qsTr(\"e.g. 1.2.0\")",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Convert\")",
       "qsTr(\"Icon\")",
       "qsTr(\"Low storage: delete the original files as they are packed (cannot be undone)",
@@ -6224,14 +6007,10 @@
       "qsTr(\"Use Detected\")",
       "qsTr(\"Version\")",
       "qsTr(\"e.g. 1.2.0\")",
-      "text: dialog.name",
       "text: dialog.pathsText",
-      "text: dialog.publisher",
       "text: dialog.spaceText",
       "text: dialog.version",
       "text: dialog.versionAutoText",
-      "text: qsTr(\"Cancel\")",
-      "text: qsTr(\"Convert\")",
       "text: qsTr(\"Icon\")",
       "text: qsTr(\"Low storage: delete the original files as they are packed (cannot be undone)\")",
       "text: qsTr(\"Name\")",
@@ -6261,29 +6040,17 @@
       "Keys.onReturnPressed: dialog.accept()",
       "control: SettingsButton",
       "control: SettingsButton",
-      "control: SettingsButton",
-      "control: SettingsButton",
       "control: SettingsComboBox",
-      "control: SettingsTextField",
-      "control: SettingsTextField",
-      "objectName: \"cancelButton\"",
       "objectName: \"chooseImageButton\"",
       "objectName: \"iconDropZone\"",
       "objectName: \"iconSizeCombo\"",
-      "objectName: \"publisherField\"",
       "objectName: \"restoreOriginalButton\"",
-      "objectName: \"saveButton\"",
       "objectName: \"titleField\"",
       "onActivated: function(index) { dialog.sizeIndex = index; }",
-      "onClicked: dialog.accept()",
       "onClicked: dialog.browse()",
       "onClicked: dialog.browse()",
-      "onClicked: dialog.reject()",
       "onClicked: dialog.restoreOriginal()",
       "onFileDropped: function(path) { dialog.useImage(path); }",
-      "onTextEdited: dialog.name = text",
-      "onTextEdited: dialog.publisher = text",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Choose Image...\")",
       "qsTr(\"Icon:\")",
       "qsTr(\"Publisher:\")",
@@ -6292,14 +6059,10 @@
       "qsTr(\"Size of the icon stored in the archive\")",
       "qsTr(\"The new title and icon are shown in every language. The game itself is not changed.\")",
       "qsTr(\"Title:\")",
-      "text: dialog.name",
-      "text: dialog.publisher",
-      "text: qsTr(\"Cancel\")",
       "text: qsTr(\"Choose Image...\")",
       "text: qsTr(\"Icon:\")",
       "text: qsTr(\"Publisher:\")",
       "text: qsTr(\"Restore Original Image\")",
-      "text: qsTr(\"Save\")",
       "text: qsTr(\"The new title and icon are shown in every language. The game itself is not changed.\")",
       "text: qsTr(\"Title:\")",
       "toolTip: qsTr(\"Size of the icon stored in the archive\")"
@@ -6551,26 +6314,16 @@
       "Keys.onReturnPressed: dialog.accept()",
       "control: MouseArea",
       "control: MouseArea",
-      "control: SettingsButton",
-      "control: SettingsButton",
-      "objectName: \"cancelButton\"",
       "objectName: \"instructionLabel\"",
-      "objectName: \"okButton\"",
       "objectName: \"userList\"",
       "objectName: \"usersHeader\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onClicked: root.sortOrder = root.sortOrder > 0 ? -1 : 1",
       "onClicked: { userList.forceActiveFocus(); userList.currentIndex = userRow.index; }",
       "onCurrentIndexChanged: { if (!root.resorting && currentIndex >= 0 && currentIndex < root.sortedUsers.length) { profiles.currentIndex = root.sortedUsers[currentIndex].index; } }",
       "onDoubleClicked: { userList.currentIndex = userRow.index; dialog.accept(); }",
       "onSortOrderChanged: { resorting = true; userList.model = sortedUsers; userList.currentIndex = rowOfProfile(selectedProfile); resorting = false; }",
-      "qsTr(\"Cancel\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Users\")",
       "text: profiles.instruction",
-      "text: qsTr(\"Cancel\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"Users\")",
       "text: root.sortOrder > 0 ? \"\\u25B4\" : \"\\u25BE\"",
       "text: userRow.modelData.text"
@@ -6629,7 +6382,6 @@
       "text: progress.label"
     ],
     "src/yuzu/qml/QuickStart.qml": [
-      "accessibleName: qsTr(\"Player 1 device\")",
       "control: Button",
       "control: SettingsButton",
       "control: SettingsButton",
@@ -6651,7 +6403,6 @@
       "control: SettingsComboBox",
       "control: SettingsComboBox",
       "control: TextField",
-      "objectName: \"quickStartControllerCombo\"",
       "onActivated: index => root.importEmulatorIndex = quickStart.emulators[index].value",
       "onActivated: index => root.selectedConsoleMode = quickStart.consoleModes[index].value",
       "onActivated: index => root.selectedController = quickStart.controllers[index].value",
@@ -6724,7 +6475,6 @@
       "qsTr(\"Not installed\")",
       "qsTr(\"Not installed\")",
       "qsTr(\"Player 1 controller: %1\")",
-      "qsTr(\"Player 1 device\")",
       "qsTr(\"Player 1 device\")",
       "qsTr(\"Profile name\")",
       "qsTr(\"Profile: %1\")",
@@ -7000,28 +6750,18 @@
       "text: qsTr(\"OK\")"
     ],
     "src/yuzu/qml/SetPlayTime.qml": [
-      "Keys.onEnterPressed: okButton.clicked()",
+      "Keys.onEnterPressed: dialog.accept()",
       "Keys.onEscapePressed: dialog.reject()",
-      "Keys.onReturnPressed: okButton.clicked()",
-      "control: SettingsButton",
-      "control: SettingsButton",
+      "Keys.onReturnPressed: dialog.accept()",
       "control: SettingsSpinBox",
-      "objectName: \"cancelButton\"",
       "objectName: \"errorLabel\"",
-      "objectName: \"okButton\"",
       "objectName: fieldRow.modelData.field + \"SpinBox\"",
-      "onClicked: dialog.accept()",
-      "onClicked: dialog.reject()",
       "onValueModified: function(value) { dialog[fieldRow.modelData.field] = value; }",
-      "qsTr(\"Cancel\")",
       "qsTr(\"Hours:\")",
       "qsTr(\"Minutes:\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Seconds:\")",
       "text: dialog.error",
-      "text: fieldRow.modelData.label",
-      "text: qsTr(\"Cancel\")",
-      "text: qsTr(\"OK\")"
+      "text: fieldRow.modelData.label"
     ],
     "src/yuzu/qml/SettingRow.qml": [
       "Component.onCompleted: { const page = findPage(root); if (page && row) { page.registerRow(row, root); } }",
@@ -7078,15 +6818,9 @@
       "toolTip: \"\""
     ],
     "src/yuzu/qml/SettingsComboBox.qml": [
-      "Accessible.description: displayText",
-      "Accessible.name: accessibleName",
-      "Accessible.onPressAction: openPopup()",
-      "Accessible.role: Accessible.ComboBox",
       "Keys.onPressed: function(event) { if (!enabled) { return; } if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (popup.visible) { if (highlightedIndex >= 0 && highlightedIndex < options.length) { root.activated(highlightedIndex); } popup.close(); } else { root.openPopup(); } event.accepted = true; } else if (event.key === Qt.Key_Down) { if (!popup.visible) { root.openPopup(); } else if (highlightedIndex < options.length - 1) { ++highlightedIndex; optionList.positionViewAtIndex(highlightedIndex, ListView.Contain); } event.accepted = true; } else if (event.key === Qt.Key_Up) { if (!popup.visible) { root.openPopup(); } else if (highlightedIndex > 0) { --highlightedIndex; optionList.positionViewAtIndex(highlightedIndex, ListView.Contain); } event.accepted = true; } else if (event.key === Qt.Key_Escape && popup.visible) { popup.close(); event.accepted = true; } }",
-      "accessibleName: displayText",
       "control: MouseArea",
       "control: MouseArea",
-      "objectName: \"settingsComboCurrentIcon\"",
       "onClicked: { root.activated(optionRow.index); popup.close(); root.forceActiveFocus(); }",
       "onClicked: { root.forceActiveFocus(); if (popup.visible) { popup.close(); } else { root.openPopup(); } }",
       "signal activated(int index)",
@@ -7134,20 +6868,26 @@
       "Keys.onRightPressed: frame.selectTab(Math.min(count - 1, frame.currentTab + 1))",
       "control: TapHandler",
       "control: TapHandler",
-      "control: TapHandler",
       "objectName: \"settingsSearchField\"",
       "objectName: \"settingsSingleTitle\"",
       "objectName: \"settingsTabs\"",
       "objectName: \"tab_\" + index",
+      "onActivated: { frame.selectTab(tab.index); tabs.forceActiveFocus(); }",
       "onCountChanged: positionViewAtIndex(frame.currentTab, ListView.Contain)",
       "onCurrentIndexChanged: positionViewAtIndex(frame.currentTab, ListView.Contain)",
+      "onHoveredChanged: { if (hovered) frame.preparePage(frame.currentCategory, tab.index); }",
       "onTapped: root.scrollBy(-140)",
       "onTapped: root.scrollBy(140)",
-      "onTapped: { frame.selectTab(tab.index); tabs.forceActiveFocus(); }",
       "onWheel: function(event) { const delta = event.angleDelta.y !== 0 ? -event.angleDelta.y : -event.angleDelta.x; if (root.overflows && delta !== 0) { root.scrollBy(delta > 0 ? 72 : -72); event.accepted = true; } }",
       "source: \"qrc:/qml/SettingsSearchField.qml\"",
       "text: frame.tabs.length === 1 ? frame.tabs[0] : frame.currentCategoryName",
       "text: tab.modelData"
+    ],
+    "src/yuzu/qml/SettingsNavigationHandler.qml": [
+      "control: TapHandler",
+      "onPressedChanged: { if (pressed && point.device.type === PointerDevice.Mouse) activated(); }",
+      "onTapped: { if (point.device.type !== PointerDevice.Mouse) activated(); }",
+      "signal activated()"
     ],
     "src/yuzu/qml/SettingsPage.qml": [],
     "src/yuzu/qml/SettingsProgressBar.qml": [
@@ -7189,7 +6929,6 @@
       "Keys.onDownPressed: frame.selectCategory(Math.min(count - 1, frame.currentCategory + 1))",
       "Keys.onUpPressed: frame.selectCategory(Math.max(0, frame.currentCategory - 1))",
       "control: MouseArea",
-      "control: TapHandler",
       "objectName: \"category_\" + wrapper.index",
       "objectName: \"gameIcon\"",
       "objectName: \"selectorList\"",
@@ -7199,9 +6938,10 @@
       "objectName: \"settingsProfileFooter\"",
       "objectName: \"settingsProfileName\"",
       "objectName: \"settingsProfileSubtitle\"",
+      "onActivated: { frame.selectCategory(wrapper.index); list.forceActiveFocus(); }",
       "onClicked: frame.showProfileSwitcher()",
       "onCountChanged: positionViewAtIndex(frame.currentCategory, ListView.Contain)",
-      "onTapped: { frame.selectCategory(wrapper.index); list.forceActiveFocus(); }",
+      "onHoveredChanged: { if (hovered) frame.preparePage(wrapper.index); }",
       "qsTr(\"No profile\")",
       "qsTr(\"Switch user\")",
       "qsTr(\"Switch user\")",
@@ -7305,13 +7045,10 @@
       "Accessible.checkable: statusItem.checkable",
       "Accessible.checked: statusItem.checked",
       "Accessible.description: statusItem.toolTip",
-      "Accessible.name: statusItem.stretch ? statusBar.message",
-      "Accessible.onPressAction: if (actionable && enabled) statusItem.click()",
-      "Accessible.role: actionable ? Accessible.Button : Accessible.StaticText",
+      "Accessible.name: statusItem.stretch ? statusBar.message : statusItem.text",
+      "Accessible.role: isButton ? Accessible.Button : Accessible.StaticText",
       "Component.onCompleted: report()",
-      "Keys.onPressed: function(event) { if (actionable && enabled && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) { statusItem.click(); event.accepted = true; } }",
       "control: MouseArea",
-      "objectName: statusItem.objectName + \"Delegate\"",
       "onClicked: function(event) { if (event.button === Qt.RightButton) { cell.statusItem.requestContextMenu(event.x, event.y); } else { cell.statusItem.click(); } }",
       "onExited: cell.statusItem.hideToolTip()",
       "onTriggered: cell.statusItem.showToolTip(mouse.mouseX, mouse.mouseY)",
@@ -8604,7 +8341,7 @@
         "src/qt_common/config/uisettings.cpp"
       ],
       "owners": [],
-      "source_hash": "281ba2ab925024011d2d6cad6e4e14f3585d6a6d0f19cc32e10ed9df8d524b3b"
+      "source_hash": "8bfaef2ba60d79b2bd14d07ff5fd85182401046fbbbb8718dd1ce330c1e0a089"
     },
     "src/qt_common/config/uisettings.lisp": {
       "summary": "uisettings frontend definitions and metadata.",
@@ -9590,7 +9327,7 @@
         "src/yuzu/qml/ConfigureAudio.qml"
       ],
       "owners": [],
-      "source_hash": "af9cc35f8430cf387c70ca04181f8e612228c557e8dae023add9483bfd6d086a"
+      "source_hash": "952af7e0f6b27cf580c7dc096ec462a75ba195b5efe26d322e37971c6fd4bd68"
     },
     "src/yuzu/configuration/configure_audio.h": {
       "summary": "configure audio desktop frontend declarations. Types: ConfigureAudio.",
@@ -9763,7 +9500,7 @@
         "src/yuzu/configuration/configure_dialog.h"
       ],
       "owners": [],
-      "source_hash": "2836079d3485e1a88c535b743391760711371b01b3b718f0e67eb44f920425c8"
+      "source_hash": "96d400384ca9c230037db135f09d294c5c0973d780fe2b1000e059da3cd740ce"
     },
     "src/yuzu/configuration/configure_dialog.h": {
       "summary": "configure dialog desktop frontend declarations. Types: ConfigureDialog.",
@@ -9985,7 +9722,7 @@
         "src/yuzu/qml/ConfigureGeneral.qml"
       ],
       "owners": [],
-      "source_hash": "e6fa553e1521162f65388843fedfd6c25ff9ab25ce8463bd651317e6e0ce3efe"
+      "source_hash": "2c02fdbbd45f3dc01a612170aa4b1b2eda0f5e2468a4de343d7248ebea2bbb76"
     },
     "src/yuzu/configuration/configure_general.h": {
       "summary": "configure general desktop frontend declarations. Types: ConfigureGeneral.",
@@ -10016,7 +9753,7 @@
         "src/yuzu/qml/ConfigureGraphics.qml"
       ],
       "owners": [],
-      "source_hash": "49e5b78aecc95089aba40e109418e8f3086812bb990cbd975714df0fd4a1e5ca"
+      "source_hash": "e8b910bad14e072d3521cb16659051d5650e8499e5cb972f0c8713a5612865c6"
     },
     "src/yuzu/configuration/configure_graphics.h": {
       "summary": "configure graphics desktop frontend declarations. Types: ConfigureGraphics.",
@@ -10042,7 +9779,7 @@
         "src/yuzu/qml/ConfigureGraphicsAdvanced.qml"
       ],
       "owners": [],
-      "source_hash": "b7549d2e9878ad139fbd530c2a81d31883e142cd3c39544dd3ca614a5ddf7212"
+      "source_hash": "7bcbc9a558211b70621709795b951d53ac26e4fe958329e9acb7d1aa119ebc81"
     },
     "src/yuzu/configuration/configure_graphics_advanced.h": {
       "summary": "configure graphics advanced desktop frontend declarations. Types: ConfigureGraphicsAdvanced.",
@@ -10266,53 +10003,28 @@
       "source_hash": "752d7635e28532f503c0933f55129e6386b9920af6a30677a213274f1a7f041d"
     },
     "src/yuzu/configuration/configure_input_player.cpp": {
-      "summary": "configure input player desktop frontend implementation. Types: ConfigureInputPlayer.",
+      "summary": "configure input player desktop frontend implementation. Types: ConfigureInputPlayer, InputBinding.",
       "keywords": [
-        "%1%2%3%4",
-        "%1%2%3Axis %4",
-        "%1%2%3Button %4",
-        "%1%2%3Hat %4",
-        "%1%2Axis %3",
-        "%1%2Axis %3,%4,%5",
-        "%1%2Motion %3",
-        "[invalid]",
-        "[not set]",
-        "[undefined]",
-        "[unknown]",
-        "[unused]",
         "[waiting]",
-        "A",
-        "Alt",
         "Any input",
-        "Axis %1%2",
-        "B",
-        "Backward",
         "Bluetooth",
         "Calibrate sensor",
-        "Capture",
         "Center axis",
         "Choose a value between 0% and 100%",
-        "Circle",
         "Clear",
         "Connected",
         "Controller",
         "Create Input Profile",
-        "Cross",
-        "Ctrl",
         "Delete Input Profile",
-        "Down",
         "Dual Joycons",
         "Enter a profile name:",
-        "Extra",
         "Failed to create the input profile \"%1\"",
         "Failed to delete the input profile \"%1\"",
         "Failed to load the input profile \"%1\"",
         "Failed to save the input profile \"%1\"",
-        "Forward",
         "GameCube Controller",
         "Gamepad",
         "Handheld",
-        "Home",
         "Invert axis",
         "Invert button",
         "Joy-Con 2 (L)",
@@ -10320,11 +10032,6 @@
         "Joy-Con 2 (R)",
         "Keyboard Only",
         "Keyboard only",
-        "L",
-        "L1",
-        "L2",
-        "L3",
-        "Left",
         "Left Joycon",
         "Legacy · for simple games",
         "Legacy · Genesis layout",
@@ -10333,7 +10040,6 @@
         "Legacy · SNES layout",
         "Load Input Profile",
         "Map Analog Stick",
-        "Minus",
         "Mouse Only",
         "Mouse only",
         "N64 Controller",
@@ -10343,33 +10049,18 @@
         "No device",
         "None (keep mappings)",
         "NSO GameCube Controller",
-        "Options",
         "Player %1",
         "Player 1 · console built-in controls",
-        "Plus",
         "Poke Ball Plus",
         "Pro Controller",
         "Pro Controller 2",
-        "R",
-        "R1",
-        "R2",
-        "R3",
-        "Right",
         "Right Joycon",
         "Save Input Profile",
         "Sega Genesis",
         "Set gyro threshold",
         "Set threshold",
         "Shake!",
-        "Share",
-        "Shift",
-        "SL",
         "SNES Controller",
-        "Square",
-        "SR",
-        "Start",
-        "Stick L",
-        "Stick R",
         "Switch 1 · adapter or WaveBird",
         "Switch 1 · Bluetooth / USB-C",
         "Switch 1 · grip or held",
@@ -10380,29 +10071,19 @@
         "Switch 2 · sideways left",
         "Switch 2 · sideways right",
         "Switch 2 · USB adapter",
-        "Task",
         "The given profile name is not valid!",
         "Toggle axis",
         "Toggle button",
-        "Touch",
-        "Triangle",
         "Turbo button",
-        "Up",
         "USB",
-        "USB adapter",
-        "Wheel",
-        "X",
-        "Y",
-        "Z",
-        "ZL",
-        "ZR"
+        "USB adapter"
       ],
       "related": [
         "src/yuzu/configuration/configure_input_player.h",
         "src/yuzu/qml/ConfigureInputPlayer.qml"
       ],
       "owners": [],
-      "source_hash": "a39fce415800304006d0edaf37ca1596dd6785eabcdd7df0a1e9c87a908b60a8"
+      "source_hash": "1cace0ff8fd4ac72d0aa0cf1cab15c53339647a5d387ebbda7c7b29447f4d619"
     },
     "src/yuzu/configuration/configure_input_player.h": {
       "summary": "configure input player desktop frontend declarations. Types: ConfigureInputPlayer, DialogButtons, NpadStyleIndex, SetupControllerSnapshot.",
@@ -10411,7 +10092,7 @@
         "src/yuzu/configuration/configure_input_player.cpp"
       ],
       "owners": [],
-      "source_hash": "ce4715faaed4cbdb54559c5676a6506856dabe3fb512e9dcaf22fbb7f575edeb"
+      "source_hash": "3e5c7f19ca013aa0f46a3d29ec922871db5bd629a964594e84b255154d9ae925"
     },
     "src/yuzu/configuration/configure_input_player_widget.cpp": {
       "summary": "configure input player widget desktop frontend implementation. Types: PlayerControlPreview.",
@@ -10570,7 +10251,7 @@
         "src/yuzu/qml/PerGameInfo.qml"
       ],
       "owners": [],
-      "source_hash": "e02e56634715c06592c84f1e2eee6d4807f7534a5ac222ea21d3325b23f60759"
+      "source_hash": "4f9c8f997adb98b06b59bfe46e9baf1db17c96b55b2f04c31908a32225f58d61"
     },
     "src/yuzu/configuration/configure_per_game.h": {
       "summary": "configure per game desktop frontend declarations. Types: ConfigurePerGame.",
@@ -10757,65 +10438,27 @@
     "src/yuzu/configuration/configure_ringcon.cpp": {
       "summary": "configure ringcon desktop frontend implementation. Types: ConfigureRingController.",
       "keywords": [
-        "%1%2",
-        "%1%2Axis %3",
-        "%1%2Axis %3,%4,%5",
-        "%1%2Button %3",
-        "%1%2Hat %3",
-        "%1%2Motion %3",
-        "[invalid]",
         "[not set]",
-        "[undefined]",
-        "[unknown]",
-        "[unused]",
         "[waiting]",
-        "A",
-        "Alt",
-        "Axis %1%2",
-        "B",
-        "Circle",
         "Clear",
         "Configure Ring Controller",
         "Configuring",
-        "Cross",
-        "Ctrl",
         "Direct Joycon driver is not enabled",
-        "Down",
         "Enable",
         "Error enabling ring input",
         "Invert axis",
-        "L",
-        "L1",
-        "L2",
-        "L3",
-        "Left",
         "Not connected",
-        "Options",
-        "R",
-        "R1",
-        "R2",
-        "R3",
-        "Right",
-        "Share",
-        "Shift",
-        "Square",
-        "Start",
         "The current mapped device doesn't have a ring attached",
         "The current mapped device doesn't support the ring controller",
         "The current mapped device is not connected",
-        "Triangle",
-        "Unexpected driver result %1",
-        "Up",
-        "X",
-        "Y",
-        "Z"
+        "Unexpected driver result %1"
       ],
       "related": [
         "src/yuzu/configuration/configure_ringcon.h",
         "src/yuzu/qml/ConfigureRingcon.qml"
       ],
       "owners": [],
-      "source_hash": "5277aaba1112e6b7c05c8851da11f4913e277b8a69e9b599900d5f6b064c9830"
+      "source_hash": "b41063111a669f96f44fbe498855c80b9770136b763233a5abed1ad9ddcf20f7"
     },
     "src/yuzu/configuration/configure_ringcon.h": {
       "summary": "configure ringcon desktop frontend declarations. Types: ConfigureRingController.",
@@ -10824,7 +10467,7 @@
         "src/yuzu/configuration/configure_ringcon.cpp"
       ],
       "owners": [],
-      "source_hash": "04bd559c4fc83d45355cd563c82506a9626deebba34f29d81e0bd7488681bed5"
+      "source_hash": "883a71e79253b7af769cf622ab5bdbe0d94b64a5cde7a47b9fc10a0fa45fa884"
     },
     "src/yuzu/configuration/configure_search.cpp": {
       "summary": "configure search desktop frontend implementation. Types: SettingsSearch.",
@@ -11053,7 +10696,7 @@
         "src/yuzu/qml/ConfigureSystem.qml"
       ],
       "owners": [],
-      "source_hash": "bb8f0888c2ddc3696273271b7ff662da58d61e8946ef1e0af1dbbf2cc967a856"
+      "source_hash": "85b627f84c90799ea3b2fd36be030440567b375fe9ab38e2b5b9a4d1a1f5aba8"
     },
     "src/yuzu/configuration/configure_system.h": {
       "summary": "configure system desktop frontend declarations. Types: ConfigureSystem.",
@@ -11342,6 +10985,81 @@
       "owners": [],
       "source_hash": "bedbc7c5bda28b001d67029fe791b7573e6c954b523b091f9a4d97fd29f24649"
     },
+    "src/yuzu/configuration/input_binding.cpp": {
+      "summary": "input binding desktop frontend implementation.",
+      "keywords": [
+        "%1%2%3%4",
+        "%1%2%3Axis %4",
+        "%1%2%3Button %4",
+        "%1%2%3Hat %4",
+        "%1%2Axis %3",
+        "%1%2Axis %3,%4,%5",
+        "%1%2Motion %3",
+        "[invalid]",
+        "[not set]",
+        "[undefined]",
+        "[unknown]",
+        "[unused]",
+        "A",
+        "Alt",
+        "Axis %1%2",
+        "B",
+        "Backward",
+        "Capture",
+        "Circle",
+        "Cross",
+        "Ctrl",
+        "Down",
+        "Extra",
+        "Forward",
+        "Home",
+        "L",
+        "L1",
+        "L2",
+        "L3",
+        "Left",
+        "Minus",
+        "Options",
+        "Plus",
+        "R",
+        "R1",
+        "R2",
+        "R3",
+        "Right",
+        "Share",
+        "Shift",
+        "SL",
+        "Square",
+        "SR",
+        "Start",
+        "Stick L",
+        "Stick R",
+        "Task",
+        "Touch",
+        "Triangle",
+        "Up",
+        "Wheel",
+        "X",
+        "Y",
+        "Z",
+        "ZL",
+        "ZR"
+      ],
+      "related": [
+        "src/yuzu/configuration/input_binding.h"
+      ],
+      "owners": [],
+      "source_hash": "5cc780da2896b2287d213c9307c057a7bf9bd20c3a2429c9b340245a68e4fca4"
+    },
+    "src/yuzu/configuration/input_binding.h": {
+      "summary": "input binding desktop frontend declarations.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/configuration/input_binding.cpp"
+      ],
+      "owners": [],
+      "source_hash": "776fe72fed3c783c9e24d0ada37c780bbafd27245819bf1687e4109294fc3729"
+    },
     "src/yuzu/configuration/input_buttons.lisp": {
       "summary": "input buttons frontend definitions and metadata.",
       "keywords": [
@@ -11419,7 +11137,7 @@
         "src/yuzu/configuration/qml_tab.h"
       ],
       "owners": [],
-      "source_hash": "77d8e49ecc88e9db15cfc18f24a3b25b14afe0d798efe268b386b70f7832afb9"
+      "source_hash": "7e88e194ffdd4dfcbbf201b3ff25d5c0b16bb4f17fbe46194547656102d9bc1c"
     },
     "src/yuzu/configuration/qml_tab.h": {
       "summary": "qml tab desktop frontend declarations. Types: SearchItem.",
@@ -11428,7 +11146,7 @@
         "src/yuzu/configuration/qml_tab.cpp"
       ],
       "owners": [],
-      "source_hash": "608c3d178b640688e24d6413fd1709fded61f322eb36b8e7e8b06a3f7eaea6ab"
+      "source_hash": "80011369774617eed1eca5863fb7c469d2f32e4b99d9bd4c6be205dfc2e9395d"
     },
     "src/yuzu/configuration/setting_row.cpp": {
       "summary": "setting row desktop frontend implementation. Types: SettingRow, Settings.",
@@ -11440,7 +11158,7 @@
         "src/yuzu/configuration/setting_row.h"
       ],
       "owners": [],
-      "source_hash": "07e625a93a676091d7f7e2bc6c5bf614aac20a16a8a5822b7da8c12ed561c3b7"
+      "source_hash": "24625b7bc48826efc2cc21938c06ae394a2d4c48bbc3d5b3acb8a1b012e95659"
     },
     "src/yuzu/configuration/setting_row.h": {
       "summary": "setting row desktop frontend declarations. Types: Option, SettingRow.",
@@ -11449,7 +11167,7 @@
         "src/yuzu/configuration/setting_row.cpp"
       ],
       "owners": [],
-      "source_hash": "890001d14135ecf123c49dab2a7ca5a3088590695db184e46d3f3c2c4822a1e3"
+      "source_hash": "0640393eefe79367fcf95168911f86aea83bdcf9f1a22d300b48cbbaf94d4416"
     },
     "src/yuzu/configuration/settings_frame.cpp": {
       "summary": "settings frame desktop frontend implementation. Types: SettingsFrame.",
@@ -11463,7 +11181,7 @@
         "src/yuzu/qml/SettingsSidebar.qml"
       ],
       "owners": [],
-      "source_hash": "74140623b809c7ae8d869d4549f5619a852f0882f8ee9fbdc10dbd67aed98ed1"
+      "source_hash": "dd07bb71e20367fad060f943ee255caff04c273c38ef01f3055a68e6d1e09d83"
     },
     "src/yuzu/configuration/settings_frame.h": {
       "summary": "settings frame desktop frontend declarations. Types: Category, SettingsFrame, Tab.",
@@ -11472,7 +11190,7 @@
         "src/yuzu/configuration/settings_frame.cpp"
       ],
       "owners": [],
-      "source_hash": "98c715d1caeda186414467483b07d6f6ee40c1116e41a11762a3daee8392e890"
+      "source_hash": "2faff76007d234b64a565aea1c32d6bc4ca7d286e596d137cf595484ede14367"
     },
     "src/yuzu/configuration/settings_pages.lisp": {
       "summary": "settings pages frontend definitions and metadata.",
@@ -11497,7 +11215,7 @@
         "src/yuzu/configuration/settings_theme.cpp"
       ],
       "owners": [],
-      "source_hash": "415b24095b74d77902d2c6a80409913c0b78d442b9903ea3d095009da36bbeba"
+      "source_hash": "4769d67cf1e8216f779e1e066f6254a60ada2c5812808795a9bf183bcc081ae1"
     },
     "src/yuzu/configuration/shared_widget.cpp": {
       "summary": "shared widget desktop frontend implementation. Types: Builder.",
@@ -11735,7 +11453,7 @@
         "src/yuzu/game/carousel_item.h"
       ],
       "owners": [],
-      "source_hash": "c4a89defe469906447ad21e89a6d2d59f65ad6fd3084222241c01178461aa178"
+      "source_hash": "ddba109c0376f4ca70541d513cbb849a226ada55d735501ec352b42923a21fe0"
     },
     "src/yuzu/game/carousel_item.h": {
       "summary": "carousel item desktop frontend declarations. Types: DragSample, GameCarouselItem.",
@@ -11958,7 +11676,7 @@
         "src/yuzu/game/game_rows_model.h"
       ],
       "owners": [],
-      "source_hash": "1e41bfd67b1f0434731d48a876e75be177272581ad9a4ac974cf692b37a731ee"
+      "source_hash": "053f5a4d83ef3991c26ced96aada9ec39d28eca31d415c7da66fd7c49e353c8b"
     },
     "src/yuzu/game/game_rows_model.h": {
       "summary": "game rows model desktop frontend declarations. Types: GameRowsModel.",
@@ -11967,7 +11685,7 @@
         "src/yuzu/game/game_rows_model.cpp"
       ],
       "owners": [],
-      "source_hash": "57bd288efa8b2e8c358578203ce6484548e0c5ece25672c6bb046377a67a7b4e"
+      "source_hash": "76172e79e86eca1d97f95d60cac572dce84bc3008e246e8cbc2899bb8c2760a4"
     },
     "src/yuzu/game/home_backdrop_item.cpp": {
       "summary": "home backdrop item desktop frontend implementation. Types: HomeBackdropItem.",
@@ -13168,11 +12886,10 @@
       "source_hash": "c0bab045db87f9dc9c068d71ac07c65d687093c84c061dd05a14a57dd32cdb98"
     },
     "src/yuzu/qml/AmiiboSettings.qml": {
-      "summary": "Amiibo Settings Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsTextField.",
+      "summary": "Amiibo Settings Qt Quick UI component (Rectangle). Controls: SettingsTextField.",
       "keywords": [
         "Amiibo Data",
         "Amiibo Info",
-        "Cancel",
         "Creation Date",
         "Custom Name",
         "File Path",
@@ -13180,15 +12897,14 @@
         "Modification Date",
         "Mount Amiibo",
         "Name",
-        "OK",
         "Owner",
         "Series",
         "Type"
       ],
       "related": [
         "src/yuzu/applets/qt_amiibo_settings.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/FormLabel.qml",
-        "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsTextField.qml",
         "src/yuzu/yuzu.qrc"
@@ -13196,7 +12912,7 @@
       "owners": [
         "src/yuzu/applets/qt_amiibo_settings.cpp"
       ],
-      "source_hash": "def177c0932d98a302e36dd267902775103828ee121c0b441a7bd23c9d2b0c84"
+      "source_hash": "c29621ad8c0955ab73e027cf680620588941e3212035034e2cceb1d4069cf9ac"
     },
     "src/yuzu/qml/CalibrationConfiguration.qml": {
       "summary": "Calibration Configuration Qt Quick UI component (Rectangle). Controls: SettingsButton.",
@@ -13230,20 +12946,18 @@
       "source_hash": "6d52bcaf15613ab4a7dbd8dab2851fbff8f5605599a66e1cd8556d771a508292"
     },
     "src/yuzu/qml/Checklist.qml": {
-      "summary": "Checklist Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox.",
-      "keywords": [
-        "Cancel"
-      ],
+      "summary": "Checklist Qt Quick UI component (Rectangle). Controls: SettingsCheckBox.",
+      "keywords": [],
       "related": [
         "src/yuzu/checklist_dialog.cpp",
-        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/checklist_dialog.cpp"
       ],
-      "source_hash": "3944209d0a008924511bc8cdf8f1443b7bbef8f1753532f18479bd9d29a66968"
+      "source_hash": "9a0e78c4c6de2fec3a56987d646f50b76d0aa3b77789b6b716bc1154bf5dc225"
     },
     "src/yuzu/qml/ClientRoom.qml": {
       "summary": "Client Room Qt Quick UI component (Rectangle). Controls: SettingsButton.",
@@ -13302,10 +13016,8 @@
       "summary": "Configure Camera Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsComboBox.",
       "keywords": [
         "Camera Image Source:",
-        "Cancel",
         "Click to preview",
         "Input device:",
-        "OK",
         "Preview",
         "Resolution: 320*240",
         "Restore Defaults",
@@ -13313,6 +13025,7 @@
       ],
       "related": [
         "src/yuzu/configuration/configure_camera.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsComboBox.qml",
@@ -13322,7 +13035,7 @@
       "owners": [
         "src/yuzu/configuration/configure_camera.cpp"
       ],
-      "source_hash": "2967f2da1c18088d2c276e184b6effce14ca8dc1daa87a70d49ea4856e894d42"
+      "source_hash": "4cbb068b6951992549dedaa901277a2bae23fa0b87015188aa508ca571ef42c1"
     },
     "src/yuzu/qml/ConfigureCpu.qml": {
       "summary": "Configure Cpu Qt Quick UI component (SettingsPage). Controls: SettingRow.",
@@ -13600,7 +13313,6 @@
         "<a href=\"https://github.com/trzz1214/RenHDrum\">Powered by RenHDrum</a>",
         "A third-party controller's PS5 / Switch / Xbox mode only says which protocol it speaks: it does not mean the pad carries the hardware this feature drives. The mode makes the emulator try; the motors have to be there.",
         "Advanced",
-        "Cancel",
         "Click a connected controller for a short vibrate pulse, press and hold (>250 ms) for the audible HD Rumble 2 locating chirp, or click Ring 5s for a 5-second hands-free chime.",
         "Defaults",
         "Eglantine bundles RenHDrum on its own. You can supply your own build by pointing the <code>RENHDRUM_LIBRARY</code> switch (--set) at it, or by dropping it next to the emulator as %1. Using a different version of the library may make the settings not line up.",
@@ -13610,7 +13322,6 @@
         "Joy-Con 2 HD Rumble 2 Strength:",
         "Native Switch 2 HD Rumble 2 Ready (switch2_native)",
         "No compatible controller detected. Connect a compatible controller to use this feature.",
-        "OK",
         "Other controllers",
         "Pro Controller 2 HD Rumble 2 Strength:",
         "renhdrum.dll was not found next to the emulator, so the controllers use the standard rumble. Get it from <a href=\"https://github.com/trzz1214/RenHDrum/releases\">the RenHDrum releases</a> and restart the emulator.",
@@ -13625,6 +13336,7 @@
       ],
       "related": [
         "src/yuzu/configuration/configure_hd_rumble.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/qml/SettingsComboBox.qml",
@@ -13635,7 +13347,7 @@
       "owners": [
         "src/yuzu/configuration/configure_hd_rumble.cpp"
       ],
-      "source_hash": "762d5b54c3c52e64537b0a59797ff9d240fd242eb0f7002d7e60c3c73db20692"
+      "source_hash": "07ec4984b32be9a7fcf0b8407b56703f05d1a34926d83a21634cf169e7fbba4d"
     },
     "src/yuzu/qml/ConfigureHotkeys.qml": {
       "summary": "Configure Hotkeys Qt Quick UI component (Item). Controls: MouseArea, SettingsButton.",
@@ -13652,12 +13364,13 @@
         "src/yuzu/configuration/configure_hotkeys.cpp",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
+        "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_hotkeys.cpp"
       ],
-      "source_hash": "113facbde71a01a6fa9b076a8f4e5ceaf42750e8f5b3212f834f52f5e06fe862"
+      "source_hash": "e80cad8a88bd9d666ec859ab63c2666a03c0e85f6f33d380460065ff03d50d88"
     },
     "src/yuzu/qml/ConfigureInput.qml": {
       "summary": "Configure Input Qt Quick UI component (Item). Controls: ControlIconButton, MouseArea, SettingsComboBox, SettingsSlider.",
@@ -13743,19 +13456,17 @@
       "owners": [
         "src/yuzu/configuration/configure_input.cpp"
       ],
-      "source_hash": "21a5de170fd92efb3441c9ff78df68396ac720c89482153f432aa27bd7219413"
+      "source_hash": "e3c0e7388e2464b69b9b7d1fff25185c181edc34850abd604eba61b86facea45"
     },
     "src/yuzu/qml/ConfigureInputAdvanced.qml": {
-      "summary": "Configure Input Advanced Qt Quick UI component (SettingsPage). Controls: Button, SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsSlider, SettingsSpinBox.",
+      "summary": "Configure Input Advanced Qt Quick UI component (SettingsPage). Controls: Button, ExtraButtonComboBox, SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsSlider.",
       "keywords": [
-        "A",
         "Advanced",
         "Aimed to disable SDL GUIDE button hack: synthetic GUIDE(HOME) event when SELECT(MINUS) + START(PLUS) pressed. May impact Win related trigger/rumble/etc stuff",
         "Allows unlimited uses of the same Amiibo in games that would otherwise limit you to one use.",
         "Always search for new controllers",
         "Automatic",
         "Automatic (Joy-Con 2 or PC mouse)",
-        "B",
         "Balanced",
         "C button action",
         "Capture the mouse and hide cursor",
@@ -13763,14 +13474,7 @@
         "Combine both Joy-Con 2 motion sensors",
         "Configure",
         "Controller navigation",
-        "Custom chord",
-        "Cycle mouse sensitivity",
-        "D-pad down",
-        "D-pad left",
-        "D-pad right",
-        "D-pad up",
         "Debug Controller",
-        "Default",
         "Disable SDL WGI/XInput (Requires restart)",
         "Emulate Analog with Keyboard Input",
         "Emulated Devices",
@@ -13790,12 +13494,10 @@
         "Joycon Colors",
         "Keep motion level horizontally",
         "Keyboard",
-        "L",
         "L Body",
         "L Button",
         "Left click acts as R and right click acts as ZR while PC mouse input is active.",
         "Left Joy-Con 2",
-        "Left stick click",
         "Lets a Joy-Con 2 optical sensor move the in-game pointer. You can still use your PC mouse.",
         "Lift-off distance",
         "Light vibration boost",
@@ -13803,7 +13505,6 @@
         "Match the desktop cursor to the game pointer, or capture the mouse in the game window.",
         "Match the game cursor",
         "Maximum smoothing",
-        "Minus (-)",
         "Motion / Touch",
         "Mouse",
         "Mouse hand",
@@ -13819,24 +13520,18 @@
         "PC mouse only",
         "Pick which Joy-Con 2 is used as the mouse.",
         "Player %1",
-        "Plus (+)",
         "Press F9 to toggle PC mouse input. Esc releases the mouse.",
         "Pro Controller 2 vibration strength",
-        "R",
         "R Body",
         "R Button",
         "Requires restarting Eglantine",
         "Right Joy-Con 2",
         "Right Joy-Con 2 only",
-        "Right Joy-Con mouse mode",
-        "Right stick click",
         "Ring Controller",
         "Search for Switch 2 controllers in pairing mode.",
         "Search only when I press Find Controllers",
         "Show advanced settings",
-        "SL",
         "Smooth mouse movement",
-        "SR",
         "Standard gyro",
         "Stop after controllers connect",
         "Stop Searching",
@@ -13845,21 +13540,16 @@
         "Switch 2 Controllers",
         "Switch 2 settings, diagnostics and vibration tests",
         "Switch between one combined Joy-Con 2 pair and two separate controllers.",
-        "Switch mouse hand",
-        "Toggle both Joy-Con motion",
         "Touchscreen",
         "Use Joy-Con 2 as a mouse",
         "Use random Amiibo ID",
         "Use WASD as the left stick",
         "WASD moves the left control stick while PC mouse input is active.",
-        "When searching for controllers",
-        "X",
-        "Y",
-        "ZL",
-        "ZR"
+        "When searching for controllers"
       ],
       "related": [
         "src/yuzu/configuration/configure_input_advanced.cpp",
+        "src/yuzu/qml/ExtraButtonComboBox.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
@@ -13867,12 +13557,13 @@
         "src/yuzu/qml/SettingsPage.qml",
         "src/yuzu/qml/SettingsSlider.qml",
         "src/yuzu/qml/SettingsSpinBox.qml",
+        "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_input_advanced.cpp"
       ],
-      "source_hash": "88909c055fda50b6f17f8836488fbd770503119c07009c0267e05a58d21dc5e5"
+      "source_hash": "62b1c48c524328d43684c2dacd201aa458587b607b09b8ea7f91a7e0ee43184c"
     },
     "src/yuzu/qml/ConfigureInputPerGame.qml": {
       "summary": "Configure Input Per Game Qt Quick UI component (Rectangle). Controls: SettingsCheckBox, SettingsComboBox, SettingsSlider.",
@@ -14106,11 +13797,9 @@
     "src/yuzu/qml/ConfigureRingcon.qml": {
       "summary": "Configure Ringcon Qt Quick UI component (Rectangle). Controls: InputBindingButton, SettingsButton, SettingsSlider.",
       "keywords": [
-        "Cancel",
         "Deadzone: %1%",
         "Direct Joycon Driver",
         "Enable Ring Input",
-        "OK",
         "Pull",
         "Push",
         "Restore Defaults",
@@ -14120,6 +13809,7 @@
       ],
       "related": [
         "src/yuzu/configuration/configure_ringcon.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/InputBindingButton.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
@@ -14129,7 +13819,7 @@
       "owners": [
         "src/yuzu/configuration/configure_ringcon.cpp"
       ],
-      "source_hash": "67ccd052414a90e1f50d311ef06764f9e05393a70fb04940a95e59fbe3c4a153"
+      "source_hash": "0392a9725081dd1da76998e96be449b91d936e1b73079b27a9283cd730c48316"
     },
     "src/yuzu/qml/ConfigureShaders.qml": {
       "summary": "Configure Shaders Qt Quick UI component (SettingsPage). Controls: SettingRow.",
@@ -14174,10 +13864,8 @@
       "keywords": [
         "...",
         "<html><head/><body><p>Reads controller input from scripts in the same format as TAS-nx scripts.<br/>For a more detailed explanation, please consult the user handbook.</p></body></html>",
-        "Cancel",
         "Enable TAS features",
         "Loop script",
-        "OK",
         "Path",
         "Pause execution during loads",
         "Script Directory",
@@ -14189,6 +13877,7 @@
       ],
       "related": [
         "src/yuzu/configuration/configure_tas.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
@@ -14198,7 +13887,7 @@
       "owners": [
         "src/yuzu/configuration/configure_tas.cpp"
       ],
-      "source_hash": "6dbc59e7c92f2ecfb5eff5cd3591d18432fbf47c7ee0b65a0e76039f0b4b0b28"
+      "source_hash": "28a9a9bfbe48f274ee4a178d22767874007d71a42a8447c5b8dd68f83bb89ff0"
     },
     "src/yuzu/qml/ConfigureTouchFromButton.qml": {
       "summary": "Configure Touch From Button Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsButton, SettingsComboBox, SettingsTextField.",
@@ -14231,8 +13920,6 @@
     "src/yuzu/qml/ConfigureTouchscreenAdvanced.qml": {
       "summary": "Configure Touchscreen Advanced Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsSpinBox.",
       "keywords": [
-        "Cancel",
-        "OK",
         "Restore Defaults",
         "Rotational Angle",
         "Touch Diameter X",
@@ -14242,6 +13929,7 @@
       ],
       "related": [
         "src/yuzu/configuration/configure_touchscreen_advanced.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsSpinBox.qml",
@@ -14250,7 +13938,7 @@
       "owners": [
         "src/yuzu/configuration/configure_touchscreen_advanced.cpp"
       ],
-      "source_hash": "d8da0de47b0927c70880492e07e2ff858106db90bc72c93be3e6f22d4cb1b6db"
+      "source_hash": "a0265d598aa2f4ac9bc80cbe5690cf2aed30c345232bc8ca91fcd4fe087b50e3"
     },
     "src/yuzu/qml/ConfigureUi.qml": {
       "summary": "Configure Ui Qt Quick UI component (SettingsPage). Controls: MouseArea, SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsTextField.",
@@ -14299,7 +13987,7 @@
       "owners": [
         "src/yuzu/configuration/configure_ui.cpp"
       ],
-      "source_hash": "2fe15201682b387201bcfcbcf22daa7bc47f1a94bbac590693ca7245f79832fd"
+      "source_hash": "bc7c6ee53a3e7f098aad780325d495004d9c9bd5e72beaa2a2cefb5d3bb07b4f"
     },
     "src/yuzu/qml/ConfigureUpdates.qml": {
       "summary": "Configure Updates Qt Quick UI component (SettingsPage). Controls: MouseArea, SettingRow, SettingsButton, SettingsTextField.",
@@ -14340,12 +14028,10 @@
       "summary": "Configure Vibration Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox, SettingsRadioButton, SettingsSpinBox.",
       "keywords": [
         "%",
-        "Cancel",
         "Enable Accurate Vibration",
         "HD rumble",
         "HD Rumble for Pro Controller / Joy-Con and DualSense haptics (RenHDrum).",
         "Not used while HD Rumble is on: the HD Rumble engine paces packets itself. Otherwise, off drops vibrations that arrive less than 15 ms apart.",
-        "OK",
         "Player %1",
         "Press any controller button to vibrate the controller.",
         "Regular rumble",
@@ -14354,6 +14040,7 @@
       ],
       "related": [
         "src/yuzu/configuration/configure_vibration.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
@@ -14364,7 +14051,7 @@
       "owners": [
         "src/yuzu/configuration/configure_vibration.cpp"
       ],
-      "source_hash": "d4d7fd3dae68e67469f0dffc6426ebba4488a4afc3c6fa195388764d5b697f08"
+      "source_hash": "c06461f2657ca82db76dc477f29cd98087e1e07f0e1df7a7f2c3e6f55f7c2dcd"
     },
     "src/yuzu/qml/ConfigureWeb.qml": {
       "summary": "Configure Web Qt Quick UI component (SettingsPage). Controls: SettingsButton, SettingsCheckBox, SettingsTextField.",
@@ -14457,9 +14144,8 @@
       "source_hash": "c176ed742b9d2898f33a2ad85bce65aaaefb02377db991cd16bb54cafe864872"
     },
     "src/yuzu/qml/ControllerAdvancedView.qml": {
-      "summary": "Controller Advanced View Qt Quick UI component (Item). Controls: MouseArea, SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsSlider, SettingsSpinBox.",
+      "summary": "Controller Advanced View Qt Quick UI component (Item). Controls: ExtraButtonComboBox, MouseArea, SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsSlider.",
       "keywords": [
-        "A",
         "A + B",
         "Adds legacy controllers to the Type lists.",
         "Advanced",
@@ -14469,7 +14155,6 @@
         "Auto on Motion",
         "Automatic",
         "Automatic (Joy-Con 2 or PC mouse)",
-        "B",
         "Balanced",
         "Bind each PC mouse or hybrid Joy-Con 1 per player and hand, and test live movement.",
         "Bind Mice & Live Test…",
@@ -14483,14 +14168,7 @@
         "Configure independent PC mice, trackpads, or Joy-Con 1 controllers taped to a mouse for Players 1–4 without a Joy-Con 2.",
         "Controller navigation",
         "Custom / Per-Hand Settings",
-        "Custom chord",
-        "Cycle mouse sensitivity",
-        "D-pad down",
-        "D-pad left",
-        "D-pad right",
-        "D-pad up",
         "Debug Controller",
-        "Default",
         "Disable SDL WGI/XInput",
         "Disables SDL's GUIDE button hack and may affect trigger, rumble and other SDL features.",
         "Dual Hybrid: 2x Joy-Con 1 + 2x PC Mice",
@@ -14518,18 +14196,15 @@
         "Keep motion level horizontally",
         "Keeps scanning for new controllers while the page is open.",
         "Keyboard",
-        "L",
         "L + R",
         "Left hand PC/trackpad sensitivity",
         "Left Joy-Con 2",
-        "Left stick click",
         "Lets a Joy-Con 2 optical sensor move the in-game pointer. You can still use your PC mouse.",
         "Lift-off distance",
         "Light vibration boost",
         "Map mouse clicks to R / ZR",
         "Match the game cursor",
         "Maximum smoothing",
-        "Minus (-)",
         "Mouse",
         "Mouse hand",
         "Mouse input",
@@ -14548,19 +14223,15 @@
         "PC mouse only",
         "PC Mouse, Trackpad & Hybrid",
         "Play a 5-second locating chirp",
-        "Plus (+)",
         "Plus + Minus",
         "Press F9 to toggle PC mouse input. Esc releases the mouse.",
         "Pro Controller 2 vibration strength",
-        "R",
         "Required for CemuhookUDP motion input. Motion / Touch is configured from the Gyro badge on the Controllers view.",
         "Requires restart",
         "Requires restarting Eglantine",
         "Right hand PC/trackpad sensitivity",
         "Right Joy-Con 2",
         "Right Joy-Con 2 only",
-        "Right Joy-Con mouse mode",
-        "Right stick click",
         "Ring 5s",
         "Ring Controller",
         "Scans only when Find Controllers is pressed.",
@@ -14568,10 +14239,8 @@
         "Search only when I press Find Controllers",
         "Show advanced",
         "Single PC Mouse / Laptop Trackpad (Right Hand)",
-        "SL",
         "Smooth mouse movement",
         "Spoof Joy-Con 2 rail-down IMU (recommended for Joy-Con 1 taped to a mouse)",
-        "SR",
         "Standard gyro",
         "Stop",
         "Stop after controllers connect",
@@ -14582,35 +14251,31 @@
         "Swap left and right",
         "Switch 2 Controllers",
         "Switch between one combined Joy-Con 2 pair and two separate controllers.",
-        "Switch mouse hand",
         "Toggle (F9)",
-        "Toggle both Joy-Con motion",
         "Touchscreen",
         "Use Joy-Con 2 as a mouse",
         "Use random Amiibo ID",
         "Use WASD as the left stick",
         "When searching for controllers",
-        "X",
         "X + Y",
-        "Y",
-        "ZL",
-        "ZL + ZR",
-        "ZR"
+        "ZL + ZR"
       ],
       "related": [
         "src/yuzu/qml/ConfigureInput.qml",
+        "src/yuzu/qml/ExtraButtonComboBox.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/qml/SettingsComboBox.qml",
         "src/yuzu/qml/SettingsSlider.qml",
         "src/yuzu/qml/SettingsSpinBox.qml",
+        "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_input.cpp"
       ],
-      "source_hash": "f622c0524ce92663410c38417b411944b519322355afa06e0bc71f2f72f48da9"
+      "source_hash": "b220c3879c2586f3d66d3939ac91de6c6f7e162602abc7b990d8d8e4ee9da2f9"
     },
     "src/yuzu/qml/ControllerCanvas.qml": {
       "summary": "Controller Canvas Qt Quick UI component (Item). Controls: MouseArea.",
@@ -14625,7 +14290,7 @@
       "owners": [
         "src/yuzu/configuration/configure_input.cpp"
       ],
-      "source_hash": "de08c64a0413cc5024438705fb646d2e67a92f643191a558aeeca455358562e5"
+      "source_hash": "457ae7d73fffa3438e4090695052c9e05b8fbcb39c53a5d2c64bfe2ef45ad9a2"
     },
     "src/yuzu/qml/ControllerCatalog.qml": {
       "summary": "Controller Catalog Qt Quick UI component (QtObject).",
@@ -14883,12 +14548,13 @@
         "src/yuzu/qml/LucideIcon.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
+        "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_input.cpp"
       ],
-      "source_hash": "fe20867eceda2b842a39d12d530a90d322c372ad3f7497dfac8d2f426664a061"
+      "source_hash": "09389046a64a152d6c437beef324cde1293a92fae758291589961ccf93fb131f"
     },
     "src/yuzu/qml/ControllerVariants.qml": {
       "summary": "Controller Variants Qt Quick UI component (QtObject).",
@@ -14972,6 +14638,55 @@
       ],
       "source_hash": "2d07798608f99f9c4088c9c61db5d1de0610812c6459ec0b454fd09be440b79a"
     },
+    "src/yuzu/qml/DialogActions.qml": {
+      "summary": "Dialog Actions Qt Quick UI component (RowLayout). Controls: SettingsButton.",
+      "keywords": [
+        "Cancel",
+        "OK"
+      ],
+      "related": [
+        "src/yuzu/qml/AmiiboSettings.qml",
+        "src/yuzu/qml/Checklist.qml",
+        "src/yuzu/qml/ConfigureCamera.qml",
+        "src/yuzu/qml/ConfigureHdRumble.qml",
+        "src/yuzu/qml/ConfigureRingcon.qml",
+        "src/yuzu/qml/ConfigureTas.qml",
+        "src/yuzu/qml/ConfigureTouchscreenAdvanced.qml",
+        "src/yuzu/qml/ConfigureVibration.qml",
+        "src/yuzu/qml/IconChoice.qml",
+        "src/yuzu/qml/IconCrop.qml",
+        "src/yuzu/qml/InstallFiles.qml",
+        "src/yuzu/qml/LimitableInput.qml",
+        "src/yuzu/qml/ModSelect.qml",
+        "src/yuzu/qml/MusicExtract.qml",
+        "src/yuzu/qml/NupEdit.qml",
+        "src/yuzu/qml/NupMetadata.qml",
+        "src/yuzu/qml/NxMetadata.qml",
+        "src/yuzu/qml/ProfileSelect.qml",
+        "src/yuzu/qml/SetPlayTime.qml",
+        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/yuzu.qrc"
+      ],
+      "owners": [
+        "src/yuzu/applets/qt_amiibo_settings.cpp",
+        "src/yuzu/applets/qt_profile_select.cpp",
+        "src/yuzu/checklist_dialog.cpp",
+        "src/yuzu/configuration/configure_camera.cpp",
+        "src/yuzu/configuration/configure_hd_rumble.cpp",
+        "src/yuzu/configuration/configure_ringcon.cpp",
+        "src/yuzu/configuration/configure_tas.cpp",
+        "src/yuzu/configuration/configure_touchscreen_advanced.cpp",
+        "src/yuzu/configuration/configure_vibration.cpp",
+        "src/yuzu/install_dialog.cpp",
+        "src/yuzu/music_extract_dialog.cpp",
+        "src/yuzu/nup_dialogs.cpp",
+        "src/yuzu/nx_metadata_dialog.cpp",
+        "src/yuzu/set_play_time_dialog.cpp",
+        "src/yuzu/util/icon_choice_dialog.cpp",
+        "src/yuzu/util/limitable_input_dialog.cpp"
+      ],
+      "source_hash": "6911e3b388231f1d9a16f198f3c984ace8b88b4f920fdea3bbd10df2c39802ff"
+    },
     "src/yuzu/qml/DirectConnect.qml": {
       "summary": "Direct Connect Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsTextField.",
       "keywords": [
@@ -14995,6 +14710,45 @@
         "src/yuzu/multiplayer/direct_connect.cpp"
       ],
       "source_hash": "c129890e0e9f179d238a9daba3b6df958c2be531adb9b2e895de1d2c0bfa099c"
+    },
+    "src/yuzu/qml/ExtraButtonComboBox.qml": {
+      "summary": "Extra Button Combo Box Qt Quick UI component (SettingsComboBox). Controls: SettingsComboBox.",
+      "keywords": [
+        "A",
+        "B",
+        "Custom chord",
+        "Cycle mouse sensitivity",
+        "D-pad down",
+        "D-pad left",
+        "D-pad right",
+        "D-pad up",
+        "Default",
+        "L",
+        "Left stick click",
+        "Minus (-)",
+        "Plus (+)",
+        "R",
+        "Right Joy-Con mouse mode",
+        "Right stick click",
+        "SL",
+        "SR",
+        "Switch mouse hand",
+        "Toggle both Joy-Con motion",
+        "X",
+        "Y",
+        "ZL",
+        "ZR"
+      ],
+      "related": [
+        "src/yuzu/qml/ConfigureInputAdvanced.qml",
+        "src/yuzu/qml/ControllerAdvancedView.qml",
+        "src/yuzu/qml/SettingsComboBox.qml",
+        "src/yuzu/yuzu.qrc"
+      ],
+      "owners": [
+        "src/yuzu/configuration/configure_input_advanced.cpp"
+      ],
+      "source_hash": "bae6ada36be9c22c7814e42a58fcb903e17ae8d16716e0132a74e9fa4a0f9e0f"
     },
     "src/yuzu/qml/FieldBackground.qml": {
       "summary": "Field Background Qt Quick UI component (Rectangle).",
@@ -15065,7 +14819,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "872736ae1f26695670b2b2f2f8ed0a18d8821bee8f02d2c3ed3d7b44c8acc419"
+      "source_hash": "60850d1ab4e3bd56b3b7e426a163f46602db7a1b44d9a054efe193f95399dda9"
     },
     "src/yuzu/qml/GameDetailsPanel.qml": {
       "summary": "Game Details Panel Qt Quick UI component (Item). Controls: AbstractButton, ArtworkButton, Button, LibraryIconButton, MouseArea, SettingsButton.",
@@ -15106,7 +14860,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "3ae92b0f9c12da7c16b2c4b7e8c7ce5dbdc03be99de2dcf54750d6847ce051a2"
+      "source_hash": "6ca50762b83f6b8835a6d4f063e430585fdaca5e0c98e954b61eed9325b1ab2f"
     },
     "src/yuzu/qml/GameGridView.qml": {
       "summary": "Game Grid View Qt Quick UI component (GridView). Controls: MouseArea.",
@@ -15121,7 +14875,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "92fc4b204b491c4bef946fa7d6062d7756b37fab18dd7f01c9443093b645ed65"
+      "source_hash": "2f3f95e8b6b4625fc85fe2df09a274c25a1f319dea56e35a72625e5246e7b67a"
     },
     "src/yuzu/qml/GameLibrary.qml": {
       "summary": "Game Library Qt Quick UI component (Rectangle).",
@@ -15142,7 +14896,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "76fca133e29fe7b66b778c22c586c1f0db52842148b87375707cce6d6afe2dd8"
+      "source_hash": "d021701a7dd2ddbe78834c63b0cb908f9ed331582b17dfe8d42869accffc75ee"
     },
     "src/yuzu/qml/GameListPlaceholder.qml": {
       "summary": "Game List Placeholder Qt Quick UI component (Rectangle). Controls: MouseArea.",
@@ -15201,7 +14955,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "ef3214fed796031d95ad0ee00563606a6df1d2b2d6c932a87812ace61149a984"
+      "source_hash": "97b042840434968ed1b2c0cb3ab176b85f495afa14917b96530d82a4172abcbd"
     },
     "src/yuzu/qml/HomeCustomizePanel.qml": {
       "summary": "Home Customize Panel Qt Quick UI component (Item). Controls: AbstractButton, ChoiceButton, LibraryIconButton, MouseArea, ResetButton, SettingsButton.",
@@ -15268,7 +15022,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "de90e98dbc8cf1a95a1f134128f553e0463d3d48589153418187806b5fce6f92"
+      "source_hash": "ffb5a38102ef67065d53689faff07a7dbdaa6fb85918482437b4c739637e9c24"
     },
     "src/yuzu/qml/HostRoom.qml": {
       "summary": "Host Room Qt Quick UI component (Rectangle). Controls: FittedCheckBox, SettingsButton, SettingsComboBox, SettingsSpinBox, SettingsTextField, TextArea.",
@@ -15317,39 +15071,34 @@
       "source_hash": "ed59a471d7e25061028039c9954ef4ef78fafa58acf0a546548908e69231f461"
     },
     "src/yuzu/qml/IconChoice.qml": {
-      "summary": "Icon Choice Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsButton.",
-      "keywords": [
-        "Cancel",
-        "OK"
-      ],
+      "summary": "Icon Choice Qt Quick UI component (Rectangle). Controls: MouseArea.",
+      "keywords": [],
       "related": [
-        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/util/icon_choice_dialog.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/util/icon_choice_dialog.cpp"
       ],
-      "source_hash": "dfc1d5d9f3f58260c055848dd7a34786512608f86acbf7c07700f1130b9bdc7d"
+      "source_hash": "6440d9eb8274f1ee65a1a442907d1edb34c12fe11563e9e858eebf06594c3018"
     },
     "src/yuzu/qml/IconCrop.qml": {
-      "summary": "Icon Crop Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsButton, SettingsSlider.",
+      "summary": "Icon Crop Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsSlider.",
       "keywords": [
-        "Cancel",
         "Click or drag to move the square. Zoom to keep a smaller part.",
-        "OK",
         "Zoom:"
       ],
       "related": [
         "src/yuzu/nx_metadata_dialog.cpp",
-        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsSlider.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/nx_metadata_dialog.cpp"
       ],
-      "source_hash": "2be24fae5e76b9b104cd21e628f53d9d51be4a2c2bdd2bf1fb16272f52083379"
+      "source_hash": "9cb28389643208c0b07e0cea0b2b48f5d67c2cdcec52f8602a66c19a7e919f65"
     },
     "src/yuzu/qml/IconDropZone.qml": {
       "summary": "Icon Drop Zone Qt Quick UI component (Item). Controls: MouseArea.",
@@ -15387,23 +15136,22 @@
       "source_hash": "cdb4b0ef442df8f7f92ac5c09edfa2de34fb119308af56e359c56e8fc8fb01cc"
     },
     "src/yuzu/qml/InstallFiles.qml": {
-      "summary": "Install Files Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox.",
+      "summary": "Install Files Qt Quick UI component (Rectangle). Controls: SettingsCheckBox.",
       "keywords": [
-        "Cancel",
         "Install",
         "Installing an Update or DLC will overwrite the previously installed one.",
         "Please confirm these are the files you wish to install."
       ],
       "related": [
         "src/yuzu/install_dialog.cpp",
-        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/install_dialog.cpp"
       ],
-      "source_hash": "be550000d5275afd07327fd0018804050f777f1afa142d60d459e296c737cb59"
+      "source_hash": "98befc6864ddf6b82991e592098abe139ee8bb0aea9c2f48066b7a864fd07af7"
     },
     "src/yuzu/qml/LibraryColors.qml": {
       "summary": "Library Colors Qt Quick UI component (QtObject).",
@@ -15431,13 +15179,10 @@
       "source_hash": "83dc3d04b2ca3402f1c0ac3e5ede7d9763c4b2a546208c5590b1a2de79affded"
     },
     "src/yuzu/qml/LimitableInput.qml": {
-      "summary": "Limitable Input Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsTextField.",
-      "keywords": [
-        "Cancel",
-        "OK"
-      ],
+      "summary": "Limitable Input Qt Quick UI component (Rectangle). Controls: SettingsTextField.",
+      "keywords": [],
       "related": [
-        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsTextField.qml",
         "src/yuzu/util/limitable_input_dialog.cpp",
         "src/yuzu/yuzu.qrc"
@@ -15445,7 +15190,7 @@
       "owners": [
         "src/yuzu/util/limitable_input_dialog.cpp"
       ],
-      "source_hash": "90dab7470979a40c7332d32a72c7dbc3673782e25ccd46ba3d74bf0e514873df"
+      "source_hash": "cbab0ec834cb9cd2288c2c38271348551750dc20300c066f65a15d2b7d8201c8"
     },
     "src/yuzu/qml/LoadingScreen.qml": {
       "summary": "Loading Screen Qt Quick UI component (Rectangle).",
@@ -15555,20 +15300,34 @@
       ],
       "source_hash": "1758f9cde574fc02bf2ddc0bf21fe271c5b77f364eaf174bad0a90ee32b804fe"
     },
+    "src/yuzu/qml/MetadataField.qml": {
+      "summary": "Metadata Field Qt Quick UI component (SettingsTextField). Controls: SettingsTextField.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/qml/NupEdit.qml",
+        "src/yuzu/qml/NupMetadata.qml",
+        "src/yuzu/qml/NxMetadata.qml",
+        "src/yuzu/qml/SettingsTextField.qml",
+        "src/yuzu/yuzu.qrc"
+      ],
+      "owners": [
+        "src/yuzu/nup_dialogs.cpp",
+        "src/yuzu/nx_metadata_dialog.cpp"
+      ],
+      "source_hash": "53d75ce3e1439a6fe3edc53d52cacb134d2b9c7099b10fad036abc0b50a65496"
+    },
     "src/yuzu/qml/ModSelect.qml": {
-      "summary": "Mod Select Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox.",
+      "summary": "Mod Select Qt Quick UI component (Rectangle). Controls: SettingsCheckBox.",
       "keywords": [
-        "Cancel",
-        "OK",
         "The specified folder or archive contains the following mods. Select which ones to install."
       ],
       "related": [
-        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [],
-      "source_hash": "a653ca86c88929a5201d767f3aff51d857324d86ed74a35657eba2597e1edaa5"
+      "source_hash": "318e39a65772bdfb631077164b1e2c68a157a156897445a8d6a206707b6deb94"
     },
     "src/yuzu/qml/ModerationDialog.qml": {
       "summary": "Moderation Dialog Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsButton.",
@@ -15595,7 +15354,6 @@
       "summary": "Music Extract Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsRadioButton, SettingsTextField.",
       "keywords": [
         "Browse...",
-        "Cancel",
         "Choose...",
         "Cover art:",
         "Encoding:",
@@ -15610,6 +15368,7 @@
       ],
       "related": [
         "src/yuzu/music_extract_dialog.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/FormLabel.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
@@ -15621,7 +15380,7 @@
       "owners": [
         "src/yuzu/music_extract_dialog.cpp"
       ],
-      "source_hash": "0e5ae1834bebdaf1e9ce9da2e65be701452378d148c3ce05a2ca10390da86ba1"
+      "source_hash": "86051cbde1374edd6f17c4d2de14e4b8954414fa9a76b694f6e565af8cee8640"
     },
     "src/yuzu/qml/NewUser.qml": {
       "summary": "New User Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsTextField.",
@@ -15647,9 +15406,8 @@
       "source_hash": "961015f01576ed73933b8da56b7de1bd659c1e1e58e86ab852528cc76a6d3614"
     },
     "src/yuzu/qml/NupEdit.qml": {
-      "summary": "Nup Edit Qt Quick UI component (Rectangle). Controls: IconButton, SettingsButton, SettingsTextField.",
+      "summary": "Nup Edit Qt Quick UI component (Rectangle). Controls: IconButton, SettingsTextField.",
       "keywords": [
-        "Cancel",
         "e.g. 1.2.0",
         "Empty fields remove that metadata. The change is written in place; game data is untouched.",
         "Icon",
@@ -15666,17 +15424,19 @@
       ],
       "related": [
         "src/yuzu/nup_dialogs.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/FormLabel.qml",
         "src/yuzu/qml/IconButton.qml",
+        "src/yuzu/qml/MetadataField.qml",
         "src/yuzu/qml/NupIconEditor.qml",
-        "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsTextField.qml",
+        "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/nup_dialogs.cpp"
       ],
-      "source_hash": "06d03d3f87ce1b9a5a6d201d236e5932504b91b9683571d8ad7d9593e86f6613"
+      "source_hash": "2b95e2f9b8b816f46ff6873c85d66db0c67156f45cebb9f36a5c4a500824b4bc"
     },
     "src/yuzu/qml/NupIconEditor.qml": {
       "summary": "Nup Icon Editor Qt Quick UI component (RowLayout). Controls: SettingsButton.",
@@ -15698,9 +15458,8 @@
       "source_hash": "b281e9d52b9d921d2536bf068776a019be52f5f9566100bbb9a99bfd93eebba8"
     },
     "src/yuzu/qml/NupMetadata.qml": {
-      "summary": "Nup Metadata Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox, SettingsRadioButton, SettingsTextField.",
+      "summary": "Nup Metadata Qt Quick UI component (Rectangle). Controls: SettingsCheckBox, SettingsRadioButton, SettingsTextField.",
       "keywords": [
-        "Cancel",
         "Convert",
         "e.g. 1.2.0",
         "Icon",
@@ -15715,18 +15474,20 @@
       ],
       "related": [
         "src/yuzu/nup_dialogs.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/FormLabel.qml",
+        "src/yuzu/qml/MetadataField.qml",
         "src/yuzu/qml/NupIconEditor.qml",
-        "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/qml/SettingsRadioButton.qml",
         "src/yuzu/qml/SettingsTextField.qml",
+        "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/nup_dialogs.cpp"
       ],
-      "source_hash": "0f6c3525c474a04cc35827e4705ec97c349fd21528aecdf40d929bd52c72a3a2"
+      "source_hash": "7ca789a9f6eca6f7dc330215e19ff9853653fbc21a56e7bfb9369d3126d00bce"
     },
     "src/yuzu/qml/NupProgress.qml": {
       "summary": "Nup Progress Qt Quick UI component (Rectangle). Controls: SettingsButton.",
@@ -15745,9 +15506,8 @@
       "source_hash": "121dec7385b425345dd8202b006bbe56533422a8b508c132532ce9ad95f8f4b3"
     },
     "src/yuzu/qml/NxMetadata.qml": {
-      "summary": "Nx Metadata Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsComboBox, SettingsTextField.",
+      "summary": "Nx Metadata Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsComboBox.",
       "keywords": [
-        "Cancel",
         "Choose Image...",
         "Icon:",
         "Publisher:",
@@ -15759,17 +15519,19 @@
       ],
       "related": [
         "src/yuzu/nx_metadata_dialog.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/FormLabel.qml",
         "src/yuzu/qml/IconDropZone.qml",
+        "src/yuzu/qml/MetadataField.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsComboBox.qml",
-        "src/yuzu/qml/SettingsTextField.qml",
+        "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/nx_metadata_dialog.cpp"
       ],
-      "source_hash": "589c1e5b4c1af02b840816bcc05f4b3ccfb30d7bd18f001767e5c3dd1182b155"
+      "source_hash": "f67305a97799d2c110af628972ce974d71ee8bb16e7232507ab97132d7743c6a"
     },
     "src/yuzu/qml/OverlayDialog.qml": {
       "summary": "Overlay Dialog Qt Quick UI component (Rectangle). Controls: Button, OverlayButton.",
@@ -15820,7 +15582,7 @@
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [],
-      "source_hash": "568f91902881caa7669221a4ea47f9c48aa16ecba27eacec233bb29977fdc354"
+      "source_hash": "7f47a0b649997eb2a2d973b77732ec392085ed4fcf06bad44de765d3b0a779a6"
     },
     "src/yuzu/qml/PerformanceVendorPage.qml": {
       "summary": "Performance Vendor Page Qt Quick UI component (Item). Controls: PerformanceFeatureRow, SettingsButton.",
@@ -15919,21 +15681,19 @@
       "source_hash": "597322377f12f6968fcb0270b31a17b9a52e0417e311d45784b7b631c7808bd8"
     },
     "src/yuzu/qml/ProfileSelect.qml": {
-      "summary": "Profile Select Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsButton.",
+      "summary": "Profile Select Qt Quick UI component (Rectangle). Controls: MouseArea.",
       "keywords": [
-        "Cancel",
-        "OK",
         "Users"
       ],
       "related": [
         "src/yuzu/applets/qt_profile_select.cpp",
-        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/applets/qt_profile_select.cpp"
       ],
-      "source_hash": "2041ed14732d72403db2d669ae4d22e5c9c7d112c571c1d9282b6556e03935f7"
+      "source_hash": "0946393659954dbb11cad15f6c106ed6eeb189782e7d1c4095b04e2c01efe50f"
     },
     "src/yuzu/qml/ProfileSwitcher.qml": {
       "summary": "Profile Switcher Qt Quick UI component (Rectangle). Controls: MouseArea.",
@@ -15952,7 +15712,7 @@
       "owners": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
-      "source_hash": "70fa80e2390d2fd6239affe086dc29153caf15593854fef91f678fd6dc778698"
+      "source_hash": "dc00d5168283a8b6e24a9c3376f911f5b2f58831ad904d82d78ba2e97f184f0e"
     },
     "src/yuzu/qml/ProgressDialog.qml": {
       "summary": "Progress Dialog Qt Quick UI component (Rectangle). Controls: SettingsButton.",
@@ -16050,7 +15810,7 @@
       "owners": [
         "src/yuzu/quick_start_dialog.cpp"
       ],
-      "source_hash": "18fbbed519ef02b87f7ac139444a36097c4f2bec92e8520190486ddbbbf8dec6"
+      "source_hash": "973e8431c0f563c2686a1d5e6ac9fe4131694878cf76f1eb0475798562366972"
     },
     "src/yuzu/qml/RecommendedSettings.qml": {
       "summary": "Recommended Settings Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox.",
@@ -16195,16 +15955,14 @@
       "source_hash": "b9007cfaee4298133b8c4969d98720de0c846cd8c023917dce9fe698ec77db65"
     },
     "src/yuzu/qml/SetPlayTime.qml": {
-      "summary": "Set Play Time Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsSpinBox.",
+      "summary": "Set Play Time Qt Quick UI component (Rectangle). Controls: SettingsSpinBox.",
       "keywords": [
-        "Cancel",
         "Hours:",
         "Minutes:",
-        "OK",
         "Seconds:"
       ],
       "related": [
-        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsSpinBox.qml",
         "src/yuzu/set_play_time_dialog.cpp",
         "src/yuzu/yuzu.qrc"
@@ -16262,10 +16020,8 @@
       "related": [
         "src/yuzu/qml/About.qml",
         "src/yuzu/qml/AddBranch.qml",
-        "src/yuzu/qml/AmiiboSettings.qml",
         "src/yuzu/qml/CalibrationConfiguration.qml",
         "src/yuzu/qml/ChatRoomView.qml",
-        "src/yuzu/qml/Checklist.qml",
         "src/yuzu/qml/ClientRoom.qml",
         "src/yuzu/qml/ConfigureCamera.qml",
         "src/yuzu/qml/ConfigureDebugTab.qml",
@@ -16297,32 +16053,25 @@
         "src/yuzu/qml/CrashReportDialog.qml",
         "src/yuzu/qml/DataManager.qml",
         "src/yuzu/qml/Dependencies.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/DirectConnect.qml",
         "src/yuzu/qml/GameCarouselView.qml",
         "src/yuzu/qml/GameDetailsPanel.qml",
         "src/yuzu/qml/HomeCustomizePanel.qml",
         "src/yuzu/qml/HostRoom.qml",
-        "src/yuzu/qml/IconChoice.qml",
-        "src/yuzu/qml/IconCrop.qml",
         "src/yuzu/qml/InputBindingButton.qml",
-        "src/yuzu/qml/InstallFiles.qml",
-        "src/yuzu/qml/LimitableInput.qml",
         "src/yuzu/qml/Lobby.qml",
         "src/yuzu/qml/MessageBox.qml",
-        "src/yuzu/qml/ModSelect.qml",
         "src/yuzu/qml/ModerationDialog.qml",
         "src/yuzu/qml/MusicExtract.qml",
         "src/yuzu/qml/NewUser.qml",
-        "src/yuzu/qml/NupEdit.qml",
         "src/yuzu/qml/NupIconEditor.qml",
-        "src/yuzu/qml/NupMetadata.qml",
         "src/yuzu/qml/NupProgress.qml",
         "src/yuzu/qml/NxMetadata.qml",
         "src/yuzu/qml/PerformanceVendorPage.qml",
         "src/yuzu/qml/PostProcessing.qml",
         "src/yuzu/qml/ProfileAvatar.qml",
         "src/yuzu/qml/ProfileDeleteConfirm.qml",
-        "src/yuzu/qml/ProfileSelect.qml",
         "src/yuzu/qml/ProgressDialog.qml",
         "src/yuzu/qml/QuickStart.qml",
         "src/yuzu/qml/RecommendedSettings.qml",
@@ -16330,7 +16079,6 @@
         "src/yuzu/qml/RenHDrumWarning.qml",
         "src/yuzu/qml/SentReportsDialog.qml",
         "src/yuzu/qml/SequenceDialog.qml",
-        "src/yuzu/qml/SetPlayTime.qml",
         "src/yuzu/qml/SettingsFooter.qml",
         "src/yuzu/qml/ShaderWarm.qml",
         "src/yuzu/qml/TesterBuild.qml",
@@ -16341,10 +16089,7 @@
       ],
       "owners": [
         "src/yuzu/about_dialog.cpp",
-        "src/yuzu/applets/qt_amiibo_settings.cpp",
         "src/yuzu/applets/qt_controller.cpp",
-        "src/yuzu/applets/qt_profile_select.cpp",
-        "src/yuzu/checklist_dialog.cpp",
         "src/yuzu/configuration/configure_camera.cpp",
         "src/yuzu/configuration/configure_debug_tab.cpp",
         "src/yuzu/configuration/configure_filesystem.cpp",
@@ -16372,7 +16117,6 @@
         "src/yuzu/crash_report_dialog.cpp",
         "src/yuzu/data_dialog.cpp",
         "src/yuzu/deps_dialog.cpp",
-        "src/yuzu/install_dialog.cpp",
         "src/yuzu/multiplayer/client_room.cpp",
         "src/yuzu/multiplayer/direct_connect.cpp",
         "src/yuzu/multiplayer/host_room.cpp",
@@ -16383,13 +16127,10 @@
         "src/yuzu/nx_metadata_dialog.cpp",
         "src/yuzu/quick_start_dialog.cpp",
         "src/yuzu/recommended_settings_dialog.cpp",
-        "src/yuzu/set_play_time_dialog.cpp",
         "src/yuzu/shader_warm_dialog.cpp",
         "src/yuzu/updater/tester_build_dialog.cpp",
         "src/yuzu/updater/update_dialog.cpp",
         "src/yuzu/updater/version_manager_dialog.cpp",
-        "src/yuzu/util/icon_choice_dialog.cpp",
-        "src/yuzu/util/limitable_input_dialog.cpp",
         "src/yuzu/util/qml_message_box.cpp",
         "src/yuzu/util/qml_progress_dialog.cpp"
       ],
@@ -16571,6 +16312,7 @@
         "src/yuzu/qml/ConfigureUi.qml",
         "src/yuzu/qml/ControllerAdvancedView.qml",
         "src/yuzu/qml/ControllerSelector.qml",
+        "src/yuzu/qml/ExtraButtonComboBox.qml",
         "src/yuzu/qml/FieldBackground.qml",
         "src/yuzu/qml/HostRoom.qml",
         "src/yuzu/qml/MessageBox.qml",
@@ -16603,7 +16345,7 @@
         "src/yuzu/quick_start_dialog.cpp",
         "src/yuzu/util/qml_message_box.cpp"
       ],
-      "source_hash": "28dff8e583fec615521f2251d6b8b7369a507a53b4ce84bc3a26d5dfa5d89cee"
+      "source_hash": "61bf9eecc0a0b7de83be93da6045e65f6e2e0c847f80699ede31aa4ed09c57fb"
     },
     "src/yuzu/qml/SettingsContextMenu.qml": {
       "summary": "Settings Context Menu Qt Quick UI component (C.Popup). Controls: MouseArea.",
@@ -16643,6 +16385,7 @@
       "keywords": [],
       "related": [
         "src/yuzu/configuration/settings_frame.cpp",
+        "src/yuzu/qml/SettingsNavigationHandler.qml",
         "src/yuzu/qml/SettingsSearchField.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
@@ -16650,7 +16393,20 @@
       "owners": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
-      "source_hash": "e1ff01527be3e12c03bd28d50b3fa909e7d27280d53a774cdf4ddeb9db57824d"
+      "source_hash": "2f123b6236d9423709eb229e060674fe3850d7e7fa29d0eeda016dbd2a5c6188"
+    },
+    "src/yuzu/qml/SettingsNavigationHandler.qml": {
+      "summary": "Settings Navigation Handler Qt Quick UI component (TapHandler). Controls: TapHandler.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/qml/SettingsFrameTabs.qml",
+        "src/yuzu/qml/SettingsSidebar.qml",
+        "src/yuzu/yuzu.qrc"
+      ],
+      "owners": [
+        "src/yuzu/configuration/settings_frame.cpp"
+      ],
+      "source_hash": "f4e4244718806ae548c4142288ba913faee0f1f9ae3ba3d13d05c455a636ac70"
     },
     "src/yuzu/qml/SettingsPage.qml": {
       "summary": "Settings Page Qt Quick UI component (Item).",
@@ -16779,20 +16535,21 @@
       "source_hash": "0a5c7863105fc78756ccc2af73c08c50837326ad2740c244ea5fe0d7e081dc27"
     },
     "src/yuzu/qml/SettingsSidebar.qml": {
-      "summary": "Settings Sidebar Qt Quick UI component (Rectangle). Controls: MouseArea, TapHandler.",
+      "summary": "Settings Sidebar Qt Quick UI component (Rectangle). Controls: MouseArea.",
       "keywords": [
         "No profile",
         "Switch user"
       ],
       "related": [
         "src/yuzu/configuration/settings_frame.cpp",
+        "src/yuzu/qml/SettingsNavigationHandler.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
-      "source_hash": "bb42e50b6b4c4d72a0d372f1bc8a47a8028bcdd4d05c3e8538fb40bda0638fb4"
+      "source_hash": "1f67515b011442894a1f45737b348c17a6345897f64e38c30d1fcd25797d78de"
     },
     "src/yuzu/qml/SettingsSlider.qml": {
       "summary": "Settings Slider Qt Quick UI component (C.Slider). Controls: Slider.",
@@ -16898,11 +16655,11 @@
         "src/yuzu/qml/LimitableInput.qml",
         "src/yuzu/qml/Lobby.qml",
         "src/yuzu/qml/MessageBox.qml",
+        "src/yuzu/qml/MetadataField.qml",
         "src/yuzu/qml/MusicExtract.qml",
         "src/yuzu/qml/NewUser.qml",
         "src/yuzu/qml/NupEdit.qml",
         "src/yuzu/qml/NupMetadata.qml",
-        "src/yuzu/qml/NxMetadata.qml",
         "src/yuzu/qml/PerGameInfo.qml",
         "src/yuzu/qml/PostProcessing.qml",
         "src/yuzu/qml/SettingRow.qml",
@@ -16926,7 +16683,6 @@
         "src/yuzu/multiplayer/lobby.cpp",
         "src/yuzu/music_extract_dialog.cpp",
         "src/yuzu/nup_dialogs.cpp",
-        "src/yuzu/nx_metadata_dialog.cpp",
         "src/yuzu/updater/version_manager_dialog.cpp",
         "src/yuzu/util/limitable_input_dialog.cpp",
         "src/yuzu/util/qml_message_box.cpp"
@@ -17036,7 +16792,7 @@
       "owners": [
         "src/yuzu/util/qml_status_bar.cpp"
       ],
-      "source_hash": "4964e8d2ed97c6b513a3ecf4b7bec69b575c30ec0bf06d299a3c7f23e0217906"
+      "source_hash": "b7c44e980daa70f5575efee5e0e3773871ab6ee2180d89971b69a05d0f64bc17"
     },
     "src/yuzu/qml/TesterBuild.qml": {
       "summary": "Tester Build Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox, TextArea, ToolButton.",
@@ -17131,7 +16887,7 @@
       "owners": [
         "src/yuzu/updater/version_manager_dialog.cpp"
       ],
-      "source_hash": "c557686e9f2d577ae2bf950f4d035515c302b2fec8fb1aeefbf5f0699926af9c"
+      "source_hash": "449ebf48e50c1b3863414a82034d0a4677a383c7d2c31c69824896a8d7384c13"
     },
     "src/yuzu/qml/WebApplet.qml": {
       "summary": "Web Applet Qt Quick UI component (Item).",
@@ -17461,7 +17217,7 @@
         "src/yuzu/tests/game_library_ui.h"
       ],
       "owners": [],
-      "source_hash": "9768ca81056fcc715b77e5c45ec2dbfff58960cd60722e157bd7f09f1cc99e2e"
+      "source_hash": "37cb157f2a9d96866018ae7a446c580039ae64c6c49fd3692b3da7c17c087ee3"
     },
     "src/yuzu/tests/game_library_ui.h": {
       "summary": "game library ui desktop UI test declarations.",
@@ -17470,7 +17226,7 @@
         "src/yuzu/tests/game_library_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "e46d70712cda68809099e389b1e712df9abfae31cb9032fab2d119afb2709ae7"
+      "source_hash": "cb9280f9759d1756b0ca9101070f6b95132c008a2423ac1fcfdb5c60518e32cf"
     },
     "src/yuzu/tests/hardware_warning_ui.cpp": {
       "summary": "hardware warning ui desktop UI test implementation.",
@@ -17516,7 +17272,6 @@
         "Backend and V-Cache pinning",
         "Clocks & Memory",
         "CPU",
-        "GPU accuracy",
         "Memory layout and cold hint"
       ],
       "related": [
@@ -17531,11 +17286,18 @@
         "src/yuzu/qml/ConfigureGraphics.qml",
         "src/yuzu/qml/ConfigureGraphicsAdvanced.qml",
         "src/yuzu/qml/ConfigureGraphicsExtensions.qml",
+        "src/yuzu/qml/ConfigureHotkeys.qml",
+        "src/yuzu/qml/ConfigureInputAdvanced.qml",
         "src/yuzu/qml/ConfigureInputPerGame.qml",
         "src/yuzu/qml/ConfigureShaders.qml",
         "src/yuzu/qml/ConfigureSystem.qml",
         "src/yuzu/qml/ConfigureUi.qml",
+        "src/yuzu/qml/ControllerAdvancedView.qml",
         "src/yuzu/qml/ControllerCanvas.qml",
+        "src/yuzu/qml/ControllerSetupWizard.qml",
+        "src/yuzu/qml/NupEdit.qml",
+        "src/yuzu/qml/NupMetadata.qml",
+        "src/yuzu/qml/NxMetadata.qml",
         "src/yuzu/qml/PerGameInfo.qml",
         "src/yuzu/qml/ProfileSwitcher.qml",
         "src/yuzu/qml/SettingsCard.qml",
@@ -17548,7 +17310,7 @@
         "src/yuzu/tests/qml_menu_ui.h"
       ],
       "owners": [],
-      "source_hash": "49619a5ab8651394c297dd1d246cb25ebc0d028fd3ac1a111b85f840910646e0"
+      "source_hash": "80e04a56603672042347bd6d31529000c987a4f75a6a546510163ccaef6464c2"
     },
     "src/yuzu/tests/qml_menu_ui.h": {
       "summary": "qml menu ui desktop UI test declarations.",
@@ -17557,7 +17319,7 @@
         "src/yuzu/tests/qml_menu_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "49adf8f3a4a28d71ccebb7bd150b00f2070db351c048be45f585523b5950dddf"
+      "source_hash": "0ee851b373ae6c625ccc17b3e715715813ca3bb6c95885ca4ecb9675dfe53619"
     },
     "src/yuzu/tests/qml_tab_ui.cpp": {
       "summary": "qml tab ui desktop UI test implementation.",
@@ -17567,7 +17329,7 @@
         "src/yuzu/tests/qml_tab_ui.h"
       ],
       "owners": [],
-      "source_hash": "6cbfc6cbfd9fffd55356ef1ecf8d787d6116959d0271d458bfce7a15222ad227"
+      "source_hash": "3428671814258529a2cc76031edeee5de9b4638cf8c5fb82beedb306f011514c"
     },
     "src/yuzu/tests/qml_tab_ui.h": {
       "summary": "qml tab ui desktop UI test declarations.",
@@ -17576,7 +17338,7 @@
         "src/yuzu/tests/qml_tab_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "1c3173f75c3680c748ffc1487fd4529c476ccf3a2a87a3c226c7b1120af22c79"
+      "source_hash": "f4418523bd0335c853f3a11c189c8a4411375bf90a00ef4aae82bccd6b40bd3b"
     },
     "src/yuzu/tests/quick_start_ui.cpp": {
       "summary": "quick start ui desktop UI test implementation.",
@@ -17662,6 +17424,13 @@
       "owners": [],
       "source_hash": "58866a2ea701757281e0fe71a00db242e54d6bf310f7259e94ad8c2267e16c4f"
     },
+    "src/yuzu/updater/child_environment.h": {
+      "summary": "child environment desktop frontend declarations.",
+      "keywords": [],
+      "related": [],
+      "owners": [],
+      "source_hash": "16ce068c490a6f2c8efd4a37edb5801b802c1f46d5364123c18949e2f342bacc"
+    },
     "src/yuzu/updater/download.cpp": {
       "summary": "download desktop frontend implementation.",
       "keywords": [],
@@ -17710,7 +17479,7 @@
         "src/yuzu/updater/tester_build_dialog.h"
       ],
       "owners": [],
-      "source_hash": "0fbbeba2bab3bcdf772beb587324ff9369fc37029f770677790d242805f1efe9"
+      "source_hash": "4a85276d92ff203e4c4edcf56b51f5dcc39ee87b36ceee0d8329bc06ec931917"
     },
     "src/yuzu/updater/tester_build_dialog.h": {
       "summary": "tester build dialog desktop frontend declarations. Types: TesterBuildDialog.",
@@ -17749,7 +17518,7 @@
         "src/yuzu/updater/tester_build_launcher.h"
       ],
       "owners": [],
-      "source_hash": "4f3c5ba901336966fb949bceb75cd7554d9fab804b8517521fe143db60b3540f"
+      "source_hash": "cd072a163047aa1621805b88ffe5f66b2bc24a8a502901309a5d10a962843b46"
     },
     "src/yuzu/updater/tester_build_launcher.h": {
       "summary": "tester build launcher desktop frontend declarations. Types: CallerProcess, RemoteResult.",
@@ -17966,7 +17735,7 @@
         "src/yuzu/updater/update_dialog.h"
       ],
       "owners": [],
-      "source_hash": "a7f220a29bc36b391adef73264be53e09987cc036058553bac8ed18dcdfd3825"
+      "source_hash": "3e46436fd8aca63ffdcd34527e37291f46d7d7087170781fedc3c79a479fbe92"
     },
     "src/yuzu/updater/update_dialog.h": {
       "summary": "update dialog desktop frontend declarations. Types: UpdateDialog.",
@@ -18544,8 +18313,10 @@
         "CrashReportDialog.qml",
         "DataManager.qml",
         "Dependencies.qml",
+        "DialogActions.qml",
         "DirectConnect.qml",
         "eglantine.ico",
+        "ExtraButtonComboBox.qml",
         "FieldBackground.qml",
         "FittedCheckBox.qml",
         "FormLabel.qml",
@@ -18575,6 +18346,7 @@
         "MenuBar.qml",
         "MenuPopup.qml",
         "MessageBox.qml",
+        "MetadataField.qml",
         "mixed-dark.png",
         "mixed-light.png",
         "ModerationDialog.qml",
@@ -18652,7 +18424,9 @@
         "qml/CrashReportDialog.qml",
         "qml/DataManager.qml",
         "qml/Dependencies.qml",
+        "qml/DialogActions.qml",
         "qml/DirectConnect.qml",
+        "qml/ExtraButtonComboBox.qml",
         "qml/FieldBackground.qml",
         "qml/FittedCheckBox.qml",
         "qml/FormLabel.qml",
@@ -18682,6 +18456,7 @@
         "qml/MenuBar.qml",
         "qml/MenuPopup.qml",
         "qml/MessageBox.qml",
+        "qml/MetadataField.qml",
         "qml/ModerationDialog.qml",
         "qml/ModSelect.qml",
         "qml/MusicExtract.qml",
@@ -18718,6 +18493,7 @@
         "qml/SettingsContextMenu.qml",
         "qml/SettingsFooter.qml",
         "qml/SettingsFrameTabs.qml",
+        "qml/SettingsNavigationHandler.qml",
         "qml/SettingsPage.qml",
         "qml/SettingsProgressBar.qml",
         "qml/SettingsRadioButton.qml",
@@ -18755,6 +18531,7 @@
         "SettingsContextMenu.qml",
         "SettingsFooter.qml",
         "SettingsFrameTabs.qml",
+        "SettingsNavigationHandler.qml",
         "SettingsPage.qml",
         "SettingsProgressBar.qml",
         "SettingsRadioButton.qml",
@@ -18834,7 +18611,9 @@
         "src/yuzu/qml/CrashReportDialog.qml",
         "src/yuzu/qml/DataManager.qml",
         "src/yuzu/qml/Dependencies.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/DirectConnect.qml",
+        "src/yuzu/qml/ExtraButtonComboBox.qml",
         "src/yuzu/qml/FieldBackground.qml",
         "src/yuzu/qml/FittedCheckBox.qml",
         "src/yuzu/qml/FormLabel.qml",
@@ -18864,6 +18643,7 @@
         "src/yuzu/qml/MenuBar.qml",
         "src/yuzu/qml/MenuPopup.qml",
         "src/yuzu/qml/MessageBox.qml",
+        "src/yuzu/qml/MetadataField.qml",
         "src/yuzu/qml/ModSelect.qml",
         "src/yuzu/qml/ModerationDialog.qml",
         "src/yuzu/qml/MusicExtract.qml",
@@ -18900,6 +18680,7 @@
         "src/yuzu/qml/SettingsContextMenu.qml",
         "src/yuzu/qml/SettingsFooter.qml",
         "src/yuzu/qml/SettingsFrameTabs.qml",
+        "src/yuzu/qml/SettingsNavigationHandler.qml",
         "src/yuzu/qml/SettingsPage.qml",
         "src/yuzu/qml/SettingsProgressBar.qml",
         "src/yuzu/qml/SettingsRadioButton.qml",
@@ -18922,7 +18703,7 @@
         "src/yuzu/qml/WebApplet.qml"
       ],
       "owners": [],
-      "source_hash": "c1690d95eeb5d277875dd0032bff5fb28955d36fc9b378acedcc89a5ab052d72"
+      "source_hash": "8771b9d5694abe30961ed4049bff3cd63b7b030d254d4fdfecc00994b40f02b2"
     }
   }
 }

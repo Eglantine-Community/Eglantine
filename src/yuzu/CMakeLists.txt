@@ -76,6 +76,8 @@ add_executable(yuzu
     configuration/configure_search.h
     configuration/qml_tab.cpp
     configuration/qml_tab.h
+    configuration/input_binding.cpp
+    configuration/input_binding.h
     configuration/setting_row.cpp
     configuration/setting_row.h
     configuration/settings_frame.cpp
@@ -122,7 +124,10 @@ add_executable(yuzu
     qml/PerformanceVendorPage.qml
     qml/InputBindingButton.qml
     qml/SettingRow.qml
+    qml/DialogActions.qml
+    qml/ExtraButtonComboBox.qml
     qml/FieldBackground.qml
+    qml/MetadataField.qml
     qml/ControlToolTip.qml
     qml/FormLabel.qml
     qml/FittedCheckBox.qml
@@ -465,6 +470,7 @@ if (ENABLE_UPDATE_CHECKER)
     target_compile_definitions(yuzu PUBLIC ENABLE_UPDATE_CHECKER)
     target_sources(yuzu PRIVATE
         updater/tester_build_dialog.cpp updater/tester_build_dialog.h
+        updater/child_environment.h
         updater/tester_build_launcher.cpp updater/tester_build_launcher.h
         updater/tester_build_monitor.cpp updater/tester_build_monitor.h
         configuration/configure_updates.cpp configuration/configure_updates.h

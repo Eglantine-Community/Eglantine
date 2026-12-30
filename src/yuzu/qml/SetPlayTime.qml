@@ -13,8 +13,8 @@ Rectangle {
     focus: true
 
     Keys.onEscapePressed: dialog.reject()
-    Keys.onReturnPressed: okButton.clicked()
-    Keys.onEnterPressed: okButton.clicked()
+    Keys.onReturnPressed: dialog.accept()
+    Keys.onEnterPressed: dialog.accept()
 
     ColumnLayout {
         anchors.fill: parent
@@ -76,26 +76,8 @@ Rectangle {
             Layout.fillHeight: true
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                id: okButton
-                objectName: "okButton"
-                text: qsTr("OK")
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
+        DialogActions {
+            targetDialog: dialog
         }
     }
 }

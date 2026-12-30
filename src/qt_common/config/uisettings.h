@@ -94,7 +94,7 @@ struct IconPercentRange {
 };
 
 inline constexpr IconPercentRange TreeIconPercent{5, 10, 20};
-inline constexpr IconPercentRange GridIconPercent{10, 20, 35};
+inline constexpr IconPercentRange GridIconPercent{10, 14, 35};
 inline constexpr IconPercentRange CarouselIconPercent{30, 60, 90};
 
 constexpr IconPercentRange IconRange(Settings::GameListMode mode) {

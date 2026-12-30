@@ -83,17 +83,6 @@ void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builde
         remaining_ids.push_back(setting->Id());
     }
 
-    const auto take = [&](u32 id, std::vector<ConfigurationShared::SettingRow*>& dest,
-                          const QString& group) {
-        const auto it = built.find(id);
-        if (it == built.end()) {
-            return;
-        }
-        it->second->SetSearchGroup(group);
-        dest.push_back(it->second);
-        built.erase(it);
-    };
-
     const QString accuracy_group = tr("Accuracy & Synchronization");
     const std::array accuracy_order{
         Settings::values.gpu_accuracy.Id(),
@@ -105,7 +94,7 @@ void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builde
         Settings::values.enable_buffer_history.Id(),
     };
     for (const u32 id : accuracy_order) {
-        take(id, accuracy_rows_, accuracy_group);
+        ConfigurationShared::TakeSettingRow(built, id, accuracy_rows_, accuracy_group);
     }
 
     const QString texture_group = tr("Textures & Filtering");
@@ -116,7 +105,7 @@ void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builde
         Settings::values.nvn_smart_bc.Id(),
     };
     for (const u32 id : texture_order) {
-        take(id, texture_rows_, texture_group);
+        ConfigurationShared::TakeSettingRow(built, id, texture_rows_, texture_group);
     }
 
     const QString video_group = tr("Video & Frame Pacing");
@@ -126,7 +115,7 @@ void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builde
         Settings::values.frame_pacing_mode.Id(),
     };
     for (const u32 id : video_order) {
-        take(id, video_rows_, video_group);
+        ConfigurationShared::TakeSettingRow(built, id, video_rows_, video_group);
     }
 
     const QString vram_group = tr("VRAM & Compatibility");
@@ -138,11 +127,11 @@ void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builde
         Settings::values.enable_compute_pipelines.Id(),
     };
     for (const u32 id : vram_order) {
-        take(id, vram_rows_, vram_group);
+        ConfigurationShared::TakeSettingRow(built, id, vram_rows_, vram_group);
     }
 
     for (const u32 id : remaining_ids) {
-        take(id, vram_rows_, vram_group);
+        ConfigurationShared::TakeSettingRow(built, id, vram_rows_, vram_group);
     }
 
     if (compute_row_ != nullptr) {

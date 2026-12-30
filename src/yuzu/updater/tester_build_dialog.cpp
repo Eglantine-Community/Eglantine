@@ -9,12 +9,11 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
-#include <QProcessEnvironment>
 #include <QSettings>
 #include <QUrl>
 #include <QVariantMap>
 #include "common/scm_rev.h"
-#include "frontend_common/update_installer.h"
+#include "yuzu/updater/child_environment.h"
 #include "tester_build_dialog.h"
 #include "tester_build_launcher.h"
 #include "tester_build_runner.h"
@@ -352,27 +351,7 @@ void TesterBuildDialog::LaunchBuiltEmulator() {
     process.setWorkingDirectory(QFileInfo{exe}.absolutePath());
 #else
     process.setWorkingDirectory(QDir::currentPath());
-    auto environment = QProcessEnvironment::systemEnvironment();
-    const auto app_dir = environment.value(QStringLiteral("APPDIR"));
-    if (!app_dir.isEmpty()) {
-        for (const auto& key : environment.keys()) {
-            const auto value = environment.value(key);
-            if (!value.contains(app_dir)) {
-                continue;
-            }
-            const auto stripped = UpdateInstaller::StripPathListEntries(value.toStdString(),
-                                                                        app_dir.toStdString());
-            if (stripped.empty()) {
-                environment.remove(key);
-            } else {
-                environment.insert(key, QString::fromStdString(stripped));
-            }
-        }
-    }
-    for (const auto& key : {"APPDIR", "APPIMAGE", "ARGV0", "OWD"}) {
-        environment.remove(QString::fromLatin1(key));
-    }
-    process.setProcessEnvironment(environment);
+    process.setProcessEnvironment(UpdateInstaller::ChildEnvironment());
 #endif
     process.setStandardInputFile(QProcess::nullDevice());
     process.setStandardOutputFile(QProcess::nullDevice());

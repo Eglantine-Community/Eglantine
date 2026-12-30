@@ -48,6 +48,9 @@ class SettingsTheme : public QObject {
     Q_PROPERTY(int fontSize READ fontSize NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
     Q_PROPERTY(bool isDark READ isDark NOTIFY changed)
+    Q_PROPERTY(int hoverDuration READ hoverDuration CONSTANT)
+    Q_PROPERTY(int slideDuration READ slideDuration CONSTANT)
+    Q_PROPERTY(int transitionDuration READ transitionDuration CONSTANT)
     Q_PROPERTY(int controlHeight READ controlHeight CONSTANT)
     Q_PROPERTY(int compactHeight READ compactHeight CONSTANT)
     Q_PROPERTY(int indicatorSize READ indicatorSize CONSTANT)
@@ -107,6 +110,9 @@ public:
     [[nodiscard]] int revision() const { return revision_; }
     [[nodiscard]] bool isDark() const { return dark_mode_; }
 
+    [[nodiscard]] static constexpr int hoverDuration() { return 120; }
+    [[nodiscard]] static constexpr int slideDuration() { return 160; }
+    [[nodiscard]] static constexpr int transitionDuration() { return 180; }
     [[nodiscard]] static constexpr int controlHeight() { return 30; }
     [[nodiscard]] static constexpr int compactHeight() { return 26; }
     [[nodiscard]] static constexpr int indicatorSize() { return 16; }

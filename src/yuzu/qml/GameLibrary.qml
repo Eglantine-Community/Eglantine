@@ -143,7 +143,7 @@ Rectangle {
                 enabled: root.mode === 0
                 Behavior on opacity {
                     NumberAnimation {
-                        duration: 180
+                        duration: theme.transitionDuration
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -163,7 +163,7 @@ Rectangle {
                 enabled: root.mode === 1
                 Behavior on opacity {
                     NumberAnimation {
-                        duration: 180
+                        duration: theme.transitionDuration
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -178,7 +178,7 @@ Rectangle {
                 enabled: root.mode === 2
                 Behavior on opacity {
                     NumberAnimation {
-                        duration: 180
+                        duration: theme.transitionDuration
                         easing.type: Easing.OutCubic
                     }
                 }

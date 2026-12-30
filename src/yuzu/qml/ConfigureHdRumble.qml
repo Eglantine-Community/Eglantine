@@ -624,20 +624,8 @@ Rectangle {
                 }
             }
 
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "okButton"
-                text: qsTr("OK")
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
+            DialogActions {
+                targetDialog: dialog
             }
         }
     }

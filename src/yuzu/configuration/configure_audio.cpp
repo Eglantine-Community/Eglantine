@@ -91,17 +91,6 @@ void ConfigureAudio::Setup(const ConfigurationShared::Builder& builder) {
         remaining_ids.push_back(id);
     }
 
-    const auto take = [&](u32 id, std::vector<ConfigurationShared::SettingRow*>& dest,
-                          const QString& group) {
-        const auto it = built.find(id);
-        if (it == built.end()) {
-            return;
-        }
-        it->second->SetSearchGroup(group);
-        dest.push_back(it->second);
-        built.erase(it);
-    };
-
     const QString device_group = tr("Output & Devices");
     const std::array device_order{
         Settings::values.sink_id.Id(),
@@ -110,7 +99,7 @@ void ConfigureAudio::Setup(const ConfigurationShared::Builder& builder) {
         Settings::values.sound_index.Id(),
     };
     for (const u32 id : device_order) {
-        take(id, device_rows_, device_group);
+        ConfigurationShared::TakeSettingRow(built, id, device_rows_, device_group);
     }
 
     const QString playback_group = tr("Volume & Latency");
@@ -121,11 +110,11 @@ void ConfigureAudio::Setup(const ConfigurationShared::Builder& builder) {
         Settings::values.low_audio_latency.Id(),
     };
     for (const u32 id : playback_order) {
-        take(id, playback_rows_, playback_group);
+        ConfigurationShared::TakeSettingRow(built, id, playback_rows_, playback_group);
     }
 
     for (const u32 id : remaining_ids) {
-        take(id, playback_rows_, playback_group);
+        ConfigurationShared::TakeSettingRow(built, id, playback_rows_, playback_group);
     }
 
     InitializeAudioSinkOptions();

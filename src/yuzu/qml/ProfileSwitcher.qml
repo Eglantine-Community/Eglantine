@@ -22,6 +22,32 @@ Rectangle {
     border.width: 1
     border.color: theme.mid
     focus: true
+    transformOrigin: Item.BottomLeft
+
+    function animateOpen() {
+        opening.restart();
+    }
+
+    ParallelAnimation {
+        id: opening
+
+        NumberAnimation {
+            target: root
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: theme.hoverDuration
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: root
+            property: "scale"
+            from: 0.96
+            to: 1
+            duration: theme.slideDuration
+            easing.type: Easing.OutCubic
+        }
+    }
 
     Keys.onEscapePressed: frame.closeProfileSwitcher()
 

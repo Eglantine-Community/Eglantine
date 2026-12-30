@@ -16,6 +16,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMetaObject>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -407,12 +408,60 @@ void QmlMenuUiTest::settingsPagesCompileAndIconsResolve() {
         "qrc:/qml/PerGameInfo.qml",
         "qrc:/qml/ConfigureInputPerGame.qml",
         "qrc:/qml/ProfileSwitcher.qml",
+        "qrc:/qml/ControllerSetupWizard.qml",
+        "qrc:/qml/ControllerAdvancedView.qml",
+        "qrc:/qml/ConfigureInputAdvanced.qml",
+        "qrc:/qml/NupEdit.qml",
+        "qrc:/qml/NupMetadata.qml",
+        "qrc:/qml/NxMetadata.qml",
     };
     for (const char* path : qml_files) {
         QQmlComponent component(&engine, QUrl{QString::fromLatin1(path)});
         QVERIFY2(component.status() == QQmlComponent::Ready,
                  qPrintable(QString::fromLatin1(path) + QStringLiteral(": ") +
                             component.errorString()));
+    }
+}
+
+void QmlMenuUiTest::hotkeyCellsRouteInput() {
+    SettingsTheme theme;
+    QQuickWidget view;
+    view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    QQmlComponent model(view.engine());
+    model.setData(R"(
+        import QtQuick
+        QtObject {
+            property int hotkeyWidthHint: 140
+            property int controllerWidthHint: 140
+            property var hotkeyGroups: [{name: "Test", actions: [
+                {actionName: "Open", hotkey: "F1", controllerHotkey: "A"}]}]
+            property int menuColumn: -1
+            property int editor: -1
+            function showContextMenu(group, action, column, x, y) { menuColumn = column }
+            function configureHotkey(group, action) { editor = 0 }
+            function configureController(group, action) { editor = 1 }
+        }
+    )", QUrl{});
+    QVERIFY2(model.isReady(), qPrintable(model.errorString()));
+    auto* page = model.create();
+    QVERIFY(page != nullptr);
+    page->setParent(view.engine());
+    view.rootContext()->setContextProperty(QStringLiteral("page"), page);
+    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.resize(800, 500);
+    view.setSource(QUrl{QStringLiteral("qrc:/qml/ConfigureHotkeys.qml")});
+    QCOMPARE(view.status(), QQuickWidget::Ready);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
+    for (int column = 0; column < 3; ++column) {
+        auto* cell = FindItem(view.rootObject(), QStringLiteral("hotkeyCell%1").arg(column));
+        QVERIFY(cell != nullptr);
+        const auto center = cell->mapToScene(cell->boundingRect().center()).toPoint();
+        QTest::mouseClick(&view, Qt::RightButton, Qt::NoModifier, center);
+        QCOMPARE(page->property("menuColumn").toInt(), column);
+        page->setProperty("editor", -1);
+        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, center);
+        QCOMPARE(page->property("editor").toInt(), column == 2 ? 1 : 0);
     }
 }
 
@@ -561,7 +610,7 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
             } else if (category.name == QStringLiteral("Performance")) {
                 category.tabs = {
                     {QStringLiteral("CPU & Memory"), anchor_page},
-                    {QStringLiteral("GPU Tuning"), nullptr},
+                    {QStringLiteral("GPU Tuning"), sample_page},
                 };
             } else if (category.name == QStringLiteral("Audio")) {
                 category.tabs = {{QStringLiteral("Audio"), sample_page}};
@@ -611,6 +660,22 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
         auto* mem_card = FindItem(anchor_page->rootObject(), QStringLiteral("memoryCard"));
         QVERIFY(mem_card != nullptr);
         QCOMPARE(mem_card->property("highlighted").toBool(), true);
+
+        auto* second_tab = FindItem(tab_bar->rootObject(), QStringLiteral("tab_1"));
+        QVERIFY(second_tab != nullptr);
+        QWidget* prepared = nullptr;
+        connect(frame, &ConfigurationShared::SettingsFrame::pageHovered, &dialog,
+                [&](QWidget* page) { prepared = page; });
+        const QPoint position = second_tab->mapToScene(second_tab->boundingRect().center()).toPoint();
+        QMouseEvent move{QEvent::MouseMove, position, tab_bar->mapToGlobal(position),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier};
+        QApplication::sendEvent(tab_bar, &move);
+        QVERIFY2(prepared == sample_page, qPrintable(warnings.join(QLatin1Char('\n'))));
+        QCOMPARE(frame->CurrentPage(), anchor_page);
+        QTest::mousePress(tab_bar, Qt::LeftButton, Qt::NoModifier, position);
+        QCOMPARE(frame->CurrentPage(), sample_page);
+        QTest::mouseRelease(tab_bar, Qt::LeftButton, Qt::NoModifier, position);
+        frame->Select(3, 0);
 
         const QString evidence_dir = qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
         if (!evidence_dir.isEmpty()) {
@@ -796,6 +861,10 @@ void QmlMenuUiTest::settingsSidebarProfileSwitcher() {
     QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
     auto* popup_root = popup->rootObject();
     QVERIFY(popup_root != nullptr);
+    QVERIFY(popup_root->opacity() < 1.0);
+    QVERIFY(popup_root->scale() < 1.0);
+    QTRY_COMPARE(popup_root->scale(), 1.0);
+    QCOMPARE(popup_root->opacity(), 1.0);
 
     const QString evidence_dir = qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
     if (!evidence_dir.isEmpty()) {
@@ -818,6 +887,8 @@ void QmlMenuUiTest::settingsSidebarProfileSwitcher() {
     QVERIFY(dialog.isVisible());
     ClickQuickItem(sidebar, profile_button);
     QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+    QVERIFY(popup_root->opacity() < 1.0);
+    QTRY_COMPARE(popup_root->opacity(), 1.0);
 
     QQuickItem* second_row = nullptr;
     for (QQuickItem* row : FindItems(popup_root, QStringLiteral("profileSwitcherRow"))) {

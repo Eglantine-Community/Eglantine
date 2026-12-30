@@ -25,6 +25,17 @@
 
 namespace ConfigurationShared {
 
+void TakeSettingRow(std::unordered_map<u32, SettingRow*>& rows, u32 id,
+                    std::vector<SettingRow*>& destination, const QString& group) {
+    const auto it = rows.find(id);
+    if (it == rows.end()) {
+        return;
+    }
+    it->second->SetSearchGroup(group);
+    destination.push_back(it->second);
+    rows.erase(it);
+}
+
 namespace {
 
 std::string RelevantDefault(const Settings::BasicSetting& setting) {

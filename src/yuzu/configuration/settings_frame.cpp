@@ -366,6 +366,20 @@ QString SettingsFrame::currentCategoryName() const {
     return {};
 }
 
+void SettingsFrame::preparePage(int category, int tab) {
+    if (category < 0 || category >= static_cast<int>(category_list.size())) {
+        return;
+    }
+    if (tab < 0) {
+        tab = remembered_tabs[static_cast<size_t>(category)];
+    }
+    const auto& tabs = category_list[category].tabs;
+    if (tab >= 0 && tab < static_cast<int>(tabs.size()) && tabs[tab].page != nullptr &&
+        tabs[tab].page != CurrentPage()) {
+        emit pageHovered(tabs[tab].page);
+    }
+}
+
 void SettingsFrame::selectCategory(int category) {
     if (category == current_category) {
         return;
@@ -453,6 +467,7 @@ void SettingsFrame::showProfileSwitcher() {
     if (QQuickItem* root = profile_popup_->rootObject()) {
         profile_popup_->resize(qMax(1, qCeil(root->implicitWidth())),
                                qMax(1, qCeil(root->implicitHeight())));
+        QMetaObject::invokeMethod(root, "animateOpen");
     }
     UpdateProfileSwitcherPosition();
     profile_popup_->show();

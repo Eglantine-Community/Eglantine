@@ -167,10 +167,14 @@ Rectangle {
 
                 HoverHandler {
                     id: hover
+                    onHoveredChanged: {
+                        if (hovered)
+                            frame.preparePage(frame.currentCategory, tab.index);
+                    }
                 }
 
-                TapHandler {
-                    onTapped: {
+                SettingsNavigationHandler {
+                    onActivated: {
                         frame.selectTab(tab.index);
                         tabs.forceActiveFocus();
                     }

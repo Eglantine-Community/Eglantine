@@ -136,6 +136,8 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
     connect(frame, &ConfigurationShared::SettingsFrame::currentChanged, this,
             &ConfigurePerGame::OnPageChanged);
 
+    connect(frame, &ConfigurationShared::SettingsFrame::pageHovered, this,
+            &ConfigurationShared::QmlTab::PreparePage);
     search->Attach(frame);
 
     AddTabs();

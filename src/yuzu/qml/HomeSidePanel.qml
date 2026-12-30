@@ -28,7 +28,7 @@ FocusScope {
     Behavior on width {
         enabled: !panel.dragging
         NumberAnimation {
-            duration: 180
+            duration: theme.transitionDuration
             easing.type: Easing.OutCubic
         }
     }

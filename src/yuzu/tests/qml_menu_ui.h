@@ -62,6 +62,7 @@ private slots:
     void settingsFrameDestroysWithoutContextErrors();
     void settingsPagesCompileAndIconsResolve();
     void sharedThemeUpdatesControls();
+    void hotkeyCellsRouteInput();
     void joyConShouldersLightAcrossViews();
     void settingsFrameOrganizationAndNavigation();
     void settingsFramePerGameHeaderAndDetails();

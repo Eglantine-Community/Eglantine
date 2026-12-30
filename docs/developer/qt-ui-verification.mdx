@@ -51,7 +51,7 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/quickstart-ui-te
 See `.claude/skills/verify-eglantine/features/quick-start.md` for selectors and
 evidence files.
 
-`qml-tab-ui-tests` (`src/yuzu/tests/qml_tab_ui.cpp`) checks that a lazily loaded settings tab loads its QML before the `QQuickWidget` receives its show event, so the Graphics page is not blank on first display.
+`qml-tab-ui-tests` (`src/yuzu/tests/qml_tab_ui.cpp`) checks that a lazily loaded settings tab loads its QML before the `QQuickWidget` receives its show event, including when the user opens the tab during background preparation. It also checks that the fade replays without recreating the page. The menu tests cover hover preparation and switching on mouse press.
 
 The desktop QML controls share `SettingsTheme` from
 `src/yuzu/configuration/settings_theme.h`. Use the window's `theme` for
@@ -61,6 +61,14 @@ Use `theme.withAlpha(theme.highlight, 0.2)` for translucent accents.
 `ControlToolTip` connects a control's tooltip text and host to its hover state.
 The `sharedThemeUpdatesControls` test switches palettes with a field open and
 checks that the shared spin box emits one edit per click.
+
+Use `DialogActions` for the standard accept and cancel buttons. Set
+`targetDialog` to the dialog model and use `acceptText`, `acceptName`,
+`acceptEnabled` and `cancelFirst` for dialog-specific behaviour.
+The controller pages share `ExtraButtonComboBox` for GL, GR and C actions.
+Use `theme.hoverDuration`, `theme.slideDuration` and `theme.transitionDuration`
+for common animation timings. The `hotkeyCellsRouteInput` test checks the
+context menu column and double-click editor for all three hotkey cells.
 
 `qml-menu-ui-tests` (`src/yuzu/tests/qml_menu_ui.cpp`) covers the QML menus:
 mnemonic and label handling, the entries built from actions (separators,

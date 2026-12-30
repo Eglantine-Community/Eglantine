@@ -17,7 +17,7 @@
 #include "common/net/net.h"
 #include "common/scm_rev.h"
 #include "frontend_common/config.h"
-#include "frontend_common/update_installer.h"
+#include "yuzu/updater/child_environment.h"
 #include "qt_common/config/uisettings.h"
 #include "tester_build_launcher.h"
 #include "yuzu/util/qml_message_box.h"
@@ -83,32 +83,6 @@ QStringList Arguments(int argc, [[maybe_unused]] char** argv) {
     return args;
 }
 
-#ifndef _WIN32
-QProcessEnvironment ChildEnvironment() {
-    auto environment = QProcessEnvironment::systemEnvironment();
-    const auto app_dir = environment.value(QStringLiteral("APPDIR"));
-    if (!app_dir.isEmpty()) {
-        for (const auto& key : environment.keys()) {
-            const auto value = environment.value(key);
-            if (!value.contains(app_dir)) {
-                continue;
-            }
-            const auto stripped = UpdateInstaller::StripPathListEntries(value.toStdString(),
-                                                                        app_dir.toStdString());
-            if (stripped.empty()) {
-                environment.remove(key);
-            } else {
-                environment.insert(key, QString::fromStdString(stripped));
-            }
-        }
-    }
-    for (const auto& key : {"APPDIR", "APPIMAGE", "ARGV0", "OWD"}) {
-        environment.remove(QString::fromLatin1(key));
-    }
-    return environment;
-}
-#endif
-
 bool ShiftHeld() {
 #ifdef _WIN32
     return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
@@ -140,7 +114,7 @@ bool StartAndWatch(const QString& program, const QStringList& args, int timeout_
         storage.push_back(arg.toLocal8Bit());
     }
     std::vector<QByteArray> environment_storage;
-    for (const auto& entry : ChildEnvironment().toStringList()) {
+    for (const auto& entry : UpdateInstaller::ChildEnvironment().toStringList()) {
         environment_storage.push_back(entry.toLocal8Bit());
     }
     std::vector<char*> argv, envp;
@@ -343,7 +317,7 @@ bool StartDetached(const QString& program, const QStringList& args, const QStrin
         process.setWorkingDirectory(working_dir);
     }
 #ifndef _WIN32
-    process.setProcessEnvironment(ChildEnvironment());
+    process.setProcessEnvironment(UpdateInstaller::ChildEnvironment());
 #endif
     process.setStandardInputFile(QProcess::nullDevice());
     process.setStandardOutputFile(QProcess::nullDevice());

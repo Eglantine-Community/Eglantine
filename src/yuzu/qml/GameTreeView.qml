@@ -232,7 +232,7 @@ ListView {
             color: row.current ? (view.activeFocus ? colors.selected : colors.selectedUnfocused)
                                : (rowMouse.containsMouse ? colors.hover : colors.card)
             Behavior on color {
-                ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+                ColorAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
             }
 
             Rectangle {

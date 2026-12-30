@@ -62,7 +62,7 @@ GridView {
     displaced: Transition {
         NumberAnimation {
             properties: "x,y"
-            duration: 180
+            duration: theme.transitionDuration
             easing.type: Easing.OutCubic
         }
     }
@@ -118,11 +118,11 @@ GridView {
         property real rowY: y
         Behavior on centerX {
             enabled: view.reflowing
-            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: theme.transitionDuration; easing.type: Easing.OutCubic }
         }
         Behavior on rowY {
             enabled: view.reflowing
-            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: theme.transitionDuration; easing.type: Easing.OutCubic }
         }
         transform: Translate {
             x: cell.centerX - cell.x - cell.width / 2
@@ -185,6 +185,9 @@ GridView {
             border.color: theme.focus
             color: cell.current ? (view.activeFocus ? theme.librarySelected : theme.libraryUnfocused)
                  : cellMouse.overCard ? theme.libraryHover : theme.libraryCard
+            Behavior on color {
+                ColorAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
+            }
 
             GameArt {
                 id: art

@@ -307,11 +307,11 @@ SettingsPage {
                 model: overlayModel
 
                 move: Transition {
-                    NumberAnimation { property: "y"; duration: 160; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "y"; duration: theme.slideDuration; easing.type: Easing.OutCubic }
                 }
 
                 moveDisplaced: Transition {
-                    NumberAnimation { property: "y"; duration: 160; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "y"; duration: theme.slideDuration; easing.type: Easing.OutCubic }
                 }
 
                 delegate: Rectangle {
@@ -334,11 +334,11 @@ SettingsPage {
                            : (rowHover.hovered ? theme.alternateBase : "transparent")
 
                     Behavior on scale {
-                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                        NumberAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
                     }
 
                     Behavior on opacity {
-                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                        NumberAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
                     }
 
                     HoverHandler {
@@ -469,11 +469,11 @@ SettingsPage {
                 z: 3
 
                 Behavior on y {
-                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
                 }
 
                 Behavior on opacity {
-                    NumberAnimation { duration: 120 }
+                    NumberAnimation { duration: theme.hoverDuration }
                 }
             }
 

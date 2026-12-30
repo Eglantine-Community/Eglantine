@@ -80,8 +80,6 @@ private:
                      InputCommon::Polling::InputType type);
     void SetPollingResult(const Common::ParamPackage& params, bool abort);
     bool IsInputAcceptable(const Common::ParamPackage& params) const;
-    QString ButtonToText(const Common::ParamPackage& param);
-    QString AnalogToText(const Common::ParamPackage& param, const std::string& dir);
 
     static constexpr int ANALOG_SUB_BUTTONS_NUM = 2;
 

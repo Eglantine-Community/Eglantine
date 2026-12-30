@@ -11,7 +11,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
-#include <QProcessEnvironment>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
@@ -23,7 +22,7 @@
 #include "qt_common/abstract/progress.h"
 #include "qt_common/config/uisettings.h"
 #ifdef ENABLE_UPDATE_CHECKER
-#include "frontend_common/update_installer.h"
+#include "yuzu/updater/child_environment.h"
 #ifdef _WIN32
 #include "qt_common/util/compress.h"
 #endif
@@ -111,26 +110,6 @@ void UpdateDialog::skipVersion() {
 
 #if defined(ENABLE_UPDATE_CHECKER) && defined(__linux__)
 void UpdateDialog::Restart(QWidget* window, const QString& target) {
-    auto environment = QProcessEnvironment::systemEnvironment();
-    const auto app_dir = environment.value(QStringLiteral("APPDIR"));
-    if (!app_dir.isEmpty()) {
-        for (const auto& key : environment.keys()) {
-            const auto value = environment.value(key);
-            if (!value.contains(app_dir)) {
-                continue;
-            }
-            const auto stripped = UpdateInstaller::StripPathListEntries(value.toStdString(),
-                                                                        app_dir.toStdString());
-            if (stripped.empty()) {
-                environment.remove(key);
-            } else {
-                environment.insert(key, QString::fromStdString(stripped));
-            }
-        }
-    }
-    for (const auto& key : {"APPDIR", "APPIMAGE", "ARGV0", "OWD"}) {
-        environment.remove(QString::fromLatin1(key));
-    }
 
     QProcess process;
     process.setProgram(QStringLiteral("/bin/sh"));
@@ -140,7 +119,7 @@ void UpdateDialog::Restart(QWidget* window, const QString& target) {
                         "sleep 0.2; i=$((i+1)); done; kill -0 \"$1\" 2>/dev/null && exit 0; "
                         "exec \"$2\""),
          QStringLiteral("sh"), QString::number(QCoreApplication::applicationPid()), target});
-    process.setProcessEnvironment(environment);
+    process.setProcessEnvironment(UpdateInstaller::ChildEnvironment());
     if (!process.startDetached()) {
         LOG_ERROR(Frontend, "Could not start the restart helper for {}", target.toStdString());
         QtCommon::Frontend::Critical(tr("Failed to restart"),
