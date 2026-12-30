@@ -421,7 +421,9 @@ void QmlDialogsUiTest::messageDialogChoosesAndCancels() {
         RequireLoaded(dialog);
         QCOMPARE(dialog.windowTitle(), QStringLiteral("Default Name Detected"));
         QCOMPARE(dialog.iconName(), QStringLiteral("warning"));
-        QCOMPARE(dialog.iconColor(), QStringLiteral("#d29922"));
+        SettingsTheme expected_theme;
+        expected_theme.Update(dialog.palette());
+        QCOMPARE(dialog.iconColor(), expected_theme.warning().name());
         QQuickItem* root = dialog.View()->rootObject();
         QVERIFY(FindItem(root, QStringLiteral("messageButton0")));
         QVERIFY(FindItem(root, QStringLiteral("messageButton2")));

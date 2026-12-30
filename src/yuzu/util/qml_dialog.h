@@ -26,6 +26,7 @@ protected:
     void Expose(const QString& name, QObject* object);
     void LoadQml(const QUrl& source);
     void changeEvent(QEvent* event) override;
+    [[nodiscard]] SettingsTheme* Theme() const { return theme; }
 
 private:
     void RefreshPalette();

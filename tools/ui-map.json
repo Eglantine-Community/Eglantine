@@ -17321,7 +17321,7 @@
         "src/yuzu/tests/qml_dialogs_ui.h"
       ],
       "owners": [],
-      "source_hash": "52990b3cc790fb335432d43b6a7a10f0573187f21cb8e1aa78e7f5686b76d5e2"
+      "source_hash": "9045b487bf91327a1ae4cadbd2d234be0c0de37afa2e46d99bc4e8e8576439f6"
     },
     "src/yuzu/tests/qml_dialogs_ui.h": {
       "summary": "qml dialogs ui desktop UI test declarations.",
@@ -18097,7 +18097,7 @@
         "src/yuzu/util/qml_dialog.cpp"
       ],
       "owners": [],
-      "source_hash": "31094729242d4edd9af91c0c4bd11eec5f7cff128e7248e9a7cc6e3a7ccd0e5c"
+      "source_hash": "5bd0ad23a3d136bbf4ed5bfa51fff023714d0c4ebd6c64e4e07e0b5a3a2a9f72"
     },
     "src/yuzu/util/qml_image_item.cpp": {
       "summary": "qml image item desktop frontend implementation.",
@@ -18164,7 +18164,7 @@
         "src/yuzu/util/qml_message_box.h"
       ],
       "owners": [],
-      "source_hash": "5a6af2f32794c5b35dce20429f21941661f4053149194a03ae1286169ff15347"
+      "source_hash": "fbb3cbffe6c80b869136e1f9dc44de724d5399219b7a1beb788c00563b1467de"
     },
     "src/yuzu/util/qml_message_box.h": {
       "summary": "qml message box desktop frontend declarations. Types: ButtonEntry, Icon, Input, Role.",
