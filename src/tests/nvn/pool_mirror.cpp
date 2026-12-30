@@ -11,8 +11,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/scope_exit.h"
 #include "core/memory/page_tracker_state.h"
+#include "tests/nvn/vulkan_fixture.h"
 #include "video_core/nvn/guest_memory.h"
+#include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vtxcov.h"
 
@@ -35,7 +38,7 @@ public:
         return nullptr;
     }
     u64 Track(u64 va, u64 size) override {
-        return state.Register(va / PAGE, (va + size) / PAGE, false);
+        return state.Register(va / PAGE, (va + size - 1) / PAGE + 1, false);
     }
     void Untrack(u64 id) override {
         state.Unregister(id);
@@ -44,15 +47,41 @@ public:
         state.Arm(id, va / PAGE, (va + size - 1) / PAGE + 1);
     }
     void TakeWritten(u64 id, u64 va, u64 size, Runs& runs) override {
-        Collect(runs, [&] { state.CollectDirty(id, va / PAGE, (va + size) / PAGE, runs); });
+        Collect(runs, [&] { state.CollectDirty(id, va / PAGE, (va + size - 1) / PAGE + 1, runs); });
+    }
+    void PeekWritten(u64 id, u64 va, u64 size, Runs& runs) override {
+        if (take_only) {
+            GuestMemory::PeekWritten(id, va, size, runs);
+            return;
+        }
+        Collect(runs, [&] { state.PeekDirty(id, va / PAGE, (va + size - 1) / PAGE + 1, runs); });
+    }
+    bool SupportsDisarmWritten() const override {
+        return !take_only;
     }
     void DisarmWritten(u64 id, u64 va, u64 size, Runs& runs) override {
-        Collect(runs, [&] { state.CollectDirtyAndDisarm(id, va / PAGE, (va + size) / PAGE, runs); });
+        if (take_only) {
+            GuestMemory::DisarmWritten(id, va, size, runs);
+            return;
+        }
+        Collect(runs, [&] {
+            state.CollectDirtyAndDisarm(id, va / PAGE, (va + size - 1) / PAGE + 1, runs);
+        });
+    }
+    bool AnyWritten(u64 id, u64 va, u64 size) override {
+        return state.AnyDirty(id, va / PAGE, (va + size - 1) / PAGE + 1);
+    }
+    void ArmAccessTrap(u64 id, u64 va, u64 size) override {
+        state.ArmAccess(id, va / PAGE, (va + size - 1) / PAGE + 1);
+    }
+    bool AccessArmed(u64 va) const {
+        return state.AccessArmed(va / PAGE);
     }
     std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) override {
         return state.WriteEpoch(id);
     }
 
+    bool take_only{};
     u64 protects{};
 
 private:
@@ -427,10 +456,13 @@ TEST_CASE("NVN pool mirror: a write after the last copy is still seen",
 
         memory.Write(ADDRESS + 2 * PAGE, &value, sizeof(value));
         memory.Write(ADDRESS + 3 * PAGE, &value, sizeof(value));
+        const u64 before_collect = memory.protects;
         CollectMirrorWrites(mirror, memory, ADDRESS, SIZE, 0, SIZE);
+        CHECK(memory.protects == before_collect);
         mirror.MarkWanted(SIZE, 2 * PAGE, 3 * PAGE);
         const u64 epoch = mirror.write_epoch->load();
         memory.Write(ADDRESS + 3 * PAGE, &value, sizeof(value));
+        CHECK(mirror.write_epoch->load() == epoch);
         memory.Write(ADDRESS + 4 * PAGE, &value, sizeof(value));
         CHECK(mirror.write_epoch->load() > epoch);
 
@@ -445,5 +477,77 @@ TEST_CASE("NVN pool mirror: a write after the last copy is still seen",
             CHECK_FALSE(mirror.pages.AllValid(page * PAGE, PAGE));
         }
         memory.Untrack(mirror.track_id);
+    }
+}
+
+TEST_CASE("NVN partial flushes keep overlapping mirror and access owners independent",
+          "[nvn][pool_mirror][mirror-flush]") {
+    using namespace Vulkan::Nvn;
+    const auto vulkan = NvnTest::MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 ADDRESS = 0x4000'0000;
+    constexpr u64 SIZE = 4 * PAGE;
+    constexpr u64 WORD = ADDRESS + PAGE + 4;
+    for (const bool storage : {false, true}) {
+        for (const bool take_only : {false, true}) {
+            CAPTURE(storage, take_only);
+            TrackedMemory memory;
+            memory.take_only = take_only;
+            Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+            impl.guest.store(&memory, std::memory_order_release);
+            SCOPE_EXIT { impl.guest.store(nullptr, std::memory_order_release); };
+            Pool pool{};
+            pool.address = ADDRESS;
+            pool.size = SIZE;
+            pool.vram_mirror = std::make_unique<PoolMirror>();
+            auto& mirror = *pool.vram_mirror;
+            mirror.storage = storage;
+            mirror.pages = MirrorPages{SIZE};
+            mirror.track_id = memory.Track(ADDRESS, SIZE);
+            mirror.write_epoch = memory.WriteEpoch(mirror.track_id);
+            const auto take = [&](u64 offset, u64 size) {
+                Runs runs;
+                impl.MirrorTakeStale(pool, offset, size, runs);
+                return runs;
+            };
+            REQUIRE(take(0, SIZE) == Runs{{0, SIZE}});
+            const u64 other = memory.Track(WORD, sizeof(u32));
+            memory.Arm(other, WORD, sizeof(u32));
+            const auto other_epoch = memory.WriteEpoch(other);
+            const u32 value = 1;
+            memory.Write(WORD, &value, sizeof(value));
+            REQUIRE_FALSE(impl.MirrorCurrent(pool, PAGE, PAGE));
+            for (const u64 start : {PAGE + 4, PAGE + 24}) {
+                Runs runs;
+                impl.FlushedRuns(pool, start, 16, runs);
+                REQUIRE(runs == Runs{{start, start + 16}});
+                CHECK(memory.AnyWritten(mirror.track_id, WORD, 1) == !take_only);
+                impl.MirrorInvalidate(pool, start, 16);
+            }
+            memory.ArmAccessTrap(mirror.track_id, WORD, sizeof(u32));
+            impl.MirrorCollectCpuWrites(pool, mirror, 0, SIZE);
+            CHECK(memory.AccessArmed(WORD));
+            CHECK(memory.AnyWritten(other, WORD, 1));
+            memory.Arm(other, WORD, 1);
+            const u64 before = other_epoch->load();
+            const u64 epoch = mirror.write_epoch->load();
+            memory.Write(WORD, &value, sizeof(value));
+            CHECK(other_epoch->load() > before);
+            CHECK((mirror.write_epoch->load() > epoch) == take_only);
+            CHECK_FALSE(impl.MirrorCurrent(pool, PAGE, PAGE));
+            CHECK(take(2 * PAGE, PAGE).empty());
+            CHECK(take(0, SIZE) == Runs{{PAGE, 2 * PAGE}});
+            CHECK(impl.MirrorCurrent(pool, PAGE, PAGE));
+            CHECK(memory.AccessArmed(WORD));
+            const u64 after = mirror.write_epoch->load();
+            memory.Write(WORD, &value, sizeof(value));
+            CHECK(mirror.write_epoch->load() > after);
+            CHECK_FALSE(impl.MirrorCurrent(pool, PAGE, PAGE));
+            CHECK(take(0, SIZE) == Runs{{PAGE, 2 * PAGE}});
+            memory.Untrack(other);
+            memory.Untrack(mirror.track_id);
+        }
     }
 }

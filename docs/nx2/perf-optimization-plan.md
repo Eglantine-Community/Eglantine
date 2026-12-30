@@ -715,6 +715,26 @@ over five camera sweeps, or 44.63 and 44.94 after the first
 sweep. Individual comparisons went in both directions. The measured
 benefit is lower CPU cost for removing buffers in crowded chunks.
 
+### Rearming NVN mirror pages
+
+Guest flushes consult the dirty pages of an imported pool before
+invalidating mirror ranges. On a tracker that supports non-destructive
+reads, a partial flush leaves the write visible to the next collection.
+Storage and read-only mirrors both disarm dirty pages at collection.
+Invalid pages cannot serve a draw until the next copy arms them again.
+The `[mirror-flush]` test covers partial flushes, a second owner on the
+same page, independent access traps and a tracker that consumes writes
+on lookup. The `[mirror-prefetch]` tests exercise writes between copies.
+
+Hyrule Field ran twice per build in A-B-B-A order with Low GPU accuracy,
+1x resolution, warm ScarletNX AOT, BC compression, unrestricted imports
+and protection counters. The sampled read-only and writable transitions
+fell from 690 to 679 per present. Combined CPU time in these operations
+averaged 4.76 and 4.63 ms per present across workers. These times overlap.
+Throughput was 38.72 and 38.61 presents/s over all five camera sweeps,
+or 44.54 and 45.13 after the first sweep. The runs do not establish a
+gameplay speedup.
+
 ### Remembering small GPU writes
 
 In a Hyrule Field diagnostic window, 105,660 of 105,728 searches in the

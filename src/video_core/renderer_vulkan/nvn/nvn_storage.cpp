@@ -1502,7 +1502,7 @@ void Context::Impl::FlushedRuns(Pool& pool, u64 begin, u64 size,
     }
     thread_local std::vector<std::pair<u64, u64>> written;
     written.clear();
-    memory->TakeWritten(mirror.track_id, pool.address + begin, end - begin, written);
+    memory->PeekWritten(mirror.track_id, pool.address + begin, end - begin, written);
     size_t next = 0;
     u64 kept = 0;
     u64 taken = 0;

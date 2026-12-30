@@ -204,11 +204,7 @@ void CollectMirrorWrites(PoolMirror& mirror, VideoCommon::Nvn::GuestMemory& memo
     }
     thread_local std::vector<std::pair<u64, u64>> written;
     written.clear();
-    if (mirror.storage) {
-        memory.TakeWritten(mirror.track_id, address + offset, size, written);
-    } else {
-        memory.DisarmWritten(mirror.track_id, address + offset, size, written);
-    }
+    memory.DisarmWritten(mirror.track_id, address + offset, size, written);
     for (const auto& [begin, end] : written) {
         const u64 first = (std::max)(begin, address);
         if (end <= first) {
