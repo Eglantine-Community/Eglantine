@@ -3503,7 +3503,7 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config) {
         return NULL_IMAGE_VIEW_ID;
     }
     if (info.type == ImageType::Buffer) {
-        const ImageViewInfo view_info(config, 0);
+        const ImageViewInfo view_info(config, {});
         return slot_image_views.insert(runtime, info, view_info, config.Address());
     }
     const u32 layer_offset = config.BaseLayer() * info.layer_stride;
@@ -3513,9 +3513,17 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config) {
         return NULL_IMAGE_VIEW_ID;
     }
     ImageBase& image = slot_images[image_id];
-    const SubresourceBase base = image.TryFindBase(config.Address()).value();
-    ASSERT(base.level == 0);
-    const ImageViewInfo view_info(config, base.layer);
+    const auto base = image.TryFindBase(config.Address());
+    if (!base) {
+        return NULL_IMAGE_VIEW_ID;
+    }
+    const ImageViewInfo view_info(config, *base);
+    if (base->level != 0 &&
+        (view_info.range.extent.levels <= 0 || view_info.range.extent.layers <= 0 ||
+         view_info.range.base.level + view_info.range.extent.levels > image.info.resources.levels ||
+         view_info.range.base.layer + view_info.range.extent.layers > image.info.resources.layers)) {
+        return NULL_IMAGE_VIEW_ID;
+    }
     const ImageViewId image_view_id = FindOrEmplaceImageView(image_id, view_info);
     ImageViewBase& image_view = slot_image_views[image_view_id];
     image_view.flags |= ImageViewFlagBits::Strong;
