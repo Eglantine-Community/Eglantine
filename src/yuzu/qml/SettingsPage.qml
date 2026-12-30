@@ -107,7 +107,7 @@ Item {
         Column {
             id: contentColumn
             readonly property real availableWidth: Math.max(0, flick.width - root.margin * 2)
-            x: root.margin
+            x: (flick.width - width) / 2
             y: root.margin
             width: root.maxContentWidth > 0
                    ? Math.min(availableWidth, root.maxContentWidth)

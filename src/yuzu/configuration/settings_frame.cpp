@@ -69,7 +69,7 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     body->addLayout(right, 1);
     root->addLayout(body, 1);
 
-    footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 56);
+    footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 44);
     footer->setObjectName(QStringLiteral("settingsFooter"));
     root->addWidget(footer);
 }

@@ -57,12 +57,14 @@ SettingsPage {
         subtitle: qsTr("Changing the interface language applies your current configuration.")
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Interface language:")
                 color: theme.text
@@ -81,12 +83,14 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Theme:")
                 color: theme.text
@@ -169,12 +173,14 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Folder Icon Size:")
                 color: theme.text
@@ -193,12 +199,14 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Row 1 Text:")
                 color: theme.text
@@ -217,12 +225,14 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Row 2 Text:")
                 color: theme.text
@@ -477,12 +487,14 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Position:")
                 color: theme.text
@@ -541,34 +553,34 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
-            Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
-                Layout.alignment: Qt.AlignVCenter
-                text: qsTr("Resolution:")
-                color: theme.text
-                font.pixelSize: theme.fontSize
-            }
-
-            Text {
+            RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
-                Layout.alignment: Qt.AlignVCenter
-                horizontalAlignment: Text.AlignRight
-                text: page.screenshotWidthText
-                color: theme.text
-                font.pixelSize: theme.fontSize
-                elide: Text.ElideRight
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Resolution:")
+                    color: theme.text
+                    font.pixelSize: theme.fontSize
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    text: page.screenshotWidthText
+                    color: theme.text
+                    font.pixelSize: theme.fontSize
+                }
             }
 
             Item {
                 id: heightControl
 
-                Layout.preferredWidth: 180
-                Layout.maximumWidth: 180
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
                 Layout.preferredHeight: 30
 
                 RowLayout {
