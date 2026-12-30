@@ -954,7 +954,8 @@ TEST_CASE("NVN Vulkan: GPU writes reach shared guest memory without a copy", "[n
     constexpr u64 BASE = 0x1000'0000;
     constexpr size_t LENGTH = 32_MiB;
     const size_t window_offset = GENERATE(size_t{0}, 20_MiB + 64_KiB);
-    CAPTURE(window_offset);
+    const bool title_before_memory = GENERATE(false, true);
+    CAPTURE(window_offset, title_before_memory);
     Common::HostMemory memory(BACKING, size_t{1} << 34);
     u8* const pointer = memory.BackingBasePointer() + window_offset;
     std::memset(memory.BackingBasePointer(), 0x11, BACKING);
@@ -1001,16 +1002,25 @@ TEST_CASE("NVN Vulkan: GPU writes reach shared guest memory without a copy", "[n
 
     SharedBackingGuest guest(memory, BASE, LENGTH, window_offset);
     Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr);
-    context.SetGuestMemory(&guest);
-    context.SetTitleId(0, {});
+    if (title_before_memory) {
+        context.SetTitleId(0, {});
+        std::vector<u64> empty;
+        PushEnd(empty);
+        context.Submit(MakeSubmission(1, 0, std::move(empty)));
+        REQUIRE(context.Wait(1, 20s));
+        context.SetGuestMemory(&guest);
+    } else {
+        context.SetGuestMemory(&guest);
+        context.SetTitleId(0, {});
+    }
     context.CreatePool({.serial = 1, .guest_address = BASE, .size = LENGTH,
                         .flags = POOL_CPU_CACHED});
     std::vector<u64> list;
     Push(list, VC::Op::ClearBuffer,
          VC::ClearBufferPayload{.address = BASE + 4_MiB, .size = 8_MiB, .value = 0xA5A5A5A5});
     PushEnd(list);
-    context.Submit(MakeSubmission(1, 0, std::move(list)));
-    REQUIRE(context.Wait(1, 20s));
+    context.Submit(MakeSubmission(2, 0, std::move(list)));
+    REQUIRE(context.Wait(2, 20s));
     const auto all = [&](size_t begin, size_t end, u8 value) {
         return std::all_of(pointer + begin, pointer + end, [value](u8 b) { return b == value; });
     };

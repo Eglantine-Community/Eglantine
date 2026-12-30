@@ -705,6 +705,7 @@ struct CmdSetTitle {
     u64 title_id;
     std::array<u8, 32> build_id{};
 };
+struct CmdProbeHostImport {};
 struct CmdMapVirtual {
     u64 pool_serial;
     std::vector<VC::VirtualMapping> mappings;
@@ -746,7 +747,8 @@ struct CmdSaveStateJob {
 using Command = std::variant<CmdCreatePool, CmdCreateTexture, CmdCreateSampler, CmdCreateProgram,
                              CmdDestroy, CmdSubmit, CmdPresent, CmdSetTitle, CmdMapVirtual,
                              CmdCpuWrite, CmdTextureWritten, CmdFlushTexture, CmdEventCpu,
-                             CmdTextureHolders, CmdRestoreCompletedSync, CmdSaveStateJob>;
+                             CmdTextureHolders, CmdRestoreCompletedSync, CmdSaveStateJob,
+                             CmdProbeHostImport>;
 
 struct QueueState {
     vk::Semaphore timeline;

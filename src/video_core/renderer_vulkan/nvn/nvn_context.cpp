@@ -1225,25 +1225,28 @@ void Context::Impl::Dispatch(Command& command) {
                                                         memory_pressure.budget, "ok");
             }
             impl.UpdateMemoryPolicy(memory_pressure);
-            if (impl.HostImportEnabled()) {
-                std::string probe_error;
-                VkResult probe_result = VK_SUCCESS;
-                if (!impl.importer->ProbeSharedMapping(impl.pool_usage, probe_error,
-                                                       probe_result) &&
-                    probe_result == VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR) {
-                    impl.host_import_disabled.store(true, std::memory_order_release);
-                    LOG_INFO(Render_Vulkan,
-                             "[nvn] host import rejected for shared guest RAM ({}, {}); "
-                             "disabling host import and backing CPU pools on demand",
-                             probe_error, static_cast<int>(probe_result));
-                }
-                if (impl.importer->ImportsDmaBufs()) {
-                    LOG_INFO(Render_Vulkan,
-                             "[nvn] the driver refuses host pointers to shared guest RAM; "
-                             "importing it as dma-bufs through /dev/udmabuf");
-                }
-            }
             impl.draw_resources->OpenCache(c.title_id, c.build_id);
+        }
+        void operator()(CmdProbeHostImport&) const {
+            if (!impl.HostImportEnabled()) {
+                return;
+            }
+            std::string probe_error;
+            VkResult probe_result = VK_SUCCESS;
+            if (!impl.importer->ProbeSharedMapping(impl.pool_usage, probe_error,
+                                                   probe_result) &&
+                probe_result == VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR) {
+                impl.host_import_disabled.store(true, std::memory_order_release);
+                LOG_INFO(Render_Vulkan,
+                         "[nvn] host import rejected for shared guest RAM ({}, {}); "
+                         "disabling host import and backing CPU pools on demand",
+                         probe_error, static_cast<int>(probe_result));
+            }
+            if (impl.importer->ImportsDmaBufs()) {
+                LOG_INFO(Render_Vulkan,
+                         "[nvn] the driver refuses host pointers to shared guest RAM; "
+                         "importing it as dma-bufs through /dev/udmabuf");
+            }
         }
         void operator()(CmdPresent& c) const {
             impl.ProcessPresent(std::move(c));
@@ -2686,13 +2689,16 @@ void Context::SetTitleId(u64 title_id, const std::array<u8, 32>& build_id) {
 }
 
 void Context::SetGuestMemory(VC::GuestMemory* memory) {
+    Common::HostMemory* const backing = memory != nullptr ? memory->HostMemoryBacking() : nullptr;
     if (impl->importer) {
-        impl->importer->SetGuestBacking(
-            memory != nullptr ? memory->HostMemoryBacking() : nullptr, !impl->import_budget);
+        impl->importer->SetGuestBacking(backing, !impl->import_budget);
     }
     impl->guest.store(memory, std::memory_order_seq_cst);
     while (impl->background_guest_reads.load(std::memory_order_seq_cst) != 0) {
         std::this_thread::yield();
+    }
+    if (backing != nullptr) {
+        impl->Enqueue(CmdProbeHostImport{}, nullptr);
     }
 }
 
@@ -3156,7 +3162,8 @@ std::string Context::DescribeState() const {
     static constexpr std::array<const char*, std::variant_size_v<Command>> names{
         "pool",     "texture", "sampler", "program",  "destroy", "submit",
         "present",  "title",   "mapvirt", "cpuwrite", "texwrit", "flushtex",
-        "eventcpu", "holders", "sync",    "savestate"};
+        "eventcpu", "holders", "sync",    "savestate",
+        "importprobe"};
     text += fmt::format(" pool_ms(pointer/import/buffer)={}/{}/{} pool_MB={}",
                         impl->pool_ns_pointer.load() / 1'000'000,
                         impl->pool_ns_import.load() / 1'000'000,
