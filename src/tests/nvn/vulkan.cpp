@@ -882,8 +882,9 @@ namespace {
 
 class SharedBackingGuest final : public VC::GuestMemory {
 public:
-    explicit SharedBackingGuest(Common::HostMemory& memory_, u64 base_, size_t size_)
-        : memory{memory_}, base{base_}, size{size_} {}
+    explicit SharedBackingGuest(Common::HostMemory& memory_, u64 base_, size_t size_,
+                                size_t offset_ = 0)
+        : memory{memory_}, base{base_}, size{size_}, offset{offset_} {}
 
     bool Read(u64 va, void* dst, size_t count) override {
         const u8* const source = Locate(va, count);
@@ -916,12 +917,13 @@ private:
         if (va < base || va - base > size || count > size - (va - base)) {
             return nullptr;
         }
-        return memory.BackingBasePointer() + (va - base);
+        return memory.BackingBasePointer() + offset + (va - base);
     }
 
     Common::HostMemory& memory;
     u64 base;
     size_t size;
+    size_t offset;
 };
 
 }
@@ -951,9 +953,11 @@ TEST_CASE("NVN Vulkan: GPU writes reach shared guest memory without a copy", "[n
     constexpr size_t BACKING = 64_MiB;
     constexpr u64 BASE = 0x1000'0000;
     constexpr size_t LENGTH = 32_MiB;
+    const size_t window_offset = GENERATE(size_t{0}, 20_MiB + 64_KiB);
+    CAPTURE(window_offset);
     Common::HostMemory memory(BACKING, size_t{1} << 34);
-    u8* const pointer = memory.BackingBasePointer();
-    std::memset(pointer, 0x11, LENGTH);
+    u8* const pointer = memory.BackingBasePointer() + window_offset;
+    std::memset(memory.BackingBasePointer(), 0x11, BACKING);
 
     bool importable = false;
     VmaAllocator allocator = vulkan->device->CreateThreadSafeAllocator();
@@ -995,7 +999,7 @@ TEST_CASE("NVN Vulkan: GPU writes reach shared guest memory without a copy", "[n
         SKIP("the device cannot import shared guest memory");
     }
 
-    SharedBackingGuest guest(memory, BASE, LENGTH);
+    SharedBackingGuest guest(memory, BASE, LENGTH, window_offset);
     Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr);
     context.SetGuestMemory(&guest);
     context.SetTitleId(0, {});
@@ -1013,6 +1017,12 @@ TEST_CASE("NVN Vulkan: GPU writes reach shared guest memory without a copy", "[n
     CHECK(all(0, 4_MiB, 0x11));
     CHECK(all(4_MiB, 12_MiB, 0xA5));
     CHECK(all(12_MiB, LENGTH, 0x11));
+    const u8* const whole = memory.BackingBasePointer();
+    const auto untouched = [whole](size_t begin, size_t end) {
+        return std::all_of(whole + begin, whole + end, [](u8 b) { return b == 0x11; });
+    };
+    CHECK(untouched(0, window_offset));
+    CHECK(untouched(window_offset + LENGTH, BACKING));
     const Vulkan::Nvn::ContextStats stats = context.Stats();
     CHECK(stats.pools_imported == 1);
     CHECK(stats.pools_mirrored == 0);
