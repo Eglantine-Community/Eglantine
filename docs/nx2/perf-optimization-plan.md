@@ -465,6 +465,30 @@ span lock. On the OOT Hyrule Field route, HLE presents/s rose from 25.00 to
 
 ## Batched front register runs and upload dispatch
 
+Both command parsers tell the Maxwell front end when the caller owns
+the input words, including for non-incrementing method runs. A complete
+macro can borrow words from a submitted snapshot or a single argument
+passed by value. It copies arguments from a live guest mapping before
+running. The `[native_macro_front][mme_dma]` test exercises a FIFO that
+grows during execution and compares registers with the ordinary native
+macro path. Batched writes now check the executable, DMA and program
+register flags in a single table lookup.
+
+On the Ryzen 7 7840HS and RTX 4060 Laptop, an A-B-B-A Hyrule Field
+comparison on `638458393d` ran five camera sweeps per trial with the
+default emulated GPU, Low accuracy, 1x resolution, BC compression and
+warm multithreaded ScarletNX AOT. The prototype covered the optimized
+parser, single-argument macros and packed flags. The final version also
+passes ownership through the generic parser used during verification.
+
+| Path | Presents/s | Steady presents/s, run 1 | Steady presents/s, run 2 | Median game FPS |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 34.72 | 36.61 | 38.43 | 36.93 |
+| Prototype | 36.41 | 38.14 | 38.68 | 37.96 |
+
+Across both runs the steady rate rose from 37.50 to 38.41 presents/s.
+The difference in the second pair was small and page faults varied.
+
 Direct complete increasing 3D runs already go to `Maxwell3D::FrontCallMethodRun` through `DmaPusher::ProcessCommandsFront` and `FrontRun`; the re-audit found no remaining Lichii `RunIncreasing3D` gap because the existing parser batches the same native Turing front runs with the same macro/boundary guards. Batched constant-buffer words now use `Maxwell3D::CallConstBufferWords`, which validates the single-page room once, flushes a deferred draw once, updates register, shadow RAM and dirty flags in one pass, notes fast-draw constant data once and writes the values through one cached range. Single constant-buffer data writes specialize `ProcessDirtyRegisters<true>`, and `GpuSplit` dispatches the back-side batch through `CallConstBufferWords` instead of replaying each word through `CallMethod`.
 
 Inline uploads also take a batched path: `Upload::State::ProcessExec` rejects overflowing upload sizes, `ProcessData` clips to received bytes and flushes pending single-word data before a bulk write, and `CanFastLinearBatch` lets `KeplerCompute::CallMultiMethod` set the upload registers once and call `ProcessData` for the whole batch. `GpuSplit` submits consecutive `data_upload` entries through that multi-method path, and `MemoryManager::WriteWordsCached` records one invalidation range per write. Unit tests cover batched shadow-RAM/deferred-draw constant-buffer writes, partial and clipped linear uploads, complete bulk uploads and overflow dimensions.
@@ -897,6 +921,31 @@ The port uses the timing, display pacing, memory tracking and buffer binding cod
 Only Dynarmic retains host protection on repeatedly uncached pages. ScarletNX retries protected writes and needs uncached pages to become writable again. The fastmem test in `src/tests/core/memory_page_watch.cpp` checks host write access before and after each of 32 cache transitions. Delta draws copy the cached image views and substitute attachment feedback views before binding descriptors and checking for feedback.
 
 The historical Kakariko runs used `Cpu.cpu_backend=2`, `Cpu.scarletnx_aot=false` and `Renderer.use_reactive_flushing=false`. Keep these separate from AOT comparisons. [ScarletNX prerequisites](../user/Performance.mdx#scarletnx-cpu-backend) explain when the emulator falls back to Dynarmic.
+
+### Emulated GPU waits with multithreaded ScarletNX AOT
+
+Four diagnostic runs on the Ryzen 7 7840HS and RTX 4060 Laptop used
+`638458393d` with additional wait counters, Low accuracy, 1x resolution,
+ASTC to BC transcoding and five 240-present camera sweeps. The follower
+enabled unlent draws and mesh. A fresh copy of the same warm cache
+preceded each launch. The profile includes only complete windows after
+the first sweep. Times are milliseconds per steady present.
+
+| Save and path | Steady presents/s | GPU use | Front waiting for list copies | Back waiting for work | Back waiting for lends |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hyrule Field, default | 34.71 | 38% | 3.37 | 6.70 | 0 |
+| Hyrule Field, follower | 37.18 | 41% | 4.37 | 8.92 | 5.75 |
+| Kakariko, default | 40.89 | 38% | 2.17 | 5.85 | 0 |
+| Kakariko, follower | 37.96 | 37% | 3.47 | 8.82 | 5.86 |
+
+The back thread spent 3.80 and 3.66 ms waiting for compute dispatches,
+1.09 and 1.28 ms for gathered invalidations and 0.47 and 0.48 ms for
+frame updates in Hyrule Field and Kakariko respectively. These figures
+include earlier queued work, the callback and the wakeup. Work on
+different threads overlaps. The front thread spent under one microsecond
+per list wait getting the copy submitted, then 0.73 to 1.50 ms on
+average waiting for completion. A single instrumented run per path
+does not establish which path is faster.
 
 ### Kakariko Village with ScarletNX
 

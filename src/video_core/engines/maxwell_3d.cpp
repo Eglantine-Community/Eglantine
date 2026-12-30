@@ -1798,6 +1798,7 @@ namespace {
 
 constexpr u32 FrontInfoExecutable = 1;
 constexpr u32 FrontInfoDrawProgram = 2;
+constexpr u32 FrontInfoDma = 4;
 constexpr u32 FrontInfoClassShift = 8;
 
 bool DmaForwardStructuralFailure(std::string_view reason) {
@@ -2320,6 +2321,7 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
             front->method_info[method] =
                 (execution_mask[method] ? FrontInfoExecutable : 0) |
                 (IsDrawProgramRegister(method) ? FrontInfoDrawProgram : 0) |
+                (MmeDma::IsDma(method) ? FrontInfoDma : 0) |
                 (u32{FrontClass(method, front->verify)} << FrontInfoClassShift);
         }
         front->executing_macro = executing_macro;
@@ -2702,6 +2704,11 @@ void Maxwell3D::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit& spl
     if (method >= MacroRegistersStart) {
         if (fs.executing_macro == 0) {
             fs.executing_macro = method;
+            if (is_last_call && fs.parameters.empty() && fs.indirect_record == 0 &&
+                (fs.lean ? fs.options : FrontMacroOptions()).borrow) {
+                FrontRunMacro(system, split, fs, std::span<const u32>{&argument, 1});
+                return;
+            }
         }
         fs.parameters.push_back(argument);
         if (is_last_call) {
@@ -2785,7 +2792,7 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     if (method >= MacroRegistersStart) {
         const auto &options = fs.lean ? fs.options : FrontMacroOptions();
         if (allow_borrow && options.borrow && amount != 0 && amount == methods_pending &&
-            fs.executing_macro == 0 && fs.parameters.empty()) {
+            fs.executing_macro == 0 && fs.parameters.empty() && fs.indirect_record == 0) {
             fs.executing_macro = method;
             if (!options.verify) [[likely]] {
                 FrontRunMacro(system, split, fs, {base_start, amount});
@@ -2942,8 +2949,8 @@ struct Maxwell3D::FrontJitCtx {
     u32* dma_reads{};
     FrontMacroSwitches options{};
 
-    static bool SameValue(Maxwell3D* self, FrontState& fs, u32 address, u32 value) {
-        if (self->execution_mask[address] || !fs.skip_same) {
+    static bool SameValue(const FrontState& fs, u32 address, u32 value) {
+        if (!fs.skip_same) {
             return false;
         }
         if (fs.control == Regs::ShadowRamControl::Track ||
@@ -2981,7 +2988,7 @@ struct Maxwell3D::FrontJitCtx {
         if (address >= MacroRegistersStart) {
             return false;
         }
-        if (!ctx->options.batch || !SameValue(self, fs, address, value)) {
+        if (!ctx->options.batch || self->execution_mask[address] || !SameValue(fs, address, value)) {
             self->FrontWrite(split, fs, address, value, true, true);
         } else if (!ctx->options.verify) [[likely]] {
             if (ctx->profile) [[unlikely]] {
@@ -3093,15 +3100,15 @@ struct Maxwell3D::FrontJitCtx {
         for (u32 i = 0; i < count; ++i) {
             const u32 address = pairs[i * 2];
             const u32 value = pairs[i * 2 + 1];
-            if (address >= MacroRegistersStart || self->execution_mask[address] ||
-                MmeDma::IsDma(address) ||
+            constexpr u32 excluded = FrontInfoExecutable | FrontInfoDma | FrontInfoDrawProgram;
+            if (address >= MacroRegistersStart || (fs.method_info[address] & excluded) != 0 ||
                 (fs.unknown_count != 0 && fs.unknown_regs[address]) ||
-                IsDrawProgramRegister(address) || pending == out.size() / 2) [[unlikely]] {
+                pending == out.size() / 2) [[unlikely]] {
                 flush();
                 Emit(ctx, address, value);
                 continue;
             }
-            if (SameValue(self, fs, address, value)) {
+            if (SameValue(fs, address, value)) {
                 continue;
             }
             u32 stored = value;

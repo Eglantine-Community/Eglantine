@@ -3208,7 +3208,7 @@ public:
                          u32 argument, bool is_last_call);
     void FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                               const u32* base_start, u32 amount, u32 methods_pending,
-                              bool allow_borrow = true);
+                              bool allow_borrow);
     bool FrontTakeIndirectRecord(u32 parameter_method, GPUVAddr record);
     void FrontCallMethodRun(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                             const u32* words, u32 count, bool incrementing, u32 methods_pending);

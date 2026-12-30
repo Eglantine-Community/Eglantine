@@ -206,7 +206,7 @@ private:
     void SetState(const CommandHeader& command_header);
 
     void CallMethod(u32 argument);
-    void CallMultiMethod(const u32* base_start, u32 num_methods);
+    void CallMultiMethod(const u32* base_start, u32 num_methods, bool owned_words);
     bool FrontRun(std::span<const CommandHeader> commands, size_t word_offset, size_t& index);
     void VerifyFrontRun(Engines::Maxwell3D& maxwell3d, std::span<const CommandHeader> commands,
                         size_t word_offset, size_t& index);

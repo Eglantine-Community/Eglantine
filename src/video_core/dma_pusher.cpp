@@ -512,12 +512,13 @@ size_t DmaPusher::ProcessCommandsFront(std::span<const CommandHeader> commands,
 
         if (dma_state.non_incrementing) {
             if (maxwell3d != nullptr) {
-                maxwell3d->FrontCallMultiMethod(system, split, method, words, count, pending);
+                maxwell3d->FrontCallMultiMethod(system, split, method, words, count, pending,
+                                               owned_words);
             } else {
                 if (method < non_puller_methods) {
                     count = 1;
                 }
-                CallMultiMethod(words, count);
+                CallMultiMethod(words, count, owned_words);
                 cached_subchannel = max_subchannels;
             }
             dma_state.method_count -= count;
@@ -596,7 +597,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
             if (g_nx2_ampere && dma_state.method < non_puller_methods) {
                 max_write = 1;
             }
-            CallMultiMethod(&command_header.argument, max_write);
+            CallMultiMethod(&command_header.argument, max_write, owned_words);
             dma_state.method_count -= max_write;
             dma_state.is_last_call = true;
             index += max_write;
@@ -903,7 +904,7 @@ void DmaPusher::CallMethod(u32 argument) {
     }
 }
 
-void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
+void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods, bool owned_words) {
     if (g_semaphore_watch != 0) [[unlikely]] {
         for (u32 i = 0; i < num_methods; ++i) {
             WatchArgument(dma_state.method + (dma_state.non_incrementing ? 0 : i), base_start[i]);
@@ -924,7 +925,7 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
             auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
             if (maxwell3d->GetNativeMacroEngine().native_turing) {
                 maxwell3d->FrontCallMultiMethod(system, split, dma_state.method, base_start,
-                                                num_methods, dma_state.method_count);
+                                               num_methods, dma_state.method_count, owned_words);
                 return;
             }
         }

@@ -303,13 +303,12 @@ void InstallMacro(Maxwell3D& engine, std::span<const std::array<u32, 3>> instruc
     engine.GetNativeMacroPositions()[0] = 0;
 }
 
-void ExecuteSplit(VideoCommon::GpuSplit& split) {
+void ExecuteSplit(VideoCommon::GpuSplit& split, u64 position = 0) {
     const bool saved = VideoCommon::GpuSplit::OnBackThread();
     VideoCommon::GpuSplitTestAccess::SetBackThread(true);
     SCOPE_EXIT {
         VideoCommon::GpuSplitTestAccess::SetBackThread(saved);
     };
-    u64 position = 0;
     while (position < VideoCommon::GpuSplitTestAccess::End(split)) {
         position = VideoCommon::GpuSplitTestAccess::Execute(
             split, position, VideoCommon::GpuSplitTestAccess::End(split));
@@ -1680,6 +1679,43 @@ TEST_CASE("Split front native macro fast paths match back execution across shado
         f.fast.FrontCallMethod(f.system, split, MacroMethod, 0x9abc, true);
         ExecuteSplit(split);
         f.slow.CallMethod(f.system, MacroMethod, 0x9abc, true);
+        f.Compare();
+    }
+}
+
+TEST_CASE("Split front macro DMA extends both borrowed and copied argument lists",
+          "[video_core][maxwell_fast_method][native_macro_front][mme_dma]") {
+    constexpr u32 Source = 0x1000'0000;
+    const std::array<std::array<u32, 3>, 3> code{
+        MacroFifoEmit(Tegra::MmeDma::ReadFifoed, false),
+        MacroFifoEmit(MacroTarget, true),
+        MacroFifoEmit(MacroOutput, false),
+    };
+    Fixture f;
+    KeplerGpuMapping mapping{f, Source, 0x10000, 0x10000};
+    InstallMacro(f.slow, code);
+    InstallMacro(f.fast, code);
+    f.Call(Tegra::MmeDma::AddressHigh, 0, true);
+    f.Call(Tegra::MmeDma::AddressLow, Source, true);
+    VideoCommon::GpuSplit split;
+    VideoCommon::GpuSplitTestAccess::Initialize(split, f.system);
+    for (u32 i = 0; i < 6; ++i) {
+        CAPTURE(i);
+        const std::array<u32, 2> data{0x1234 + i, 0xabcd - i};
+        f.memory.WriteBlockUnsafe(Source, data.data(), sizeof(data));
+        const u64 position = VideoCommon::GpuSplitTestAccess::End(split);
+        constexpr u32 count = 2;
+        if (i % 3 == 0) {
+            f.fast.FrontCallMethod(f.system, split, MacroMethod, count, true);
+        } else {
+            f.fast.FrontCallMultiMethod(f.system, split, MacroMethod, &count, 1, 1, i % 3 == 1);
+        }
+        ExecuteSplit(split, position);
+        f.slow.CallMethod(f.system, MacroMethod, count, true);
+        REQUIRE_FALSE(f.fast.GetNativeMacroEngine().native_execution_failed);
+        REQUIRE_FALSE(f.slow.GetNativeMacroEngine().native_execution_failed);
+        REQUIRE(f.fast.regs.reg_array[MacroTarget] == data[0]);
+        REQUIRE(f.fast.regs.reg_array[MacroOutput] == data[1]);
         f.Compare();
     }
 }
