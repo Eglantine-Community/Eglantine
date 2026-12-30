@@ -15,6 +15,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMetaObject>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -608,7 +609,7 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
             } else if (category.name == QStringLiteral("Performance")) {
                 category.tabs = {
                     {QStringLiteral("CPU & Memory"), anchor_page},
-                    {QStringLiteral("GPU Tuning"), nullptr},
+                    {QStringLiteral("GPU Tuning"), sample_page},
                 };
             } else if (category.name == QStringLiteral("Audio")) {
                 category.tabs = {{QStringLiteral("Audio"), sample_page}};
@@ -658,6 +659,22 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
         auto* mem_card = FindItem(anchor_page->rootObject(), QStringLiteral("memoryCard"));
         QVERIFY(mem_card != nullptr);
         QCOMPARE(mem_card->property("highlighted").toBool(), true);
+
+        auto* second_tab = FindItem(tab_bar->rootObject(), QStringLiteral("tab_1"));
+        QVERIFY(second_tab != nullptr);
+        QWidget* prepared = nullptr;
+        connect(frame, &ConfigurationShared::SettingsFrame::pageHovered, &dialog,
+                [&](QWidget* page) { prepared = page; });
+        const QPoint position = second_tab->mapToScene(second_tab->boundingRect().center()).toPoint();
+        QMouseEvent move{QEvent::MouseMove, position, tab_bar->mapToGlobal(position),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier};
+        QApplication::sendEvent(tab_bar, &move);
+        QVERIFY2(prepared == sample_page, qPrintable(warnings.join(QLatin1Char('\n'))));
+        QCOMPARE(frame->CurrentPage(), anchor_page);
+        QTest::mousePress(tab_bar, Qt::LeftButton, Qt::NoModifier, position);
+        QCOMPARE(frame->CurrentPage(), sample_page);
+        QTest::mouseRelease(tab_bar, Qt::LeftButton, Qt::NoModifier, position);
+        frame->Select(3, 0);
 
         const QString evidence_dir = qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
         if (!evidence_dir.isEmpty()) {
@@ -843,6 +860,10 @@ void QmlMenuUiTest::settingsSidebarProfileSwitcher() {
     QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
     auto* popup_root = popup->rootObject();
     QVERIFY(popup_root != nullptr);
+    QVERIFY(popup_root->opacity() < 1.0);
+    QVERIFY(popup_root->scale() < 1.0);
+    QTRY_COMPARE(popup_root->scale(), 1.0);
+    QCOMPARE(popup_root->opacity(), 1.0);
 
     const QString evidence_dir = qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
     if (!evidence_dir.isEmpty()) {
@@ -865,6 +886,8 @@ void QmlMenuUiTest::settingsSidebarProfileSwitcher() {
     QVERIFY(dialog.isVisible());
     ClickQuickItem(sidebar, profile_button);
     QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+    QVERIFY(popup_root->opacity() < 1.0);
+    QTRY_COMPARE(popup_root->opacity(), 1.0);
 
     QQuickItem* second_row = nullptr;
     for (QQuickItem* row : FindItems(popup_root, QStringLiteral("profileSwitcherRow"))) {

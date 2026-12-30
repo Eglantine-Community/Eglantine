@@ -42,6 +42,7 @@
 #include "yuzu/configuration/configure_performance.h"
 #include "yuzu/configuration/configure_profile_manager.h"
 #include "yuzu/configuration/configure_search.h"
+#include "yuzu/configuration/qml_tab.h"
 #include "yuzu/configuration/settings_frame.h"
 #include "yuzu/configuration/configure_system.h"
 #include "yuzu/configuration/configure_ui.h"
@@ -111,6 +112,8 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this,
             &ConfigureDialog::HandleApplyButtonClicked);
+    connect(frame, &ConfigurationShared::SettingsFrame::pageHovered, this,
+            &ConfigurationShared::QmlTab::PreparePage);
     search->Attach(frame);
 
     SetConfiguration();

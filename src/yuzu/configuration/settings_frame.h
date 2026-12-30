@@ -100,6 +100,7 @@ public:
         return profile_manager_;
     }
 
+    Q_INVOKABLE void preparePage(int category, int tab = -1);
     Q_INVOKABLE void selectCategory(int category);
     Q_INVOKABLE void selectTab(int tab);
     Q_INVOKABLE void accept();
@@ -115,6 +116,7 @@ public:
 signals:
     void structureChanged();
     void currentChanged();
+    void pageHovered(QWidget* page);
     void gameHeaderChanged();
     void profileManagerChanged();
     void applyRequested();
