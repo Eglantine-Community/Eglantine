@@ -51,7 +51,8 @@ set(snx_patches
     sail-local-links.patch
     sail-prune-dlopen.patch
     sail-loader-auto.patch
-    sail-fastmem-regs.patch)
+    sail-fastmem-regs.patch
+    sail-aot-images.patch)
 if (ARCHITECTURE_arm64)
     list(APPEND snx_patches sail-arm64.patch)
 endif()

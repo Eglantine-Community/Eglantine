@@ -320,6 +320,140 @@ TEST_CASE("ScarletNX AOT discovers and invalidates executable code", "[scarletnx
     CHECK_FALSE(snx_recompiled_function(module.get(), Entry + 8));
 }
 
+TEST_CASE("ScarletNX AOT image API discovers metadata and rodata jump tables", "[scarletnx][aot]") {
+    constexpr u64 Base = 0x10000;
+    constexpr u64 TextOff = 0x1000;
+    constexpr std::size_t TextSize = 0x1000;
+    constexpr u64 RodataOff = 0x2000;
+    constexpr std::size_t ImageSize = 0x3000;
+    constexpr u64 Return = Base + 0x8000;
+
+    std::vector<u8> image(ImageSize, 0);
+    const auto put_u32 = [&](u64 off, u32 value) {
+        std::memcpy(image.data() + off, &value, sizeof(value));
+    };
+    const auto put_i32 = [&](u64 off, s32 value) {
+        std::memcpy(image.data() + off, &value, sizeof(value));
+    };
+
+    put_u32(TextOff + 0x00, 0xd2800020);
+    put_u32(TextOff + 0x04, 0xd65f03c0);
+    put_u32(TextOff + 0x20, 0xd2800040);
+    put_u32(TextOff + 0x24, 0xd65f03c0);
+    put_u32(TextOff + 0x40, 0xd2800060);
+    put_u32(TextOff + 0x44, 0xd65f03c0);
+    put_u32(TextOff + 0x60, 0xd2800080);
+    put_u32(TextOff + 0x64, 0xd65f03c0);
+
+    put_u32(TextOff + 0x80, 0x7100041f);
+    put_u32(TextOff + 0x84, 0x54000128);
+    put_u32(TextOff + 0x88, 0xb0000001);
+    put_u32(TextOff + 0x8c, 0xb8a07822);
+    put_u32(TextOff + 0x90, 0x8b020022);
+    put_u32(TextOff + 0x94, 0xd61f0040);
+    put_u32(TextOff + 0x98, 0xd2800140);
+    put_u32(TextOff + 0x9c, 0xd65f03c0);
+    put_u32(TextOff + 0xa0, 0xd2800280);
+    put_u32(TextOff + 0xa4, 0xd65f03c0);
+    put_u32(TextOff + 0xa8, 0xd2800c60);
+    put_u32(TextOff + 0xac, 0xd65f03c0);
+
+    put_i32(RodataOff + 0x00, static_cast<s32>((TextOff + 0x98) - RodataOff));
+    put_i32(RodataOff + 0x04, static_cast<s32>((TextOff + 0xa0) - RodataOff));
+
+    constexpr std::array<u64, 2> Functions{TextOff + 0x20, TextOff + 0x80};
+    constexpr std::array<u64, 1> Relptrs{TextOff + 0x40};
+    constexpr std::array<snx_fde_range, 1> Fdes{snx_fde_range{TextOff + 0x60, 8}};
+
+    snx_code_image desc{};
+    desc.base = Base;
+    desc.image = image.data();
+    desc.image_size = image.size();
+    desc.text_off = TextOff;
+    desc.text_size = TextSize;
+    desc.functions = Functions.data();
+    desc.function_count = Functions.size();
+    desc.relptrs = Relptrs.data();
+    desc.relptr_count = Relptrs.size();
+    desc.fdes = Fdes.data();
+    desc.fde_count = Fdes.size();
+    desc.flags = SNX_CODE_IMAGE_NO_JIT;
+
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+
+    snx_code_image bad = desc;
+    bad.text_off = ImageSize;
+    CHECK(snx_recompile_images(compiler.get(), &bad, 1, nullptr, 0) == nullptr);
+    bad = desc;
+    bad.flags = 0x80;
+    CHECK(snx_recompile_images(compiler.get(), &bad, 1, nullptr, 0) == nullptr);
+
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_images(compiler.get(), &desc, 1, nullptr, 0), &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+
+    u64 lo = 0;
+    u64 hi = 0;
+    snx_recompiled_range(module.get(), &lo, &hi);
+    CHECK(lo == Base + TextOff);
+    CHECK(hi == Base + TextOff + TextSize);
+
+    REQUIRE(snx_recompiled_function(module.get(), Base + TextOff + 0x00) != nullptr);
+    REQUIRE(snx_recompiled_function(module.get(), Base + TextOff + 0x20) != nullptr);
+    REQUIRE(snx_recompiled_function(module.get(), Base + TextOff + 0x40) != nullptr);
+    REQUIRE(snx_recompiled_function(module.get(), Base + TextOff + 0x60) != nullptr);
+    REQUIRE(snx_recompiled_function(module.get(), Base + TextOff + 0x80) != nullptr);
+    CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x98) != nullptr);
+    CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0xa0) != nullptr);
+
+    std::vector<u8> memory(Base + ImageSize + 0x1000, 0);
+    std::memcpy(memory.data() + Base, image.data(), image.size());
+    bool missed = false;
+    RtAPI runtime{};
+    snx_runtime_defaults(&runtime);
+    runtime.svc = +[](CPU*, u32) {};
+    runtime.undef = +[](CPU* cpu, u64, u32) { cpu->x[0] = ~u64{0}; };
+    runtime.brk = runtime.undef;
+    runtime.miss = +[](CPU* cpu, u64) { *static_cast<bool*>(cpu->thread) = true; };
+
+    const auto run = [&](u64 entry, u64 arg0) {
+        missed = false;
+        CPU cpu{};
+        cpu.mem = memory.data();
+        cpu.rt = &runtime;
+        cpu.thread = &missed;
+        cpu.x[0] = arg0;
+        cpu.x[30] = Return;
+        cpu.fastmem_mask = SNX_FASTMEM_MASK;
+        cpu.fastmem_limit = SNX_FASTMEM_LIMIT;
+        REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
+        const auto fn = snx_recompiled_function(module.get(), entry);
+        REQUIRE(fn != nullptr);
+        fn(&cpu, entry);
+        CHECK_FALSE(missed);
+        CHECK(cpu.pc == Return);
+        return cpu.x[0];
+    };
+
+    CHECK(run(Base + TextOff + 0x00, 0) == 1);
+    CHECK(run(Base + TextOff + 0x20, 0) == 2);
+    CHECK(run(Base + TextOff + 0x40, 0) == 3);
+    CHECK(run(Base + TextOff + 0x60, 0) == 4);
+    CHECK(run(Base + TextOff + 0x80, 0) == 10);
+    CHECK(run(Base + TextOff + 0x80, 1) == 20);
+    CHECK(run(Base + TextOff + 0x80, 2) == 99);
+
+    CHECK(snx_recompiled_invalidate(module.get(), Base + TextOff + 0x20, 4, nullptr, nullptr) == 1);
+    CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x20) == nullptr);
+    CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x40) != nullptr);
+    CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x60) != nullptr);
+}
+
 TEST_CASE("ScarletNX AOT compiles separate units on multiple workers", "[scarletnx][aot]") {
     constexpr u64 Entry = 0x10000;
     constexpr std::size_t FunctionCount = 10000;

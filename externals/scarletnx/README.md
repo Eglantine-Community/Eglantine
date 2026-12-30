@@ -43,6 +43,10 @@ and authenticated returns, as well as its deterministic masked XOR for `PACGA`.
 `sail-fastmem-regs.patch` keeps the fastmem mask, limit and zero in `CPU` state so generated
 switches read them as x86-64 memory operands, and stores the dispatch table span to shorten
 indirect branch lookups. Both change `SNX_ABI`.
+`sail-aot-images.patch` adds `snx_recompile_images` to the C library interface so Eglantine
+can pass full module images (`.text`, `.rodata`, `.data`) along with executable metadata
+(function symbols, relative/jump-slot code pointers, and `.eh_frame_hdr` FDE ranges) directly
+into ScarletNX's ahead-of-time function discovery without changing `SNX_ABI`.
 The register and return forms still require PAuth support in the guest profile.
 Instructions Sail cannot lower raise an undefined-instruction exception.
 
