@@ -48,7 +48,9 @@ HomeBackdropItem::HomeBackdropItem(QQuickItem* parent) : QQuickPaintedItem{paren
     });
 
     banner_anim_.setDuration(BannerFadeMs);
-    banner_anim_.setEasingCurve(QEasingCurve::OutCubic);
+    banner_anim_.setStartValue(0.0);
+    banner_anim_.setEndValue(1.0);
+    banner_anim_.setEasingCurve(QEasingCurve::InOutSine);
     connect(&banner_anim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
         banner_alpha_ = value.toReal();
         if (banner_alpha_ >= 1.0) {
@@ -166,13 +168,28 @@ void HomeBackdropItem::LoadBanner() {
 }
 
 void HomeBackdropItem::ShowBanner(const QPixmap& banner) {
-    banner_anim_.stop();
-    banner_from_ = banner_to_;
-    banner_to_ = banner;
-    banner_alpha_ = banner_from_.isNull() && banner_to_.isNull() ? 1.0 : 0.0;
-    if (banner_alpha_ < 1.0) {
-        banner_anim_.start();
+    if (banner.cacheKey() == banner_to_.cacheKey()) {
+        return;
     }
+    const QRectF area = boundingRect();
+    if (banner_anim_.state() == QAbstractAnimation::Running && !area.isEmpty()) {
+        const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+        QPixmap frame(area.size().toSize() * dpr);
+        frame.setDevicePixelRatio(dpr);
+        frame.fill(Qt::transparent);
+        QPainter painter(&frame);
+        PaintBackdrop(painter, area, dpr);
+        painter.end();
+        banner_from_ = std::move(frame);
+        banner_from_snapshot_ = true;
+    } else {
+        banner_from_ = banner_to_;
+        banner_from_snapshot_ = false;
+    }
+    banner_anim_.stop();
+    banner_to_ = banner;
+    banner_alpha_ = 0.0;
+    banner_anim_.start();
     update();
 }
 
@@ -237,26 +254,31 @@ void HomeBackdropItem::paint(QPainter* painter) {
 void HomeBackdropItem::PaintBackdrop(QPainter& p, const QRectF& area, qreal dpr) {
     QColor scrim = WindowColor();
     scrim.setAlpha(scrim_ ? ScrimAlpha : 0);
-    if (banner_mode_) {
-        const bool has_from = !banner_from_.isNull() && banner_alpha_ < 1.0;
-        const bool has_to = !banner_to_.isNull();
-        if (has_from || has_to) {
-            if (has_from) {
-                if (!has_to) {
-                    p.setOpacity(1.0 - banner_alpha_);
-                }
-                p.drawPixmap(area, banner_from_, QRectF(banner_from_.rect()));
-                p.setOpacity(1.0);
-            }
-            if (has_to && banner_alpha_ > 0.0) {
-                p.setOpacity(banner_alpha_);
-                p.drawPixmap(area, banner_to_, QRectF(banner_to_.rect()));
-                p.setOpacity(1.0);
-            }
-            p.fillRect(area, scrim);
-            return;
-        }
+    const bool from = !banner_from_.isNull();
+    const bool to = !banner_to_.isNull();
+    if (!to || (!from && banner_alpha_ < 1.0)) {
+        PaintBackground(p, area, dpr, scrim);
     }
+    if (!from && !to) {
+        return;
+    }
+    p.save();
+    if (from) {
+        p.setOpacity(to ? 1.0 : 1.0 - banner_alpha_);
+        p.drawPixmap(area, banner_from_, QRectF(banner_from_.rect()));
+    }
+    if (to) {
+        p.setOpacity(banner_alpha_);
+        p.drawPixmap(area, banner_to_, QRectF(banner_to_.rect()));
+    }
+    const qreal outgoing = from && !banner_from_snapshot_ ? 1.0 - banner_alpha_ : 0.0;
+    p.setOpacity(outgoing + (to ? banner_alpha_ : 0.0));
+    p.fillRect(area, scrim);
+    p.restore();
+}
+
+void HomeBackdropItem::PaintBackground(QPainter& p, const QRectF& area, qreal dpr,
+                                      const QColor& scrim) {
     if (!background_) {
         return;
     }
