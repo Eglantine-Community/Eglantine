@@ -60,20 +60,20 @@ Item {
         SettingsSlider {
             id: sizeSlider
             Layout.preferredWidth: 140
-            from: library.minIconPercent
-            to: library.maxIconPercent
+            from: library.minIconSize
+            to: library.maxIconSize
             stepSize: 1
             snapMode: C.Slider.SnapAlways
-            value: library.iconPercent
+            value: library.iconSize
             hoverEnabled: true
             Accessible.name: sizeTip.text
-            onMoved: library.requestIconPercent(Math.round(value))
+            onMoved: library.requestIconSize(Math.round(value))
 
             Connections {
                 target: library
                 function onAppearanceChanged() {
                     if (!sizeSlider.pressed) {
-                        sizeSlider.value = library.iconPercent;
+                        sizeSlider.value = library.iconSize;
                     }
                 }
             }
@@ -83,8 +83,20 @@ Item {
                 host: root.tooltipHost
                 anchorItem: sizeSlider
                 active: sizeSlider.hovered || sizeSlider.pressed
-                text: qsTranslate("GameListSearchField", "Icon size: %1%")
+                text: (library.fixedIconSize
+                       ? qsTranslate("GameListSearchField", "Icon size: %1 px")
+                       : qsTranslate("GameListSearchField", "Icon size: %1%"))
                           .arg(Math.round(sizeSlider.value))
+            }
+        }
+
+        FittedCheckBox {
+            objectName: "fixedIconSize"
+            text: qsTranslate("GameListSearchField", "Fixed size")
+            checked: library.fixedIconSize
+            onClicked: {
+                checked = Qt.binding(() => library.fixedIconSize);
+                library.setFixedIconSize(!library.fixedIconSize);
             }
         }
 

@@ -6,6 +6,7 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QDir>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -96,6 +97,11 @@ LibraryTestModel::LibraryTestModel(GameRowsModel* flat, GameRowsModel* tree)
 
 QObject* LibraryTestModel::flatRows() const { return flat_; }
 QObject* LibraryTestModel::treeRows() const { return tree_; }
+
+void LibraryTestModel::setFixedIconSize(bool fixed) {
+    fixed_size = fixed;
+    emit appearanceChanged();
+}
 
 bool LibraryTestModel::handleKey(int key, int row) {
     if (key == Qt::Key_Return || key == Qt::Key_Enter) {
@@ -247,6 +253,38 @@ void GameLibraryUiTest::placeholderLoadsAndRequestsDirectory() {
     QTRY_COMPARE(add_directory_requests, 1);
 }
 
+void GameLibraryUiTest::fixedIconSizeLabelToggles() {
+    QVERIFY(UISettings::values.fixed_game_icon_size.GetDefault());
+    LibraryTestModel library{nullptr, nullptr};
+    library.setFixedIconSize(true);
+    SettingsTheme theme;
+    theme.Update(qApp->palette());
+    QQuickWidget view;
+    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{&view});
+    view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    view.rootContext()->setContextProperty(QStringLiteral("library"), &library);
+    view.setSource(QUrl{QStringLiteral("qrc:/qml/GameSearchBar.qml")});
+    view.resize(800, 46);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
+    QCOMPARE(view.status(), QQuickWidget::Ready);
+
+    auto* checkbox = FindQuickItem(view.rootObject(), QStringLiteral("fixedIconSize"));
+    QVERIFY(checkbox != nullptr);
+    auto* indicator = checkbox->property("indicator").value<QQuickItem*>();
+    QVERIFY(indicator != nullptr);
+    const auto label = checkbox->mapToScene(
+        QPointF{indicator->width() + checkbox->property("spacing").toReal() + 8,
+                checkbox->height() / 2}).toPoint();
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, label);
+    QVERIFY(!library.fixedIconSize());
+    QVERIFY(!checkbox->property("checked").toBool());
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, label);
+    QVERIFY(library.fixedIconSize());
+    QVERIFY(checkbox->property("checked").toBool());
+}
+
 void GameLibraryUiTest::renderedLibraryViews_data() {
     QTest::addColumn<QString>("themeId");
     QTest::addColumn<QColor>("background");
@@ -285,15 +323,35 @@ void GameLibraryUiTest::renderedLibraryViews() {
         view.engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{&view});
         view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
         view.rootContext()->setContextProperty(QStringLiteral("library"), &library);
-        view.setSource(QUrl{QStringLiteral("qrc:/qml/%1.qml").arg(name)});
+        const bool is_tree = name == QStringLiteral("GameTreeView");
+        const bool is_grid = name == QStringLiteral("GameGridView");
+        const QUrl url{QStringLiteral("qrc:/qml/%1.qml").arg(name)};
+        auto* component = new QQmlComponent{view.engine(), url, &view};
+        QVariantMap properties;
+        if (is_tree || is_grid) {
+            properties.insert(QStringLiteral("startupReveal"), QVariant::fromValue(&library));
+        }
+        if (is_grid) {
+            properties.insert(QStringLiteral("reflowing"), false);
+        }
+        auto* root = qobject_cast<QQuickItem*>(component->createWithInitialProperties(properties));
+        QVERIFY2(root != nullptr, qPrintable(component->errorString()));
+        view.setContent(url, component, root);
         view.resize(800, 600);
         view.show();
         QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
         QCOMPARE(view.status(), QQuickWidget::Ready);
-        auto* root = view.rootObject();
-        QVERIFY(root != nullptr);
-        const bool is_tree = name == QStringLiteral("GameTreeView");
-        const bool is_grid = name == QStringLiteral("GameGridView");
+        if (is_tree || is_grid) {
+            const auto icon_size = [&] { return root->property("iconSize").toInt(); };
+            QCOMPARE(icon_size(), 96);
+            view.resize(800, 500);
+            QTRY_COMPARE(icon_size(), 80);
+            library.setFixedIconSize(true);
+            QTRY_COMPARE(icon_size(), 96);
+            view.resize(800, 600);
+            QTRY_COMPARE(icon_size(), 96);
+            library.setFixedIconSize(false);
+        }
         const int row = is_tree ? 1 : 0;
         QVERIFY(root->setProperty("currentIndex", row));
         QCoreApplication::processEvents();
@@ -331,6 +389,8 @@ void GameLibraryUiTest::renderedLibraryViews() {
             const QPoint pixel = (point * image.devicePixelRatio()).toPoint();
             QCOMPARE(image.pixelColor(pixel).rgba(), card->property("color").value<QColor>().rgba());
             if (is_tree) {
+                QCOMPARE(card->x(), 24.0);
+                QCOMPARE(item->width() - card->x() - card->width(), 24.0);
                 auto* icon = FindQuickItem(root, QStringLiteral("gameTreeSectionIcon_0"));
                 QVERIFY(icon != nullptr);
                 QTRY_COMPARE(icon->property("status").toInt(), 1);

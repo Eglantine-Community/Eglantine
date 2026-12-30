@@ -629,14 +629,8 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     connect(&freeze_timer, &QTimer::timeout, this, &MainWindow::OnFreezeTick);
 
     if (has_broken_vulkan) {
-        UISettings::values.has_broken_vulkan = true;
-
         QmlMessageBox::warning(this, tr("Broken Vulkan Installation Detected"),
                                tr("Vulkan initialization failed during boot."));
-
-        UpdateAPIText();
-        renderer_status_button->setDisabled(true);
-        renderer_status_button->setChecked(false);
     } else {
         VkDeviceInfo::PopulateRecords(vk_device_records, this->window()->windowHandle());
     }
@@ -1965,7 +1959,6 @@ void MainWindow::InitializeWidgets() {
     dock_status_button = ui->dock_status_button;
     graphics_path_button = ui->graphics_path_button;
     gpu_accuracy_button = ui->gpu_accuracy_button;
-    renderer_status_button = ui->renderer_status_button;
     refresh_button = ui->refresh_button;
     UpdateVolumeUI();
     connect(volume_slider, &QmlSliderPopup::valueChanged, this, [this](int percentage) {
@@ -2127,11 +2120,6 @@ void MainWindow::InitializeWidgets() {
                 }
                 QmlMenu::Exec(&context_menu, gpu_accuracy_button->mapToGlobal(menu_location), this);
             });
-
-    connect(renderer_status_button, &StatusItem::clicked, this, &MainWindow::OnToggleGraphicsAPI);
-    UpdateAPIText();
-    renderer_status_button->setChecked(Settings::values.renderer_backend.GetValue() ==
-                                       Settings::RendererBackend::Vulkan);
 
     refresh_button->setIcon(QtCommon::Icons::Get(QStringLiteral("view-refresh")));
     connect(refresh_button, &StatusItem::clicked, this, &MainWindow::OnGameListRefresh);
@@ -3343,7 +3331,6 @@ void MainWindow::FinishBootLoad() {
         [this] { loading_screen->OnLoadComplete(); }, Qt::QueuedConnection);
 
     UpdateStatusButtons();
-    renderer_status_button->setDisabled(true);
     graphics_path_button->setDisabled(true);
     refresh_button->setDisabled(true);
     SetFPSSuffix();
@@ -3982,7 +3969,6 @@ void MainWindow::OnEmulationStopped() {
     res_scale_label->setVisible(false);
     game_fps_label->setVisible(false);
     emu_frametime_label->setVisible(false);
-    renderer_status_button->setEnabled(!UISettings::values.has_broken_vulkan);
     graphics_path_button->setEnabled(true);
     refresh_button->setEnabled(true);
 
@@ -6183,18 +6169,21 @@ void MainWindow::SetCarouselView() {
 }
 
 void MainWindow::SetGameIconSize(u32 size) {
-    UISettings::IconPercentSetting(UISettings::values.game_list_mode.GetValue()).SetValue(size);
+    UISettings::IconSizeSetting(UISettings::values.game_list_mode.GetValue()).SetValue(size);
     SyncIconSizeActions();
     game_list->UpdateIconSizes();
 }
 
 void MainWindow::SyncIconSizeActions() {
-    const u32 size = UISettings::IconPercentSetting(UISettings::values.game_list_mode.GetValue()).GetValue();
+    const auto mode = UISettings::values.game_list_mode.GetValue();
+    const u32 size = UISettings::IconSizeSetting(mode).GetValue();
+    const bool fixed = UISettings::values.fixed_game_icon_size.GetValue();
     const auto presets = GameIconPresets();
     const auto actions = game_size_actions->actions();
     for (size_t i = 0; i < presets.size(); i++) {
-        actions.at(i)->setText(QStringLiteral("%1%").arg(presets[i]));
-        actions.at(i)->setChecked(presets[i] == size);
+        actions.at(i)->setVisible(i != 0 || presets[0] != presets[1]);
+        actions.at(i)->setText((fixed ? tr("%1 px") : QStringLiteral("%1%")).arg(presets[i]));
+        actions.at(i)->setChecked(actions.at(i)->isVisible() && presets[i] == size);
     }
 }
 
@@ -6371,10 +6360,6 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
         render_window->InitializeCamera();
     }
 
-    if (!UISettings::values.has_broken_vulkan) {
-        renderer_status_button->setEnabled(!emulation_running);
-    }
-
     UpdateStatusButtons();
     controller_dialog->refreshConfiguration();
     QtCommon::system->ApplySettings();
@@ -6525,23 +6510,6 @@ void MainWindow::OnToggleAdaptingFilter() {
     Settings::values.scaling_filter.SetValue(filter);
     filter_status_button->setChecked(true);
     UpdateFilterText();
-}
-
-void MainWindow::OnToggleGraphicsAPI() {
-    auto api = Settings::values.renderer_backend.GetValue();
-    switch (api) {
-    case Settings::RendererBackend::Vulkan:
-        api = Settings::RendererBackend::Null;
-        break;
-    case Settings::RendererBackend::Null:
-        api = Settings::RendererBackend::Vulkan;
-        break;
-    default:
-        break;
-    }
-    Settings::values.renderer_backend.SetValue(api);
-    renderer_status_button->setChecked(api == Settings::RendererBackend::Vulkan);
-    UpdateAPIText();
 }
 
 void MainWindow::OnConfigurePerGame() {
@@ -7963,13 +7931,6 @@ void MainWindow::UpdateDockedButton() {
         ConfigurationShared::use_docked_mode_texts_map.find(console_mode)->second.toUpper());
 }
 
-void MainWindow::UpdateAPIText() {
-    const auto api = Settings::values.renderer_backend.GetValue();
-    const auto renderer_status_text =
-        ConfigurationShared::renderer_backend_texts_map.find(api)->second;
-    renderer_status_button->setText(renderer_status_text.toUpper());
-}
-
 void MainWindow::UpdateFilterText() {
     const auto filter = Settings::values.scaling_filter.GetValue();
     const auto filter_text = ConfigurationShared::scaling_filter_texts_map.find(filter)->second;
@@ -8018,9 +7979,6 @@ void MainWindow::UpdateVolumeUI() {
 }
 
 void MainWindow::UpdateStatusButtons() {
-    renderer_status_button->setChecked(Settings::values.renderer_backend.GetValue() ==
-                                       Settings::RendererBackend::Vulkan);
-    UpdateAPIText();
     UpdateGPUAccuracyButton();
     UpdateGraphicsPathButton();
     UpdateDockedButton();

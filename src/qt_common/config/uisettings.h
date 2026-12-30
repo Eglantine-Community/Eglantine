@@ -87,17 +87,22 @@ struct GameDir {
     }
 };
 
-struct IconPercentRange {
+struct IconSizeRange {
     u32 minimum;
     u32 normal;
     u32 maximum;
 };
 
-inline constexpr IconPercentRange TreeIconPercent{5, 10, 20};
-inline constexpr IconPercentRange GridIconPercent{10, 14, 35};
-inline constexpr IconPercentRange CarouselIconPercent{30, 60, 90};
+inline constexpr IconSizeRange TreeIconPercent{5, 10, 20};
+inline constexpr IconSizeRange GridIconPercent{10, 14, 35};
+inline constexpr IconSizeRange CarouselIconPercent{30, 60, 90};
 
-constexpr IconPercentRange IconRange(Settings::GameListMode mode) {
+constexpr u32 MaxGameIconSize = 256;
+inline constexpr IconSizeRange TreeIconPixels{64, 64, MaxGameIconSize};
+inline constexpr IconSizeRange GridIconPixels{64, 128, MaxGameIconSize};
+inline constexpr IconSizeRange CarouselIconPixels{64, 256, 512};
+
+constexpr IconSizeRange RelativeIconRange(Settings::GameListMode mode) {
     switch (mode) {
     case Settings::GameListMode::GridView:
         return GridIconPercent;
@@ -116,7 +121,9 @@ extern Values values;
 
 u32 CalculateWidth(u32 height, Settings::AspectRatio ratio);
 
-constexpr u32 MaxGameIconSize = 256;
+IconSizeRange IconRange(Settings::GameListMode mode);
+Settings::Setting<u32, true>& IconSizeSetting(Settings::GameListMode mode);
+Settings::Setting<u32, true>& FixedIconSizeSetting(Settings::GameListMode mode);
 Settings::Setting<u32, true>& IconPercentSetting(Settings::GameListMode mode);
 
 void SaveWindowState();

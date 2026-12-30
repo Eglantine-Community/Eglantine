@@ -12,8 +12,10 @@ GridView {
     required property QtObject startupReveal
     required property bool reflowing
     readonly property int cardMargin: 8
+    readonly property int desiredIconSize: library.fixedIconSize ? library.iconSize
+                                                : Math.round(height * library.iconSize / 100)
     readonly property int iconSize: Math.max(1, Math.min(width - 16 - 4 * cardMargin,
-                                                       Math.round(height * library.iconPercent / 100)))
+                                                       desiredIconSize))
     readonly property int artworkWidth: library.cartridge ? Math.round(iconSize * 232 / 324) : iconSize
     readonly property int widthMargin: library.showNames ? 100 : 40
     readonly property int minimumCell: artworkWidth + (library.cartridge

@@ -10,7 +10,7 @@ ListView {
 
     property Item tooltipHost: null
     required property QtObject startupReveal
-    readonly property int cardMarginX: 8
+    readonly property int cardMarginX: 24
     readonly property int cardMarginY: 3
     readonly property int cardPadding: 10
     readonly property int cardRadius: 6
@@ -25,7 +25,9 @@ ListView {
     readonly property int textHeight: boldMetrics.height
                                       + (library.showPath ? 3 : 2) * (lineGap + metrics.height)
                                       + (library.showPath ? 4 : 0)
-    readonly property int iconSize: Math.max(1, Math.round(height * library.iconPercent / 100))
+    readonly property int desiredIconSize: library.fixedIconSize ? library.iconSize
+                                                : Math.round(height * library.iconSize / 100)
+    readonly property int iconSize: Math.max(1, desiredIconSize)
     readonly property int cardHeight: Math.max(iconSize, textHeight + 2 * cardPadding)
     readonly property int gameRowHeight: cardHeight + 2 * cardMarginY
     readonly property int sectionRowHeight: Math.max(sectionIcon, boldMetrics.height) + 8
@@ -387,8 +389,8 @@ ListView {
             id: section
             visible: !row.game
             anchors.fill: parent
-            anchors.leftMargin: view.cardMarginX + 4
-            anchors.rightMargin: view.cardMarginX + 4
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
             anchors.topMargin: view.sectionTop
             anchors.bottomMargin: view.sectionBottom
 

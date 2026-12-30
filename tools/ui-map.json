@@ -1341,7 +1341,7 @@
       "connect(customize, &HomeCustomizeModel::GameIconBordersRequested, this, [this](bool show) { UISettings::values.game_icon_borders = show; customize->SyncFromSettings(); Touch(); })",
       "connect(customize, &HomeCustomizeModel::GameListModeRequested, this, &GameList::GameListModeRequested)",
       "connect(customize, &HomeCustomizeModel::RecentBackgroundRemoved, this, &GameList::RemoveRecentBackground)",
-      "connect(customize, &HomeCustomizeModel::ResetOptionsRequested, this, [this] { UISettings::values.home_background_kind = UISettings::values.home_background_kind.GetDefault(); UISettings::values.home_background = UISettings::values.home_background.GetDefault(); UISettings::values.home_background_color = UISettings::values.home_background_color.GetDefault(); UISettings::values.home_background_color2 = UISettings::values.home_background_color2.GetDefault(); UISettings::values.game_icon_borders = UISettings::values.game_icon_borders.GetDefault(); UISettings::values.game_cartridge_kind = UISettings::values.game_cartridge_kind.GetDefault(); UISettings::values.carousel_side_count = UISettings::values.carousel_side_count.GetDefault(); UISettings::values.carousel_banner_background = UISettings::values.carousel_banner_background.GetDefault(); background->SetSource(QString{}); Touch(); emit GameListModeRequested(UISettings::values.game_list_mode.GetDefault()); UISettings::values.tree_icon_percent = UISettings::values.tree_icon_percent.GetDefault(); UISettings::values.grid_icon_percent = UISettings::values.grid_icon_percent.GetDefault(); UISettings::values.carousel_icon_percent = UISettings::values.carousel_icon_percent.GetDefault(); emit GameIconSizeRequested(UISettings::IconPercentSetting(game_list_mode).GetValue()); customize->SyncFromSettings(); emit SaveConfig(); })",
+      "connect(customize, &HomeCustomizeModel::ResetOptionsRequested, this, [this] { UISettings::values.home_background_kind = UISettings::values.home_background_kind.GetDefault(); UISettings::values.home_background = UISettings::values.home_background.GetDefault(); UISettings::values.home_background_color = UISettings::values.home_background_color.GetDefault(); UISettings::values.home_background_color2 = UISettings::values.home_background_color2.GetDefault(); UISettings::values.game_icon_borders = UISettings::values.game_icon_borders.GetDefault(); UISettings::values.game_cartridge_kind = UISettings::values.game_cartridge_kind.GetDefault(); UISettings::values.carousel_side_count = UISettings::values.carousel_side_count.GetDefault(); UISettings::values.carousel_banner_background = UISettings::values.carousel_banner_background.GetDefault(); background->SetSource(QString{}); Touch(); auto& fixed_size = UISettings::values.fixed_game_icon_size; fixed_size.SetValue(fixed_size.GetDefault()); for (const auto mode : {Settings::GameListMode::TreeView, Settings::GameListMode::GridView, Settings::GameListMode::CarouselView}) { auto& percent = UISettings::IconPercentSetting(mode); auto& pixels = UISettings::FixedIconSizeSetting(mode); percent.SetValue(percent.GetDefault()); pixels.SetValue(pixels.GetDefault()); } emit GameListModeRequested(UISettings::values.game_list_mode.GetDefault()); emit GameIconSizeRequested(UISettings::IconSizeSetting(game_list_mode).GetValue()); customize->SyncFromSettings(); emit SaveConfig(); })",
       "connect(details, &GameDetailsModel::CloseRequested, this, &GameList::HideGameDetails)",
       "connect(details, &GameDetailsModel::ConfigureRequested, this, [this] { const GameDetailsInfo& game = details->Game(); emit OpenPerGameGeneralRequested(game.path.toStdString()); if (details_index.isValid()) { LoadGameDetailsExtras(game.program_id, game.path); } })",
       "connect(details, &GameDetailsModel::DisabledAddOnsChanged, this, [this](const QStringList& disabled) { const GameDetailsInfo& game = details->Game(); ApplyDisabledAddOns(game.program_id, game.path, disabled); })",
@@ -1377,11 +1377,12 @@
       "Q_INVOKABLE void panelWidthChosen(bool details_panel, int width)",
       "Q_INVOKABLE void pressedEmpty()",
       "Q_INVOKABLE void requestAddDirectory()",
-      "Q_INVOKABLE void requestIconPercent(int percent)",
+      "Q_INVOKABLE void requestIconSize(int size)",
       "Q_INVOKABLE void requestMode(int mode)",
       "Q_INVOKABLE void revealInFileManager(const QString& path)",
       "Q_INVOKABLE void searchAccepted()",
       "Q_INVOKABLE void setCurrentRow(int row)",
+      "Q_INVOKABLE void setFixedIconSize(bool fixed)",
       "Q_INVOKABLE void sortMenu(qreal x, qreal y)",
       "Q_INVOKABLE void toggleCustomize()",
       "Q_INVOKABLE void toggleShowNames()",
@@ -1401,6 +1402,7 @@
       "Q_PROPERTY(bool customizeOpen READ CustomizeOpen NOTIFY panelsChanged)",
       "Q_PROPERTY(bool detailsOpen READ DetailsOpen NOTIFY panelsChanged)",
       "Q_PROPERTY(bool filterVisible READ FilterVisible NOTIFY filterVisibleChanged)",
+      "Q_PROPERTY(bool fixedIconSize READ FixedIconSize NOTIFY appearanceChanged)",
       "Q_PROPERTY(bool populating READ IsPopulating NOTIFY populatingChanged)",
       "Q_PROPERTY(bool showNames READ ShowNames NOTIFY appearanceChanged)",
       "Q_PROPERTY(bool showPath READ ShowPath NOTIFY appearanceChanged)",
@@ -1408,9 +1410,9 @@
       "Q_PROPERTY(int appearance READ Appearance NOTIFY appearanceChanged)",
       "Q_PROPERTY(int customizeWidth READ CustomizeWidth NOTIFY panelsChanged)",
       "Q_PROPERTY(int detailsWidth READ DetailsWidth NOTIFY panelsChanged)",
-      "Q_PROPERTY(int iconPercent READ IconPercent NOTIFY appearanceChanged)",
-      "Q_PROPERTY(int maxIconPercent READ MaxIconPercent NOTIFY appearanceChanged)",
-      "Q_PROPERTY(int minIconPercent READ MinIconPercent NOTIFY appearanceChanged)",
+      "Q_PROPERTY(int iconSize READ IconSize NOTIFY appearanceChanged)",
+      "Q_PROPERTY(int maxIconSize READ MaxIconSize NOTIFY appearanceChanged)",
+      "Q_PROPERTY(int minIconSize READ MinIconSize NOTIFY appearanceChanged)",
       "Q_PROPERTY(int mode READ Mode NOTIFY viewChanged)",
       "Q_PROPERTY(int totalResults READ TotalResults NOTIFY resultsChanged)",
       "Q_PROPERTY(int visibleResults READ VisibleResults NOTIFY resultsChanged)"
@@ -1604,7 +1606,6 @@
       "connect(refresh_button, &StatusItem::clicked, this, &MainWindow::OnGameListRefresh)",
       "connect(render_window, &GRenderWindow::Closed, this, &MainWindow::OnStopGame)",
       "connect(render_window, &GRenderWindow::MouseActivity, this, &MainWindow::OnMouseActivity)",
-      "connect(renderer_status_button, &StatusItem::clicked, this, &MainWindow::OnToggleGraphicsAPI)",
       "connect(restore_action, &QAction::triggered, this, [this, previous_version] { const auto previous = previous_version(); if (previous.empty()) { return; } const auto answer = QtCommon::Frontend::Question( tr(\"Restore Previous Version\"), tr(\"Go back to the version this one replaced? Your settings and data are not \" \"changed.\"), QtCommon::Frontend::Yes | QtCommon::Frontend::No); if (answer != QtCommon::Frontend::Yes) { return; } #ifdef __linux__ const UpdateInstaller::Lock lock{UpdateInstaller::LockPath(previous)}; std::error_code ec; if (!lock.Held()) { ec = std::make_error_code(std::errc::device_or_resource_busy); } if (!lock.Held() || !UpdateInstaller::Rollback(previous, ec)) { LOG_ERROR(Frontend, \"Could not restore the previous version: {}\", ec.message()); QtCommon::Frontend::Critical(tr(\"Failed to restore\"), tr(\"Could not restore the previous version: %1\") .arg(QString::fromStdString(ec.message()))); return; } LOG_INFO(Frontend, \"Restored the previous version of {}\", previous.string()); UpdateDialog::Restart(this, QString::fromStdString(previous.string())); #else UpdateDialog::LaunchInstaller(this, QString::fromStdWString(previous.wstring())); #endif })",
       "connect(shader_warm_dialog, &ShaderWarmDialog::BuildFinished, this, &MainWindow::close, static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection | Qt::SingleShotConnection))",
       "connect(sig_interrupt_notifier, &QSocketNotifier::activated, this, &MainWindow::OnSigInterruptNotifierActivated)",
@@ -1755,7 +1756,6 @@
       "[\"defstatus\",\"multiplayer_status_text\",\":role\",\"clickable\",\":tooltip\",\"Current connection status\"]",
       "[\"defstatus\",\"post_shader_status_button\",\":kind\",\"button\",\":object-name\",\"TogglableStatusBarButton\",\":checkable\",\"t\",\":when\",\"HAS_RESHADE\"]",
       "[\"defstatus\",\"refresh_button\",\":kind\",\"button\",\":object-name\",\"RefreshButton\"]",
-      "[\"defstatus\",\"renderer_status_button\",\":kind\",\"button\",\":object-name\",\"RendererStatusBarButton\",\":checkable\",\"t\"]",
       "[\"defstatus\",\"res_scale_label\",\":visible\",\"nil\",\":tooltip\",\"The current selected resolution scaling multiplier.\"]",
       "[\"defstatus\",\"savestate_slot_label\",\":object-name\",\"SaveStateSlotLabel\",\":tooltip\",\"Current save state slot\"]",
       "[\"defstatus\",\"session_timer_label\",\":visible\",\"nil\",\":tooltip\",\"Elapsed time since the game started, including pauses.\"]",
@@ -5249,36 +5249,42 @@
       "Accessible.name: sortText.text",
       "Keys.onPressed: (event) => { if (event.key === Qt.Key_Escape) { if (text.length > 0) { library.filterText = \"\"; event.accepted = true; } } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (library.visibleResults === 1 && text.length > 0) { library.searchAccepted(); event.accepted = true; } } }",
       "control: AbstractButton",
+      "control: FittedCheckBox",
       "control: LibraryIconButton",
       "control: LibraryIconButton",
       "control: MouseArea",
       "control: SettingsCheckBox",
       "control: SettingsSlider",
       "objectName: \"customizeHome\"",
+      "objectName: \"fixedIconSize\"",
       "objectName: \"gameListSearch\"",
       "objectName: \"gameListSort\"",
       "onClicked: library.filterText = \"\"",
       "onClicked: { checked = Qt.binding(() => library.customizeOpen); library.toggleCustomize(); }",
+      "onClicked: { checked = Qt.binding(() => library.fixedIconSize); library.setFixedIconSize(!library.fixedIconSize); }",
       "onClicked: { checked = Qt.binding(() => library.mode === index); library.requestMode(index); }",
       "onClicked: { checked = Qt.binding(() => library.showNames); library.toggleShowNames(); }",
       "onClicked: { const pos = sortButton.mapToItem(null, 0, sortButton.height); library.sortMenu(pos.x, pos.y); }",
-      "onMoved: library.requestIconPercent(Math.round(value))",
+      "onMoved: library.requestIconSize(Math.round(value))",
       "onTextEdited: library.filterText = text",
       "qsTranslate(\"GameListSearchField\", \"%1 of %n result(s)",
       "qsTranslate(\"GameListSearchField\", \"Carousel View\")",
       "qsTranslate(\"GameListSearchField\", \"Customize Home Screen\")",
+      "qsTranslate(\"GameListSearchField\", \"Fixed size\")",
       "qsTranslate(\"GameListSearchField\", \"Grid View\")",
+      "qsTranslate(\"GameListSearchField\", \"Icon size: %1 px\")",
       "qsTranslate(\"GameListSearchField\", \"Icon size: %1%\")",
       "qsTranslate(\"GameListSearchField\", \"Search...\")",
       "qsTranslate(\"GameListSearchField\", \"Search...\")",
       "qsTranslate(\"GameListSearchField\", \"Show Names\")",
       "qsTranslate(\"GameListSearchField\", \"Tree View\")",
       "text: \"\\u00D7\"",
+      "text: (library.fixedIconSize ? qsTranslate(\"GameListSearchField\", \"Icon size: %1 px\") : qsTranslate(\"GameListSearchField\", \"Icon size: %1%\"))",
       "text: library.controllerHints",
       "text: library.filterText",
       "text: library.sortLabel",
       "text: qsTranslate(\"GameListSearchField\", \"%1 of %n result(s)\", \"\", library.totalResults)",
-      "text: qsTranslate(\"GameListSearchField\", \"Icon size: %1%\")",
+      "text: qsTranslate(\"GameListSearchField\", \"Fixed size\")",
       "text: qsTranslate(\"GameListSearchField\", \"Search...\")",
       "text: qsTranslate(\"GameListSearchField\", \"Show Names\")",
       "toolTip: qsTranslate(\"GameListSearchField\", \"Customize Home Screen\")",
@@ -5334,6 +5340,7 @@
       "control: ChoiceButton",
       "control: ChoiceButton",
       "control: ChoiceButton",
+      "control: FittedCheckBox",
       "control: LibraryIconButton",
       "control: LibraryIconButton",
       "control: MouseArea",
@@ -5360,10 +5367,11 @@
       "onClicked: { checked = Qt.binding(() => customize.kind === index); customize.setKind(index); }",
       "onClicked: { checked = Qt.binding(() => customize.mode === index); customize.setMode(index); }",
       "onClicked: { checked = Qt.binding(() => customize.sideCount === modelData); customize.setSideCount(modelData); }",
+      "onClicked: { checked = Qt.binding(() => library.fixedIconSize); library.setFixedIconSize(!library.fixedIconSize); }",
       "onClicked: { dropZone.forceActiveFocus(); customize.browse(); }",
       "onDropped: (drop) => { customize.drop(drop.urls); drop.acceptProposedAction(); }",
       "onEntered: (drag) => { drag.accepted = customize.canDrop(drag.urls); }",
-      "onMoved: library.requestIconPercent(Math.round(value))",
+      "onMoved: library.requestIconSize(Math.round(value))",
       "qsTranslate(\"BackgroundDropZone\", \"Click or drop a file to change\")",
       "qsTranslate(\"BackgroundDropZone\", \"Drop an image or video here\\nor click to browse\")",
       "qsTranslate(\"BackgroundDropZone\", \"Drop to set as background\")",
@@ -5371,7 +5379,7 @@
       "qsTranslate(\"HomeCustomizePanel\", text)",
       "text: \"\\u21A9\"",
       "text: \"\\u25B6\"",
-      "text: Math.round(iconSlider.value) + \"%\"",
+      "text: (library.fixedIconSize ? root.tr(\"%1 px\") : \"%1%\")",
       "text: String(modelData)",
       "text: choice.text",
       "text: choice.toolTip",
@@ -5387,6 +5395,7 @@
       "text: root.tr(\"Colors\")",
       "text: root.tr(\"Customization\")",
       "text: root.tr(\"Display Mode\")",
+      "text: root.tr(\"Fixed size\")",
       "text: root.tr(\"Game icon borders\")",
       "text: root.tr(\"How many game cards the carousel stacks up on each side of the centered one\")",
       "text: root.tr(\"Icon size\")",
@@ -8060,7 +8069,7 @@
         "src/qt_common/config/qt_config.h"
       ],
       "owners": [],
-      "source_hash": "bfff4d2e13f714e6deb7f2460a70448257309b05e8fef300358ff9c07d8e18f9"
+      "source_hash": "eed79e5172118d87133b5f78f09e6dc8fd12e2d199ec3ecc88c5c2355b32a62f"
     },
     "src/qt_common/config/qt_config.h": {
       "summary": "qt config shared Qt frontend declarations.",
@@ -8359,16 +8368,16 @@
         "src/qt_common/config/uisettings.h"
       ],
       "owners": [],
-      "source_hash": "771fdff8c4c45edbebfbb322acb59dac7ddffce563e1316e6fe660d28c755817"
+      "source_hash": "15f73d138362fa6e740cbd618081a0db9e7c5e36a3842a5d36cf1e6823808c38"
     },
     "src/qt_common/config/uisettings.h": {
-      "summary": "uisettings shared Qt frontend declarations. Types: ContextualShortcut, GameDir, IconPercentRange, Shortcut.",
+      "summary": "uisettings shared Qt frontend declarations. Types: ContextualShortcut, GameDir, IconSizeRange, Shortcut.",
       "keywords": [],
       "related": [
         "src/qt_common/config/uisettings.cpp"
       ],
       "owners": [],
-      "source_hash": "8bfaef2ba60d79b2bd14d07ff5fd85182401046fbbbb8718dd1ce330c1e0a089"
+      "source_hash": "4bf8caf7747771e4cd0fa2525069545a4421cab217b4195af01c7c530bb6e83a"
     },
     "src/qt_common/config/uisettings.lisp": {
       "summary": "uisettings frontend definitions and metadata.",
@@ -8424,7 +8433,7 @@
         "src/qt_common/config/uisettings.h"
       ],
       "owners": [],
-      "source_hash": "ffaa9207357e19f72f3f918f5cb5bd34b84b2fb9f0a75e6c25c9c12d880fe4ae"
+      "source_hash": "ef4ca38e7400002f98bc4bc8ce88177a7aaa528064b96da95b2671fe29636a51"
     },
     "src/qt_common/discord/discord.h": {
       "summary": "discord shared Qt frontend declarations. Types: DiscordInterface, NullImpl.",
@@ -11480,7 +11489,7 @@
         "src/yuzu/game/carousel_item.h"
       ],
       "owners": [],
-      "source_hash": "c4a89defe469906447ad21e89a6d2d59f65ad6fd3084222241c01178461aa178"
+      "source_hash": "17eb7c767ee0844dcb207a00a7d0e46604389619fa86115cd510328829fbd285"
     },
     "src/yuzu/game/carousel_item.h": {
       "summary": "carousel item desktop frontend declarations. Types: DragSample, GameCarouselItem.",
@@ -11610,7 +11619,7 @@
         "src/yuzu/qml/GameListPlaceholder.qml"
       ],
       "owners": [],
-      "source_hash": "9c3069d79b99f1b2cbb7dd0fce95f093dc1541d02379d1ce02ed07fdd46d09c3"
+      "source_hash": "c3efc1af0bdea7f75c0db0db20a442922134f828617cda97d8276c07329d5080"
     },
     "src/yuzu/game/game_list.h": {
       "summary": "game list desktop frontend declarations. Types: DumpRomFSTarget, GameList, GameListOpenTarget, GameListPlaceholder.",
@@ -11619,7 +11628,7 @@
         "src/yuzu/game/game_list.cpp"
       ],
       "owners": [],
-      "source_hash": "fdc44c19451b1dbe8b96e1cf4ea5f09cb4cdc5e311a570858bddf55b22e61e8a"
+      "source_hash": "3f1824ef91494ee239feb986a72e7c605657d398dd63568fd3d095527776dc8b"
     },
     "src/yuzu/game/game_list.lisp": {
       "summary": "game list frontend definitions and metadata.",
@@ -11946,11 +11955,11 @@
         "%1 (%2 steps%3)",
         "%1 duplicate track(s) were flagged in manifest.csv.",
         "%1 new messages about your crash reports — click to read",
+        "%1 px",
         "%1 stream(s) could not be decoded - see manifest.csv.",
         "%1 track(s) extracted to: %2",
         "%1 unread",
         "%1 unread message(s) across %2 sent report(s)",
-        "%1%",
         "%1<br>Please redump your files or ask on Discord for help.",
         "%n client(s)",
         "%n file(s) failed to install",
@@ -12216,7 +12225,7 @@
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "a9c814ab18074c52f2fb3079474046ecc050cda408dc6a0609c47d37d37b070f"
+      "source_hash": "0daa759a0ed8d90a3149981ad29a651defb2b77c0dab403f907b064a44eb719f"
     },
     "src/yuzu/main_window.h": {
       "summary": "main window desktop frontend declarations. Types: AppletId, CabinetMode, EmulatedDirectoryTarget, MainWindow.",
@@ -12225,7 +12234,7 @@
         "src/yuzu/main_window.cpp"
       ],
       "owners": [],
-      "source_hash": "6cfcfd029bb4539dd4d47839f16c4db8b853e1ef9521f239548a9c23e2ff2491"
+      "source_hash": "b56312062b97b7fde9e130a6beac99c32072d0022417d78eb513423a4df1501a"
     },
     "src/yuzu/main_window.lisp": {
       "summary": "main window frontend definitions and metadata.",
@@ -12341,7 +12350,7 @@
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "0e75e8b64af952aa319f5c8eb35f3b252dfb44e354f2dd408e9dce541f5f976c"
+      "source_hash": "04da26d78703e37c07fec57c8cfd96df7dde4be66038128a18766e592f181db5"
     },
     "src/yuzu/main_window_ui.h": {
       "summary": "main window ui desktop frontend declarations.",
@@ -14793,6 +14802,8 @@
       "summary": "Fitted Check Box Qt Quick UI component (SettingsCheckBox). Controls: SettingsCheckBox.",
       "keywords": [],
       "related": [
+        "src/yuzu/qml/GameSearchBar.qml",
+        "src/yuzu/qml/HomeCustomizePanel.qml",
         "src/yuzu/qml/HostRoom.qml",
         "src/yuzu/qml/Lobby.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
@@ -14902,7 +14913,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "a168696625e216097ab36c0b5aca0e002fbaeb4a7265a237717ece14e87afd89"
+      "source_hash": "b5fbfe4566b0244a2dd8a2a0b1f3a06e3cf33849b88c85a98d4506ff0106de1b"
     },
     "src/yuzu/qml/GameLibrary.qml": {
       "summary": "Game Library Qt Quick UI component (Rectangle).",
@@ -14941,12 +14952,14 @@
       "source_hash": "c3ffdb287d46f52c780225133786c19ab2d01271fe58ff5d21b8a7fcb33cbf03"
     },
     "src/yuzu/qml/GameSearchBar.qml": {
-      "summary": "Game Search Bar Qt Quick UI component (Item). Controls: AbstractButton, LibraryIconButton, MouseArea, SettingsCheckBox, SettingsSlider.",
+      "summary": "Game Search Bar Qt Quick UI component (Item). Controls: AbstractButton, FittedCheckBox, LibraryIconButton, MouseArea, SettingsCheckBox, SettingsSlider.",
       "keywords": [
         "%1 of %n result(s)",
         "Carousel View",
         "Customize Home Screen",
+        "Fixed size",
         "Grid View",
+        "Icon size: %1 px",
         "Icon size: %1%",
         "Search...",
         "Show Names",
@@ -14954,18 +14967,20 @@
         "×"
       ],
       "related": [
+        "src/yuzu/qml/FittedCheckBox.qml",
         "src/yuzu/qml/GameLibrary.qml",
         "src/yuzu/qml/LibraryColors.qml",
         "src/yuzu/qml/LibraryIconButton.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/qml/SettingsSlider.qml",
         "src/yuzu/qml/SettingsToolTip.qml",
+        "src/yuzu/tests/game_library_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "f56caa4bb6ff5e091db7623034cdd3cfb6121f6be0cd6fc026b8d705cf4c9977"
+      "source_hash": "2c8e981575c0583c8f4382af1ee7754adb5adc31bfe9a130c064aaca02b0fa01"
     },
     "src/yuzu/qml/GameTreeView.qml": {
       "summary": "Game Tree View Qt Quick UI component (ListView). Controls: MouseArea.",
@@ -14982,11 +14997,12 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "bce5283ee3854fce7984c949db2b94d281cb719982af825f98a1a9afb232f9fb"
+      "source_hash": "f78bf10f2413d1237000b8e1ea78495e23aa24607447975856966872c819b289"
     },
     "src/yuzu/qml/HomeCustomizePanel.qml": {
-      "summary": "Home Customize Panel Qt Quick UI component (Item). Controls: AbstractButton, ChoiceButton, LibraryIconButton, MouseArea, ResetButton, SettingsButton.",
+      "summary": "Home Customize Panel Qt Quick UI component (Item). Controls: AbstractButton, ChoiceButton, FittedCheckBox, LibraryIconButton, MouseArea, ResetButton.",
       "keywords": [
+        "%1 px",
         "Background",
         "Behind the carousel, show the centered game's banner, softly blurred, when the game has one",
         "Border",
@@ -15006,6 +15022,7 @@
         "Draw the console frame around game icons in the grid and carousel views",
         "Drop an image or video here or click to browse",
         "Drop to set as background",
+        "Fixed size",
         "Game icon borders",
         "Gradient",
         "Grid",
@@ -15026,6 +15043,7 @@
         "▶"
       ],
       "related": [
+        "src/yuzu/qml/FittedCheckBox.qml",
         "src/yuzu/qml/GameLibrary.qml",
         "src/yuzu/qml/LibraryIconButton.qml",
         "src/yuzu/qml/SettingsButton.qml",
@@ -15037,7 +15055,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "292919e6ab0a86eb67bfa0e094dc2a66cbd169ab08b310a997ce7d50d9a36eea"
+      "source_hash": "6c268fcd0df9edd8d301b036b43845e98a32eef8350a652d60007a0343029865"
     },
     "src/yuzu/qml/HomeSidePanel.qml": {
       "summary": "Home Side Panel Qt Quick UI component (FocusScope). Controls: MouseArea.",
@@ -17241,10 +17259,11 @@
       "keywords": [],
       "related": [
         "src/yuzu/qml/GameListPlaceholder.qml",
+        "src/yuzu/qml/GameSearchBar.qml",
         "src/yuzu/tests/game_library_ui.h"
       ],
       "owners": [],
-      "source_hash": "9768ca81056fcc715b77e5c45ec2dbfff58960cd60722e157bd7f09f1cc99e2e"
+      "source_hash": "199698b31e4296c56b4db1ca2432fa50caeb1f6e3a310e40c54bb567b006b8c6"
     },
     "src/yuzu/tests/game_library_ui.h": {
       "summary": "game library ui desktop UI test declarations.",
@@ -17253,7 +17272,7 @@
         "src/yuzu/tests/game_library_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "e46d70712cda68809099e389b1e712df9abfae31cb9032fab2d119afb2709ae7"
+      "source_hash": "fcf04e7da16753a0897d61fbc39561f088264311ebbfd9e2bf7bcf71d3421617"
     },
     "src/yuzu/tests/hardware_warning_ui.cpp": {
       "summary": "hardware warning ui desktop UI test implementation.",

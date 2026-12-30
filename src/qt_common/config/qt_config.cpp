@@ -336,7 +336,7 @@ void QtConfig::ReadUIGamelistValues() {
         if (pixels == 0) {
             return;
         }
-        const auto range = UISettings::IconRange(mode);
+        const auto range = UISettings::RelativeIconRange(mode);
         constexpr u32 min_px = 64;
         const u32 span = max_px - min_px;
         const u32 offset = static_cast<u32>(std::clamp<u64>(pixels, min_px, max_px)) - min_px;

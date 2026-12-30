@@ -279,16 +279,20 @@ int GameList::Mode() const {
     return 0;
 }
 
-int GameList::IconPercent() const {
-    return static_cast<int>(UISettings::IconPercentSetting(game_list_mode).GetValue());
+int GameList::IconSize() const {
+    return static_cast<int>(UISettings::IconSizeSetting(game_list_mode).GetValue());
 }
 
-int GameList::MinIconPercent() const {
+int GameList::MinIconSize() const {
     return static_cast<int>(UISettings::IconRange(game_list_mode).minimum);
 }
 
-int GameList::MaxIconPercent() const {
+int GameList::MaxIconSize() const {
     return static_cast<int>(UISettings::IconRange(game_list_mode).maximum);
+}
+
+bool GameList::FixedIconSize() const {
+    return UISettings::values.fixed_game_icon_size.GetValue();
 }
 
 bool GameList::ShowNames() const {
@@ -615,12 +619,17 @@ void GameList::SetupCustomization() {
 
         background->SetSource(QString{});
         Touch();
+        auto& fixed_size = UISettings::values.fixed_game_icon_size;
+        fixed_size.SetValue(fixed_size.GetDefault());
+        for (const auto mode : {Settings::GameListMode::TreeView, Settings::GameListMode::GridView,
+                                Settings::GameListMode::CarouselView}) {
+            auto& percent = UISettings::IconPercentSetting(mode);
+            auto& pixels = UISettings::FixedIconSizeSetting(mode);
+            percent.SetValue(percent.GetDefault());
+            pixels.SetValue(pixels.GetDefault());
+        }
         emit GameListModeRequested(UISettings::values.game_list_mode.GetDefault());
-        UISettings::values.tree_icon_percent = UISettings::values.tree_icon_percent.GetDefault();
-        UISettings::values.grid_icon_percent = UISettings::values.grid_icon_percent.GetDefault();
-        UISettings::values.carousel_icon_percent =
-            UISettings::values.carousel_icon_percent.GetDefault();
-        emit GameIconSizeRequested(UISettings::IconPercentSetting(game_list_mode).GetValue());
+        emit GameIconSizeRequested(UISettings::IconSizeSetting(game_list_mode).GetValue());
         customize->SyncFromSettings();
         emit SaveConfig();
     });
@@ -1068,9 +1077,18 @@ void GameList::requestMode(int mode) {
     }
 }
 
-void GameList::requestIconPercent(int percent) {
-    if (percent != IconPercent()) {
-        emit GameIconSizeRequested(static_cast<u32>(std::clamp(percent, MinIconPercent(), MaxIconPercent())));
+void GameList::requestIconSize(int size) {
+    const int clamped = std::clamp(size, MinIconSize(), MaxIconSize());
+    if (clamped != IconSize()) {
+        emit GameIconSizeRequested(static_cast<u32>(clamped));
+    }
+}
+
+void GameList::setFixedIconSize(bool fixed) {
+    if (fixed != FixedIconSize()) {
+        UISettings::values.fixed_game_icon_size.SetValue(fixed);
+        emit GameIconSizeRequested(static_cast<u32>(IconSize()));
+        emit SaveConfig();
     }
 }
 

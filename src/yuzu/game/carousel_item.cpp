@@ -135,7 +135,9 @@ CarouselMetrics MetricsFor(const QSize& area) {
     m.names = UISettings::values.show_game_name.GetValue();
     const qreal title = (m.names ? TitleReserve : 0.0) + PagerReserve;
     const qreal available = std::max<qreal>(0.0, area.height() - 2 * SideGap - title);
-    const qreal icon = area.height() * UISettings::values.carousel_icon_percent.GetValue() / 100.0;
+    const qreal icon = UISettings::values.fixed_game_icon_size.GetValue()
+                           ? UISettings::values.carousel_icon_size.GetValue()
+                           : area.height() * UISettings::values.carousel_icon_percent.GetValue() / 100.0;
     m.card_h = std::clamp(icon, 1.0, std::max(1.0, std::min(available, area.width() - 2.0 * SideGap)));
     const bool cartridge = UISettings::values.game_icon_borders.GetValue() &&
                            UISettings::values.game_cartridge_kind.GetValue() == 1;

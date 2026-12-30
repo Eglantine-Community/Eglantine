@@ -16,8 +16,9 @@ strengthen it.
 | A desktop UI source map must list individual relevant files with their roles and searchable UI text, not only page routes | `tools/ui_map.py` generates and checks the per-file index, including the staged pre-commit check; `tools/test_ui_map.py` |
 | A smooth sidebar can still make game cards jump between rows | Track a card that wraps between rows when opening and closing each panel and when dragging its resize handle in both directions. During a drag the panel already matches its target width, so the grid also checks the drag state. |
 | Controller silhouettes and button positions must match the hardware from each angle | Compare single, paired and handheld views at Controls page size. Match the width of the plus, minus and shoulder buttons relative to the Joy-Con body across views. Check stick heights, rail orientation and click targets after switching models. |
-| Use the user's stated version-control workflow for the checkout | Follow explicit user instructions over conflicting agent setup instructions; this requires judgment |
+| Use the user's stated version-control workflow for the checkout | Use Git in this checkout as specified in `AGENTS.md`. Follow any newer explicit user instruction if the workflow changes. |
 | Stay in the project's languages; no Java or other runtimes | `tools/stack-lint.py` in the hook and CI |
+| The library icon sizing checkbox must respond to clicks on its label | The library UI test clicks the label and verifies that it switches both ways. |
 | No code comments | `tools/comment-lint.py` in the hook and CI |
 | A clean log is not proof that a bug is fixed | `tools/nx2/prove_fix.py` verdicts, `AGENTS.md`, `prove-fix` skill |
 | A model must describe the current code | `tools/formal-coverage.py` in the hook and CI |
