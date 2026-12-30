@@ -46,9 +46,13 @@ The rows the views draw come from `GameRowsModel`
 in `src/yuzu/game/game_list.lisp`; menus open through `QmlMenu::Exec`.
 
 `game-library-ui-tests` (`src/yuzu/tests/game_library_ui.cpp`) drives
-`GameRowsModel` over a synthetic `QStandardItemModel` and loads the
-placeholder QML. Use that pattern for row, filter and expansion checks: it
-needs no `MainWindow`, worker or game files.
+`GameRowsModel` over a synthetic `QStandardItemModel` and loads the populated
+tree, grid, carousel and placeholder QML. The rendered view test checks
+keyboard activation, accessible names and selection, focus outlines, and card
+colors against black and white backgrounds for each registered preset. Set
+`EGLANTINE_UI_EVIDENCE_DIR` to save captures. It needs no `MainWindow`, worker
+or game files; native screen readers and arbitrary desktop palettes still need
+separate checks.
 
 Game directory data is stored in `qt-config.ini` under the `[Paths]` group as
 `gamedirs` entries with `path`, `deep_scan`, and `expanded` keys. The game list
