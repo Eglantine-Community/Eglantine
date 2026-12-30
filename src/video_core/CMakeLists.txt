@@ -195,6 +195,7 @@ add_library(video_core STATIC
     query_cache/query_stream.h
     query_cache/types.h
     query_cache.h
+    rasterizer_interface.cpp
     rasterizer_interface.h
     renderer_base.cpp
     savestate_channel.cpp

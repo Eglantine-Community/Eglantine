@@ -8606,7 +8606,7 @@
         "src/qt_common/render/emu_thread.h"
       ],
       "owners": [],
-      "source_hash": "f694ed91aa184c111d7e5b1626cef8e625dd7417146d84660871a562604b894a"
+      "source_hash": "970e77b7b1c35a54bee2fa7e57e5312b1336202a53372e66b42251b11f818037"
     },
     "src/qt_common/render/emu_thread.h": {
       "summary": "emu thread shared Qt frontend declarations. Types: EmuThread.",

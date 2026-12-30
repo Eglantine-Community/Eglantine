@@ -23,7 +23,6 @@
 
 #include "common/common_types.h"
 #include "common/logging.h"
-#include "common/settings.h"
 #include "common/switches.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 

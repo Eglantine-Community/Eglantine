@@ -29,6 +29,7 @@
 #include "common/cityhash.h"
 #include "common/common_types.h"
 #include "common/logging.h"
+#include "common/settings.h"
 #include "common/switches.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/shader_info.h"
