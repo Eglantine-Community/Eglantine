@@ -11184,7 +11184,7 @@
         "src/yuzu/configuration/settings_theme.h"
       ],
       "owners": [],
-      "source_hash": "59b669df10c191b29913ec8fd803d2cd62c336bf7fe178cf5ec49f26db2e96ea"
+      "source_hash": "d76a1d9d7ebabeab08c5a0cdc580ec47cb5115975430a61a4c8ea10dab7ff931"
     },
     "src/yuzu/configuration/settings_theme.h": {
       "summary": "settings theme desktop frontend declarations. Types: SettingsTheme.",
