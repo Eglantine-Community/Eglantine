@@ -767,11 +767,12 @@ if (EMULATOR_PRECOMPILE_HEADERS)
     add_library(video_core_nvn OBJECT ${nvn_context_sources})
     get_target_property(video_dependencies video_core MANUALLY_ADDED_DEPENDENCIES)
     add_dependencies(video_core_nvn ${video_dependencies})
-    target_link_libraries(video_core_nvn PRIVATE "$<COMPILE_ONLY:$<TARGET_PROPERTY:video_core,LINK_LIBRARIES>>")
     foreach(property IN ITEMS COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES)
         set_property(TARGET video_core_nvn PROPERTY ${property}
             "$<TARGET_PROPERTY:video_core,${property}>")
     endforeach()
+    target_include_directories(video_core_nvn SYSTEM PRIVATE
+        "$<TARGET_PROPERTY:video_core,SYSTEM_INCLUDE_DIRECTORIES>")
     target_sources(video_core PRIVATE $<TARGET_OBJECTS:video_core_nvn>)
 else()
     target_sources(video_core PRIVATE ${nvn_context_sources})
