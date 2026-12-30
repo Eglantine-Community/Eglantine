@@ -18,8 +18,7 @@ Rectangle {
 
     function chevronUrl(hovered) {
         const c = hovered ? theme.highlight : theme.text;
-        return "image://themeicon/chevron-right?color=" + encodeURIComponent(String(c))
-               + "&rev=" + theme.revision;
+        return theme.iconUrl("chevron-right", c);
     }
 
     color: theme.window
@@ -64,9 +63,9 @@ Rectangle {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             z: 2
-            width: 24
-            height: 28
-            radius: 6
+            width: 22
+            height: 24
+            radius: theme.compactRadius
             color: leftHover.hovered ? theme.alternateBase : theme.window
 
             Image {
@@ -139,16 +138,15 @@ Rectangle {
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.topMargin: 6
+                    anchors.topMargin: 4
                     anchors.bottomMargin: 1
-                    radius: 6
+                    radius: theme.compactRadius
                     color: hover.hovered && !tab.current ? theme.alternateBase : "transparent"
                 }
 
                 Text {
                     id: label
                     anchors.centerIn: parent
-                    anchors.verticalCenterOffset: 1
                     text: tab.modelData
                     color: theme.text
                     font.pixelSize: theme.fontSize
@@ -169,10 +167,14 @@ Rectangle {
 
                 HoverHandler {
                     id: hover
+                    onHoveredChanged: {
+                        if (hovered)
+                            frame.preparePage(frame.currentCategory, tab.index);
+                    }
                 }
 
-                TapHandler {
-                    onTapped: {
+                SettingsNavigationHandler {
+                    onActivated: {
                         frame.selectTab(tab.index);
                         tabs.forceActiveFocus();
                     }
@@ -186,9 +188,9 @@ Rectangle {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             z: 2
-            width: 24
-            height: 28
-            radius: 6
+            width: 22
+            height: 24
+            radius: theme.compactRadius
             color: rightHover.hovered ? theme.alternateBase : theme.window
 
             Image {

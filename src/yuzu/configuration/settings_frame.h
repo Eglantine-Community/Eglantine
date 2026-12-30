@@ -64,6 +64,7 @@ public:
     void SetProfileManager(ProfileSidebarSource* manager, QWidget* profile_page = nullptr);
     void Select(int category, int tab);
     void SelectPage(QWidget* page);
+    void UpdateSearchPopup();
     void RefreshPalette();
     void Retranslate();
 
@@ -99,6 +100,7 @@ public:
         return profile_manager_;
     }
 
+    Q_INVOKABLE void preparePage(int category, int tab = -1);
     Q_INVOKABLE void selectCategory(int category);
     Q_INVOKABLE void selectTab(int tab);
     Q_INVOKABLE void accept();
@@ -114,6 +116,7 @@ public:
 signals:
     void structureChanged();
     void currentChanged();
+    void pageHovered(QWidget* page);
     void gameHeaderChanged();
     void profileManagerChanged();
     void applyRequested();
@@ -132,6 +135,7 @@ private:
     QQuickWidget* sidebar{};
     QQuickWidget* tab_bar{};
     QQuickWidget* footer{};
+    QQuickWidget* search_results{};
     QStackedWidget* stack{};
     QObject* game_header{};
     ProfileSidebarSource* profile_manager_{};

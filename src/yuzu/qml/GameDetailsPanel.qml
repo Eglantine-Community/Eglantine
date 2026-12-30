@@ -16,22 +16,31 @@ Item {
     readonly property int overlaySize: 28
     property bool technicalOpen: false
 
-    function tr(text) {
-        return qsTranslate("GameDetailsPanel", text);
+    component ArtworkButton: LibraryIconButton {
+        required property bool revealed
+        visible: opacity > 0
+        enabled: revealed
+        opacity: revealed ? 1 : 0
+        scale: 0.85 + 0.15 * opacity
+        width: root.overlaySize
+        height: root.overlaySize
+        iconSize: 20
+        flat: false
+        iconSource: theme.iconUrl("paintbrush", theme.windowText)
+        tooltipHost: root.tooltipHost
+
+        Behavior on opacity {
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
     }
 
-    function iconUrl(name, color) {
-        return "image://themeicon/" + name + "?color=" + encodeURIComponent(String(color))
-                + "&rev=" + theme.revision;
+    function tr(text) {
+        return qsTranslate("GameDetailsPanel", text);
     }
 
     function glyphUrl(name, color) {
         return "image://libraryglyph/action/" + name + "?color=" + encodeURIComponent(String(color))
                 + "&rev=" + theme.revision;
-    }
-
-    function withAlpha(c, alpha) {
-        return Qt.rgba(c.r, c.g, c.b, alpha);
     }
 
     Keys.onReturnPressed: details.play()
@@ -79,11 +88,11 @@ Item {
                         orientation: Gradient.Horizontal
                         GradientStop {
                             position: 0
-                            color: root.withAlpha(theme.highlight, 150 / 255)
+                            color: theme.withAlpha(theme.highlight, 150 / 255)
                         }
                         GradientStop {
                             position: 1
-                            color: root.withAlpha(theme.highlight, 40 / 255)
+                            color: theme.withAlpha(theme.highlight, 40 / 255)
                         }
                     }
                 }
@@ -102,7 +111,7 @@ Item {
                     width: parent.width
                     height: header.heroHeight
                     visible: !header.hasHero && header.hasIcon
-                    color: root.withAlpha(theme.window, 70 / 255)
+                    color: theme.withAlpha(theme.window, 70 / 255)
                 }
 
                 Rectangle {
@@ -111,7 +120,7 @@ Item {
                     gradient: Gradient {
                         GradientStop {
                             position: 0.55
-                            color: root.withAlpha(theme.window, 0)
+                            color: theme.withAlpha(theme.window, 0)
                         }
                         GradientStop {
                             position: 1
@@ -190,7 +199,7 @@ Item {
                         visible: details.developer.length > 0
                         wrapMode: Text.Wrap
                         text: details.developer
-                        color: root.withAlpha(theme.windowText, 170 / 255)
+                        color: theme.withAlpha(theme.windowText, 170 / 255)
                         font.pixelSize: theme.fontSize
                     }
                 }
@@ -204,42 +213,30 @@ Item {
                     height: root.overlaySize
                     iconSize: 20
                     flat: false
-                    iconSource: root.iconUrl("close", theme.windowText)
+                    iconSource: theme.iconUrl("close", theme.windowText)
                     toolTip: qsTranslate("HomeCustomizePanel", "Close")
                     tooltipHost: root.tooltipHost
                     onClicked: details.close()
                 }
 
-                LibraryIconButton {
+                ArtworkButton {
                     id: bannerEdit
                     x: closeButton.x - width - 8
                     y: closeButton.y
-                    width: root.overlaySize
-                    height: root.overlaySize
-                    iconSize: 20
-                    flat: false
-                    visible: header.canEdit && (header.overBanner || hovered || activeFocus)
-                    iconSource: root.iconUrl("paintbrush", theme.windowText)
+                    revealed: header.canEdit && (header.overBanner || hovered || activeFocus)
                     toolTip: root.tr("Change Banner")
-                    tooltipHost: root.tooltipHost
                     onClicked: {
                         const pos = mapToItem(null, 0, height);
                         details.artworkMenu(true, pos.x, pos.y);
                     }
                 }
 
-                LibraryIconButton {
+                ArtworkButton {
                     id: iconEdit
                     x: iconFrame.x + iconFrame.width - width - 4
                     y: iconFrame.y + iconFrame.height - height - 4
-                    width: root.overlaySize
-                    height: root.overlaySize
-                    iconSize: 20
-                    flat: false
-                    visible: header.canEdit && (header.overIcon || hovered || activeFocus)
-                    iconSource: root.iconUrl("paintbrush", theme.windowText)
+                    revealed: header.canEdit && (header.overIcon || hovered || activeFocus)
                     toolTip: root.tr("Change Icon")
-                    tooltipHost: root.tooltipHost
                     onClicked: {
                         const pos = mapToItem(null, 0, height);
                         details.artworkMenu(false, pos.x, pos.y);
@@ -266,9 +263,9 @@ Item {
                             required property var modelData
                             width: chipText.implicitWidth + 20
                             height: chipText.implicitHeight + 6
-                            radius: 10
-                            color: modelData.highlighted ? root.withAlpha(theme.highlight, 70 / 255)
-                                                         : root.withAlpha(theme.windowText, 22 / 255)
+                            radius: theme.panelRadius
+                            color: modelData.highlighted ? theme.withAlpha(theme.highlight, 70 / 255)
+                                                         : theme.withAlpha(theme.windowText, 22 / 255)
 
                             Text {
                                 id: chipText
@@ -317,7 +314,7 @@ Item {
                         wrapMode: Text.Wrap
                         text: !details.extrasLoaded ? qsTranslate("AddOnList", "Loading...")
                                                     : qsTranslate("AddOnList", "No updates, DLC or mods installed.")
-                        color: root.withAlpha(theme.windowText, 150 / 255)
+                        color: theme.withAlpha(theme.windowText, 150 / 255)
                         font.pixelSize: theme.fontSize
                     }
 
@@ -367,7 +364,7 @@ Item {
                                 horizontalAlignment: Text.AlignRight
                                 text: addOnRow.modelData.version
                                 elide: Text.ElideRight
-                                color: root.withAlpha(theme.windowText, 150 / 255)
+                                color: theme.withAlpha(theme.windowText, 150 / 255)
                                 font.pixelSize: theme.fontSize
                             }
                         }
@@ -397,7 +394,7 @@ Item {
 
                     Text {
                         text: root.tr("Pipeline cache")
-                        color: root.withAlpha(theme.windowText, 150 / 255)
+                        color: theme.withAlpha(theme.windowText, 150 / 255)
                         font.pixelSize: theme.fontSize
                     }
                     Text {
@@ -408,7 +405,7 @@ Item {
                     }
                     Text {
                         text: root.tr("Pre-compiled")
-                        color: root.withAlpha(theme.windowText, 150 / 255)
+                        color: theme.withAlpha(theme.windowText, 150 / 255)
                         font.pixelSize: theme.fontSize
                     }
                     Text {
@@ -462,7 +459,7 @@ Item {
                     }
 
                     background: Rectangle {
-                        radius: 4
+                        radius: theme.smallRadius
                         color: technicalToggle.hovered ? theme.midlight : "transparent"
                         border.width: technicalToggle.visualFocus ? 1 : 0
                         border.color: theme.highlight
@@ -487,7 +484,7 @@ Item {
                                 Layout.alignment: Qt.AlignTop
                                 Layout.preferredWidth: keyMetrics.width
                                 text: infoRow.modelData.key
-                                color: root.withAlpha(theme.windowText, 150 / 255)
+                                color: theme.withAlpha(theme.windowText, 150 / 255)
                                 font.pixelSize: theme.fontSize
                             }
 
@@ -512,7 +509,7 @@ Item {
                         Text {
                             Layout.preferredWidth: keyMetrics.width
                             text: root.tr("Location")
-                            color: root.withAlpha(theme.windowText, 150 / 255)
+                            color: theme.withAlpha(theme.windowText, 150 / 255)
                             font.pixelSize: theme.fontSize
                         }
 
@@ -575,12 +572,8 @@ Item {
                     Accessible.name: text
                     onClicked: details.play()
 
-                    readonly property color fill: (theme.highlightedText.r * 11 + theme.highlightedText.g * 16
-                                                   + theme.highlightedText.b * 5) / 32 < 0.5
-                                                  ? Qt.darker(theme.highlight, 1.7) : theme.highlight
-
                     background: Rectangle {
-                        radius: 8
+                        radius: theme.controlRadius
                         color: playButton.down ? Qt.darker(playButton.fill, 1.12)
                              : playButton.hovered ? (playButton.fill.hslLightness < 0.5 ? Qt.lighter(playButton.fill, 1.12)
                                                                                        : Qt.darker(playButton.fill, 1.12))
@@ -595,13 +588,13 @@ Item {
                             anchors.centerIn: parent
                             Image {
                                 anchors.verticalCenter: parent.verticalCenter
-                                source: root.glyphUrl("play", "white")
+                                source: root.glyphUrl("play", theme.highlightedText)
                                 sourceSize: Qt.size(22, 22)
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: playButton.text
-                                color: "white"
+                                color: theme.highlightedText
                                 font.pixelSize: Math.round(theme.fontSize * 1.2)
                                 font.bold: true
                             }

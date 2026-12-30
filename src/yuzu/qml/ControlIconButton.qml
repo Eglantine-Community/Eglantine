@@ -34,7 +34,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: 6
+        radius: theme.compactRadius
         color: root.transparent ? "transparent"
                                 : (mouse.pressed ? theme.mid
                                                  : (mouse.containsMouse ? theme.midlight
@@ -51,7 +51,7 @@ Item {
         name: root.lucideName
         color: (root.iconColor && String(root.iconColor).length > 0) ? root.iconColor
                                       : (root.accent ? theme.highlightedText
-                                                     : (root.danger && mouse.containsMouse ? "#f87171"
+                                                     : (root.danger && mouse.containsMouse ? theme.error
                                                         : (mouse.containsMouse ? theme.text : theme.muted)))
     }
 

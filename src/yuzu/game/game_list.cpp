@@ -188,11 +188,6 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     setClearColor(palette().color(QPalette::Window));
     rootContext()->setContextProperty(QStringLiteral("theme"), theme);
     rootContext()->setContextProperty(QStringLiteral("library"), this);
-    connect(qApp, &QGuiApplication::paletteChanged, this, [this](const QPalette& palette) {
-        theme->Update(palette);
-        setClearColor(palette.color(QPalette::Window));
-        Touch();
-    });
 
     details_timer.setSingleShot(true);
     details_timer.setInterval(120);
@@ -284,28 +279,16 @@ int GameList::Mode() const {
     return 0;
 }
 
-int GameList::IconSize() const {
-    return static_cast<int>(UISettings::GameIconSize(game_list_mode));
+int GameList::IconPercent() const {
+    return static_cast<int>(UISettings::IconPercentSetting(game_list_mode).GetValue());
 }
 
-int GameList::IconStep() const {
-    return static_cast<int>((UISettings::GameIconSize(game_list_mode) -
-                             UISettings::MinGameIconSize) /
-                            UISettings::GameIconSizeStep);
+int GameList::MinIconPercent() const {
+    return static_cast<int>(UISettings::IconRange(game_list_mode).minimum);
 }
 
-int GameList::IconStepMax() const {
-    return static_cast<int>((UISettings::MaxGameIconSizeForMode(game_list_mode) -
-                             UISettings::MinGameIconSize) /
-                            UISettings::GameIconSizeStep);
-}
-
-int GameList::IconStepSize() const {
-    return static_cast<int>(UISettings::GameIconSizeStep);
-}
-
-int GameList::MinIconSize() const {
-    return static_cast<int>(UISettings::MinGameIconSize);
+int GameList::MaxIconPercent() const {
+    return static_cast<int>(UISettings::IconRange(game_list_mode).maximum);
 }
 
 bool GameList::ShowNames() const {
@@ -494,6 +477,8 @@ bool GameList::IsPopulating() const {
 
 void GameList::OnPopulate() {
     populating = true;
+    tree_rows->SetPopulating(true);
+    flat_rows->SetPopulating(true);
     emit populatingChanged();
     emit PopulatingStarted();
     emit ShowList(true);
@@ -631,18 +616,16 @@ void GameList::SetupCustomization() {
         background->SetSource(QString{});
         Touch();
         emit GameListModeRequested(UISettings::values.game_list_mode.GetDefault());
-        UISettings::values.game_icon_size = UISettings::values.game_icon_size.GetDefault();
-        UISettings::values.grid_icon_size = UISettings::values.grid_icon_size.GetDefault();
-        UISettings::values.carousel_icon_size =
-            UISettings::values.carousel_icon_size.GetDefault();
-        emit GameIconSizeRequested(UISettings::GameIconSize());
+        UISettings::values.tree_icon_percent = UISettings::values.tree_icon_percent.GetDefault();
+        UISettings::values.grid_icon_percent = UISettings::values.grid_icon_percent.GetDefault();
+        UISettings::values.carousel_icon_percent =
+            UISettings::values.carousel_icon_percent.GetDefault();
+        emit GameIconSizeRequested(UISettings::IconPercentSetting(game_list_mode).GetValue());
         customize->SyncFromSettings();
         emit SaveConfig();
     });
     connect(customize, &HomeCustomizeModel::GameListModeRequested, this,
             &GameList::GameListModeRequested);
-    connect(customize, &HomeCustomizeModel::GameIconSizeRequested, this,
-            &GameList::GameIconSizeRequested);
     connect(customize, &HomeCustomizeModel::GameIconBordersRequested, this, [this](bool show) {
         UISettings::values.game_icon_borders = show;
         customize->SyncFromSettings();
@@ -1085,11 +1068,9 @@ void GameList::requestMode(int mode) {
     }
 }
 
-void GameList::requestIconStep(int step) {
-    if (step != IconStep()) {
-        emit GameIconSizeRequested(UISettings::MinGameIconSize +
-                                   static_cast<u32>(std::max(0, step)) *
-                                       UISettings::GameIconSizeStep);
+void GameList::requestIconPercent(int percent) {
+    if (percent != IconPercent()) {
+        emit GameIconSizeRequested(static_cast<u32>(std::clamp(percent, MinIconPercent(), MaxIconPercent())));
     }
 }
 
@@ -1878,6 +1859,9 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
 
     slice(to_add, [watcher](const QStringList& chunk) { watcher->addPaths(chunk); });
 
+    ApplySort();
+    tree_rows->SetPopulating(false);
+    flat_rows->SetPopulating(false);
     populating = false;
     emit populatingChanged();
 
@@ -1887,9 +1871,6 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
         HideGameDetails();
     }
 
-    ApplySort();
-    tree_rows->Rebuild();
-    flat_rows->Rebuild();
     emit resultsChanged();
     if (TotalResults() > 0) {
         SetFilterFocus();
@@ -1945,6 +1926,7 @@ void GameList::changeEvent(QEvent* event) {
         emit controllerHintsChanged();
     } else if (event->type() == QEvent::PaletteChange) {
         theme->Update(palette());
+        setClearColor(palette().color(QPalette::Window));
         Touch();
     }
     QQuickWidget::changeEvent(event);
@@ -1986,10 +1968,6 @@ GameListPlaceholder::GameListPlaceholder(MainWindow* parent)
     setClearColor(palette().color(QPalette::Window));
     rootContext()->setContextProperty(QStringLiteral("theme"), theme);
     rootContext()->setContextProperty(QStringLiteral("placeholder"), this);
-    connect(qApp, &QGuiApplication::paletteChanged, this, [this](const QPalette& palette) {
-        theme->Update(palette);
-        setClearColor(palette.color(QPalette::Window));
-    });
     setSource(QUrl{QStringLiteral("qrc:/qml/GameListPlaceholder.qml")});
 }
 
@@ -2004,6 +1982,7 @@ void GameListPlaceholder::changeEvent(QEvent* event) {
         engine()->retranslate();
     } else if (event->type() == QEvent::PaletteChange) {
         theme->Update(palette());
+        setClearColor(palette().color(QPalette::Window));
     }
     QQuickWidget::changeEvent(event);
 }

@@ -16,18 +16,18 @@ C.AbstractButton {
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
     implicitWidth: 30
-    implicitHeight: 30
+    implicitHeight: theme.controlHeight
     Accessible.name: toolTip.length > 0 ? toolTip : text
 
     background: Rectangle {
-        radius: 6
+        radius: theme.compactRadius
         color: root.down ? theme.mid
-             : root.checked ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.35)
+             : root.checked ? theme.withAlpha(theme.highlight, 0.35)
              : root.hovered ? theme.midlight
              : (root.flat ? "transparent" : theme.button)
         border.width: root.visualFocus || (!root.flat && root.hovered) ? 1 : 0
         border.color: theme.highlight
-        opacity: root.enabled ? 1 : 0.5
+        opacity: root.enabled ? 1 : theme.disabledOpacity
     }
 
     contentItem: Item {
@@ -38,7 +38,7 @@ C.AbstractButton {
             sourceSize: Qt.size(root.iconSize, root.iconSize)
             width: root.iconSize
             height: root.iconSize
-            opacity: root.enabled ? 1 : 0.5
+            opacity: root.enabled ? 1 : theme.disabledOpacity
         }
         Text {
             anchors.centerIn: parent

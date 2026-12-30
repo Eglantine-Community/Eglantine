@@ -75,139 +75,47 @@ int SizeBucketOf(qreal side) {
     return std::max(SizeBucket * 2, int(side) / SizeBucket * SizeBucket);
 }
 
-qreal MitchellWeight(qreal x) {
-    constexpr qreal b = 1.0 / 3.0;
-    constexpr qreal c = 1.0 / 3.0;
-    x = std::abs(x);
-    if (x < 1.0) {
-        return ((12 - 9 * b - 6 * c) * x * x * x + (-18 + 12 * b + 6 * c) * x * x +
-                (6 - 2 * b)) / 6.0;
-    }
-    if (x < 2.0) {
-        return ((-b - 6 * c) * x * x * x + (6 * b + 30 * c) * x * x + (-12 * b - 48 * c) * x +
-                (8 * b + 24 * c)) / 6.0;
-    }
-    return 0.0;
-}
-
-struct FilterTaps {
-    int start = 0;
-    std::vector<qreal> weights;
-};
-
-std::vector<FilterTaps> BuildTaps(int in_count, int out_count) {
-    const qreal ratio = qreal(in_count) / qreal(out_count);
-    const qreal scale = std::max<qreal>(1.0, ratio);
-    const int half = int(std::ceil(2.0 * scale));
-    std::vector<FilterTaps> taps(out_count);
-    for (int out = 0; out < out_count; ++out) {
-        const qreal center = (out + 0.5) * ratio - 0.5;
-        FilterTaps& t = taps[out];
-        t.start = int(std::floor(center)) - half + 1;
-        qreal sum = 0.0;
-        for (int i = t.start; i < t.start + 2 * half; ++i) {
-            const qreal weight = std::max<qreal>(0.0, MitchellWeight((i - center) / scale));
-            t.weights.push_back(weight);
-            sum += weight;
-        }
-        if (sum > 0.0) {
-            for (qreal& weight : t.weights) {
-                weight /= sum;
-            }
-        }
-    }
-    return taps;
-}
-
-QImage MitchellResample(const QImage& source, const QSize& target) {
-    if (source.size() == target) {
-        return source.convertToFormat(QImage::Format_ARGB32);
-    }
-    const QImage src = source.convertToFormat(QImage::Format_ARGB32);
-
-    QImage temp(target.width(), src.height(), QImage::Format_ARGB32);
-    const std::vector<FilterTaps> h_taps = BuildTaps(src.width(), target.width());
-    for (int y = 0; y < src.height(); ++y) {
-        const auto* row_in = reinterpret_cast<const QRgb*>(src.scanLine(y));
-        auto* row_out = reinterpret_cast<QRgb*>(temp.scanLine(y));
-        for (int x = 0; x < target.width(); ++x) {
-            const FilterTaps& t = h_taps[x];
-            qreal r = 0.0, g = 0.0, b = 0.0, a = 0.0;
-            for (size_t k = 0; k < t.weights.size(); ++k) {
-                const int sx = std::clamp(t.start + int(k), 0, src.width() - 1);
-                const qreal w = t.weights[k];
-                const QRgb color = row_in[sx];
-                r += w * qRed(color);
-                g += w * qGreen(color);
-                b += w * qBlue(color);
-                a += w * qAlpha(color);
-            }
-            row_out[x] = qRgba(qRound(r), qRound(g), qRound(b), qRound(a));
-        }
-    }
-
-    QImage out(target.width(), target.height(), QImage::Format_ARGB32);
-    const std::vector<FilterTaps> v_taps = BuildTaps(src.height(), target.height());
-    for (int y = 0; y < target.height(); ++y) {
-        const FilterTaps& t = v_taps[y];
-        auto* row_out = reinterpret_cast<QRgb*>(out.scanLine(y));
-        for (int x = 0; x < target.width(); ++x) {
-            qreal r = 0.0, g = 0.0, b = 0.0, a = 0.0;
-            for (size_t k = 0; k < t.weights.size(); ++k) {
-                const int sy = std::clamp(t.start + int(k), 0, temp.height() - 1);
-                const qreal w = t.weights[k];
-                const QRgb color = reinterpret_cast<const QRgb*>(temp.scanLine(sy))[x];
-                r += w * qRed(color);
-                g += w * qGreen(color);
-                b += w * qBlue(color);
-                a += w * qAlpha(color);
-            }
-            row_out[x] = qRgba(qRound(r), qRound(g), qRound(b), qRound(a));
-        }
-    }
-    return out;
-}
-
-QPixmap ScaledCardIcon(const QModelIndex& index, int bucket, qreal dpr, int cap_px) {
+QPixmap ScaledCardIcon(const QModelIndex& index, int bucket, qreal dpr, int cap_px, bool border) {
     const int px = std::min(cap_px, std::max(1, qRound(bucket * dpr)));
-    const u64 program_id = index.data(GameListItemPath::ProgramIdRole).toULongLong();
-    const bool custom_icon = QtCommon::GameArt::HasIcon(program_id);
-    QPixmap source;
-    if (custom_icon) {
-        source = index.data(Qt::DecorationRole).value<QPixmap>();
-    }
-    if (source.isNull()) {
-        source = index.data(GameListItemPath::OriginalIconRole).value<QPixmap>();
-    }
-    if (source.isNull()) {
-        source = index.data(Qt::DecorationRole).value<QPixmap>();
-    }
-    if (source.isNull()) {
-        return {};
-    }
-    const QString key = QStringLiteral("eglantine-carousel-%1-%2-%3")
-                            .arg(source.cacheKey())
+    const auto decoration = index.data(Qt::DecorationRole).value<QPixmap>();
+    const bool switch2 = border && index.data(GameListItemPath::Switch2Role).toBool();
+    const QString key = QStringLiteral("eglantine-carousel-%1-%2-%3-%4")
+                            .arg(decoration.cacheKey())
                             .arg(px)
-                            .arg(dpr);
+                            .arg(dpr)
+                            .arg(border ? (switch2 ? 2 : 1) : 0);
     QPixmap cached;
     if (QPixmapCache::find(key, &cached)) {
         return cached;
     }
-    QImage full = source.toImage();
-    if (custom_icon) {
-        QImage original(QtCommon::GameArt::IconPath(program_id));
-        if (!original.isNull()) {
-            full = std::move(original);
-        }
+
+    const u64 program_id = index.data(GameListItemPath::ProgramIdRole).toULongLong();
+    QImage full;
+    if (QtCommon::GameArt::HasIcon(program_id)) {
+        full.load(QtCommon::GameArt::IconPath(program_id));
+    }
+    if (full.isNull()) {
+        full = index.data(GameListItemPath::OriginalIconRole).value<QPixmap>().toImage();
+    }
+    if (full.isNull()) {
+        full = decoration.toImage();
+    }
+    if (full.isNull()) {
+        return {};
     }
     const QSize physical(px, px);
     const QSize fitted = full.size().scaled(physical, Qt::KeepAspectRatio);
-    QImage square(physical, QImage::Format_ARGB32);
+    QImage square(physical, QImage::Format_ARGB32_Premultiplied);
     square.fill(Qt::transparent);
-    QPainter sq(&square);
-    sq.drawImage((physical.width() - fitted.width()) / 2, (physical.height() - fitted.height()) / 2,
-                 MitchellResample(full, fitted));
-    QPixmap out = QPixmap::fromImage(square);
+    QPainter painter(&square);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawImage(QRect(QPoint((px - fitted.width()) / 2, (px - fitted.height()) / 2), fitted),
+                      full);
+    if (border) {
+        painter.drawPixmap(square.rect(), GameArt::PlatformBorderPixmap(switch2, px, 1.0));
+    }
+    painter.end();
+    QPixmap out = QPixmap::fromImage(std::move(square));
     out.setDevicePixelRatio(dpr);
     QPixmapCache::insert(key, out);
     return out;
@@ -227,8 +135,8 @@ CarouselMetrics MetricsFor(const QSize& area) {
     m.names = UISettings::values.show_game_name.GetValue();
     const qreal title = (m.names ? TitleReserve : 0.0) + PagerReserve;
     const qreal available = std::max<qreal>(0.0, area.height() - 2 * SideGap - title);
-    const qreal icon = UISettings::GameIconSize(Settings::GameListMode::CarouselView);
-    m.card_h = std::max<qreal>(UISettings::MinGameIconSize, std::min(icon, available));
+    const qreal icon = area.height() * UISettings::values.carousel_icon_percent.GetValue() / 100.0;
+    m.card_h = std::clamp(icon, 1.0, std::max(1.0, std::min(available, area.width() - 2.0 * SideGap)));
     const bool cartridge = UISettings::values.game_icon_borders.GetValue() &&
                            UISettings::values.game_cartridge_kind.GetValue() == 1;
     m.card_w = cartridge ? m.card_h * GameArt::CartridgeAspect : m.card_h;
@@ -320,11 +228,16 @@ void DrawTitle(QPainter& p, const QModelIndex& index, const CarouselMetrics& m,
     const int text_width = qRound(m.card_w * 1.4);
     const QString line = QFontMetrics(font).elidedText(title, Qt::ElideRight, text_width);
     p.setFont(font);
-    p.setPen(pal.color(QPalette::Text));
     const QRectF slot = CardRect(0.0, m);
-    p.drawText(QRectF(slot.center().x() - text_width / 2.0, slot.bottom() + 6, text_width,
-                      TitleReserve - 6),
-               Qt::AlignHCenter | Qt::AlignTop, line);
+    const QRectF text_rect(slot.center().x() - text_width / 2.0, slot.bottom() + 6, text_width,
+                           TitleReserve - 6);
+    p.save();
+    p.setPen(Qt::NoPen);
+    p.setBrush(pal.color(QPalette::Button));
+    p.drawRoundedRect(text_rect, 6, 6);
+    p.setPen(pal.color(QPalette::ButtonText));
+    p.drawText(text_rect, Qt::AlignHCenter | Qt::AlignTop, line);
+    p.restore();
     p.setFont(base_font);
 }
 
@@ -381,13 +294,13 @@ void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal d
               int center_bucket, int stack_bucket, qreal alpha, qreal fog_scale) {
     const qreal d = std::abs(depth);
     const bool centered = d < 0.01;
+    const bool cartridge = borders && UISettings::values.game_cartridge_kind.GetValue() == 1;
     const QPixmap icon =
         ScaledCardIcon(index, centered ? center_bucket : stack_bucket, dpr,
-                       centered ? MaxCenterSourcePx : MaxStackSourcePx);
+                       centered ? MaxCenterSourcePx : MaxStackSourcePx, borders && !cartridge);
     if (icon.isNull()) {
         return;
     }
-    const bool cartridge = borders && UISettings::values.game_cartridge_kind.GetValue() == 1;
     if (d < 1.0 && !cartridge) {
         DrawCardShadow(p, rect, int((1.0 - d) * 13));
     }
@@ -424,12 +337,6 @@ void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal d
             clip.addRoundedRect(rect, rect.width() * 0.08, rect.width() * 0.08);
             p.setClipPath(clip);
             p.drawPixmap(rect.toRect(), icon);
-            if (borders) {
-                p.drawPixmap(rect.toRect(),
-                             GameArt::PlatformBorderPixmap(
-                                 index.data(GameListItemPath::Switch2Role).toBool(),
-                                 qRound(rect.width()), dpr));
-            }
         }
     } else if (cartridge) {
         DrawStackedCartridge(p, icon, rect, depth, dpr, pal, fog_scale);
@@ -464,23 +371,22 @@ void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal d
             const QRectF src = depth > 0.0 ? QRectF(side - strip, 0.0, strip, side)
                                            : QRectF(0.0, 0.0, strip, side);
             p.drawPixmap(src, icon, src);
-            if (borders) {
-                p.drawPixmap(src,
-                             GameArt::PlatformBorderPixmap(
-                                 index.data(GameListItemPath::Switch2Role).toBool(), side, dpr),
-                             src);
-            }
             const int fog = qRound(std::min(FogMax, qRound(d * FogPerStep)) * fog_scale);
             p.fillRect(src, WithAlpha(pal.color(QPalette::Window), fog));
         }
     }
     p.restore();
 
-    if (centered && focused && !cartridge) {
+    if (centered && focused) {
         p.setBrush(Qt::NoBrush);
+        const QRectF focus_rect = rect.adjusted(-1, -1, 1, 1);
+        const qreal radius = rect.width() * 0.08 + 1;
+        p.setPen(QPen(Qt::black, FocusRingWidth + 4));
+        p.drawRoundedRect(focus_rect, radius, radius);
+        p.setPen(QPen(Qt::white, FocusRingWidth + 2));
+        p.drawRoundedRect(focus_rect, radius, radius);
         p.setPen(QPen(pal.color(QPalette::Highlight), FocusRingWidth));
-        p.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), rect.width() * 0.08 + 1,
-                          rect.width() * 0.08 + 1);
+        p.drawRoundedRect(focus_rect, radius, radius);
     }
 }
 
@@ -638,6 +544,10 @@ void GameCarouselItem::Relayout() {
     if (count() == 0) {
         position_ = 0.0;
         current_ = -1;
+        if (!announcement_.isEmpty()) {
+            announcement_.clear();
+            emit announcementChanged();
+        }
         emit currentIndexChanged();
         emit centeredGameChanged();
         emit layoutChanged();
@@ -656,6 +566,7 @@ void GameCarouselItem::Relayout() {
     }
     emit centeredGameChanged();
     emit layoutChanged();
+    Announce();
     update();
 }
 
@@ -739,7 +650,9 @@ void GameCarouselItem::MoveTo(int position, int duration_ms) {
     settle_timer_.start();
     const CarouselMetrics metrics = MetricsFor(boundingRect().size().toSize());
     const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
-    ScaledCardIcon(SourceAt(position), SizeBucketOf(metrics.card_w), dpr, MaxCenterSourcePx);
+    const bool border = UISettings::values.game_icon_borders.GetValue() &&
+                        UISettings::values.game_cartridge_kind.GetValue() != 1;
+    ScaledCardIcon(SourceAt(position), SizeBucketOf(metrics.card_w), dpr, MaxCenterSourcePx, border);
     position_anim_.start();
 }
 
@@ -982,6 +895,7 @@ void GameCarouselItem::keyPressEvent(QKeyEvent* event) {
 
 void GameCarouselItem::focusInEvent(QFocusEvent* event) {
     QQuickPaintedItem::focusInEvent(event);
+    Announce();
     update();
 }
 

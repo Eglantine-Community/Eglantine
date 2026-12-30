@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "yuzu/configuration/configure_profile_manager.h"
+#include "yuzu/util/image_tools.h"
 #include "yuzu/util/qml_menu.h"
 #include "yuzu/util/qml_message_box.h"
 
@@ -45,8 +46,9 @@
 class ProfileAvatarStore {
 public:
     void SetImage(const QString& id, const QPixmap& pixmap) {
+        const QImage avatar = ImageTools::RoundedImage(pixmap.toImage(), pixmap.width(), 0.5);
         QMutexLocker locker(&mutex_);
-        images_.insert(id, pixmap.toImage());
+        images_.insert(id, avatar);
     }
 
     QImage Image(const QString& id) const {

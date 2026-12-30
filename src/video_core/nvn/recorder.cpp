@@ -2694,7 +2694,10 @@ void Recorder::EventSignal(u64 event_va, u32 mode, u32 value) {
     if (!event) {
         return;
     }
-    static const bool timeline = std::getenv("EDEN_NX2_NVN_TIMELINE") != nullptr;
+    static const bool timeline = [] {
+        const char* const setting = Common::Switch::Get("EDEN_NX2_NVN_TIMELINE");
+        return setting != nullptr && setting[0] != '\0' && setting[0] != '0';
+    }();
     using Clock = std::chrono::steady_clock;
     std::array<Clock::time_point, 5> times{};
     const auto mark = [&](size_t index) {

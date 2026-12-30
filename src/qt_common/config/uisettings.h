@@ -87,6 +87,27 @@ struct GameDir {
     }
 };
 
+struct IconPercentRange {
+    u32 minimum;
+    u32 normal;
+    u32 maximum;
+};
+
+inline constexpr IconPercentRange TreeIconPercent{5, 10, 20};
+inline constexpr IconPercentRange GridIconPercent{10, 14, 35};
+inline constexpr IconPercentRange CarouselIconPercent{30, 60, 90};
+
+constexpr IconPercentRange IconRange(Settings::GameListMode mode) {
+    switch (mode) {
+    case Settings::GameListMode::GridView:
+        return GridIconPercent;
+    case Settings::GameListMode::CarouselView:
+        return CarouselIconPercent;
+    default:
+        return TreeIconPercent;
+    }
+}
+
 struct Values {
 #include "qt_common/config/uisettings_values.inc"
 };
@@ -95,17 +116,8 @@ extern Values values;
 
 u32 CalculateWidth(u32 height, Settings::AspectRatio ratio);
 
-constexpr u32 MinGameIconSize = 64;
 constexpr u32 MaxGameIconSize = 256;
-constexpr u32 GameIconSizeStep = 32;
-
-constexpr u32 MaxGameIconSizeForMode(Settings::GameListMode mode) {
-    return mode == Settings::GameListMode::CarouselView ? 512 : MaxGameIconSize;
-}
-
-Settings::Setting<u32, true>& GameIconSizeSetting(Settings::GameListMode mode);
-u32 GameIconSize(Settings::GameListMode mode);
-u32 GameIconSize();
+Settings::Setting<u32, true>& IconPercentSetting(Settings::GameListMode mode);
 
 void SaveWindowState();
 void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig);

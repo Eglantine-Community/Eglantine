@@ -18,18 +18,9 @@ Item {
         return qsTranslate("HomeCustomizePanel", text);
     }
 
-    function iconUrl(name, color) {
-        return "image://themeicon/" + name + "?color=" + encodeURIComponent(String(color))
-                + "&rev=" + theme.revision;
-    }
-
     function glyphUrl(path) {
         return "image://libraryglyph/" + path + "?color=" + encodeURIComponent(String(theme.buttonText))
                 + "&rev=" + theme.revision;
-    }
-
-    function withAlpha(c, alpha) {
-        return Qt.rgba(c.r, c.g, c.b, alpha);
     }
 
     component Heading: Text {
@@ -50,8 +41,8 @@ Item {
         Accessible.name: text
 
         background: Rectangle {
-            radius: 8
-            color: choice.checked ? root.withAlpha(theme.highlight, 0.35)
+            radius: theme.controlRadius
+            color: choice.checked ? theme.withAlpha(theme.highlight, 0.35)
                  : choice.down ? theme.mid
                  : choice.hovered ? theme.midlight : theme.button
             border.width: 1
@@ -98,9 +89,9 @@ Item {
         objectName: "colorSwatch"
         width: 72
         height: 24
-        radius: 8
+        radius: theme.controlRadius
         border.width: 1
-        border.color: swatchMouse.containsMouse ? theme.highlight : root.withAlpha(theme.text, 70 / 255)
+        border.color: swatchMouse.containsMouse ? theme.highlight : theme.withAlpha(theme.text, 70 / 255)
         Accessible.role: Accessible.Button
         Accessible.name: toolTip
 
@@ -149,7 +140,7 @@ Item {
                 spacing: 8
 
                 Image {
-                    source: root.iconUrl("paintbrush", theme.highlight)
+                    source: theme.iconUrl("paintbrush", theme.highlight)
                     sourceSize: Qt.size(22, 22)
                 }
 
@@ -163,7 +154,7 @@ Item {
 
                 LibraryIconButton {
                     objectName: "customizeClose"
-                    iconSource: root.iconUrl("close", theme.buttonText)
+                    iconSource: theme.iconUrl("close", theme.buttonText)
                     toolTip: root.tr("Close")
                     tooltipHost: root.tooltipHost
                     onClicked: customize.close()
@@ -250,14 +241,14 @@ Item {
                 visible: customize.kind === 0
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.round(width * 9 / 16)
-                radius: 8
+                radius: theme.controlRadius
                 color: theme.base
                 clip: true
                 activeFocusOnTab: true
                 border.width: dropArea.containsDrag ? 2 : 1
                 border.color: dropArea.containsDrag || (dropMouse.containsMouse && preview.hasImage)
                               ? theme.highlight
-                              : root.withAlpha(theme.text, preview.hasImage ? 70 / 255
+                              : theme.withAlpha(theme.text, preview.hasImage ? 70 / 255
                                                           : (dropMouse.containsMouse ? 150 / 255 : 90 / 255))
                 Accessible.role: Accessible.Button
                 Accessible.name: dropTip.text
@@ -284,9 +275,9 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: 1
-                    radius: 8
+                    radius: theme.controlRadius
                     visible: preview.hasImage && dropZone.hint.length > 0
-                    color: root.withAlpha(theme.window, 170 / 255)
+                    color: theme.withAlpha(theme.window, 170 / 255)
                 }
 
                 Text {
@@ -356,8 +347,8 @@ Item {
                     required property var modelData
                     width: 96
                     height: 58
-                    radius: 8
-                    color: modelData.current ? root.withAlpha(theme.highlight, 0.35)
+                    radius: theme.controlRadius
+                    color: modelData.current ? theme.withAlpha(theme.highlight, 0.35)
                          : (thumbMouse.containsMouse ? theme.midlight : "transparent")
 
                     Rectangle {
@@ -365,7 +356,7 @@ Item {
                         y: 4
                         width: 88
                         height: 50
-                        radius: 6
+                        radius: theme.compactRadius
                         color: theme.base
                         clip: true
 
@@ -373,7 +364,7 @@ Item {
                             id: thumbArt
                             anchors.fill: parent
                             style: GameArt.Cover
-                            radius: 6
+                            radius: theme.compactRadius
                             filePath: thumb.modelData.path
                         }
 
@@ -436,6 +427,7 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
+                uniformCellSizes: true
                 spacing: 8
 
                 Repeater {
@@ -574,28 +566,28 @@ Item {
                 }
 
                 Text {
-                    text: customize.revision >= 0 ? customize.iconSizeText(Math.round(iconSlider.value)) : ""
+                    text: Math.round(iconSlider.value) + "%"
                     color: theme.windowText
                     font.pixelSize: theme.fontSize
                 }
             }
 
-            C.Slider {
+            SettingsSlider {
                 id: iconSlider
                 Layout.fillWidth: true
-                from: 0
-                to: customize.iconStepMax
+                from: library.minIconPercent
+                to: library.maxIconPercent
                 stepSize: 1
                 snapMode: C.Slider.SnapAlways
-                value: customize.iconStep
+                value: library.iconPercent
                 Accessible.name: root.tr("Icon size")
-                onMoved: customize.setIconStep(Math.round(value))
+                onMoved: library.requestIconPercent(Math.round(value))
 
                 Connections {
-                    target: customize
-                    function onChanged() {
+                    target: library
+                    function onAppearanceChanged() {
                         if (!iconSlider.pressed) {
-                            iconSlider.value = customize.iconStep;
+                            iconSlider.value = library.iconPercent;
                         }
                     }
                 }

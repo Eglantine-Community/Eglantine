@@ -5,10 +5,10 @@ import QtQuick
 
 Rectangle {
     id: root
-    radius: 8
-    color: settingsSearch.inputColor
+    radius: theme.controlRadius
+    color: theme.base
     border.width: 1
-    border.color: input.activeFocus ? settingsSearch.accentColor : settingsSearch.borderColor
+    border.color: input.activeFocus ? theme.highlight : theme.border
 
     MouseArea {
         anchors.fill: parent
@@ -26,10 +26,10 @@ Rectangle {
         anchors.leftMargin: 10
         anchors.rightMargin: clearButton.visible ? 28 : 10
         verticalAlignment: TextInput.AlignVCenter
-        color: settingsSearch.textColor
-        selectionColor: settingsSearch.accentColor
-        selectedTextColor: settingsSearch.inputColor
-        font.pixelSize: 13
+        color: theme.text
+        selectionColor: theme.highlight
+        selectedTextColor: theme.highlightedText
+        font.pixelSize: theme.fontSize
         clip: true
         selectByMouse: true
         text: settingsSearch.query
@@ -64,8 +64,8 @@ Rectangle {
         visible: input.text.length === 0
         elide: Text.ElideRight
         text: qsTr("Search settings")
-        color: settingsSearch.placeholderColor
-        font.pixelSize: 13
+        color: theme.placeholderText
+        font.pixelSize: theme.fontSize
     }
 
     Rectangle {
@@ -77,13 +77,13 @@ Rectangle {
         width: 18
         height: 18
         radius: 9
-        color: clearMouse.containsMouse ? settingsSearch.accentColor : "transparent"
+        color: clearMouse.containsMouse ? theme.highlight : "transparent"
 
         Text {
             anchors.centerIn: parent
             text: "\u00D7"
-            color: clearMouse.containsMouse ? settingsSearch.inputColor : settingsSearch.textColor
-            font.pixelSize: 13
+            color: clearMouse.containsMouse ? theme.base : theme.text
+            font.pixelSize: theme.fontSize
             font.bold: true
         }
 

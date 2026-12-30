@@ -159,6 +159,7 @@ QHash<int, QByteArray> GameRowsModel::roleNames() const {
         {HasChildrenRole, "hasChildren"},
         {PlayTimeRole, "playTime"},
         {SectionTypeRole, "sectionType"},
+        {SectionIconRole, "sectionIconName"},
     };
 }
 
@@ -224,6 +225,8 @@ QVariant GameRowsModel::data(const QModelIndex& index, int role) const {
                     : QString{};
     case SectionTypeRole:
         return static_cast<int>(type);
+    case SectionIconRole:
+        return key.data(GameListItem::ThemeIconRole).toString();
     default:
         return {};
     }
@@ -260,6 +263,9 @@ std::vector<QPersistentModelIndex> GameRowsModel::Compute(int& visible_out,
     std::vector<QPersistentModelIndex> next;
     visible_out = 0;
     total_out = 0;
+    if (populating) {
+        return next;
+    }
     const int top_rows = source->rowCount();
     if (!tree) {
         next.reserve(static_cast<size_t>(top_rows));
@@ -317,8 +323,15 @@ void GameRowsModel::SetFilter(const QString& filter_) {
     Rebuild();
 }
 
+void GameRowsModel::SetPopulating(bool active) {
+    populating = active;
+    if (!active) {
+        Rebuild();
+    }
+}
+
 void GameRowsModel::ScheduleRebuild() {
-    if (rebuild_queued) {
+    if (populating || rebuild_queued) {
         return;
     }
     rebuild_queued = true;
@@ -331,6 +344,9 @@ void GameRowsModel::ScheduleRebuild() {
 
 void GameRowsModel::Rebuild() {
     rebuild_queued = false;
+    if (populating) {
+        return;
+    }
     const int previous_count = count();
     const int previous_visible = visible;
     const int previous_total = total;

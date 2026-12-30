@@ -7,8 +7,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
 
-    readonly property color dimText: Qt.rgba(theme.windowText.r, theme.windowText.g,
-                                             theme.windowText.b, 0.65)
+    readonly property color dimText: theme.withAlpha(theme.windowText, 0.65)
     readonly property color trackColor: Qt.rgba(
         theme.window.r + (theme.windowText.r - theme.window.r) * 0.14,
         theme.window.g + (theme.windowText.g - theme.window.g) * 0.14,
@@ -38,7 +37,7 @@ Rectangle {
         Rectangle {
             anchors.fill: parent
             visible: loading.hasHero
-            color: Qt.rgba(theme.window.r, theme.window.g, theme.window.b, 150 / 255)
+            color: theme.withAlpha(theme.window, 150 / 255)
         }
 
         Rectangle {
@@ -50,7 +49,7 @@ Rectangle {
             gradient: Gradient {
                 GradientStop {
                     position: 0
-                    color: Qt.rgba(theme.window.r, theme.window.g, theme.window.b, 0)
+                    color: theme.withAlpha(theme.window, 0)
                 }
                 GradientStop {
                     position: 1

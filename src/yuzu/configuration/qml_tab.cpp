@@ -7,8 +7,11 @@
 
 #include <QEvent>
 #include <QPalette>
+#include <QPropertyAnimation>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
 #include <QQuickWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -57,17 +60,35 @@ void QmlTab::ClearSearchItems() {
     search_items_.clear();
 }
 
+void QmlTab::PreparePage(QWidget* page) {
+    auto* tab = qobject_cast<QmlTab*>(page);
+    if (tab == nullptr || tab->loaded_ || tab->pending_ || tab->source_.isEmpty()) {
+        return;
+    }
+    tab->pending_ = std::make_unique<QQmlComponent>(tab->view_->engine(), tab->source_,
+                                                    QQmlComponent::Asynchronous);
+}
+
 void QmlTab::LoadPendingQml() {
     if (loaded_ || source_.isEmpty()) {
         return;
     }
     loaded_ = true;
     view_->setSource(source_);
+    pending_.reset();
 }
 
 bool QmlTab::eventFilter(QObject* watched, QEvent* event) {
     if (watched == view_.get() && event->type() == QEvent::Show) {
         LoadPendingQml();
+        if (auto* root = view_->rootObject()) {
+            auto* fade = new QPropertyAnimation(root, "opacity", root);
+            fade->setDuration(SettingsTheme::hoverDuration());
+            fade->setStartValue(0.65);
+            fade->setEndValue(1.0);
+            fade->setEasingCurve(QEasingCurve::OutCubic);
+            fade->start(QAbstractAnimation::DeleteWhenStopped);
+        }
     }
     return Tab::eventFilter(watched, event);
 }

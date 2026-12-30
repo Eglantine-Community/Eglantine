@@ -101,7 +101,7 @@ SettingsPage {
         Rectangle {
             width: parent.width
             height: 132
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
@@ -121,7 +121,7 @@ SettingsPage {
 
                     width: externalList.width
                     height: 26
-                    radius: 4
+                    radius: theme.smallRadius
                     color: ListView.isCurrentItem || externalMouse.containsMouse
                                ? (ListView.isCurrentItem ? theme.highlight : theme.alternateBase)
                                : "transparent"

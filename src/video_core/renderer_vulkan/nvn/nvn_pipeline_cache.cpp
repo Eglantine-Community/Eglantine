@@ -26,12 +26,12 @@
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
-#include "common/switches.h"
 #include "common/cityhash.h"
 #include "common/frame_stats.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/diag_request.h"
 #include "common/thread.h"
 #include "common/thread_worker.h"

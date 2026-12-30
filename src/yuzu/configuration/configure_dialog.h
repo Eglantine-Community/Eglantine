@@ -95,9 +95,6 @@ private:
 
     void SetConfiguration();
     void PopulateSelectionList();
-    void UpdateSearchColors();
-    void UpdateSearchPopup();
-    void ActivateSearchResult(int category, int tab, QObject* target, const QString& anchor);
     [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
     void RequestRestart(const Settings::RestartChanges& changes);
 
@@ -106,7 +103,6 @@ private:
     int profiles_index{};
     std::unique_ptr<SettingsSearch> search;
     ConfigurationShared::SettingsFrame* frame{};
-    std::unique_ptr<QQuickWidget> search_results;
 
     Core::System& system;
     Settings::SettingsSnapshot applied_settings;

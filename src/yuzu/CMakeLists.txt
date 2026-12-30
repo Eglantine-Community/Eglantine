@@ -76,6 +76,8 @@ add_executable(yuzu
     configuration/configure_search.h
     configuration/qml_tab.cpp
     configuration/qml_tab.h
+    configuration/input_binding.cpp
+    configuration/input_binding.h
     configuration/setting_row.cpp
     configuration/setting_row.h
     configuration/settings_frame.cpp
@@ -122,6 +124,13 @@ add_executable(yuzu
     qml/PerformanceVendorPage.qml
     qml/InputBindingButton.qml
     qml/SettingRow.qml
+    qml/DialogActions.qml
+    qml/ExtraButtonComboBox.qml
+    qml/FieldBackground.qml
+    qml/MetadataField.qml
+    qml/ControlToolTip.qml
+    qml/FormLabel.qml
+    qml/FittedCheckBox.qml
     qml/SettingsButton.qml
     qml/SettingsCard.qml
     qml/SettingsCheckBox.qml
@@ -461,6 +470,7 @@ if (ENABLE_UPDATE_CHECKER)
     target_compile_definitions(yuzu PUBLIC ENABLE_UPDATE_CHECKER)
     target_sources(yuzu PRIVATE
         updater/tester_build_dialog.cpp updater/tester_build_dialog.h
+        updater/child_environment.h
         updater/tester_build_launcher.cpp updater/tester_build_launcher.h
         updater/tester_build_monitor.cpp updater/tester_build_monitor.h
         configuration/configure_updates.cpp configuration/configure_updates.h
@@ -862,11 +872,18 @@ if (YUZU_QT_UI_TESTS)
         configuration/settings_theme.h
         game/game_rows_model.cpp
         game/game_rows_model.h
+        game/game_art_item.cpp
+        game/game_art_item.h
+        game/carousel_item.cpp
+        game/carousel_item.h
+        game/home_background.cpp
+        game/home_background.h
         util/theme_icon_provider.cpp
         util/theme_icon_provider.h
         yuzu.qrc
         ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
         ${PROJECT_SOURCE_DIR}/dist/qt_themes/default/default.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/game_borders/game_borders.qrc
     )
     target_link_libraries(game-library-ui-tests PRIVATE
         common frontend_common qt_common input_common

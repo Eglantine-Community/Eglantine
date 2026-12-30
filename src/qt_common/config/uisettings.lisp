@@ -299,22 +299,22 @@ Requires a restart."
   :default t
   :category "UiGameList")
 
-(defsetting "game_icon_size" :type "u32"
+(defsetting "tree_icon_percent" :type "u32"
   :ranged t
-  :default 64
-  :min 0 :max 512
+  :default (cxx "TreeIconPercent.normal")
+  :min (cxx "TreeIconPercent.minimum") :max (cxx "TreeIconPercent.maximum")
   :category "UiGameList")
 
-(defsetting "grid_icon_size" :type "u32"
+(defsetting "grid_icon_percent" :type "u32"
   :ranged t
-  :default 128
-  :min 0 :max 512
+  :default (cxx "GridIconPercent.normal")
+  :min (cxx "GridIconPercent.minimum") :max (cxx "GridIconPercent.maximum")
   :category "UiGameList")
 
-(defsetting "carousel_icon_size" :type "u32"
+(defsetting "carousel_icon_percent" :type "u32"
   :ranged t
-  :default 256
-  :min 0 :max 512
+  :default (cxx "CarouselIconPercent.normal")
+  :min (cxx "CarouselIconPercent.minimum") :max (cxx "CarouselIconPercent.maximum")
   :category "UiGameList")
 
 (defsetting "folder_icon_size" :type "u32"

@@ -14,7 +14,7 @@ Item {
         if (source.length > 0) {
             return source;
         }
-        return "image://themeicon/no_avatar?color=" + encodeURIComponent(String(theme.text));
+        return theme.iconUrl("no_avatar", theme.text);
     }
 
     RowLayout {
@@ -27,7 +27,7 @@ Item {
             color: theme.base
             border.width: 1
             border.color: theme.border
-            radius: 4
+            radius: theme.smallRadius
             clip: true
 
             Rectangle {
@@ -35,7 +35,7 @@ Item {
                 width: parent.width
                 height: 26
                 color: theme.button
-                radius: 4
+                radius: theme.smallRadius
 
                 Text {
                     anchors.left: parent.left
@@ -133,7 +133,7 @@ Item {
                 color: theme.base
                 border.width: 1
                 border.color: theme.border
-                radius: 4
+                radius: theme.smallRadius
                 clip: true
 
                 Flickable {

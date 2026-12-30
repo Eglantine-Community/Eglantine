@@ -48,7 +48,7 @@ Rectangle {
 
                         Layout.fillWidth: true
                         implicitHeight: playerColumn.implicitHeight + 16
-                        radius: 6
+                        radius: theme.compactRadius
                         color: "transparent"
                         border.width: 1
                         border.color: theme.border
@@ -133,25 +133,8 @@ Rectangle {
             Layout.fillHeight: true
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "okButton"
-                text: qsTr("OK")
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
+        DialogActions {
+            targetDialog: dialog
         }
     }
 }

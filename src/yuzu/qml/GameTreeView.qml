@@ -9,6 +9,7 @@ ListView {
     id: view
 
     property Item tooltipHost: null
+    required property QtObject startupReveal
     readonly property int cardMarginX: 8
     readonly property int cardMarginY: 3
     readonly property int cardPadding: 10
@@ -24,7 +25,8 @@ ListView {
     readonly property int textHeight: boldMetrics.height
                                       + (library.showPath ? 3 : 2) * (lineGap + metrics.height)
                                       + (library.showPath ? 4 : 0)
-    readonly property int cardHeight: Math.max(library.iconSize, textHeight) + 2 * cardPadding
+    readonly property int iconSize: Math.max(1, Math.round(height * library.iconPercent / 100))
+    readonly property int cardHeight: Math.max(iconSize, textHeight + 2 * cardPadding)
     readonly property int gameRowHeight: cardHeight + 2 * cardMarginY
     readonly property int sectionRowHeight: Math.max(sectionIcon, boldMetrics.height) + 8
                                             + sectionTop + sectionBottom
@@ -40,8 +42,7 @@ ListView {
     }
 
     function chevronUrl(expanded) {
-        return "image://themeicon/" + (expanded ? "chevron-down" : "chevron-right") + "?color="
-                + encodeURIComponent(String(colors.muted)) + "&rev=" + theme.revision;
+        return theme.iconUrl((expanded ? "chevron-down" : "chevron-right"), colors.muted);
     }
 
     model: library.treeRows
@@ -70,16 +71,6 @@ ListView {
         const target = Math.max(24, height - (contentHeight - item.height));
         if (item.height !== target) {
             item.height = target;
-        }
-    }
-
-    add: Transition {
-        enabled: library.populating
-        NumberAnimation {
-            property: "opacity"
-            from: 0
-            to: 1
-            duration: 220
         }
     }
 
@@ -130,6 +121,7 @@ ListView {
 
     delegate: Item {
         id: row
+        objectName: "gameTreeRow_" + index
 
         required property int index
         required property int kind
@@ -146,12 +138,25 @@ ListView {
         required property bool expanded
         required property int childCount
         required property bool hasChildren
+        required property string sectionIconName
 
         readonly property bool current: ListView.isCurrentItem
         readonly property bool game: kind === 0
 
+        Accessible.role: Accessible.TreeItem
+        Accessible.name: title
+        Accessible.selected: current
+        Accessible.onPressAction: {
+            if (row.game || row.kind === 2)
+                library.activate(row.index);
+            else if (row.hasChildren)
+                library.treeRows.toggleExpanded(row.index);
+        }
+
         width: view.width
         height: game ? view.gameRowHeight : view.sectionRowHeight
+        opacity: view.startupReveal.opacityAt(index)
+        enabled: opacity > 0
 
         MouseArea {
             id: rowMouse
@@ -208,6 +213,7 @@ ListView {
         }
 
         SettingsToolTip {
+            animated: true
             host: view.tooltipHost
             anchorItem: row
             active: rowMouse.containsMouse && row.toolTip.length > 0 && !pathMouse.containsMouse
@@ -216,6 +222,7 @@ ListView {
 
         Rectangle {
             id: card
+            objectName: "gameTreeCard_" + row.index
             visible: row.game
             x: view.cardMarginX
             y: view.cardMarginY
@@ -224,11 +231,25 @@ ListView {
             radius: view.cardRadius
             color: row.current ? (view.activeFocus ? colors.selected : colors.selectedUnfocused)
                                : (rowMouse.containsMouse ? colors.hover : colors.card)
+            Behavior on color {
+                ColorAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
+            }
+
+            Rectangle {
+                objectName: "gameTreeFocus_" + row.index
+                anchors.fill: parent
+                radius: parent.radius
+                color: "transparent"
+                border.width: row.current && view.activeFocus ? 2 : 0
+                border.color: theme.focus
+                z: 2
+            }
 
             GameArt {
                 id: art
-                width: Math.min(parent.height, parent.width)
-                height: parent.height
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(view.iconSize, parent.width)
+                height: width
                 style: GameArt.TreeIcon
                 radius: view.cardRadius
                 icon: row.icon
@@ -372,10 +393,13 @@ ListView {
             anchors.bottomMargin: view.sectionBottom
 
             Rectangle {
+                objectName: "gameTreeSection_" + row.index
                 anchors.fill: parent
                 radius: view.cardRadius
-                visible: row.current || rowMouse.containsMouse
-                color: row.current ? colors.selectedUnfocused : colors.hover
+                border.width: row.current && view.activeFocus ? 2 : 0
+                border.color: theme.focus
+                color: row.current ? colors.selectedUnfocused
+                                   : (rowMouse.containsMouse ? colors.hover : colors.card)
             }
 
             Row {
@@ -393,12 +417,16 @@ ListView {
                     sourceSize: Qt.size(16, 16)
                 }
 
-                GameArt {
+                Image {
+                    objectName: "gameTreeSectionIcon_" + row.index
                     anchors.verticalCenter: parent.verticalCenter
                     width: view.sectionIcon
                     height: view.sectionIcon
-                    style: GameArt.Plain
-                    icon: row.icon
+                    sourceSize: Qt.size(view.sectionIcon, view.sectionIcon)
+                    source: row.sectionIconName.length > 0
+                            ? "image://themeicon/" + row.sectionIconName + "?color="
+                              + encodeURIComponent(String(theme.text)) + "&rev=" + theme.revision
+                            : ""
                 }
 
                 Text {

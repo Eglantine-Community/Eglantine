@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLayout>
+#include <QMouseEvent>
 #include <QPalette>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -30,6 +31,26 @@
 #include "yuzu/util/theme_icon_provider.h"
 
 namespace ConfigurationShared {
+
+namespace {
+
+class ProfileSwitcherPopup final : public QQuickWidget {
+public:
+    using QQuickWidget::QQuickWidget;
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override {
+        if (!rect().contains(event->position().toPoint())) {
+            setAttribute(Qt::WA_NoMouseReplay);
+            hide();
+            event->accept();
+            return;
+        }
+        QQuickWidget::mousePressEvent(event);
+    }
+};
+
+}
 
 SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSearch* search_,
                              bool apply_visible_, ProfileSidebarSource* profile_manager,
@@ -60,7 +81,7 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     auto* right = new QVBoxLayout;
     right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(0);
-    tab_bar = MakeView(QStringLiteral("qrc:/qml/SettingsFrameTabs.qml"), 44);
+    tab_bar = MakeView(QStringLiteral("qrc:/qml/SettingsFrameTabs.qml"), 36);
     tab_bar->setObjectName(QStringLiteral("settingsTabBar"));
     right->addWidget(tab_bar);
     stack = new QStackedWidget(dialog);
@@ -69,9 +90,17 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     body->addLayout(right, 1);
     root->addLayout(body, 1);
 
-    footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 56);
+    footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 40);
     footer->setObjectName(QStringLiteral("settingsFooter"));
     root->addWidget(footer);
+    if (search != nullptr) {
+        search_results = MakeView(QStringLiteral("qrc:/qml/SettingsSearchResults.qml"), 0);
+        search_results->setObjectName(QStringLiteral("settingsSearchResults"));
+        search_results->setClearColor(Qt::transparent);
+        search_results->setAttribute(Qt::WA_TranslucentBackground);
+        search_results->setFocusPolicy(Qt::NoFocus);
+        search_results->hide();
+    }
 }
 
 SettingsFrame::~SettingsFrame() {
@@ -82,7 +111,7 @@ SettingsFrame::~SettingsFrame() {
         popup->setSource(QUrl{});
         delete popup;
     }
-    for (QQuickWidget* view : {sidebar, tab_bar, footer}) {
+    for (QQuickWidget* view : {sidebar, tab_bar, footer, search_results}) {
         if (view == nullptr) {
             continue;
         }
@@ -134,6 +163,31 @@ void SettingsFrame::SetGameHeader(QObject* header, QQuickImageProvider* icon_pro
     emit gameHeaderChanged();
 }
 
+void SettingsFrame::UpdateSearchPopup() {
+    if (search_results == nullptr) {
+        return;
+    }
+    if (!search->resultsVisible()) {
+        search_results->hide();
+        return;
+    }
+    const auto* root = search_results->rootObject();
+    if (root == nullptr) {
+        return;
+    }
+    const int margin = SettingsTheme::spacing();
+    const int width = std::min(qCeil(root->implicitWidth()), dialog->width() - 2 * margin);
+    const int height = std::min(qCeil(root->implicitHeight()), dialog->height() - 2 * margin);
+    const QRect field = SearchFieldRect();
+    const int x = field.isValid() ? field.right() + 1 - width : dialog->width() - width - 2 * margin;
+    const int y = field.isValid() ? field.bottom() + 1 + SettingsTheme::smallSpacing() : tab_bar->height();
+    search_results->setGeometry(std::clamp(x, margin, dialog->width() - width - margin),
+                                std::clamp(y, margin, dialog->height() - height - margin),
+                                width, height);
+    search_results->show();
+    search_results->raise();
+}
+
 void SettingsFrame::RefreshPalette() {
     const QPalette palette = dialog->palette();
     theme.Update(palette);
@@ -148,7 +202,7 @@ void SettingsFrame::RefreshPalette() {
 }
 
 void SettingsFrame::Retranslate() {
-    for (QQuickWidget* view : {sidebar, tab_bar, footer}) {
+    for (QQuickWidget* view : {sidebar, tab_bar, footer, search_results}) {
         if (view != nullptr) {
             view->engine()->retranslate();
         }
@@ -312,6 +366,20 @@ QString SettingsFrame::currentCategoryName() const {
     return {};
 }
 
+void SettingsFrame::preparePage(int category, int tab) {
+    if (category < 0 || category >= static_cast<int>(category_list.size())) {
+        return;
+    }
+    if (tab < 0) {
+        tab = remembered_tabs[static_cast<size_t>(category)];
+    }
+    const auto& tabs = category_list[category].tabs;
+    if (tab >= 0 && tab < static_cast<int>(tabs.size()) && tabs[tab].page != nullptr &&
+        tabs[tab].page != CurrentPage()) {
+        emit pageHovered(tabs[tab].page);
+    }
+}
+
 void SettingsFrame::selectCategory(int category) {
     if (category == current_category) {
         return;
@@ -344,7 +412,7 @@ void SettingsFrame::CreateProfileSwitcher() {
     if (profile_popup_ != nullptr || profile_manager_ == nullptr) {
         return;
     }
-    auto* popup = new QQuickWidget(dialog);
+    auto* popup = new ProfileSwitcherPopup(dialog);
     popup->setObjectName(QStringLiteral("settingsProfileSwitcher"));
     popup->setWindowFlags(Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
     popup->setAttribute(Qt::WA_TranslucentBackground);
@@ -399,6 +467,7 @@ void SettingsFrame::showProfileSwitcher() {
     if (QQuickItem* root = profile_popup_->rootObject()) {
         profile_popup_->resize(qMax(1, qCeil(root->implicitWidth())),
                                qMax(1, qCeil(root->implicitHeight())));
+        QMetaObject::invokeMethod(root, "animateOpen");
     }
     UpdateProfileSwitcherPosition();
     profile_popup_->show();

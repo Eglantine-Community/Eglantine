@@ -327,6 +327,26 @@ void QtConfig::ReadUIGamelistValues() {
 
     ReadCategory(Settings::Category::UiGameList);
 
+    const auto migrate_size = [this](Settings::GameListMode mode, const char* key, u32 max_px) {
+        auto& setting = UISettings::IconPercentSetting(mode);
+        if (!ReadStringSetting(setting.GetLabel()).empty()) {
+            return;
+        }
+        const u64 pixels = ReadUnsignedIntegerSetting(key, 0);
+        if (pixels == 0) {
+            return;
+        }
+        const auto range = UISettings::IconRange(mode);
+        constexpr u32 min_px = 64;
+        const u32 span = max_px - min_px;
+        const u32 offset = static_cast<u32>(std::clamp<u64>(pixels, min_px, max_px)) - min_px;
+        setting.SetValue(range.minimum +
+                         (offset * (range.maximum - range.minimum) + span / 2) / span);
+    };
+    migrate_size(Settings::GameListMode::TreeView, "game_icon_size", 256);
+    migrate_size(Settings::GameListMode::GridView, "grid_icon_size", 256);
+    migrate_size(Settings::GameListMode::CarouselView, "carousel_icon_size", 512);
+
     const int favorites_size = BeginArray("favorites");
     for (int i = 0; i < favorites_size; i++) {
         SetArrayIndex(i);

@@ -16,11 +16,9 @@ Rectangle {
     Keys.onReturnPressed: if (dialog.canExtract) dialog.accept()
     Keys.onEnterPressed: if (dialog.canExtract) dialog.accept()
 
-    component FormLabel: Text {
-        color: theme.text
-        font.pixelSize: theme.fontSize
+    component FieldLabel: FormLabel {
         Layout.alignment: Qt.AlignRight | Qt.AlignTop
-        Layout.topMargin: 6
+        Layout.topMargin: theme.controlSpacing
     }
 
     ColumnLayout {
@@ -71,7 +69,7 @@ Rectangle {
             columnSpacing: 10
             rowSpacing: 8
 
-            FormLabel {
+            FieldLabel {
                 text: qsTr("Extract:")
             }
 
@@ -99,7 +97,7 @@ Rectangle {
                 }
             }
 
-            FormLabel {
+            FieldLabel {
                 text: qsTr("Encoding:")
             }
 
@@ -115,7 +113,7 @@ Rectangle {
                 }
             }
 
-            FormLabel {
+            FieldLabel {
                 text: qsTr("Structure:")
             }
 
@@ -140,7 +138,7 @@ Rectangle {
                 }
             }
 
-            FormLabel {
+            FieldLabel {
                 text: qsTr("Cover art:")
             }
 
@@ -176,26 +174,11 @@ Rectangle {
             Layout.fillHeight: true
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "extractButton"
-                text: qsTr("Extract")
-                enabled: dialog.canExtract
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
+        DialogActions {
+            targetDialog: dialog
+            acceptName: "extractButton"
+            acceptText: qsTr("Extract")
+            acceptEnabled: dialog.canExtract
         }
     }
 }

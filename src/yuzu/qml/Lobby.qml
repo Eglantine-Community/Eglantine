@@ -18,10 +18,6 @@ Rectangle {
 
     Keys.onEscapePressed: dialog.reject()
 
-    function iconUrl(name) {
-        return "image://themeicon/" + name + "?color=" + encodeURIComponent(String(theme.text));
-    }
-
     function columnX(column) {
         let x = 0;
         for (let i = 0; i < column; ++i) {
@@ -55,17 +51,6 @@ Rectangle {
         function onModelReset() {
             root.selectedRow = -1;
             root.expandedRows = ({});
-        }
-    }
-
-    component FittedCheckBox: SettingsCheckBox {
-        id: fitted
-        Layout.preferredWidth: fittedMetrics.advanceWidth + indicator.width + spacing + 4
-
-        TextMetrics {
-            id: fittedMetrics
-            text: fitted.text
-            font.pixelSize: theme.fontSize
         }
     }
 
@@ -178,7 +163,7 @@ Rectangle {
             color: theme.base
             border.width: 1
             border.color: roomList.activeFocus ? theme.highlight : theme.border
-            radius: 4
+            radius: theme.smallRadius
             clip: true
 
             Flickable {
@@ -392,7 +377,7 @@ Rectangle {
                                 visible: roomRow.hasPassword
                                 width: 16
                                 height: 16
-                                source: roomRow.hasPassword ? root.iconUrl("lock") : ""
+                                source: roomRow.hasPassword ? theme.iconUrl("lock", theme.text) : ""
                                 sourceSize.width: 16
                                 sourceSize.height: 16
                             }

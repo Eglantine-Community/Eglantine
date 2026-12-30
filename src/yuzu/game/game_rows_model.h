@@ -39,6 +39,7 @@ public:
         HasChildrenRole,
         PlayTimeRole,
         SectionTypeRole,
+        SectionIconRole,
     };
 
     GameRowsModel(QAbstractItemModel* source, bool tree, QObject* parent = nullptr);
@@ -65,6 +66,7 @@ public:
     }
 
     void SetFilter(const QString& filter);
+    void SetPopulating(bool active);
     void Rebuild();
     void Refresh();
 
@@ -96,5 +98,6 @@ private:
     int visible = 0;
     int total = 0;
     bool tree;
+    bool populating = false;
     bool rebuild_queued = false;
 };

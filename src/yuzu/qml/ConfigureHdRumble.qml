@@ -51,7 +51,7 @@ Rectangle {
         width: parent ? parent.width : 0
         Layout.fillWidth: true
         implicitHeight: calloutRow.implicitHeight + 12
-        radius: 4
+        radius: theme.smallRadius
         color: root.calloutColor
         border.width: 1
         border.color: theme.border
@@ -70,7 +70,7 @@ Rectangle {
                 Layout.preferredWidth: 16
                 horizontalAlignment: Text.AlignHCenter
                 text: callout.warning ? "\u26A0" : "\u2139"
-                color: callout.warning ? "#e0a800" : theme.highlight
+                color: callout.warning ? theme.warning : theme.highlight
                 font.pixelSize: theme.fontSize + 2
             }
 
@@ -98,7 +98,7 @@ Rectangle {
         Rectangle {
             width: headText.implicitWidth + 16
             height: 26
-            radius: 4
+            radius: theme.smallRadius
             color: headMouse.containsMouse ? theme.midlight : "transparent"
 
             Text {
@@ -266,7 +266,7 @@ Rectangle {
         width: parent ? parent.width : 0
         Layout.fillWidth: true
         implicitHeight: cardColumn.implicitHeight + 22
-        radius: 6
+        radius: theme.compactRadius
         color: "transparent"
         border.width: 1
         border.color: theme.border
@@ -624,20 +624,8 @@ Rectangle {
                 }
             }
 
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "okButton"
-                text: qsTr("OK")
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
+            DialogActions {
+                targetDialog: dialog
             }
         }
     }

@@ -1,12 +1,20 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-if (ANDROID OR CMAKE_CROSSCOMPILING OR
-    NOT ((LINUX AND (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64))
-         OR (WIN32 AND CXX_CLANG_CL AND ARCHITECTURE_x86_64)
-         OR (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND ARCHITECTURE_x86_64)
-         OR (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND ARCHITECTURE_arm64)))
-    message(FATAL_ERROR "ScarletNX requires native Linux (x86-64/ARM64), Windows clang-cl x86-64, FreeBSD x86-64, or macOS ARM64")
+if (ANDROID)
+    set(snx_supported ${ARCHITECTURE_arm64})
+elseif (CMAKE_CROSSCOMPILING)
+    set(snx_supported OFF)
+elseif ((LINUX AND (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64))
+        OR (WIN32 AND CXX_CLANG_CL AND ARCHITECTURE_x86_64)
+        OR (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND ARCHITECTURE_x86_64)
+        OR (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND ARCHITECTURE_arm64))
+    set(snx_supported ON)
+else()
+    set(snx_supported OFF)
+endif()
+if (NOT snx_supported)
+    message(FATAL_ERROR "ScarletNX requires Android ARM64, native Linux (x86-64/ARM64), Windows clang-cl x86-64, FreeBSD x86-64, or macOS ARM64")
 endif()
 
 include(ExternalProject)
@@ -78,6 +86,10 @@ if (APPLE)
         -DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT})
 endif()
 
+cmake_policy(PUSH)
+if (POLICY CMP0225)
+    cmake_policy(SET CMP0225 NEW)
+endif()
 ExternalProject_Add(scarletnx-project
     PREFIX "${snx_prefix}"
     SOURCE_DIR "${snx_source}"
@@ -104,6 +116,7 @@ ExternalProject_Add(scarletnx-project
                   --target scarletnx-recompiler
     BUILD_BYPRODUCTS "${snx_archive}"
     INSTALL_COMMAND "")
+cmake_policy(POP)
 ExternalProject_Add_StepDependencies(scarletnx-project download ${snx_patches})
 
 if (WIN32)

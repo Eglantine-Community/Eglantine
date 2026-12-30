@@ -16,12 +16,6 @@ Rectangle {
     Keys.onReturnPressed: dialog.accept()
     Keys.onEnterPressed: dialog.accept()
 
-    component FormLabel: Text {
-        color: theme.text
-        font.pixelSize: theme.fontSize
-        Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
-    }
-
     ColumnLayout {
         id: column
         anchors.fill: parent
@@ -38,23 +32,20 @@ Rectangle {
                 text: qsTr("Title:")
             }
 
-            SettingsTextField {
+            MetadataField {
+                metadata: dialog
+                field: "name"
                 objectName: "titleField"
-                Layout.fillWidth: true
-                text: dialog.name
                 focus: true
-                onTextEdited: dialog.name = text
             }
 
             FormLabel {
                 text: qsTr("Publisher:")
             }
 
-            SettingsTextField {
-                objectName: "publisherField"
-                Layout.fillWidth: true
-                text: dialog.publisher
-                onTextEdited: dialog.publisher = text
+            MetadataField {
+                metadata: dialog
+                field: "publisher"
             }
 
             FormLabel {
@@ -127,25 +118,10 @@ Rectangle {
             wrapMode: Text.WordWrap
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "saveButton"
-                text: qsTr("Save")
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
+        DialogActions {
+            targetDialog: dialog
+            acceptName: "saveButton"
+            acceptText: qsTr("Save")
         }
     }
 }

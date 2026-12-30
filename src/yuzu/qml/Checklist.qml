@@ -33,7 +33,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 8
+            radius: theme.controlRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
@@ -61,25 +61,10 @@ Rectangle {
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "acceptButton"
-                text: dialog.acceptText
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
+        DialogActions {
+            targetDialog: dialog
+            acceptName: "acceptButton"
+            acceptText: dialog.acceptText
         }
     }
 }

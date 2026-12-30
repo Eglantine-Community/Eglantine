@@ -50,6 +50,18 @@ FocusScope {
         }
     }
 
+    Rectangle {
+        objectName: "carouselPagerBackground"
+        x: pager.x - 8
+        y: pager.y - 4
+        width: pager.width + 16
+        height: pager.height + 8
+        radius: 8
+        visible: pager.visible
+        opacity: pager.opacity
+        color: theme.libraryCard
+    }
+
     Row {
         id: pager
         visible: !library.populating && carousel.count > 0
@@ -71,7 +83,7 @@ FocusScope {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: carousel.revision >= 0 && library.appearance >= 0 ? root.rowPlayTime() : ""
-                    color: Qt.rgba(theme.windowText.r, theme.windowText.g, theme.windowText.b, 170 / 255)
+                    color: theme.librarySecondary
                     font.pixelSize: theme.fontSize
                 }
 

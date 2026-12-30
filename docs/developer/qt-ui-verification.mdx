@@ -41,7 +41,7 @@ target when `YUZU_QT_UI_TESTS` is enabled.
 The same option builds `quickstart-ui-tests` (`src/yuzu/tests/quick_start_ui.cpp`),
 which loads the QML first-launch wizard in `QuickStartDialog` and drives its
 `QuickStartModel` (import state, theme preview restore, game-list refresh,
-the applied result) and the settings save path in its own isolated temporary
+the applied result), controller icon loading and accessible naming, and the settings save path in its own isolated temporary
 directory. QML views need the software scene graph offscreen:
 
 ```sh
@@ -51,20 +51,41 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/quickstart-ui-te
 See `.claude/skills/verify-eglantine/features/quick-start.md` for selectors and
 evidence files.
 
-`qml-tab-ui-tests` (`src/yuzu/tests/qml_tab_ui.cpp`) checks that a lazily loaded settings tab loads its QML before the `QQuickWidget` receives its show event, so the Graphics page is not blank on first display.
+`qml-tab-ui-tests` (`src/yuzu/tests/qml_tab_ui.cpp`) checks that a lazily loaded settings tab loads its QML before the `QQuickWidget` receives its show event, including when the user opens the tab during background preparation. It also checks that the fade replays without recreating the page. The menu tests cover hover preparation and switching on mouse press.
+
+The desktop QML controls share `SettingsTheme` from
+`src/yuzu/configuration/settings_theme.h`. Use the window's `theme` for
+control dimensions, spacing, corner radii, status colours and disabled opacity.
+Use `theme.withAlpha(theme.highlight, 0.2)` for translucent accents.
+`FieldBackground` handles focus and disabled colours for editors.
+`ControlToolTip` connects a control's tooltip text and host to its hover state.
+The `sharedThemeUpdatesControls` test switches palettes with a field open and
+checks that the shared spin box emits one edit per click.
+
+Use `DialogActions` for the standard accept and cancel buttons. Set
+`targetDialog` to the dialog model and use `acceptText`, `acceptName`,
+`acceptEnabled` and `cancelFirst` for dialog-specific behaviour.
+The controller pages share `ExtraButtonComboBox` for GL, GR and C actions.
+Use `theme.hoverDuration`, `theme.slideDuration` and `theme.transitionDuration`
+for common animation timings. The `hotkeyCellsRouteInput` test checks the
+context menu column and double-click editor for all three hotkey cells.
 
 `qml-menu-ui-tests` (`src/yuzu/tests/qml_menu_ui.cpp`) covers the QML menus:
 mnemonic and label handling, the entries built from actions (separators,
 shortcuts, radio groups, hidden and disabled actions, submenus), the menu bar
 model and its shortcut wiring, and `QmlMenu::Exec` choosing an action, closing
-on Escape and opening a submenu. It also covers the QML status bar items
+on Escape and opening a submenu. It checks that clicking Configure while
+the Save State Slot submenu is still open triggers Configure exactly once.
+It also covers the QML status bar items
 (click, checkable, disabled, context menu requests), expiring status messages,
-the volume slider popup, and `SettingsFrame` organization (compiling all 21
+keyboard activation and accessible names for status-bar actions, the volume slider popup, and `SettingsFrame` organization (compiling all 21
 configuration QML files, verifying every global and per-game category Lucide
 icon resolves, single-tab header mode, card anchor reveal/highlighting, and the
 Per-Game compact sidebar header and `Details` tab). It also drives the settings
 sidebar's profile footer and **Switch user** popup: opening it, switching
-profiles, closing it, adding a profile, and navigating to **Manage profiles**.
+profiles, closing it with the close button or an outside click, adding a
+profile, and navigating to **Manage profiles**. An outside click leaves
+Configure open and keeps the selected profile unchanged.
 With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `settings-sidebar-profile.png`
 and `settings-sidebar-profile-switcher.png`.
 
@@ -147,9 +168,15 @@ synthetic game list model with two folders and three games and checks the
 `GameRowsModel` rows that the QML tree, grid and carousel views draw: folder
 expansion (and the `expanded` flag it writes to the game directory), search
 filtering with the visible and total counts, flat rows for the grid and
-carousel, and row removal. It also loads `GameListPlaceholder.qml` and checks
-that a double-click asks for a new game folder. With
-`EGLANTINE_UI_EVIDENCE_DIR` set it saves `game-list-placeholder.png`.
+carousel, and row removal. It loads the populated tree, grid and carousel QML
+with synthetic games on black and white backgrounds for every registered
+preset. It checks keyboard activation, accessible roles, names, selection and
+carousel announcements, focus borders, rendered card opacity and icon retinting
+on a live palette change. It also
+loads `GameListPlaceholder.qml` and checks that a double-click asks for a new
+game folder. With `EGLANTINE_UI_EVIDENCE_DIR` set it saves the placeholder and
+library view captures. These tests use Qt accessibility interfaces; they do
+not replace a native screen-reader test or test arbitrary system palettes.
 
 The same option builds `titlebar-ui-tests` (`src/yuzu/tests/title_bar_ui.cpp`),
 which drives the custom QML title bar and decorated dialogs in an isolated
@@ -201,6 +228,23 @@ helpers in `.claude/skills/verify-eglantine/scripts/` and a feature map in
 `.claude/skills/verify-eglantine/features/`. Set
 `EGLANTINE_UI_EVIDENCE_DIR` to capture `restart-prompt.txt`, prompt screenshots,
 the hardware-warning prompt and the saved `qt-config.ini` copy outside the repository.
+
+## Theme roles and contrast
+
+`SettingsTheme` maps the active Qt palette to QML roles. Use `focus`,
+`controlBorder`, `accentHover`, and `accentPressed` for control states;
+`success`, `warning`, and `error` for status text and indicators; and
+`onSuccess` for text on a success fill. Device artwork colors are separate
+from UI status colors. Use the opaque `libraryCard`, `libraryHover`,
+`librarySelected`, and `libraryUnfocused` surfaces behind library text when
+artwork can appear underneath. `librarySecondary` is the matching secondary
+text color. Changes to the palette update these roles.
+
+`quickstart-ui-tests` checks text, status, focus, control outlines and library
+surface contrast for each built-in preset, including the preset used for the
+system entry. It does not certify arbitrary desktop palettes, rendered artwork,
+keyboard paths throughout the application, or native screen readers. Check
+those separately on the target platform before recommending a new theme.
 
 ## Settings window selectors
 

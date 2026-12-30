@@ -112,7 +112,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
@@ -157,7 +157,7 @@ Rectangle {
                             objectName: "fxSlot" + index
                             width: slotColumn.width
                             height: slotLayout.implicitHeight + 12
-                            radius: 6
+                            radius: theme.compactRadius
                             color: theme.alternateBase
                             border.width: 1
                             border.color: theme.border
@@ -409,7 +409,7 @@ Rectangle {
         closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
 
         background: Rectangle {
-            radius: 8
+            radius: theme.controlRadius
             color: theme.window
             border.width: 1
             border.color: theme.border

@@ -10,6 +10,8 @@ Item {
 
     ControllerCatalog {
         id: catalog
+        cButtonPlayer: root.visible && !wizardPanel.open && root.currentModel.actions.includes("c")
+                       && root.currentModel.family === "switch2" ? root.currentPlayer : null
     }
 
     Rectangle {
@@ -52,7 +54,7 @@ Item {
     readonly property var currentModel: catalog.models[currentModelId] ?? catalog.models.pro
     readonly property var modelIndex: currentPlayer ? currentPlayer.modelIndex : -1
     readonly property var liveState: currentPlayer ? currentPlayer.liveState : ({})
-    readonly property var livePressed: computeLivePressed()
+    readonly property var livePressed: catalog.liveButtons(currentModelId, liveState)
     readonly property string hoveredControl: previewHovered.length > 0 ? previewHovered
                                          : (rowHovered.length > 0 ? rowHovered : selectedControl)
     readonly property var colorValues: currentColors()
@@ -135,49 +137,8 @@ Item {
         return [{ index: 0, label: qsTr("Body") }, { index: 1, label: qsTr("Buttons") }];
     }
 
-    function nativeToAction(index) {
-        const map = {
-            0: "a", 1: "b", 2: "x", 3: "y", 4: "l3", 5: "r3",
-            6: "lb", 7: "rb", 8: "lt", 9: "rt", 10: "plus", 11: "minus",
-            12: "dpad-left", 13: "dpad-up", 14: "dpad-right", 15: "dpad-down",
-            16: "sl", 17: "sr", 18: "guide", 19: "capture", 20: "sl", 21: "sr"
-        };
-        return map[index] ?? "";
-    }
-
-    function computeLivePressed() {
-        if (!currentPlayer || !liveState || liveState.buttons === undefined) return {};
-        const buttons = liveState.buttons;
-        const triggers = liveState.triggers ?? [];
-        const actions = currentModel.actions ?? [];
-        const result = {};
-        for (let i = 0; i < buttons.length; ++i) {
-            if (!buttons[i]) continue;
-            let id = nativeToAction(i);
-            if (!id) continue;
-            if (id === "sl" || id === "sr") {
-                const isRight = currentModelId === "jc_right" || currentModelId === "jc2r";
-                if (isRight && i < 20) continue;
-                if (!isRight && i >= 20) continue;
-            }
-            if (!actions.includes(id)) continue;
-            result[id] = true;
-        }
-        if (triggers[0] && actions.includes("lt")) result["lt"] = true;
-        if (triggers[1] && actions.includes("rt")) result["rt"] = true;
-        return result;
-    }
-
     function nativeButtonForAction(action) {
-        const map = {
-            "a": 0, "b": 1, "x": 2, "y": 3, "l3": 4, "r3": 5,
-            "lb": 6, "rb": 7, "lt": 8, "rt": 9, "plus": 10, "minus": 11,
-            "dpad-left": 12, "dpad-up": 13, "dpad-right": 14, "dpad-down": 15,
-            "guide": 18, "capture": 19
-        };
-        if (action === "sl") return (currentModelId === "jc_right" || currentModelId === "jc2r") ? 20 : 16;
-        if (action === "sr") return (currentModelId === "jc_right" || currentModelId === "jc2r") ? 21 : 17;
-        return map[action] ?? -1;
+        return catalog.nativeButton(currentModelId, action);
     }
 
     function showToast(message, error) {
@@ -578,7 +539,7 @@ Item {
                                 readonly property bool selected: root.activePlayer === modelData
                                 width: Math.max(72, tabContent.implicitWidth + (index > 0 ? 28 : 12))
                                 height: 28
-                                radius: 6
+                                radius: theme.compactRadius
                                 color: selected ? theme.button : (tabMouse.containsMouse ? theme.midlight : theme.alternateBase)
                                 border.width: 1
                                 border.color: selected ? theme.highlight : (tabMouse.containsMouse ? theme.borderLight : theme.border)
@@ -594,7 +555,7 @@ Item {
                                         height: 6
                                         radius: 3
                                         anchors.verticalCenter: parent.verticalCenter
-                                        color: playerTab.player && playerTab.player.connected ? "#4ade80" : theme.muted
+                                        color: playerTab.player && playerTab.player.connected ? theme.success : theme.muted
                                     }
 
                                     Text {
@@ -656,8 +617,8 @@ Item {
                         visible: root.activeView === 0
                         width: wizardRow.implicitWidth + 22
                         height: 30
-                        radius: 6
-                        color: wizardMouse.pressed ? theme.border : (wizardMouse.containsMouse ? Qt.rgba(1, 0.64, 0.73, 1) : theme.highlight)
+                        radius: theme.compactRadius
+                        color: wizardMouse.pressed ? theme.border : (wizardMouse.containsMouse ? theme.highlightHover : theme.highlight)
                         border.width: 1
                         border.color: theme.highlight
                         Row {
@@ -694,7 +655,7 @@ Item {
                         visible: root.activeView === 0
                         width: keybindsRow.implicitWidth + 22
                         height: 30
-                        radius: 6
+                        radius: theme.compactRadius
                         color: keybindsMouse.pressed ? theme.mid
                                : (root.keybindsOpen ? theme.button
                                                     : (keybindsMouse.containsMouse ? theme.midlight : theme.dark))
@@ -771,10 +732,10 @@ Item {
                             id: topBar
                             width: parent.width
                             height: topBarFlow.height + 12
-                            radius: 8
+                            radius: theme.controlRadius
                             color: theme.alternateBase
                             border.width: 1
-                            border.color: Qt.rgba(theme.border.r, theme.border.g, theme.border.b, 0.75)
+                            border.color: theme.withAlpha(theme.border, 0.75)
 
                             Flow {
                                 id: topBarFlow
@@ -793,11 +754,11 @@ Item {
                                         implicitWidth: connectRow.implicitWidth + 16
                                         implicitHeight: 28
                                         radius: 14
-                                        color: scanning ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.10)
-                                               : (connected ? Qt.rgba(0.29, 0.87, 0.50, 0.10) : theme.dark)
+                                        color: scanning ? theme.withAlpha(theme.highlight, 0.10)
+                                               : (connected ? theme.withAlpha(theme.success, 0.10) : theme.dark)
                                         border.width: 1
-                                        border.color: scanning ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.6)
-                                                               : (connected ? Qt.rgba(0.29, 0.87, 0.50, 0.45) : theme.border)
+                                        border.color: scanning ? theme.withAlpha(theme.highlight, 0.6)
+                                                               : (connected ? theme.withAlpha(theme.success, 0.45) : theme.border)
                                         opacity: root.currentPlayer ? 1 : 0.5
 
                                         RowLayout {
@@ -823,19 +784,19 @@ Item {
                                                 width: 26
                                                 height: 14
                                                 radius: 7
-                                                color: connectPill.scanning ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.28)
-                                                       : (connectPill.connected ? "#4ade80" : theme.dark)
+                                                color: connectPill.scanning ? theme.withAlpha(theme.highlight, 0.28)
+                                                       : (connectPill.connected ? theme.success : theme.dark)
                                                 border.width: 1
-                                                border.color: connectPill.scanning ? theme.highlight : (connectPill.connected ? "#4ade80" : theme.border)
+                                                border.color: connectPill.scanning ? theme.highlight : (connectPill.connected ? theme.success : theme.border)
 
                                                 Rectangle {
                                                     width: 8
                                                     height: 8
-                                                    radius: 4
+                                                    radius: theme.smallRadius
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     x: (connectPill.connected || connectPill.scanning) ? parent.width - width - 3 : 3
                                                     color: connectPill.scanning ? theme.highlight : (connectPill.connected ? theme.dark : theme.borderLight)
-                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : 160; easing.type: Easing.OutBack } }
+                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : theme.slideDuration; easing.type: Easing.OutBack } }
                                                     SequentialAnimation on scale {
                                                         running: connectPill.scanning && !root.reducedMotion
                                                         loops: Animation.Infinite
@@ -1103,11 +1064,11 @@ Item {
                                     width: Math.min(parent.width - 12, bannerRow.implicitWidth + 20)
                                     height: 30
                                     radius: 15
-                                    color: Qt.rgba(theme.dark.r, theme.dark.g, theme.dark.b, 0.96)
+                                    color: theme.withAlpha(theme.dark, 0.96)
                                     border.width: 1
-                                    border.color: Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 0.6)
+                                    border.color: theme.withAlpha(theme.highlight, 0.6)
                                     opacity: root.remapMode ? 1 : 0
-                                    Behavior on opacity { NumberAnimation { duration: 160 } }
+                                    Behavior on opacity { NumberAnimation { duration: theme.slideDuration } }
 
                                     RowLayout {
                                         id: bannerRow
@@ -1142,7 +1103,7 @@ Item {
                                         Rectangle {
                                             width: 26
                                             height: 18
-                                            radius: 4
+                                            radius: theme.smallRadius
                                             color: theme.alternateBase
                                             border.width: 1
                                             border.color: theme.border
@@ -1159,7 +1120,7 @@ Item {
                                             width: finishText.implicitWidth + 14
                                             height: 22
                                             radius: 11
-                                            color: finishMouse.pressed ? theme.border : theme.highlight
+                                            color: finishMouse.pressed ? theme.accentPressed : theme.highlight
                                             Text {
                                                 id: finishText
                                                 anchors.centerIn: parent
@@ -1184,7 +1145,7 @@ Item {
                                     z: 25
                                     width: 236
                                     height: tunerColumn.implicitHeight + 16
-                                    radius: 8
+                                    radius: theme.controlRadius
                                     color: theme.alternateBase
                                     border.width: 1
                                     border.color: theme.border
@@ -1193,8 +1154,8 @@ Item {
                                     anchors.margins: 10
                                     opacity: visible ? 1 : 0
                                     scale: visible ? 1 : 0.96
-                                    Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : 180 } }
-                                    Behavior on scale { NumberAnimation { duration: root.reducedMotion ? 0 : 180 } }
+                                    Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : theme.transitionDuration } }
+                                    Behavior on scale { NumberAnimation { duration: root.reducedMotion ? 0 : theme.transitionDuration } }
 
                                     ColumnLayout {
                                         id: tunerColumn
@@ -1299,7 +1260,7 @@ Item {
 
                             Behavior on width { enabled: !root.compact; NumberAnimation { duration: root.reducedMotion ? 0 : 300; easing.type: Easing.OutCubic } }
                             Behavior on height { enabled: root.compact; NumberAnimation { duration: root.reducedMotion ? 0 : 300; easing.type: Easing.OutCubic } }
-                            Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : 180 } }
+                            Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : theme.transitionDuration } }
 
                             ControllerKeybinds {
                                 id: keybinds
@@ -1403,11 +1364,11 @@ Item {
                                                 Rectangle {
                                                     width: 8
                                                     height: 8
-                                                    radius: 4
+                                                    radius: theme.smallRadius
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     x: root.currentPlayer && root.currentPlayer.vibrationEnabled ? parent.width - width - 2 : 2
                                                     color: root.currentPlayer && root.currentPlayer.vibrationEnabled ? theme.highlightedText : theme.borderLight
-                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : 160; easing.type: Easing.OutBack } }
+                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : theme.slideDuration; easing.type: Easing.OutBack } }
                                                 }
                                             }
                                         }
@@ -1486,11 +1447,11 @@ Item {
                                                 Rectangle {
                                                     width: 8
                                                     height: 8
-                                                    radius: 4
+                                                    radius: theme.smallRadius
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     x: hostPage.motionEnabled ? parent.width - width - 2 : 2
                                                     color: hostPage.motionEnabled ? theme.highlightedText : theme.borderLight
-                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : 160; easing.type: Easing.OutBack } }
+                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : theme.slideDuration; easing.type: Easing.OutBack } }
                                                 }
                                             }
                                         }
@@ -1563,7 +1524,7 @@ Item {
                                             Rectangle {
                                                 width: 16
                                                 height: 16
-                                                radius: 4
+                                                radius: theme.smallRadius
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 color: root.colorValues.raw[modelData.index] ?? "#888888"
                                                 border.width: 1
@@ -1611,16 +1572,16 @@ Item {
                 width: Math.min(parent.width - 20, toastTextItem.implicitWidth + 28)
                 height: 30
                 radius: 15
-                color: Qt.rgba(theme.dark.r, theme.dark.g, theme.dark.b, 0.96)
+                color: theme.withAlpha(theme.dark, 0.96)
                 border.width: 1
-                border.color: root.toastError ? "#f87171" : theme.border
-                Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : 180 } }
+                border.color: root.toastError ? theme.error : theme.border
+                Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : theme.transitionDuration } }
 
                 Text {
                     id: toastTextItem
                     anchors.centerIn: parent
                     text: root.toastText
-                    color: root.toastError ? "#f87171" : theme.text
+                    color: root.toastError ? theme.error : theme.text
                     font.pixelSize: Math.max(10, theme.fontSize - 1)
                     elide: Text.ElideRight
                 }

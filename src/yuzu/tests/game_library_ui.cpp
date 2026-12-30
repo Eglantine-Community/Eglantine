@@ -3,15 +3,18 @@
 
 #include <filesystem>
 #include <vector>
+#include <QAccessible>
 #include <QApplication>
 #include <QDir>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QSignalSpy>
 #include <QStandardItemModel>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrlQuery>
 
 #include "common/fs/path_util.h"
 #include "game_library_ui.h"
@@ -19,9 +22,23 @@
 #include "qt_common/game_list/game_list_p.h"
 #include "yuzu/configuration/settings_theme.h"
 #include "yuzu/game/game_rows_model.h"
+#include "yuzu/game/game_art_item.h"
+#include "yuzu/game/carousel_item.h"
 #include "yuzu/util/theme_icon_provider.h"
 
 namespace {
+
+QQuickItem* FindQuickItem(QQuickItem* item, const QString& name) {
+    if (item->objectName() == name) {
+        return item;
+    }
+    for (auto* child : item->childItems()) {
+        if (auto* match = FindQuickItem(child, name)) {
+            return match;
+        }
+    }
+    return nullptr;
+}
 
 void SaveScreenshot(QWidget* widget, const QString& name) {
     const QString directory = qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
@@ -74,6 +91,20 @@ QStringList Titles(const GameRowsModel& rows) {
 
 }
 
+LibraryTestModel::LibraryTestModel(GameRowsModel* flat, GameRowsModel* tree)
+    : flat_{flat}, tree_{tree} {}
+
+QObject* LibraryTestModel::flatRows() const { return flat_; }
+QObject* LibraryTestModel::treeRows() const { return tree_; }
+
+bool LibraryTestModel::handleKey(int key, int row) {
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        activate(row);
+        return true;
+    }
+    return false;
+}
+
 void GameLibraryUiTest::requestAddDirectory() {
     ++add_directory_requests;
 }
@@ -95,6 +126,8 @@ void GameLibraryUiTest::treeRowsFollowExpansion() {
     QCOMPARE(rows.Visible(), 3);
     QCOMPARE(rows.data(rows.index(0), GameRowsModel::KindRole).toInt(),
              static_cast<int>(GameRowsModel::Section));
+    QCOMPARE(rows.data(rows.index(0), GameRowsModel::SectionIconRole).toString(),
+             QStringLiteral("bad_folder"));
     QVERIFY(rows.data(rows.index(0), GameRowsModel::ExpandedRole).toBool());
     QCOMPARE(rows.data(rows.index(0), GameRowsModel::ChildCountRole).toInt(), 2);
     QVERIFY(rows.isGame(1));
@@ -102,6 +135,8 @@ void GameLibraryUiTest::treeRowsFollowExpansion() {
     QVERIFY(!rows.data(rows.index(3), GameRowsModel::ExpandedRole).toBool());
     QCOMPARE(rows.data(rows.index(4), GameRowsModel::KindRole).toInt(),
              static_cast<int>(GameRowsModel::AddDirectory));
+    QCOMPARE(rows.data(rows.index(4), GameRowsModel::SectionIconRole).toString(),
+             QStringLiteral("list-add"));
 
     rows.toggleExpanded(3);
     QCoreApplication::processEvents();
@@ -165,9 +200,29 @@ void GameLibraryUiTest::flatRowsFilter() {
     QCOMPARE(rows.count(), 0);
 }
 
+void GameLibraryUiTest::publishSortedScanOnce() {
+    QStandardItemModel model;
+    GameRowsModel rows{&model, false};
+    QSignalSpy inserts{&rows, &QAbstractItemModel::rowsInserted};
+    rows.SetPopulating(true);
+    model.appendRow(MakeGame(QStringLiteral("/g/zelda.nsp"), QStringLiteral("Zelda"), 1));
+    QCoreApplication::processEvents();
+    QCOMPARE(rows.count(), 0);
+    model.appendRow(MakeGame(QStringLiteral("/g/metroid.nsp"), QStringLiteral("Metroid"), 2));
+    rows.SetFilter(QStringLiteral("e"));
+    model.sort(0);
+    QCoreApplication::processEvents();
+    QCOMPARE(rows.count(), 0);
+    rows.SetPopulating(false);
+    QCOMPARE(inserts.count(), 1);
+    QCOMPARE(Titles(rows), QStringList({QStringLiteral("Metroid"), QStringLiteral("Zelda")}));
+    rows.SetFilter(QStringLiteral("metr"));
+    QCOMPARE(rows.count(), 1);
+}
+
 void GameLibraryUiTest::placeholderLoadsAndRequestsDirectory() {
-    QQuickWidget view;
     SettingsTheme theme;
+    QQuickWidget view;
     theme.Update(view.palette());
     view.setResizeMode(QQuickWidget::SizeRootObjectToView);
     view.engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{&view});
@@ -192,6 +247,164 @@ void GameLibraryUiTest::placeholderLoadsAndRequestsDirectory() {
     QTRY_COMPARE(add_directory_requests, 1);
 }
 
+void GameLibraryUiTest::renderedLibraryViews_data() {
+    QTest::addColumn<QString>("themeId");
+    QTest::addColumn<QColor>("background");
+    for (const auto& preset : UISettings::themes) {
+        for (const QColor background : {QColor{Qt::black}, QColor{Qt::white}}) {
+            const QByteArray label = QByteArray{preset.id} + '-' + background.name().mid(1).toLatin1();
+            QTest::newRow(label.constData()) << QString::fromLatin1(preset.id) << background;
+        }
+    }
+}
+
+void GameLibraryUiTest::renderedLibraryViews() {
+    QFETCH(QString, themeId);
+    QFETCH(QColor, background);
+    QStandardItemModel tree_source;
+    FillTree(tree_source);
+    GameRowsModel tree{&tree_source, true};
+    tree.Rebuild();
+    QStandardItemModel flat_source;
+    flat_source.appendRow(MakeGame(QStringLiteral("/g/zelda.nsp"), QStringLiteral("Zelda"),
+                                   0x0100000000010000ULL));
+    flat_source.appendRow(MakeGame(QStringLiteral("/g/mario.nsp"), QStringLiteral("Mario Kart"),
+                                   0x0100000000020000ULL));
+    GameRowsModel flat{&flat_source, false};
+    flat.Rebuild();
+    LibraryTestModel library{&flat, &tree};
+    const auto palette = UISettings::MakePalette(UISettings::GetTheme(themeId.toStdString()));
+    qApp->setPalette(palette);
+    SettingsTheme theme;
+    theme.Update(palette);
+    for (const auto& name : {QStringLiteral("GameTreeView"), QStringLiteral("GameGridView"),
+                             QStringLiteral("GameCarouselView")}) {
+        QQuickWidget view;
+        view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+        view.setClearColor(background);
+        view.engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{&view});
+        view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+        view.rootContext()->setContextProperty(QStringLiteral("library"), &library);
+        view.setSource(QUrl{QStringLiteral("qrc:/qml/%1.qml").arg(name)});
+        view.resize(800, 600);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
+        QCOMPARE(view.status(), QQuickWidget::Ready);
+        auto* root = view.rootObject();
+        QVERIFY(root != nullptr);
+        const bool is_tree = name == QStringLiteral("GameTreeView");
+        const bool is_grid = name == QStringLiteral("GameGridView");
+        const int row = is_tree ? 1 : 0;
+        QVERIFY(root->setProperty("currentIndex", row));
+        QCoreApplication::processEvents();
+        view.setFocus(Qt::TabFocusReason);
+        root->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(root->hasActiveFocus());
+        library.activated = -1;
+        QTest::keyClick(&view, Qt::Key_Return);
+        QTRY_COMPARE(library.activated, row);
+        if (is_tree || is_grid) {
+            const QString item_name = is_tree ? QStringLiteral("gameTreeRow_1")
+                                              : QStringLiteral("GameCard");
+            auto* item = FindQuickItem(root, item_name);
+            QVERIFY(item != nullptr);
+            auto* accessible = QAccessible::queryAccessibleInterface(item);
+            QVERIFY(accessible != nullptr);
+            QCOMPARE(accessible->text(QAccessible::Name), QStringLiteral("Zelda"));
+            QCOMPARE(accessible->role(), is_tree ? QAccessible::TreeItem : QAccessible::ListItem);
+            QVERIFY(accessible->state().selected);
+            QVERIFY(accessible->actionInterface() != nullptr);
+            library.activated = -1;
+            accessible->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+            QCOMPARE(library.activated, row);
+            auto* card = FindQuickItem(root, is_tree ? QStringLiteral("gameTreeCard_1")
+                                                   : QStringLiteral("gameGridCard_0"));
+            QVERIFY(card != nullptr);
+            QCOMPARE(card->property("color").value<QColor>().alpha(), 255);
+            auto* focus = is_tree ? FindQuickItem(root, QStringLiteral("gameTreeFocus_1")) : card;
+            QVERIFY(focus != nullptr);
+            auto* border = focus->property("border").value<QObject*>();
+            QVERIFY(border != nullptr);
+            QCOMPARE(border->property("width").toInt(), 2);
+            const QPointF point = card->mapToScene(QPointF(card->width() - 12, card->height() - 12));
+            const QImage image = view.grabFramebuffer();
+            const QPoint pixel = (point * image.devicePixelRatio()).toPoint();
+            QCOMPARE(image.pixelColor(pixel).rgba(), card->property("color").value<QColor>().rgba());
+            if (is_tree) {
+                auto* icon = FindQuickItem(root, QStringLiteral("gameTreeSectionIcon_0"));
+                QVERIFY(icon != nullptr);
+                QTRY_COMPARE(icon->property("status").toInt(), 1);
+                const auto icon_url = icon->property("source").toUrl();
+                QCOMPARE(icon_url.path(), QStringLiteral("/bad_folder"));
+                QCOMPARE(QColor{QUrlQuery{icon_url}.queryItemValue(QStringLiteral("color"), QUrl::FullyDecoded)}.rgba(),
+                         theme.text().rgba());
+                if (themeId == QStringLiteral("eglantine_dark") && background == QColor{Qt::white}) {
+                    theme.Update(UISettings::MakePalette(UISettings::GetTheme("high_contrast_light")));
+                    QTRY_COMPARE(QColor{QUrlQuery{icon->property("source").toUrl()}.queryItemValue(
+                                     QStringLiteral("color"), QUrl::FullyDecoded)}.rgba(),
+                                 theme.text().rgba());
+                    QTRY_COMPARE(icon->property("status").toInt(), 1);
+                    theme.Update(palette);
+                }
+            }
+        } else {
+            auto* carousel = FindQuickItem(root, QStringLiteral("gameCarousel"));
+            QVERIFY(carousel != nullptr);
+            auto* accessible = QAccessible::queryAccessibleInterface(carousel);
+            QVERIFY(accessible != nullptr);
+            QCOMPARE(accessible->role(), QAccessible::List);
+            QCOMPARE(accessible->text(QAccessible::Description), QStringLiteral("Zelda, 1 of 2"));
+            QTest::keyClick(&view, Qt::Key_Right);
+            QTRY_COMPARE_WITH_TIMEOUT(accessible->text(QAccessible::Description),
+                                      QStringLiteral("Mario Kart, 2 of 2"), 1500);
+            library.activated = -1;
+            QTest::keyClick(&view, Qt::Key_Return);
+            QTRY_COMPARE(library.activated, 1);
+            QTest::qWait(250);
+            const auto focusChangesRendering = [&] {
+                const QImage focused = view.grabFramebuffer();
+                view.clearFocus();
+                QCoreApplication::processEvents();
+                const QImage unfocused = view.grabFramebuffer();
+                int changed = 0;
+                for (int y = 0; y < focused.height(); ++y) {
+                    for (int x = 0; x < focused.width(); ++x) {
+                        if (focused.pixel(x, y) != unfocused.pixel(x, y)) {
+                            ++changed;
+                        }
+                    }
+                }
+                view.setFocus(Qt::TabFocusReason);
+                root->forceActiveFocus(Qt::TabFocusReason);
+                return changed > 50;
+            };
+            QVERIFY(focusChangesRendering());
+            if (themeId == QStringLiteral("eglantine_dark") && background == QColor{Qt::white}) {
+                const bool old_borders = UISettings::values.game_icon_borders.GetValue();
+                const auto old_kind = UISettings::values.game_cartridge_kind.GetValue();
+                UISettings::values.game_icon_borders.SetValue(true);
+                UISettings::values.game_cartridge_kind.SetValue(1);
+                carousel->setProperty("revision", theme.revision() + 1);
+                QCoreApplication::processEvents();
+                const bool cartridge_focus = focusChangesRendering();
+                UISettings::values.game_icon_borders.SetValue(old_borders);
+                UISettings::values.game_cartridge_kind.SetValue(old_kind);
+                QVERIFY(cartridge_focus);
+            }
+            auto* pager = FindQuickItem(root, QStringLiteral("carouselPagerBackground"));
+            QVERIFY(pager != nullptr);
+            QCOMPARE(pager->property("color").value<QColor>().alpha(), 255);
+        }
+        const QString directory = qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
+        if (!directory.isEmpty()) {
+            QDir{}.mkpath(directory);
+            view.grabFramebuffer().save(directory + QStringLiteral("/library-%1-%2-%3.png")
+                                                        .arg(themeId, name, background.name().mid(1)));
+        }
+        view.setSource(QUrl{});
+    }
+}
+
 int main(int argc, char** argv) {
     QTemporaryDir scratch;
     if (!scratch.isValid()) {
@@ -212,6 +425,8 @@ int main(int argc, char** argv) {
     Common::FS::CreateEdenPaths();
 
     QApplication app{argc, argv};
+    qmlRegisterType<GameArtItem>("Eglantine.Library", 1, 0, "GameArt");
+    qmlRegisterType<GameCarouselItem>("Eglantine.Library", 1, 0, "GameCarousel");
     GameLibraryUiTest test;
     return QTest::qExec(&test, argc, argv);
 }

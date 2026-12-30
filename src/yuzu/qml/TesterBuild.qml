@@ -29,17 +29,13 @@ Rectangle {
         }
     }
 
-    function faded(color, alpha) {
-        return Qt.rgba(color.r, color.g, color.b, alpha);
-    }
-
     component MonospaceBox: Rectangle {
         id: box
 
         property alias text: area.text
         property alias area: area
 
-        radius: 6
+        radius: theme.compactRadius
         color: theme.base
         border.width: 1
         border.color: theme.border
@@ -152,10 +148,10 @@ Rectangle {
                         font.pixelSize: theme.fontSize
                         font.bold: stage.modelData.state === "failed"
                                    || stage.modelData.state === "current"
-                        color: stage.modelData.state === "done" ? root.faded(theme.text, 0.6)
-                               : stage.modelData.state === "failed" ? "#d32f2f"
+                        color: stage.modelData.state === "done" ? theme.withAlpha(theme.text, 0.6)
+                               : stage.modelData.state === "failed" ? theme.error
                                : stage.modelData.state === "current" ? theme.highlight
-                               : root.faded(theme.text, 0.45)
+                               : theme.withAlpha(theme.text, 0.45)
                     }
                 }
             }
@@ -270,7 +266,7 @@ Rectangle {
                 verticalAlignment: Text.AlignVCenter
             }
             background: Rectangle {
-                radius: 4
+                radius: theme.smallRadius
                 color: toggleLog.hovered ? theme.alternateBase : "transparent"
             }
         }

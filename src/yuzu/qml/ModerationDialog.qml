@@ -56,7 +56,7 @@ Rectangle {
             color: theme.base
             border.width: 1
             border.color: banList.activeFocus ? theme.highlight : theme.border
-            radius: 4
+            radius: theme.smallRadius
             clip: true
 
             Rectangle {
@@ -64,7 +64,7 @@ Rectangle {
                 width: parent.width
                 height: 26
                 color: theme.button
-                radius: 4
+                radius: theme.smallRadius
 
                 Text {
                     x: 8

@@ -19,12 +19,12 @@ C.Button {
     Accessible.name: toolTip.length > 0 ? toolTip : text
 
     background: Rectangle {
-        radius: 8
+        radius: theme.controlRadius
         color: root.down || root.checked ? theme.mid
                          : (root.hovered ? theme.midlight : theme.button)
         border.width: 1
         border.color: root.hovered || root.visualFocus ? theme.highlight : theme.border
-        opacity: root.enabled ? 1 : 0.5
+        opacity: root.enabled ? 1 : theme.disabledOpacity
     }
 
     contentItem: Item {
@@ -34,22 +34,12 @@ C.Button {
             height: root.iconSize
             sourceSize.width: root.iconSize
             sourceSize.height: root.iconSize
-            opacity: root.enabled ? 1 : 0.5
+            opacity: root.enabled ? 1 : theme.disabledOpacity
             source: root.iconName.length > 0
-                    ? "image://themeicon/" + root.iconName + "?color="
-                      + encodeURIComponent(String(theme.buttonText)) + "&rev=" + theme.revision
+                    ? theme.iconUrl(root.iconName, theme.buttonText)
                     : ""
         }
     }
 
-    HoverHandler {
-        id: hover
-    }
-
-    SettingsToolTip {
-        host: root.tooltipHost ? root.tooltipHost : root.parent
-        anchorItem: root
-        active: hover.hovered && root.toolTip.length > 0
-        text: root.toolTip
-    }
+    ControlToolTip { control: root }
 }

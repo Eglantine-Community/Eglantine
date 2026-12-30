@@ -57,6 +57,13 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="PerformanceVendorPage.qml">qml/PerformanceVendorPage.qml</file>
         <file alias="InputBindingButton.qml">qml/InputBindingButton.qml</file>
         <file alias="SettingRow.qml">qml/SettingRow.qml</file>
+        <file alias="DialogActions.qml">qml/DialogActions.qml</file>
+        <file alias="ExtraButtonComboBox.qml">qml/ExtraButtonComboBox.qml</file>
+        <file alias="FieldBackground.qml">qml/FieldBackground.qml</file>
+        <file alias="MetadataField.qml">qml/MetadataField.qml</file>
+        <file alias="ControlToolTip.qml">qml/ControlToolTip.qml</file>
+        <file alias="FormLabel.qml">qml/FormLabel.qml</file>
+        <file alias="FittedCheckBox.qml">qml/FittedCheckBox.qml</file>
         <file alias="SettingsButton.qml">qml/SettingsButton.qml</file>
         <file alias="SettingsCard.qml">qml/SettingsCard.qml</file>
         <file alias="SettingsCheckBox.qml">qml/SettingsCheckBox.qml</file>
@@ -101,6 +108,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="PerGameInfo.qml">qml/PerGameInfo.qml</file>
         <file alias="SettingsSidebar.qml">qml/SettingsSidebar.qml</file>
         <file alias="ProfileSwitcher.qml">qml/ProfileSwitcher.qml</file>
+        <file alias="SettingsNavigationHandler.qml">qml/SettingsNavigationHandler.qml</file>
         <file alias="SettingsFrameTabs.qml">qml/SettingsFrameTabs.qml</file>
         <file alias="SettingsFooter.qml">qml/SettingsFooter.qml</file>
         <file alias="PostProcessing.qml">qml/PostProcessing.qml</file>

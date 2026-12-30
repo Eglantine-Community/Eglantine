@@ -15,6 +15,7 @@
 #include "yuzu/configuration/settings_theme.h"
 
 class QEvent;
+class QQmlComponent;
 class QQuickWidget;
 
 namespace ConfigurationShared {
@@ -32,6 +33,8 @@ public:
 
     explicit QmlTab(std::shared_ptr<std::vector<Tab*>> group, QWidget* parent = nullptr);
     ~QmlTab() override;
+
+    static void PreparePage(QWidget* page);
 
     [[nodiscard]] const std::vector<SearchItem>& SearchItems() const {
         return search_items_;
@@ -64,6 +67,7 @@ private:
     std::unique_ptr<QQuickWidget> view_;
     std::vector<SearchItem> search_items_;
     QUrl source_;
+    std::unique_ptr<QQmlComponent> pending_;
     bool loaded_{};
 };
 

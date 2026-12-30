@@ -58,12 +58,17 @@ private slots:
     void execTriggersChosenAction();
     void escapeClosesWithoutTriggering();
     void submenuOpensAndTriggersLeaf();
+    void clickParentActionWhileSubmenuIsClosing();
     void settingsFrameDestroysWithoutContextErrors();
     void settingsPagesCompileAndIconsResolve();
+    void sharedThemeUpdatesControls();
+    void hotkeyCellsRouteInput();
+    void joyConShouldersLightAcrossViews();
     void settingsFrameOrganizationAndNavigation();
     void settingsFramePerGameHeaderAndDetails();
     void settingsSidebarProfileSwitcher();
     void statusItemsBehaveLikeWidgets();
+    void statusBarKeyboardAndAccessibility();
     void statusBarMessagesExpire();
     void sliderPopupClampsAndEmits();
 };

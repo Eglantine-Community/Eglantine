@@ -162,22 +162,23 @@ void FlushWindow(State& state) {
 namespace Detail {
 std::atomic<u64> g_present_count{};
 std::atomic<u64> g_last_present_ns{};
-constinit std::atomic_bool g_enabled{};
-double g_ns_per_tick{};
-const Common::Switch::Latch g_frame_stats_latch{[] {
-    const bool enabled = Env() != nullptr;
-    if (enabled) {
-        static std::once_flag calibrated;
-        std::call_once(calibrated, [] { g_ns_per_tick = NanosecondsPerTick(); });
-    }
-    g_enabled.store(enabled, std::memory_order_release);
-}};
+std::atomic<bool> g_enabled{};
+std::atomic<double> g_ns_per_tick{1.0};
 std::array<std::atomic<u64>, CauseCount> g_stall_ns{};
 std::array<std::atomic<u64>, CounterCount> g_counters{};
 std::atomic<u64> g_present_crop{};
 }
 
 namespace {
+
+const Common::Switch::Latch g_enabled_latch{[] {
+    const bool enabled = Env() != nullptr;
+    if (enabled) {
+        static const double ns_per_tick = NanosecondsPerTick();
+        Detail::g_ns_per_tick.store(ns_per_tick, std::memory_order_relaxed);
+    }
+    Detail::g_enabled.store(enabled, std::memory_order_relaxed);
+}};
 
 std::array<IdleClock, GuestCores> g_guest_idle{};
 

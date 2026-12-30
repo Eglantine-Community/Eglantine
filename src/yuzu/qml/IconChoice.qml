@@ -34,7 +34,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 8
+            radius: theme.controlRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
@@ -63,7 +63,7 @@ Rectangle {
                     objectName: "iconChoice" + index
                     width: grid.cellWidth - 8
                     height: grid.cellHeight - 8
-                    radius: 6
+                    radius: theme.compactRadius
                     color: index === grid.currentIndex ? theme.highlight
                                                        : (cellMouse.containsMouse
                                                           ? theme.alternateBase : "transparent")
@@ -112,26 +112,9 @@ Rectangle {
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "okButton"
-                text: qsTr("OK")
-                highlighted: true
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
+        DialogActions {
+            targetDialog: dialog
+            highlighted: true
         }
     }
 }

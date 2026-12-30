@@ -58,7 +58,7 @@ Rectangle {
             color: theme.base
             border.width: 1
             border.color: theme.border
-            radius: 6
+            radius: theme.compactRadius
 
             ColumnLayout {
                 anchors.fill: parent

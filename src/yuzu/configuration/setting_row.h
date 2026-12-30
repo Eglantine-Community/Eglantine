@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <QList>
@@ -329,5 +330,9 @@ private:
 
     friend class Builder;
 };
+
+
+void TakeSettingRow(std::unordered_map<u32, SettingRow*>& rows, u32 id,
+                    std::vector<SettingRow*>& destination, const QString& group);
 
 }

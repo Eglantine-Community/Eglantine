@@ -198,6 +198,7 @@ public:
     }
     [[nodiscard]] int modelIndex() const;
     [[nodiscard]] QVariantMap liveState() const;
+    Q_INVOKABLE bool cButtonPressed() const;
     [[nodiscard]] QString connectionMeta() const;
     [[nodiscard]] bool vibrationEnabled() const {
         return vibration_enabled_;
@@ -271,8 +272,6 @@ protected:
 private:
     void RetranslateUI();
 
-    QString ButtonToText(const Common::ParamPackage& param) const;
-    QString AnalogToText(const Common::ParamPackage& param, const std::string& dir) const;
 
     void LoadConfiguration();
     void StartPolling(int button_id, std::function<void(const Common::ParamPackage&)> new_input_setter,

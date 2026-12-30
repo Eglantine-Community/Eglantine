@@ -57,12 +57,14 @@ SettingsPage {
         subtitle: qsTr("Changing the interface language applies your current configuration.")
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Interface language:")
                 color: theme.text
@@ -81,12 +83,14 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Theme:")
                 color: theme.text
@@ -169,12 +173,14 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Folder Icon Size:")
                 color: theme.text
@@ -193,12 +199,14 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Row 1 Text:")
                 color: theme.text
@@ -217,12 +225,14 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Row 2 Text:")
                 color: theme.text
@@ -276,7 +286,7 @@ SettingsPage {
 
             width: parent.width
             height: overlayList.height + 8
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
@@ -284,6 +294,7 @@ SettingsPage {
 
             ListView {
                 id: overlayList
+                readonly property int rowHeight: Math.max(34, Math.ceil(theme.fontSize * 1.5) + 12)
 
                 x: 2
                 y: 4
@@ -296,11 +307,11 @@ SettingsPage {
                 model: overlayModel
 
                 move: Transition {
-                    NumberAnimation { property: "y"; duration: 160; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "y"; duration: theme.slideDuration; easing.type: Easing.OutCubic }
                 }
 
                 moveDisplaced: Transition {
-                    NumberAnimation { property: "y"; duration: 160; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "y"; duration: theme.slideDuration; easing.type: Easing.OutCubic }
                 }
 
                 delegate: Rectangle {
@@ -310,27 +321,24 @@ SettingsPage {
                     required property string key
                     required property string label
                     required property bool checked
+                    readonly property bool selected: uiRoot.selectedOverlayIndex === index
 
                     width: overlayList.width
-                    height: 34
-                    radius: 4
+                    height: overlayList.rowHeight
+                    radius: theme.smallRadius
                     scale: rowMouse.dragging ? 1.015 : 1.0
                     opacity: rowMouse.dragging ? 0.96 : 1.0
                     z: rowMouse.dragging ? 2 : 0
-                    color: uiRoot.selectedOverlayIndex === index
+                    color: selected
                            ? theme.highlight
                            : (rowHover.hovered ? theme.alternateBase : "transparent")
 
-                    Behavior on color {
-                        ColorAnimation { duration: 120 }
-                    }
-
                     Behavior on scale {
-                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                        NumberAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
                     }
 
                     Behavior on opacity {
-                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                        NumberAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
                     }
 
                     HoverHandler {
@@ -345,6 +353,11 @@ SettingsPage {
                         anchors.verticalCenter: parent.verticalCenter
                         text: overlayRow.label
                         checked: overlayRow.checked
+                        labelColor: overlayRow.selected ? theme.highlightedText : theme.text
+                        indicatorBorderColor: overlayRow.selected ? theme.highlightedText
+                                                                  : theme.controlBorder
+                        indicatorFocusColor: overlayRow.selected || checked ? theme.highlightedText
+                                                                            : theme.focus
                         onToggled: {
                             overlayModel.setProperty(overlayRow.index, "checked",
                                                      overlayCheck.checked);
@@ -370,7 +383,7 @@ SettingsPage {
                                     width: 3
                                     height: 3
                                     radius: 1.5
-                                    color: overlayRow.index === uiRoot.selectedOverlayIndex
+                                    color: overlayRow.selected
                                            ? theme.highlightedText : theme.disabledText
                                 }
                             }
@@ -448,7 +461,7 @@ SettingsPage {
                 visible: opacity > 0.01
                 opacity: uiRoot.overlayDropTarget >= 0 ? 1 : 0
                 x: 2
-                y: 4 + uiRoot.overlayDropRow * 36 - 1
+                y: overlayList.y + uiRoot.overlayDropRow * (overlayList.rowHeight + overlayList.spacing) - 1
                 width: overlayList.width
                 height: 2
                 radius: 1
@@ -456,11 +469,11 @@ SettingsPage {
                 z: 3
 
                 Behavior on y {
-                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
                 }
 
                 Behavior on opacity {
-                    NumberAnimation { duration: 120 }
+                    NumberAnimation { duration: theme.hoverDuration }
                 }
             }
 
@@ -477,12 +490,14 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Position:")
                 color: theme.text
@@ -541,34 +556,34 @@ SettingsPage {
         }
 
         RowLayout {
-            width: parent.width
+            x: 6
+            width: parent.width - 12
             spacing: 8
 
-            Text {
-                Layout.preferredWidth: 160
-                Layout.maximumWidth: 160
-                Layout.alignment: Qt.AlignVCenter
-                text: qsTr("Resolution:")
-                color: theme.text
-                font.pixelSize: theme.fontSize
-            }
-
-            Text {
+            RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
-                Layout.alignment: Qt.AlignVCenter
-                horizontalAlignment: Text.AlignRight
-                text: page.screenshotWidthText
-                color: theme.text
-                font.pixelSize: theme.fontSize
-                elide: Text.ElideRight
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Resolution:")
+                    color: theme.text
+                    font.pixelSize: theme.fontSize
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    text: page.screenshotWidthText
+                    color: theme.text
+                    font.pixelSize: theme.fontSize
+                }
             }
 
             Item {
                 id: heightControl
 
-                Layout.preferredWidth: 180
-                Layout.maximumWidth: 180
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
                 Layout.preferredHeight: 30
 
                 RowLayout {
@@ -611,7 +626,7 @@ SettingsPage {
                         color: theme.window
                         border.width: 1
                         border.color: theme.border
-                        radius: 8
+                        radius: theme.controlRadius
                     }
 
                     contentItem: ListView {

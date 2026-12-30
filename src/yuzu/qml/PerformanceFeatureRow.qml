@@ -45,10 +45,11 @@ Item {
                 implicitHeight: 16
                 x: check.leftPadding
                 y: check.topPadding + (check.availableHeight - height) / 2
-                radius: 4
+                radius: theme.smallRadius
                 color: check.checked ? (check.enabled ? theme.highlight : theme.disabledText) : theme.base
                 border.width: check.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
-                border.color: check.visualFocus ? theme.highlight : theme.border
+                border.color: check.visualFocus ? (check.checked ? theme.highlightedText : theme.focus)
+                                               : (check.enabled ? theme.controlBorder : theme.border)
                 Text {
                     anchors.centerIn: parent
                     visible: check.checked
@@ -78,7 +79,7 @@ Item {
             Layout.alignment: Qt.AlignVCenter
             text: root.feature ? root.feature.status : ""
             color: root.feature && root.feature.warn
-                       ? "#d98e00"
+                       ? theme.warning
                        : ((root.feature && root.feature.recommended)
                           ? theme.text : theme.disabledText)
             font.pixelSize: theme.fontSize

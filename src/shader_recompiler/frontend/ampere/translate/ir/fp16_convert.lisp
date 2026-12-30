@@ -519,7 +519,7 @@
          ((half bool) (= (bits 75 2) 1U))
          ((base ir-f32)
           (if half
-              (as-f32 (ir-fp-convert 32 (as-f16 (ir-composite-extract (ir-unpack-float2x16 raw) 0U))))
+              (as-f32 (ir-fp-convert 32 (as-f16 (ir-composite-extract (ir-unpack-float2x16 raw) (bits 60 1)))))
               (ir-bitcast ir-f32 raw)))
          ((src ir-f32) (as-f32 (ir-fp-abs-neg base (nz? (slot1-abs)) (nz? (slot1-neg)))))
          ((fmz ir-fmz-mode) (if (nz? (bits 80 1)) IR::FmzMode::FTZ IR::FmzMode::None))

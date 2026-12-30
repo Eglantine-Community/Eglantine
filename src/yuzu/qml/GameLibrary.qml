@@ -12,14 +12,46 @@ Rectangle {
     readonly property int mode: library.mode
     readonly property bool overlay: width < 900
     readonly property Item activeView: mode === 0 ? treeView : (mode === 1 ? gridView : carouselView)
-    readonly property int reserved: overlay ? 0
-                                            : (library.detailsOpen ? detailsPanel.targetWidth : 0)
-                                              + (library.customizeOpen ? customizePanel.targetWidth : 0)
+    readonly property real reserved: overlay ? 0 : detailsPanel.width + customizePanel.width
+    readonly property real gridReserved: overlay ? 0
+        : (library.detailsOpen ? detailsPanel.targetWidth : 0)
+          + (library.customizeOpen ? customizePanel.targetWidth : 0)
 
     Component.onCompleted: activeView.forceActiveFocus()
 
+    NumberAnimation {
+        id: reveal
+        property real elapsed: 0
+        readonly property int fade: 160
+        readonly property int maxDelay: 480
+        readonly property int slotsOnScreen: root.mode === 1
+            ? gridView.columns * Math.ceil(gridView.height / gridView.cellHeight)
+            : Math.ceil(treeView.height / treeView.sectionRowHeight)
+        readonly property real stagger: Math.min(32, maxDelay / Math.max(1, slotsOnScreen - 1))
+
+        target: reveal
+        property: "elapsed"
+        from: 0
+        to: maxDelay + fade
+        duration: maxDelay + fade
+
+        function opacityAt(index) {
+            if (!running)
+                return 1
+            const delay = Math.min(index * stagger, maxDelay)
+            return Math.max(0, Math.min(1, (elapsed - delay) / fade))
+        }
+    }
+
     Connections {
         target: library
+
+        function onPopulatingChanged() {
+            if (library.populating)
+                reveal.stop()
+            else if (root.mode !== 2)
+                reveal.restart()
+        }
 
         function onCurrentRowRequested(row) {
             const view = root.activeView;
@@ -59,22 +91,22 @@ Rectangle {
         }
     }
 
+    HomeBackdrop {
+        id: backdrop
+        anchors.fill: parent
+        background: library.background
+        bannerMode: library.bannerBackground && root.mode === 2
+        bannerProgramId: carouselView.centeredProgramId
+        topFade: 80
+        revision: library.appearance + theme.revision
+    }
+
     Item {
         id: content
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: parent.width - root.reserved
-
-        HomeBackdrop {
-            id: backdrop
-            anchors.fill: parent
-            background: library.background
-            bannerMode: library.bannerBackground && root.mode === 2
-            bannerProgramId: carouselView.centeredProgramId
-            topFade: 80
-            revision: library.appearance + theme.revision
-        }
 
         GameSearchBar {
             id: bar
@@ -88,6 +120,7 @@ Rectangle {
 
         Item {
             id: views
+            clip: true
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: bar.bottom
@@ -101,6 +134,7 @@ Rectangle {
 
             GameTreeView {
                 id: treeView
+                startupReveal: reveal
                 objectName: "gameTree"
                 anchors.fill: parent
                 tooltipHost: root
@@ -109,7 +143,7 @@ Rectangle {
                 enabled: root.mode === 0
                 Behavior on opacity {
                     NumberAnimation {
-                        duration: 180
+                        duration: theme.transitionDuration
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -117,15 +151,19 @@ Rectangle {
 
             GameGridView {
                 id: gridView
+                startupReveal: reveal
+                reflowing: !root.overlay && (detailsPanel.dragging || customizePanel.dragging
+                                             || root.gridReserved !== root.reserved)
                 objectName: "gameGrid"
-                anchors.fill: parent
+                width: root.width - root.gridReserved
+                height: parent.height
                 tooltipHost: root
                 opacity: root.mode === 1 ? 1 : 0
                 visible: opacity > 0
                 enabled: root.mode === 1
                 Behavior on opacity {
                     NumberAnimation {
-                        duration: 180
+                        duration: theme.transitionDuration
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -140,9 +178,23 @@ Rectangle {
                 enabled: root.mode === 2
                 Behavior on opacity {
                     NumberAnimation {
-                        duration: 180
+                        duration: theme.transitionDuration
                         easing.type: Easing.OutCubic
                     }
+                }
+            }
+
+            Text {
+                anchors.centerIn: parent
+                visible: library.populating && root.mode !== 2 && !scanDelay.running
+                text: qsTranslate("GameCarousel", "Scanning games...")
+                color: root.mode === 0 ? theme.text : theme.windowText
+                font.pixelSize: theme.fontSize
+
+                Timer {
+                    id: scanDelay
+                    interval: 200
+                    running: library.populating
                 }
             }
         }
@@ -154,7 +206,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.rightMargin: !root.overlay && library.detailsOpen ? detailsPanel.width : 0
+        anchors.rightMargin: root.overlay ? 0 : detailsPanel.width
         z: 2
         open: library.customizeOpen
         preferredWidth: library.customizeWidth

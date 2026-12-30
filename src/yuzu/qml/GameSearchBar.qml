@@ -17,11 +17,6 @@ Item {
 
     implicitHeight: controlHeight + 16
 
-    function iconUrl(name) {
-        return "image://themeicon/" + name + "?color=" + encodeURIComponent(String(theme.windowText))
-                + "&rev=" + theme.revision;
-    }
-
     function focusSearch() {
         input.forceActiveFocus();
         input.selectAll();
@@ -48,7 +43,7 @@ Item {
                 Layout.preferredHeight: root.controlHeight
                 checkable: true
                 checked: library.mode === index
-                iconSource: root.iconUrl(root.modeIcons[index])
+                iconSource: theme.iconUrl(root.modeIcons[index], theme.windowText)
                 toolTip: root.modeTips[index]
                 tooltipHost: root.tooltipHost
                 onClicked: {
@@ -65,20 +60,20 @@ Item {
         SettingsSlider {
             id: sizeSlider
             Layout.preferredWidth: 140
-            from: 0
-            to: library.iconStepMax
+            from: library.minIconPercent
+            to: library.maxIconPercent
             stepSize: 1
             snapMode: C.Slider.SnapAlways
-            value: library.iconStep
+            value: library.iconPercent
             hoverEnabled: true
             Accessible.name: sizeTip.text
-            onMoved: library.requestIconStep(Math.round(value))
+            onMoved: library.requestIconPercent(Math.round(value))
 
             Connections {
                 target: library
                 function onAppearanceChanged() {
                     if (!sizeSlider.pressed) {
-                        sizeSlider.value = library.iconStep;
+                        sizeSlider.value = library.iconPercent;
                     }
                 }
             }
@@ -88,8 +83,8 @@ Item {
                 host: root.tooltipHost
                 anchorItem: sizeSlider
                 active: sizeSlider.hovered || sizeSlider.pressed
-                text: qsTranslate("GameListSearchField", "Icon size: %1 px")
-                          .arg(library.minIconSize + Math.round(sizeSlider.value) * library.iconStepSize)
+                text: qsTranslate("GameListSearchField", "Icon size: %1%")
+                          .arg(Math.round(sizeSlider.value))
             }
         }
 
@@ -111,7 +106,7 @@ Item {
             visible: library.filterText.length > 0
             text: qsTranslate("GameListSearchField", "%1 of %n result(s)", "", library.totalResults)
                       .arg(library.visibleResults)
-            color: Qt.rgba(theme.windowText.r, theme.windowText.g, theme.windowText.b, 160 / 255)
+            color: theme.withAlpha(theme.windowText, 160 / 255)
             font.pixelSize: theme.fontSize
         }
 
@@ -128,7 +123,7 @@ Item {
             }
 
             background: Rectangle {
-                radius: 6
+                radius: theme.compactRadius
                 color: sortButton.down ? theme.mid : (sortButton.hovered ? theme.midlight : "transparent")
                 border.width: sortButton.visualFocus ? 1 : 0
                 border.color: theme.highlight
@@ -140,8 +135,8 @@ Item {
                 leftPadding: 10
                 Image {
                     anchors.verticalCenter: parent.verticalCenter
-                    source: root.iconUrl(library.sortDescending ? "arrow-down-wide-narrow"
-                                                               : "arrow-up-narrow-wide")
+                    source: theme.iconUrl(library.sortDescending ? "arrow-down-wide-narrow"
+                                                               : "arrow-up-narrow-wide", theme.windowText)
                     sourceSize: Qt.size(16, 16)
                 }
                 Text {
@@ -160,7 +155,7 @@ Item {
             Layout.preferredHeight: root.controlHeight
             checkable: true
             checked: library.customizeOpen
-            iconSource: root.iconUrl("customize")
+            iconSource: theme.iconUrl("customize", theme.windowText)
             toolTip: qsTranslate("GameListSearchField", "Customize Home Screen")
             tooltipHost: root.tooltipHost
             onClicked: {
@@ -173,7 +168,7 @@ Item {
             id: field
             Layout.preferredWidth: 280
             Layout.preferredHeight: root.controlHeight
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: input.activeFocus ? theme.highlight : theme.border
@@ -183,8 +178,7 @@ Item {
                 anchors.left: parent.left
                 anchors.leftMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
-                source: "image://themeicon/search?color=" + encodeURIComponent(String(theme.text))
-                        + "&rev=" + theme.revision
+                source: theme.iconUrl("search", theme.text)
                 sourceSize: Qt.size(16, 16)
             }
 

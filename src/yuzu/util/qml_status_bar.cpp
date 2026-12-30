@@ -161,6 +161,7 @@ QmlStatusBar::QmlStatusBar(QWidget* parent)
     : QQuickWidget{parent}, theme_{new SettingsTheme{this}} {
     setObjectName(QStringLiteral("statusbar"));
     setResizeMode(QQuickWidget::SizeRootObjectToView);
+    setFocusPolicy(Qt::StrongFocus);
     setClearColor(Qt::transparent);
     setAttribute(Qt::WA_TranslucentBackground);
     QmlMenu::InstallIconProvider(engine());
@@ -169,8 +170,6 @@ QmlStatusBar::QmlStatusBar(QWidget* parent)
     rootContext()->setContextProperty(QStringLiteral("statusBar"), this);
     message_timer_.setSingleShot(true);
     connect(&message_timer_, &QTimer::timeout, this, &QmlStatusBar::clearMessage);
-    connect(qApp, &QGuiApplication::paletteChanged, this,
-            [this](const QPalette& palette) { theme_->Update(palette); });
     setSource(QUrl{QStringLiteral("qrc:/qml/StatusBar.qml")});
     if (QQuickItem* root = rootObject()) {
         setFixedHeight(qCeil(root->implicitHeight()));

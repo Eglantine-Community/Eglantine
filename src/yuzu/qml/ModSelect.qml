@@ -14,8 +14,8 @@ Rectangle {
     focus: true
 
     Keys.onEscapePressed: dialog.reject()
-    Keys.onReturnPressed: okButton.clicked()
-    Keys.onEnterPressed: okButton.clicked()
+    Keys.onReturnPressed: dialog.accept()
+    Keys.onEnterPressed: dialog.accept()
 
     ColumnLayout {
         anchors.fill: parent
@@ -33,7 +33,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
@@ -57,7 +57,7 @@ Rectangle {
 
                     width: modList.width
                     height: 28
-                    radius: 4
+                    radius: theme.smallRadius
                     color: index % 2 === 1 ? theme.alternateBase : "transparent"
 
                     SettingsCheckBox {
@@ -76,27 +76,9 @@ Rectangle {
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                id: okButton
-                objectName: "okButton"
-                text: qsTr("OK")
-                highlighted: true
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
+        DialogActions {
+            targetDialog: dialog
+            highlighted: true
         }
     }
 }

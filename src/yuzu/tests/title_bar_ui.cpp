@@ -3,10 +3,8 @@
 
 #include "title_bar_ui.h"
 
-#include <array>
 #include <filesystem>
 #include <memory>
-#include <string_view>
 
 #include <QApplication>
 #include <QColor>
@@ -190,16 +188,12 @@ void TitleBarUiTest::closeButtonClosesWindow() {
 }
 
 void TitleBarUiTest::titleBarRendersInEveryTheme() {
-    constexpr std::array themes{
-        "system", "default_light", "default_dark", "eglantine_light", "eglantine_dark",
-        "high_contrast_light", "high_contrast_dark",
-    };
     auto fixture = MakeWindow();
-    for (const char* theme : themes) {
+    for (const auto& preset : UISettings::themes) {
+        const char* theme = preset.id;
         ApplyTheme(theme);
-        const bool high_contrast = std::string_view{theme}.starts_with("high_contrast_");
         const QColor border = SettingsTheme::Border(qApp->palette());
-        QCOMPARE(border.alpha() == 255, high_contrast);
+        QCOMPARE(border.alpha() == 255, preset.high_contrast);
         QCoreApplication::processEvents();
         const QPixmap grab = fixture->title_bar->grab();
         QVERIFY2(!grab.isNull(), theme);

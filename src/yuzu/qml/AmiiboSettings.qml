@@ -16,12 +16,6 @@ Rectangle {
     Keys.onReturnPressed: dialog.accept()
     Keys.onEnterPressed: dialog.accept()
 
-    component FieldLabel: Text {
-        color: theme.text
-        font.pixelSize: theme.fontSize
-        Layout.alignment: Qt.AlignVCenter
-    }
-
     ColumnLayout {
         id: content
         anchors.fill: parent
@@ -69,19 +63,19 @@ Rectangle {
                         columnSpacing: 10
                         rowSpacing: 6
 
-                        FieldLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Series") }
+                        FormLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Series") }
                         SettingsTextField {
                             Layout.fillWidth: true
                             readOnly: true
                             text: amiibo.series
                         }
-                        FieldLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Type") }
+                        FormLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Type") }
                         SettingsTextField {
                             Layout.fillWidth: true
                             readOnly: true
                             text: amiibo.amiiboType
                         }
-                        FieldLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Name") }
+                        FormLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Name") }
                         SettingsTextField {
                             Layout.fillWidth: true
                             readOnly: true
@@ -101,7 +95,7 @@ Rectangle {
                         columnSpacing: 10
                         rowSpacing: 6
 
-                        FieldLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Custom Name") }
+                        FormLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Custom Name") }
                         SettingsTextField {
                             objectName: "customNameField"
                             Layout.fillWidth: true
@@ -111,7 +105,7 @@ Rectangle {
                             focus: !amiibo.namesReadOnly
                             onTextEdited: amiibo.customName = text
                         }
-                        FieldLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Owner") }
+                        FormLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Owner") }
                         SettingsTextField {
                             objectName: "ownerField"
                             Layout.fillWidth: true
@@ -120,7 +114,7 @@ Rectangle {
                             text: amiibo.owner
                             onTextEdited: amiibo.owner = text
                         }
-                        FieldLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Creation Date") }
+                        FormLabel { text: qsTranslate("QtAmiiboSettingsDialog", "Creation Date") }
                         SettingsTextField {
                             objectName: "creationDateField"
                             Layout.fillWidth: true
@@ -128,7 +122,7 @@ Rectangle {
                             enabled: amiibo.creationDateEnabled
                             text: amiibo.creationDate
                         }
-                        FieldLabel {
+                        FormLabel {
                             text: qsTranslate("QtAmiiboSettingsDialog", "Modification Date")
                         }
                         SettingsTextField {
@@ -150,7 +144,7 @@ Rectangle {
                         width: parent.width
                         spacing: 10
 
-                        FieldLabel {
+                        FormLabel {
                             objectName: "gameIdLabel"
                             text: amiibo.gameIdLabel
                         }
@@ -173,7 +167,7 @@ Rectangle {
                         width: parent.width
                         spacing: 10
 
-                        FieldLabel { text: qsTranslate("QtAmiiboSettingsDialog", "File Path") }
+                        FormLabel { text: qsTranslate("QtAmiiboSettingsDialog", "File Path") }
                         SettingsTextField {
                             objectName: "filePathField"
                             Layout.fillWidth: true
@@ -185,25 +179,8 @@ Rectangle {
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "okButton"
-                text: qsTr("OK")
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
+        DialogActions {
+            targetDialog: dialog
         }
     }
 }

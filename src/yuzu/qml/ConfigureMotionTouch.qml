@@ -100,7 +100,7 @@ Rectangle {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 170
-                    radius: 6
+                    radius: theme.compactRadius
                     color: theme.base
                     border.width: serverList.activeFocus ? 2 : 1
                     border.color: serverList.activeFocus ? theme.highlight : theme.border
@@ -129,7 +129,7 @@ Rectangle {
 
                             width: serverList.width
                             height: 26
-                            radius: 4
+                            radius: theme.smallRadius
                             color: index === motionTouch.currentServer ? theme.highlight : "transparent"
 
                             Text {

@@ -45,7 +45,7 @@ Rectangle {
             Layout.fillHeight: true
             Layout.preferredHeight: Math.min(table.implicitHeight + 16, 420)
             Layout.minimumHeight: Math.min(table.implicitHeight + 16, 160)
-            radius: 8
+            radius: theme.controlRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
