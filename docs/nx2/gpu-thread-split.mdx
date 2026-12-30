@@ -21,7 +21,7 @@ on more than one core.
   KeplerCompute / Fermi2D / DMA engines' CallMethod and everything behind them (register
   state, dirty flags, constant buffer and inline uploads, draws, dispatches, queries, fences,
   the rasterizer and its caches). Only the back thread touches the rasterizer.
-- The stream: an SPSC ring of {engine, method, argument} plus copied data for multi-word
+- The stream: an SPSC ring of `{engine, method, argument}` plus copied data for multi-word
   methods (command lists are often guest memory read in place, which the guest reuses).
   CPU-side commands (flush/invalidate requests, RunInOrder actions, presentation) are
   forwarded into the same ring so they keep their order.
