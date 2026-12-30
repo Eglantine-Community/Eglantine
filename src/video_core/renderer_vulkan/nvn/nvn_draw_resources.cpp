@@ -93,7 +93,8 @@ constexpr u64 ARENA_CHUNK_SIZE = u64{4} << 20;
 constexpr u64 DUMMY_BUFFER_SIZE = 64 * 1024;
 constexpr u64 SHADOW_CHUNK_SIZE = u64{8} << 20;
 constexpr u32 MAX_FREE_SHADOWS = 32;
-constexpr u64 SHADOW_KEEP_MAX = u64{32} << 20;
+constexpr u64 SHADOW_STANDARD_MAX = u64{32} << 20;
+constexpr u64 SHADOW_KEEP_MAX = u64{64} << 20;
 constexpr u32 MAX_FREE_DESCRIPTOR_POOLS = 32;
 constexpr u64 MAX_FREE_SHADOW_BYTES = u64{256} << 20;
 
@@ -316,7 +317,6 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
 DrawResources::~DrawResources() = default;
 
 void DrawResources::OnPresent() {
-    std::scoped_lock lock{cache_mutex};
     if (cache_instance) {
         cache_instance->OnPresent();
     }
@@ -911,7 +911,7 @@ std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
         auto best = free_shadows.end();
         for (auto it = free_shadows.begin(); it != free_shadows.end(); ++it) {
             if ((*it)->size >= min_size &&
-                !(min_size <= SHADOW_KEEP_MAX && (*it)->size > SHADOW_KEEP_MAX) &&
+                !(min_size <= SHADOW_STANDARD_MAX && (*it)->size > SHADOW_STANDARD_MAX) &&
                 (best == free_shadows.end() || (*it)->size < (*best)->size)) {
                 best = it;
                 if ((*it)->size == (std::max)(min_size, SHADOW_CHUNK_SIZE)) {
@@ -928,7 +928,7 @@ std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
         }
     }
     auto chunk = std::make_shared<ShadowChunk>();
-    const u64 granularity = impl.LimitedVram() && min_size > SHADOW_KEEP_MAX
+    const u64 granularity = impl.LimitedVram() && min_size > SHADOW_STANDARD_MAX
                                 ? SHADOW_CHUNK_SIZE
                                 : 256;
     chunk->size = ((std::max)(min_size, SHADOW_CHUNK_SIZE) + granularity - 1) /
@@ -952,15 +952,38 @@ void DrawResources::ReleaseShadows(std::vector<std::shared_ptr<ShadowChunk>>& ch
         for (const auto& existing : free_shadows) {
             free_bytes += existing->size;
         }
+        const bool limited = impl.LimitedVram();
+        const auto can_keep = [&](const ShadowChunk& chunk) {
+            if (chunk.size > SHADOW_KEEP_MAX) {
+                return false;
+            }
+            if (limited || chunk.size <= SHADOW_STANDARD_MAX) {
+                return true;
+            }
+            const VkPhysicalDeviceMemoryProperties* memory{};
+            vmaGetMemoryProperties(impl.vma, &memory);
+            const u32 type = chunk.buffer.Location().memory_type;
+            return type < memory->memoryTypeCount &&
+                   (memory->memoryTypes[type].propertyFlags &
+                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+        };
         for (auto& chunk : chunks) {
-            const u64 keep_max = impl.LimitedVram() ? (u64{64} << 20) : SHADOW_KEEP_MAX;
-            if (chunk->size <= keep_max && free_shadows.size() < MAX_FREE_SHADOWS &&
+            if (can_keep(*chunk) && free_shadows.size() < MAX_FREE_SHADOWS &&
                 free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES) {
                 free_bytes += chunk->size;
                 free_shadows.push_back(std::move(chunk));
-            } else {
-                counters.shadow_chunks_destroyed.fetch_add(1, std::memory_order_relaxed);
+                continue;
             }
+            if (!limited && chunk->size <= SHADOW_STANDARD_MAX) {
+                const auto large = std::ranges::find_if(free_shadows, [](const auto& cached) {
+                    return cached->size > SHADOW_STANDARD_MAX;
+                });
+                if (large != free_shadows.end()) {
+                    free_bytes = free_bytes - (*large)->size + chunk->size;
+                    std::swap(*large, chunk);
+                }
+            }
+            counters.shadow_chunks_destroyed.fetch_add(1, std::memory_order_relaxed);
         }
     }
     chunks.clear();

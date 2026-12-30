@@ -4,6 +4,7 @@
 #include <array>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -11,6 +12,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "shader_recompiler/exception.h"
+#include "shader_recompiler/frontend/ir/breadth_first_search.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
@@ -189,6 +191,66 @@ u32 EvaluateTableElement(const HandleProgram& shader, const Shader::TextureDescr
 }
 }
 
+TEST_CASE("NVN graphics keeps a guarded per-primitive texture word in the shader",
+          "[video_core][texture_handles][guarded-sample]") {
+    enum class Form { Selected, Reversed, Merged, Global, Combined };
+    const Form form = GENERATE(Form::Selected, Form::Reversed, Form::Merged, Form::Global,
+                               Form::Combined);
+    HandleProgram shader;
+    shader.env.nvn_hle = true;
+    shader.env.cbuf_values[{0, 0x518}] = 0xABC;
+    shader.env.cbuf_values[{2, 0x568}] = 0x20300000;
+    shader.env.expected_handle = form == Form::Combined ? 0xABCU : 0x20300ABCU;
+    const Value attr{
+        shader.Emit(Opcode::GetAttribute, {Value{IR::Attribute::Generic2X}, Value{0U}})};
+    const Value instance{shader.Emit(Opcode::BitCastU32F32, {attr})};
+    const Value base{shader.Emit(Opcode::IMul32, {instance, Value{352U}})};
+    const Value offset{shader.Add(base, Value{4U})};
+    const Value limit{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0x518U}})};
+    const Value inside{shader.Emit(Opcode::ULessThanEqual, {shader.Add(offset, Value{4U}), limit})};
+    Value loaded;
+    if (form == Form::Global) {
+        const Value pair{shader.Emit(Opcode::CompositeConstructU32x2, {offset, Value{1U}})};
+        loaded = shader.Emit(Opcode::LoadGlobal32, {shader.Emit(Opcode::PackUint2x32, {pair})});
+    } else {
+        loaded = shader.Emit(Opcode::LoadStorage32, {Value{0U}, offset});
+    }
+    Value selected;
+    if (form == Form::Merged) {
+        const Value old{shader.Emit(Opcode::SelectU32, {inside, offset, Value{0U}})};
+        selected = shader.Phi(old, loaded);
+    } else if (form == Form::Reversed) {
+        const Value outside{shader.Emit(Opcode::LogicalNot, {inside})};
+        selected = shader.Emit(Opcode::SelectU32, {outside, Value{0U}, loaded});
+    } else {
+        selected = shader.Emit(Opcode::SelectU32, {inside, loaded, Value{0U}});
+    }
+    Value handle{selected};
+    if (form != Form::Combined) {
+        const Value sampler{shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x568U}})};
+        handle = form == Form::Reversed ? shader.Emit(Opcode::BitwiseOr32, {sampler, selected})
+                                        : shader.Emit(Opcode::BitwiseOr32, {selected, sampler});
+    }
+    auto& sample = shader.Sample(handle);
+    Shader::HostTranslateInfo host;
+    host.nvn_bindless_table = true;
+    Shader::Optimization::TexturePass(shader.env, shader.program, host);
+
+    REQUIRE(shader.Descriptor(sample).bindless);
+    CHECK(shader.env.format_reads == 0);
+    CHECK(shader.program.info.handle_programs.empty());
+    const auto uses = [&](const Value& value) {
+        const auto match = [&](const IR::Inst* inst) -> std::optional<bool> {
+            return inst == value.InstRecursive() ? std::optional{true} : std::nullopt;
+        };
+        return IR::BreadthFirstSearch(sample.Arg(0), match).has_value();
+    };
+    CHECK(uses(handle));
+    CHECK(uses(loaded));
+    CHECK(uses(inside));
+    CHECK(uses(instance));
+}
+
 TEST_CASE("NVN texture handles can follow a draw-uniform global pointer",
           "[video_core][texture_handles][nvn]") {
     HandleProgram shader;
@@ -248,6 +310,100 @@ TEST_CASE("NVN texture handles can follow a draw-uniform global pointer",
     CHECK(VideoCommon::Nvn::GuestSamplerWord(0x01000000, 17) == 0);
     CHECK_FALSE(VideoCommon::Nvn::EvaluateHandleProgram(
         code, 16, uniform, storage, [](u64) -> std::optional<u32> { return std::nullopt; }));
+}
+
+TEST_CASE("A nested handle use can exclude the edge bypassing its global load",
+          "[video_core][texture_handles][guarded-global]") {
+    enum class Guard { Same, Reversed, Conjoined, Rejoined, Negated, Unrelated, Joined, NonNvn };
+    const Guard form = GENERATE(Guard::Same, Guard::Reversed, Guard::Conjoined, Guard::Negated,
+                                Guard::Unrelated, Guard::Joined, Guard::NonNvn, Guard::Rejoined);
+    HandleProgram shader;
+    shader.env.nvn_hle = form != Guard::NonNvn;
+    IR::Block test{shader.pool};
+    IR::Block lane{shader.pool};
+    IR::Block use{shader.pool};
+    IR::Block done{shader.pool};
+    const Value stale{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0U}})};
+    const Value a{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+    const Value b{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R1}})};
+    const Value enabled{shader.Emit(Opcode::INotEqual, {a, Value{0U}})};
+    const Value active{shader.Emit(Opcode::IEqual, {b, Value{0U}})};
+    shader.Emit(Opcode::ConditionRef, {enabled});
+    shader.block.AddBranch(&shader.left);
+    shader.block.AddBranch(&shader.merge);
+    shader.insertion_block = &shader.left;
+    const Value pair{shader.Emit(Opcode::GetCbufU32x2, {Value{3U}, Value{8U}})};
+    const Value ptr{shader.Emit(Opcode::PackUint2x32, {pair})};
+    const Value loaded{shader.Emit(Opcode::LoadGlobal32, {ptr})};
+    shader.left.AddBranch(&shader.right);
+    shader.right.AddBranch(&shader.merge);
+    shader.insertion_block = &shader.merge;
+    const Value handle{shader.Emit(Opcode::Phi)};
+    handle.Inst()->SetFlags(IR::Type::U32);
+    if (form == Guard::Reversed) {
+        handle.Inst()->AddPhiOperand(&shader.right, loaded);
+        handle.Inst()->AddPhiOperand(&shader.block, stale);
+    } else {
+        handle.Inst()->AddPhiOperand(&shader.block, stale);
+        handle.Inst()->AddPhiOperand(&shader.right, loaded);
+    }
+    IR::Block side{shader.pool};
+    IR::Block resume{shader.pool};
+    if (form == Guard::Rejoined) {
+        shader.Emit(Opcode::ConditionRef, {active});
+        shader.merge.AddBranch(&side);
+        side.AddBranch(&resume);
+        resume.AddBranch(&test);
+    }
+    shader.merge.AddBranch(&test);
+    shader.insertion_block = &test;
+    Value guard{enabled};
+    if (form == Guard::Conjoined) {
+        guard = shader.Emit(Opcode::LogicalAnd, {active, enabled});
+    } else if (form == Guard::Negated) {
+        guard = shader.Emit(Opcode::LogicalNot, {enabled});
+    } else if (form == Guard::Unrelated) {
+        guard = active;
+    }
+    shader.Emit(Opcode::ConditionRef, {guard});
+    test.AddBranch(&lane);
+    test.AddBranch(form == Guard::Joined ? &use : &done);
+    shader.insertion_block = &lane;
+    shader.Emit(Opcode::ConditionRef, {active});
+    lane.AddBranch(&use);
+    lane.AddBranch(&done);
+    use.AddBranch(&done);
+    shader.insertion_block = &use;
+    shader.program.blocks = {&shader.block, &shader.left, &shader.right, &shader.merge,
+                             &test, &lane, &use, &done};
+    shader.program.post_order_blocks = {&done, &use, &lane, &test, &shader.merge, &shader.right,
+                                        &shader.left, &shader.block};
+    if (form == Guard::Rejoined) {
+        auto& blocks = shader.program.blocks;
+        blocks.insert(blocks.begin() + 4, {&side, &resume});
+        auto& order = shader.program.post_order_blocks;
+        order.insert(order.begin() + 4, {&resume, &side});
+    }
+    auto& sample{shader.Sample(handle)};
+    shader.Run();
+    const auto index = shader.Descriptor(sample).handle_program;
+    if (form != Guard::Same && form != Guard::Reversed && form != Guard::Conjoined &&
+        form != Guard::Rejoined) {
+        CHECK(index == ~0U);
+        return;
+    }
+    REQUIRE(index < shader.program.info.handle_programs.size());
+    const auto uniform = [](u32 bank, u32 offset) {
+        CHECK(bank == 3);
+        return offset == 8 ? 0x38U : 2U;
+    };
+    const auto storage = [](u32) { return VideoCommon::Nvn::HandleProgramBuffer{}; };
+    const auto read = [](u64 address) -> std::optional<u32> {
+        CHECK(address == 0x200000038ULL);
+        return 0x824eU;
+    };
+    CHECK(VideoCommon::Nvn::EvaluateHandleProgram(shader.program.info.handle_programs[index], 16,
+                                                  uniform, storage, read) == 0x824eU);
 }
 
 TEST_CASE("NVN texture addresses scale a uniform index through a packed left shift",
@@ -924,4 +1080,96 @@ TEST_CASE("Truncated legacy texture handle search cannot use an unrelated shallo
     const Value handle{shader.Emit(Opcode::LoadGlobal32, {address})};
     shader.Sample(handle);
     CHECK_THROWS_AS(shader.Run(), Shader::NotImplementedException);
+}
+
+TEST_CASE("NVN handle merges retain a broadcast texture when both arms apply one sampler",
+          "[video_core][texture_handles][nvn]") {
+    enum class Form { Ordered, Reversed, DifferentSampler, DifferentGuard, SameGuard };
+    const Form form = GENERATE(Form::Ordered, Form::Reversed, Form::DifferentSampler,
+                               Form::DifferentGuard, Form::SameGuard);
+    const bool reversed{form == Form::Reversed};
+    HandleProgram shader;
+    shader.env.nvn_hle = true;
+    shader.env.cbuf_values[{0, 272}] = 0xabc;
+    shader.env.cbuf_values[{0, 276}] = 0xabc;
+    IR::Block nested{shader.pool};
+    IR::Block join{shader.pool};
+    IR::Block end{shader.pool};
+    shader.block.AddBranch(&shader.left);
+    shader.block.AddBranch(&shader.merge);
+    shader.left.AddBranch(&shader.merge);
+    shader.merge.AddBranch(&shader.right);
+    shader.merge.AddBranch(&end);
+    shader.right.AddBranch(&nested);
+    shader.right.AddBranch(&join);
+    nested.AddBranch(&join);
+    join.AddBranch(&end);
+    shader.program.blocks = {&shader.block, &shader.left, &shader.merge, &shader.right,
+                             &nested, &join, &end};
+    shader.program.post_order_blocks = {&end, &join, &nested, &shader.right, &shader.merge,
+                                        &shader.left, &shader.block};
+
+    const auto phi = [&](IR::Block* a, Value x, IR::Block* b, Value y) {
+        const Value merged{shader.Emit(Opcode::Phi)};
+        merged.Inst()->SetFlags(IR::Type::U32);
+        merged.Inst()->AddPhiOperand(reversed ? b : a, reversed ? y : x);
+        merged.Inst()->AddPhiOperand(reversed ? a : b, reversed ? x : y);
+        return merged;
+    };
+    const auto combine = [&](Value word, u32 offset) {
+        const Value sampler{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{offset}})};
+        return reversed ? shader.Emit(Opcode::BitwiseOr32, {sampler, word})
+                        : shader.Emit(Opcode::BitwiseOr32, {word, sampler});
+    };
+    const Value low{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{16U}})};
+    const Value high{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{20U}})};
+    const Value pair{shader.Emit(Opcode::CompositeConstructU32x2, {low, high})};
+    const Value pointer{shader.Emit(Opcode::PackUint2x32, {pair})};
+    const Value load{shader.Emit(Opcode::LoadGlobal32, {pointer})};
+    const Value texture{shader.Emit(Opcode::ShuffleIndex, {load, Value{0U}, Value{31U}, Value{0U}})};
+    const Value lane{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+    const Value first{shader.Emit(Opcode::INotEqual, {lane, Value{0U}})};
+    const Value other{shader.Emit(Opcode::INotEqual, {lane, Value{1U}})};
+    const Value inverse{shader.Emit(Opcode::LogicalNot, {first})};
+    shader.Emit(Opcode::ConditionRef, {first});
+    shader.insertion_block = &shader.left;
+    const Value applied{combine(texture, 272)};
+    auto& before = shader.Sample(applied);
+    shader.insertion_block = &shader.merge;
+    const Value incoming{phi(&shader.block, texture, &shader.left, applied)};
+    const Value guard{form == Form::DifferentGuard ? other
+                       : form == Form::SameGuard   ? first
+                                                   : inverse};
+    shader.Emit(Opcode::ConditionRef, {guard});
+    shader.insertion_block = &shader.right;
+    const Value repeated{combine(incoming, form == Form::DifferentSampler ? 276 : 272)};
+    auto& inside = shader.Sample(repeated);
+    shader.Emit(Opcode::ConditionRef, {other});
+    shader.insertion_block = &nested;
+    auto& inner = shader.Sample(repeated);
+    shader.insertion_block = &end;
+    auto& after = shader.Sample(phi(&shader.merge, incoming, &join, repeated));
+    shader.Run();
+
+    const u32 index{shader.Descriptor(before).handle_program};
+    REQUIRE(index < shader.program.info.handle_programs.size());
+    CHECK((shader.Descriptor(inside).handle_program == index) == (form != Form::DifferentSampler));
+    CHECK((shader.Descriptor(inner).handle_program == index) == (form != Form::DifferentSampler));
+    CHECK((shader.Descriptor(after).handle_program == index) ==
+          (form == Form::Ordered || form == Form::Reversed));
+    const auto uniform = [](u32 bank, u32 offset) {
+        CHECK(bank == 0);
+        if (offset == 272) {
+            return 0x20300000U;
+        }
+        REQUIRE((offset == 16 || offset == 20));
+        return offset == 16 ? 0x1000U : 3U;
+    };
+    const auto storage = [](u32) { return VideoCommon::Nvn::HandleProgramBuffer{}; };
+    const auto read = [](u64 address) -> std::optional<u32> {
+        CHECK(address == 0x300001000ULL);
+        return 0x54321U;
+    };
+    CHECK(VideoCommon::Nvn::EvaluateHandleProgram(shader.program.info.handle_programs[index], 16,
+                                                 uniform, storage, read) == 0x20354321U);
 }

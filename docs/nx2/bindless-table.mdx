@@ -79,6 +79,13 @@ about 0.1 ms of it the pool scan. VRAM use was the same with the table on and of
 
 ## Draw-uniform handles on NVN
 
+A shader can combine a broadcast texture word with a fixed sampler word in
+two branches. Applying the same bitwise OR again gives the same handle,
+whether the incoming word already includes that sampler or contains only
+the texture. After both branches rejoin, this identity applies to the merged
+handle only if the two guards are exact opposites. The underlying global
+read must still pass the usual address checks.
+
 A global address can scale a uniform index by taking the high word of
 a 64-bit left shift. With the low input word zero, the high result equals
 the high input shifted in 32 bits. This requires a fixed constant-buffer

@@ -52,6 +52,12 @@ feature. Pure state/planning/layout tests run on CPU.
   switches, merged barriers, inline uniform updates, 3D slice targets, window
   origin viewport/winding, block views of compressed textures. GPU cases skip
   without a Vulkan device or native BC4 images.
+  The `[nvn][clear-view]` case reads back full and rectangular clears
+  through RGBA8 and R11G11B10F textures that share storage in both orders.
+  The `[nvn][clear-3d]` cases use headless Vulkan to check individual
+  volume slices, partial rectangles, mip depth and invalid ranges.
+  The `[nvn][present-cache]` case checks that the present callback can run
+  during a memory report. It skips without a headless Vulkan device.
 - `src/tests/nvn/binding_repeats.cpp`: `[nvn][binding-repeats]` CPU-only
   comparison of the bindings of one draw in 64 with the draw before it.
 - `src/tests/nvn/image_check_repeats.cpp`: `[nvn][image-check-repeats]` CPU-only
@@ -142,11 +148,14 @@ feature. Pure state/planning/layout tests run on CPU.
 ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn][pass_state]"
 ./build/bin/tests "[nvn][present]"
+./build/bin/tests "[nvn][present-cache]"
 ./build/bin/tests "[nvn][screenshot]"
 ./build/bin/tests "[nvn][rescale]"
 ./build/bin/tests "[nvn][costsplit]"
 ./build/bin/tests "[nvn][timestamps]"
 ./build/bin/tests "[nvn][upscale]"
+./build/bin/tests "[nvn][clear-view]"
+./build/bin/tests "[nvn][clear-3d]"
 ./build/bin/tests "[nvn][frame-gen]"
 ./build/bin/tests "[nvn][game-dlss]"
 ./build/bin/tests "[nvn][gpu-conversion]"
@@ -226,6 +235,7 @@ with `[nvn]`.
 | `nvn_alias_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `AliasTransferGpu` scatter and gather compare block-linear, pitch-linear, clipped, slow-path bpp and tile-aligned pieces against a CPU reference and CPU `SwizzleTexture` | `-` |
 | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp` | `gap` | Diagnostic paths run only in live sessions | Parse/format units where they have pure logic; otherwise record as diagnostic-only |
 | Draws, clears, passes, indirect, present, screenshot, rescale | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO; `skipped` where the capability is missing | `draw.cpp` and `indirect.cpp` use the shared fixture and `EDEN_TEST_VK_DEVICE`; only `vulkan_fixture.cpp` enumerates devices | Run every device with `nvn-verify.py all-devices` after GPU test changes |
+| Present during cache reporting | `verified` on Windows, NVIDIA GeForce RTX 4070 (621.47). The callback timed out before the fix and completed while the mutex was held on 2026-12-30. | Other devices | Run `[nvn][present-cache]` with the remaining headless tests |
 
 ## Known gaps
 

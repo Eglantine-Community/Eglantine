@@ -867,15 +867,173 @@ TEST_CASE("nvn memory: BC1 blocks decode when the device has no BCn", "[nvn]") {
     }
 }
 
-TEST_CASE("nvn memory: depth/stencil texel layouts that differ are reported, not uploaded", "[nvn]") {
-    Nvn::Storage s = MakeStorage(NVN_FORMAT_D24S8, 16, 16, 1, PixelFormat::D24_UNORM_S8_UINT,
-                                 VK_FORMAT_D24_UNORM_S8_UINT);
+TEST_CASE("NVN storage upload untiles packed depth and stencil per layer",
+          "[nvn][packed_depth_upload][packed_depth_storage]") {
+    constexpr u32 width = 16;
+    constexpr u32 height = 16;
+    constexpr u64 pixels = u64{width} * height;
+    Nvn::Storage s = MakeStorage(NVN_FORMAT_D24S8, width, height, 1,
+                                 PixelFormat::D24_UNORM_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT);
     s.host.depth = true;
     s.host.stencil = true;
     s.host.guest_layout_differs = true;
-    const Nvn::UploadPlan plan = Nvn::PlanStorageUpload(s, s.layout.size);
-    REQUIRE(plan.unsupported != nullptr);
-    REQUIRE(plan.pieces.empty());
+    const auto texels = Gradient(width, height, 3);
+    const auto layer = SwizzleLevel0(s, texels, 4, width, height);
+    s.layers = 2;
+    std::vector<u8> guest(s.layout.layer_size * 2);
+    REQUIRE(layer.size() >= s.layout.layer_size);
+    std::copy_n(layer.data(), s.layout.layer_size, guest.data());
+    for (size_t i = 0; i < s.layout.layer_size; ++i) {
+        guest[s.layout.layer_size + i] = static_cast<u8>(layer[i] ^ 255);
+    }
+    const auto plan = Nvn::PlanStorageUpload(s, guest.size());
+    REQUIRE(plan.unsupported == nullptr);
+    REQUIRE(plan.pieces.size() == 2);
+    constexpr u64 base = 256;
+    const auto regions = Nvn::MakeUploadRegions(s, plan, base);
+    REQUIRE(regions.size() == 4);
+    std::vector<u8> staging(plan.staging_size);
+    Nvn::FillStorageUpload(s, plan, guest.data(), guest.size(), staging.data());
+    std::vector<u8> expected(plan.staging_size);
+    for (u32 index = 0; index < 2; ++index) {
+        const auto& piece = plan.pieces[index];
+        const auto& depth = regions[index * 2];
+        const auto& stencil = regions[index * 2 + 1];
+        REQUIRE(piece.staging_size == pixels * 5);
+        REQUIRE(piece.staging_offset + piece.staging_size <= expected.size());
+        CHECK(depth.imageSubresource.aspectMask == VK_IMAGE_ASPECT_DEPTH_BIT);
+        CHECK(stencil.imageSubresource.aspectMask == VK_IMAGE_ASPECT_STENCIL_BIT);
+        CHECK(depth.imageSubresource.baseArrayLayer == index);
+        CHECK(stencil.imageSubresource.baseArrayLayer == index);
+        CHECK(depth.bufferOffset == base + piece.staging_offset);
+        CHECK(stencil.bufferOffset == depth.bufferOffset + pixels * 4);
+        for (size_t i = 0; i < pixels; ++i) {
+            const u8 mask = index == 0 ? 0 : 255;
+            for (size_t byte = 0; byte < 3; ++byte) {
+                expected[piece.staging_offset + i * 4 + byte] = texels[i * 4 + byte] ^ mask;
+            }
+            expected[piece.staging_offset + pixels * 4 + i] = texels[i * 4 + 3] ^ mask;
+        }
+    }
+    CHECK(staging == expected);
+
+    s.host.format = VK_FORMAT_R32_UINT;
+    const auto incompatible = Nvn::PlanStorageUpload(s, guest.size());
+    CHECK(incompatible.unsupported != nullptr);
+    CHECK(incompatible.pieces.empty());
+    s.host.format = VK_FORMAT_D24_UNORM_S8_UINT;
+    s.samples = VK_SAMPLE_COUNT_4_BIT;
+    const auto multisampled = Nvn::PlanStorageUpload(s, guest.size());
+    CHECK(multisampled.unsupported != nullptr);
+    CHECK(multisampled.pieces.empty());
+}
+
+TEST_CASE("NVN packed depth upload splits the stencil plane and converts fallback formats",
+          "[nvn][packed_depth_upload]") {
+    Nvn::HostFormat host{};
+    host.pixel_format = PixelFormat::D24_UNORM_S8_UINT;
+    host.format = VK_FORMAT_D24_UNORM_S8_UINT;
+    host.depth = true;
+    host.stencil = true;
+    host.guest_layout_differs = true;
+    const auto plan = [&] { return Nvn::PlanPackedDepthUpload(host, {4, 1, 1}); };
+    const std::array<u8, 12> packed{0, 0, 0, 0x5a, 0x56, 0x34, 0x12, 0x7d, 255, 255, 255, 1};
+    std::array<u8, 15> out{};
+    SECTION("D24S8 keeps all 24 depth bits") {
+        const auto upload = plan();
+        REQUIRE(upload);
+        REQUIRE(upload->StagingSize(3) == out.size());
+        REQUIRE(upload->Unpack(packed, out));
+        const std::array<u8, 15> expected{0, 0, 0, 0, 0x56, 0x34, 0x12, 0,
+                                          255, 255, 255, 0, 0x5a, 0x7d, 1};
+        CHECK(out == expected);
+        CHECK_FALSE(upload->Unpack(std::span{packed}.first(11), out));
+        CHECK_FALSE(upload->Unpack(packed, std::span{out}.first(14)));
+    }
+    SECTION("D32F fallback normalizes D24") {
+        host.format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+        const auto upload = plan();
+        REQUIRE(upload);
+        REQUIRE(upload->Unpack(packed, out));
+        std::array<f32, 3> depth{};
+        std::memcpy(depth.data(), out.data(), sizeof(depth));
+        CHECK(depth[0] == 0.0f);
+        CHECK(depth[1] == 1193046.0f / 16777215.0f);
+        CHECK(depth[2] == 1.0f);
+        CHECK(out[13] == 0x7d);
+    }
+    SECTION("D16 fallback aligns the stencil plane after an odd pixel count") {
+        host.format = VK_FORMAT_D16_UNORM_S8_UINT;
+        const auto upload = plan();
+        REQUIRE(upload);
+        CHECK(upload->StencilOffset(3) == 8);
+        CHECK(upload->StagingSize(3) == 11);
+        REQUIRE(upload->Unpack(packed, out));
+        CHECK(out[4] == 255);
+        CHECK(out[5] == 255);
+        CHECK(out[8] == 0x5a);
+        CHECK(out[10] == 1);
+    }
+    SECTION("X8D24 has no stencil and its low byte is padding") {
+        host.pixel_format = PixelFormat::X8_D24_UNORM;
+        host.stencil = false;
+        host.format = VK_FORMAT_X8_D24_UNORM_PACK32;
+        const auto upload = plan();
+        REQUIRE(upload);
+        CHECK(upload->StagingSize(3) == 12);
+        REQUIRE(upload->Unpack(packed, out));
+        CHECK(out[4] == 0x34);
+        CHECK(out[5] == 0x12);
+        CHECK(out[6] == 0x7d);
+        CHECK(out[7] == 0);
+    }
+    SECTION("D32FS8 preserves depth bits and ignores the upper stencil padding") {
+        host.pixel_format = PixelFormat::D32_FLOAT_S8_UINT;
+        host.format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+        const auto upload = Nvn::PlanPackedDepthUpload(host, {8, 1, 1});
+        REQUIRE(upload);
+        const std::array<u8, 8> data{0, 0, 0, 0x3f, 93, 1, 2, 3};
+        REQUIRE(upload->Unpack(data, out));
+        CHECK(out[3] == 0x3f);
+        CHECK(out[4] == 93);
+        CHECK(out[5] == 0);
+        CHECK_FALSE(plan());
+    }
+    SECTION("incompatible hosts and block sizes remain unsupported") {
+        CHECK_FALSE(Nvn::PlanPackedDepthUpload(host, {4, 2, 1}));
+        host.format = VK_FORMAT_D32_SFLOAT;
+        CHECK_FALSE(plan());
+        host.format = VK_FORMAT_R32_UINT;
+        CHECK_FALSE(plan());
+    }
+}
+
+TEST_CASE("NVN storage upload discards X8D24 padding after untiling",
+          "[nvn][packed_depth_upload][packed_depth_storage]") {
+    constexpr u32 width = 16;
+    constexpr u32 height = 16;
+    constexpr s32 NVN_FORMAT_D24 = 0x33;
+    Nvn::Storage s = MakeStorage(NVN_FORMAT_D24, width, height, 1,
+                                 PixelFormat::X8_D24_UNORM, VK_FORMAT_X8_D24_UNORM_PACK32);
+    s.host.depth = true;
+    s.host.guest_layout_differs = true;
+    const auto texels = Gradient(width, height, 11);
+    const auto guest = SwizzleLevel0(s, texels, 4, width, height);
+    const auto plan = Nvn::PlanStorageUpload(s, guest.size());
+    REQUIRE(plan.unsupported == nullptr);
+    REQUIRE(plan.pieces.size() == 1);
+    REQUIRE(plan.staging_size == texels.size());
+    const auto regions = Nvn::MakeUploadRegions(s, plan, 64);
+    REQUIRE(regions.size() == 1);
+    CHECK(regions[0].imageSubresource.aspectMask == VK_IMAGE_ASPECT_DEPTH_BIT);
+    CHECK(regions[0].bufferOffset == 64);
+    std::vector<u8> staging(plan.staging_size);
+    Nvn::FillStorageUpload(s, plan, guest.data(), guest.size(), staging.data());
+    std::vector<u8> expected(texels.size());
+    for (size_t i = 0; i < texels.size(); i += 4) {
+        std::copy_n(texels.data() + i + 1, 3, expected.data() + i);
+    }
+    CHECK(staging == expected);
 }
 
 TEST_CASE("nvn memory: ASTC decode cost", "[nvn]") {
@@ -6365,6 +6523,76 @@ TEST_CASE("Pool::MirrorRangeAllTrusted tracks trusted bitset across word boundar
         CHECK_FALSE(page.trusted);
     }
     CHECK_FALSE(pool.MirrorRangeAllTrusted(0, 63));
+}
+
+TEST_CASE("NVN packed integer images and native BC blocks share tight transfer bytes",
+          "[nvn][memory][alias][nvn-block-alias]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !vulkan->device->IsOptimalBcnSupported()) {
+        SKIP("no native BC support");
+    }
+    struct Case {
+        u32 bytes;
+        bool reverse;
+        bool single_gob{};
+        bool partial{};
+    };
+    const auto tc = GENERATE(Case{16, false}, Case{16, true}, Case{8, false}, Case{8, true},
+                             Case{16, false, true}, Case{16, false, false, true});
+    CAPTURE(tc.bytes, tc.reverse, tc.single_gob, tc.partial);
+    const bool fallback = tc.single_gob || tc.partial;
+    if (fallback && !Nvn::AliasTransferGpu::Supported(*vulkan->device)) {
+        SKIP("no alias transfer shader on this device");
+    }
+    constexpr u32 WIDTH = 48;
+    const u32 height = tc.single_gob ? 32u : 26u;
+    Rig rig{*vulkan, true};
+    auto words = MakeTexture(10, Rig::TEXTURE_POOL, 0, tc.bytes == 16 ? 0x2F : 0x17, WIDTH, height);
+    const auto bc = MakeTexture(11, Rig::TEXTURE_POOL, 0, tc.bytes == 16 ? 0x48 : NVN_FORMAT_BC1,
+                                WIDTH * 4 - (tc.partial ? 1u : 0u), height * 4);
+    if (tc.single_gob) {
+        words.flags = Nvn::TexFlag::SingleGobLayout;
+    }
+    rig.context.CreateTexture(words);
+    rig.context.CreateTexture(bc);
+
+    const auto& src = tc.reverse ? bc : words;
+    const auto& dst = tc.reverse ? words : bc;
+    constexpr u64 STAGING = Rig::BUFFER_POOL_VA + 0x20000;
+    std::vector<u8> input(WIDTH * height * tc.bytes);
+    for (size_t i = 0; i < input.size(); ++i) {
+        input[i] = static_cast<u8>(i * 37 + (i >> 8) * 13 + 7);
+    }
+    std::memcpy(rig.memory.Pointer(STAGING), input.data(), input.size());
+    std::vector<u64> upload;
+    Push(upload, VC::Op::CopyBufferToTexture,
+         CopyToBuffer(STAGING, src.serial, src.width, src.height));
+    Run(rig.context, rig.seq, std::move(upload));
+
+    std::vector<u64> read;
+    Push(read, VC::Op::CopyTextureToBuffer,
+         CopyToBuffer(Rig::BUFFER_POOL_VA, dst.serial, dst.width, dst.height));
+    Run(rig.context, rig.seq, std::move(read));
+    auto expected = input;
+    if (tc.single_gob) {
+        std::vector<u8> guest(input.size());
+        Tegra::Texture::SwizzleTexture(guest, input, tc.bytes, WIDTH, height, 1, 0, 0, 0, true);
+        Nvn::Storage target = MakeStorage(0x48, WIDTH * 4, height * 4, 1, PixelFormat::BC3_SRGB,
+                                          VK_FORMAT_BC3_SRGB_BLOCK);
+        u32 tile_h, tile_d;
+        Nvn::TextureLevelTiles(target.desc, 0, tile_h, tile_d);
+        REQUIRE(tile_h > 0);
+        Tegra::Texture::UnswizzleTexture(expected, guest, tc.bytes, WIDTH, height, 1, tile_h,
+                                         tile_d, 0, true);
+        REQUIRE(expected != input);
+    }
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(stats.alias_unsupported == 0);
+    CHECK(stats.alias_transfers == (fallback ? 0u : 1u));
+    CHECK(stats.alias_byte_transfers == (fallback ? 1u : 0u));
+    CHECK(std::memcmp(rig.readback, expected.data(), expected.size()) == 0);
 }
 
 TEST_CASE("nvn memory: vectorized alias transfer preserves bytes across power-of-two bpp and linear",

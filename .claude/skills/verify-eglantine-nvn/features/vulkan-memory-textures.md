@@ -62,6 +62,11 @@ Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
   decode, CPU/GPU visibility, host writes, sparse residency, aliases, scaled
   same-format and cross-format texture copies, view-format overrides and mirror
   paths.
+- `[packed_depth_upload]` in `memory.cpp` and `compute_vulkan.cpp` checks the CPU
+  conversion, then samples both aspects of a partial D24S8 upload through
+  Vulkan views, including untouched texels outside the copied rectangle.
+- `[packed_depth_storage]` covers tiled D24S8 layers and X8D24 padding.
+  A Vulkan sample also checks the initial X8D24 texture contents.
 - `src/tests/nvn/memory_policy.cpp`: `[nvn][nvn-memory-policy]` low video memory rules.
 - `src/tests/nvn/standin_upgrade.cpp`: `[nvn][standin-upgrade]` BC7 upgrade pacing.
 - `src/tests/nvn/astc_bc.cpp`: `[nvn]` and `[nvn][nvn-bc-mips]` GPU ASTC

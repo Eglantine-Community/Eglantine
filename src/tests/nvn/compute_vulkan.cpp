@@ -2935,7 +2935,8 @@ TEST_CASE("NVN smart BC: a texture in use moves to BC7 in the background and bac
     CHECK(context.Stats().ops_unsupported == 0);
 }
 
-TEST_CASE("NVN compute: a texture view selects depth or stencil", "[nvn][compute]") {
+TEST_CASE("NVN compute: a texture view selects depth or stencil",
+          "[nvn][compute][packed_depth_upload][packed_depth_storage]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -2943,6 +2944,10 @@ TEST_CASE("NVN compute: a texture view selects depth or stencil", "[nvn][compute
     FakeMemory memory;
     u8* output = memory.Add(POOL_VA, 64_KiB);
     memory.Add(TEXTURE_POOL_VA, 1_MiB);
+    constexpr u64 initial_offset = 512_KiB;
+    std::array<u32, 64 * 64> initial;
+    initial.fill(0x400000a6U);
+    memory.CpuWrite(TEXTURE_POOL_VA + initial_offset, initial.data(), sizeof(initial));
     Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
     context.SetGuestMemory(&memory);
     context.CreatePool(
@@ -3010,6 +3015,40 @@ TEST_CASE("NVN compute: a texture view selects depth or stencil", "[nvn][compute
     CHECK(is_half(sample(2, 10)));
     CHECK(is_half(sample(3, 11)));
     CHECK(sample(4, 12) == 37);
+
+    constexpr u32 stride = 32 * 4 + 16;
+    constexpr u64 source = 0x8000;
+    for (u32 y = 0; y < 64; ++y) {
+        const u32 texel = y >= 30 && y <= 34 ? 0xa6400000U : 0x5ac00000U;
+        for (u32 x = 0; x < 32; ++x) {
+            std::memcpy(output + source + y * stride + x * 4, &texel, sizeof(texel));
+        }
+    }
+    VC::CopyBufferTexturePayload copy{};
+    copy.buffer = POOL_VA + source;
+    copy.texture.serial = 10;
+    copy.region = {0, 0, 0, 32, 64, 1};
+    copy.row_stride = stride;
+    std::vector<u64> upload;
+    Push(upload, VC::Op::CopyBufferToTexture, copy);
+    PushEnd(upload);
+    context.Submit(MakeSubmission(5, std::move(upload), {10, 1, 2}));
+    REQUIRE(context.Wait(5, 60s));
+    const f32 depth_after_upload = std::bit_cast<f32>(sample(6, 11));
+    CHECK(depth_after_upload > 0.249f);
+    CHECK(depth_after_upload < 0.251f);
+    CHECK(is_half(WordAt(output, 0x6000 + 12)));
+    CHECK(sample(7, 12) == 0xa6);
+    CHECK(WordAt(output, 0x7000 + 12) == 37);
+
+    texture.serial = 13;
+    texture.format = static_cast<s32>(VC::NVNformat::DEPTH24);
+    texture.pool_offset = initial_offset;
+    context.CreateTexture(texture);
+    const f32 initial_depth = std::bit_cast<f32>(sample(8, 13));
+    CHECK(initial_depth > 0.249f);
+    CHECK(initial_depth < 0.251f);
+    CHECK(context.Stats().depth_upload_unsupported == 0);
     CHECK(context.Stats().ops_failed == 0);
     CHECK(context.Stats().ops_unsupported == 0);
 }
@@ -5304,6 +5343,79 @@ struct VertexMirrorRig {
     u64 seq{0};
 };
 
+}
+
+TEST_CASE("NVN draw: storage writes survive inline updates to the binding and its prefix",
+          "[nvn][compute][inline][storage-inline]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const bool allow_import = GENERATE(false, true);
+    const bool open_pass = GENERATE(false, true);
+    const bool overlap = GENERATE(false, true);
+    CAPTURE(allow_import, open_pass, overlap);
+    FakeMemory memory;
+    u8* const data = memory.Add(POOL_VA, 64_KiB);
+    std::memset(data, 0, 64_KiB);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                 {.allow_host_import = allow_import, .early_submit = false});
+    context.SetGuestMemory(&memory);
+    context.CreatePool(
+        {.serial = 1, .guest_address = POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    const std::array<Inst, 6> program{
+        {MovC0(2, 0x110), MovC0(3, 0x114), Ldg(6, 2), AddImm(6, 6, 7), Stg(2, 6), Exit}};
+    context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, program));
+
+    constexpr u64 offset = 0x200c;
+    constexpr u64 address = POOL_VA + offset;
+    constexpr u64 copied = 0x5000;
+    constexpr u32 prefix = 0xabcdef01;
+    std::vector<u64> list;
+    Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{0, 0});
+    Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 1});
+    Push(list, VC::Op::BindProgram,
+         VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1});
+    const auto draw = [&](u64 output) {
+        const VC::BufferRange range{output, 256};
+        Push(list, VC::Op::BindStorageBuffers,
+             VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&range), sizeof(range)});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    };
+    if (open_pass) {
+        draw(POOL_VA + 0x4000);
+    }
+    VertexMirrorRig::PushInlineU32(list, address - 4, prefix);
+    if (overlap) {
+        VertexMirrorRig::PushInlineU32(list, address, 35);
+    }
+    draw(address);
+    Push(list, VC::Op::CopyBufferToBuffer,
+         VC::CopyBufferToBufferPayload{.src = address - 4, .dst = POOL_VA + copied, .size = 12});
+    PushEnd(list);
+    context.Submit(MakeSubmission(1, std::move(list), {VERTEX_PROGRAM, 1}));
+    REQUIRE(context.Wait(1, 60s));
+    const auto stats = context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    for (const auto start : {offset - 4, copied}) {
+        CAPTURE(start);
+        CHECK(WordAt(data, start) == prefix);
+        CHECK(WordAt(data, start + 4) == (overlap ? 42u : 7u));
+        CHECK(WordAt(data, start + 8) == 0);
+    }
+    if (open_pass) {
+        CHECK(WordAt(data, 0x4000) == 7);
+    }
+    if (!overlap) {
+        std::vector<VC::SinkStat> rows;
+        context.CollectStats(rows);
+        const auto it = std::ranges::find(
+            rows, std::string_view{"render_pass_break: inline uniform update flush"},
+            &VC::SinkStat::reason);
+        CHECK((it == rows.end() || it->count == 0));
+    }
 }
 
 TEST_CASE("NVN draw: pipeline reuse preserves changed vertex offsets", "[nvn][compute]") {

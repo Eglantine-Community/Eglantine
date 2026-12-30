@@ -43,6 +43,85 @@ struct TextureInst {
 
 using TextureInstVector = boost::container::small_vector<TextureInst, 24>;
 
+thread_local bool g_handle_global_allowed{};
+
+const IR::Block* RejoinedBranch(const IR::Block* merge) {
+    const auto predecessors = merge->ImmPredecessors();
+    if (predecessors.size() != 2) {
+        return nullptr;
+    }
+    for (const IR::Block* header : predecessors) {
+        const auto edges = header->ImmSuccessors();
+        if (edges.size() != 2 || edges[1] != merge || edges[0] == merge) {
+            continue;
+        }
+        const IR::Block* next = edges[0];
+        for (int depth = 0; depth < 3; ++depth) {
+            if (next->ImmPredecessors().size() != 1 || next->ImmSuccessors().size() != 1) {
+                break;
+            }
+            next = next->ImmSuccessors()[0];
+            if (next == merge) {
+                return header;
+            }
+        }
+    }
+    return nullptr;
+}
+
+IR::Value ResolveGuardedGlobal(IR::Value value, const IR::Block* block) {
+    const auto* phi = value.TryInstRecursive();
+    if (!phi || phi->GetOpcode() != IR::Opcode::Phi || phi->NumArgs() != 2) {
+        return value;
+    }
+    for (size_t i = 0; i < 2; ++i) {
+        const auto* load = phi->Arg(i).TryInstRecursive();
+        if (!load || load->GetOpcode() != IR::Opcode::LoadGlobal32) {
+            continue;
+        }
+        const IR::Block* const header = phi->PhiBlock(1 - i);
+        const auto edges = header->ImmSuccessors();
+        if (edges.size() != 2 || edges[0] == edges[1] || header->empty() ||
+            header->back().GetOpcode() != IR::Opcode::ConditionRef) {
+            continue;
+        }
+        const IR::Block* const merge = edges[1];
+        const auto inputs = merge->ImmPredecessors();
+        if (inputs.size() != 2 || phi->PhiBlock(i) == header ||
+            std::ranges::find(inputs, phi->PhiBlock(i)) == inputs.end()) {
+            continue;
+        }
+        const IR::Block* current = block;
+        bool taken = false;
+        for (int depth = 0; depth < 8 && current != merge; ++depth) {
+            const auto predecessors = current->ImmPredecessors();
+            if (predecessors.size() != 1) {
+                if (const IR::Block* const before = RejoinedBranch(current)) {
+                    current = before;
+                    continue;
+                }
+                break;
+            }
+            const IR::Block* const parent = predecessors[0];
+            const auto targets = parent->ImmSuccessors();
+            if (targets.size() == 2 && targets[0] == current && targets[1] != current &&
+                !parent->empty() && parent->back().GetOpcode() == IR::Opcode::ConditionRef &&
+                KnownPredicate(parent->back().Arg(0), header->back().Arg(0)).value_or(false)) {
+                taken = true;
+            }
+            current = parent;
+        }
+        if (current == merge && taken) {
+            for (const IR::Inst& inst : *merge) {
+                if (&inst == phi) {
+                    return phi->Arg(i);
+                }
+            }
+        }
+    }
+    return value;
+}
+
 IR::Value ResolveConditionalPhi(IR::Value value, const IR::Block* block) {
     if (!value.Resolve().IsPhi() || !(block = ConditionalHeader(block))) return value;
     const auto [condition, negated]{Condition(block->back().Arg(0))};
@@ -74,6 +153,9 @@ IR::Value ResolveConditionalPhi(IR::Value value, const IR::Block* block) {
 }
 
 IR::Value ResolveConditionalHandle(IR::Value value, const IR::Block* block) {
+    if (g_handle_global_allowed && block) {
+        value = ResolveGuardedGlobal(value, block);
+    }
     value = ResolveConditionalPhi(value, block);
     const auto* inst = value.TryInstRecursive();
     if (!inst || inst->GetOpcode() != IR::Opcode::SelectU32) {
@@ -675,7 +757,6 @@ bool IsUndefined(IR::Opcode opcode) {
 thread_local std::unordered_map<const IR::Inst*, u32> g_handle_slots;
 thread_local u32 g_handle_slot_count{};
 thread_local int g_handle_depth{};
-thread_local bool g_handle_global_allowed{};
 
 thread_local bool g_handle_index_allowed{};
 thread_local IR::Value g_handle_index{};
@@ -1628,22 +1709,136 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
     };
 }
 
+struct RepeatedSampler {
+    const IR::Inst* phi;
+    size_t combined;
+};
+
+std::optional<RepeatedSampler> MatchRepeatedSampler(const IR::Inst* combine) {
+    if (!combine || combine->GetOpcode() != IR::Opcode::BitwiseOr32) {
+        return std::nullopt;
+    }
+    for (size_t side = 0; side < 2; ++side) {
+        const auto* phi = combine->Arg(side).TryInstRecursive();
+        const auto* sampler = combine->Arg(1 - side).TryInstRecursive();
+        if (!phi || phi->GetOpcode() != IR::Opcode::Phi || phi->NumArgs() != 2 || !sampler ||
+            sampler->GetOpcode() != IR::Opcode::GetCbufU32 ||
+            !sampler->Arg(0).IsImmediate() || !sampler->Arg(1).IsImmediate()) {
+            continue;
+        }
+        for (size_t arm = 0; arm < 2; ++arm) {
+            const auto* first = phi->Arg(arm).TryInstRecursive();
+            const auto* texture = phi->Arg(1 - arm).TryInstRecursive();
+            if (!first || first->GetOpcode() != IR::Opcode::BitwiseOr32 || !texture ||
+                texture->GetOpcode() != IR::Opcode::ShuffleIndex) {
+                continue;
+            }
+            const auto* load = texture->Arg(0).TryInstRecursive();
+            if (!load || load->GetOpcode() != IR::Opcode::LoadGlobal32) {
+                continue;
+            }
+            const size_t index = first->Arg(0).TryInstRecursive() == texture ? 0 : 1;
+            const auto* word = first->Arg(1 - index).TryInstRecursive();
+            if (first->Arg(index).TryInstRecursive() == texture && word &&
+                word->GetOpcode() == IR::Opcode::GetCbufU32 &&
+                word->Arg(0) == sampler->Arg(0) && word->Arg(1) == sampler->Arg(1)) {
+                return RepeatedSampler{phi, arm};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+IR::Value ResolveRepeatedSampler(IR::Value value) {
+    const auto* outer = value.TryInstRecursive();
+    if (const auto repeated = MatchRepeatedSampler(outer)) {
+        return repeated->phi->Arg(repeated->combined);
+    }
+    if (!outer || outer->GetOpcode() != IR::Opcode::Phi || outer->NumArgs() != 2) {
+        return value;
+    }
+    for (size_t arm = 0; arm < 2; ++arm) {
+        const auto repeated = MatchRepeatedSampler(outer->Arg(arm).TryInstRecursive());
+        if (!repeated || outer->Arg(1 - arm).TryInstRecursive() != repeated->phi) {
+            continue;
+        }
+        const auto* first = repeated->phi->PhiBlock(1 - repeated->combined);
+        const auto* body = repeated->phi->PhiBlock(repeated->combined);
+        const auto* second = outer->PhiBlock(1 - arm);
+        const auto targets = second->ImmSuccessors();
+        const auto exits = outer->PhiBlock(arm)->ImmSuccessors();
+        if (ConditionalHeader(body) != first || first->ImmSuccessors()[1] != second ||
+            targets.size() != 2 || exits.size() != 1 || targets[1] != exits[0] ||
+            targets[1]->ImmPredecessors().size() != 2 || second->empty() ||
+            second->back().GetOpcode() != IR::Opcode::ConditionRef) {
+            continue;
+        }
+        const auto [a, a_negated] = Condition(first->back().Arg(0));
+        const auto [b, b_negated] = Condition(second->back().Arg(0));
+        if (a == b && a_negated != b_negated) {
+            return repeated->phi->Arg(repeated->combined);
+        }
+    }
+    return value;
+}
+
+bool HasGuardedMemoryWord(const IR::Value& handle) {
+    const auto guarded = [](const IR::Value& value) {
+        const auto* const join = value.TryInstRecursive();
+        if (!join || (join->GetOpcode() != IR::Opcode::SelectU32 &&
+                      join->GetOpcode() != IR::Opcode::Phi)) {
+            return false;
+        }
+        const size_t first = join->GetOpcode() == IR::Opcode::SelectU32 ? 1 : 0;
+        for (size_t i = first; i < join->NumArgs(); ++i) {
+            const auto* const word = join->Arg(i).TryInstRecursive();
+            if (word && (word->GetOpcode() == IR::Opcode::LoadGlobal32 ||
+                         word->GetOpcode() == IR::Opcode::LoadStorage32)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto* const combine = handle.TryInstRecursive();
+    if (combine && combine->GetOpcode() == IR::Opcode::BitwiseOr32) {
+        return guarded(combine->Arg(0)) || guarded(combine->Arg(1));
+    }
+    return guarded(handle);
+}
+
+TextureInst BindlessSample(IR::Block* block, IR::Inst& inst) {
+    ConstBufferAddr addr{};
+    addr.count = 1;
+    addr.bindless = true;
+    addr.handle = IR::U32{inst.Arg(0)};
+    return TextureInst{.cbuf = addr, .inst = &inst, .block = block};
+}
+
 TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const HostTranslateInfo& host_info) {
     ConstBufferAddr addr;
     if (IsBindless(inst)) {
         g_handle_depth_limited = false;
-        const std::optional<ConstBufferAddr> track_addr{TrackCached(inst.Arg(0), env, host_info, block)};
+        const IR::Value handle{env.IsNvnHleProgram() ? ResolveRepeatedSampler(inst.Arg(0))
+                                                       : inst.Arg(0)};
+        const std::optional<ConstBufferAddr> track_addr{TrackCached(handle, env, host_info, block)};
         if (g_handle_depth_limited) {
             throw NotImplementedException("Texture handle expression exceeds supported recursion depth");
         }
 
         if (track_addr) {
             addr = *track_addr;
+            if (host_info.nvn_bindless_table && g_bindless_allowed && env.IsNvnHleProgram() &&
+                (addr.index == 0 || (addr.has_secondary && addr.secondary_index == 0)) &&
+                !IsStorageImageOpcode(IndexedInstruction(inst)) &&
+                inst.Flags<IR::TextureInstInfo>().type != TextureType::Buffer &&
+                HasGuardedMemoryWord(handle)) {
+                return BindlessSample(block, inst);
+            }
         } else {
             std::vector<u32> code;
             int budget = 4096;
             g_handle_failure = IR::Opcode::Void;
-            bool built{g_handle_programs && BuildHandleProgram(inst.Arg(0), code, budget, block)};
+            bool built{g_handle_programs && BuildHandleProgram(handle, code, budget, block)};
             if (g_handle_depth_limited) {
                 throw NotImplementedException("Texture handle expression exceeds supported recursion depth");
             }
@@ -1700,23 +1895,7 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
             if (!built) {
                 if (g_bindless_allowed && !IsStorageImageOpcode(IndexedInstruction(inst)) &&
                     (!g_bindless_emulated || EmulatedTableSamples(inst))) {
-                    return TextureInst{
-                        .cbuf = ConstBufferAddr{
-                            .index = 0,
-                            .offset = 0,
-                            .shift_left = 0,
-                            .secondary_index = 0,
-                            .secondary_offset = 0,
-                            .secondary_shift_left = 0,
-                            .dynamic_offset = {},
-                            .count = 1,
-                            .has_secondary = false,
-                            .bindless = true,
-                            .handle = IR::U32{inst.Arg(0)},
-                        },
-                        .inst = &inst,
-                        .block = block,
-                    };
+                    return BindlessSample(block, inst);
                 }
                 const std::optional<ConstBufferAddr> legacy{IR::BreadthFirstSearch(inst.Arg(0),
                     [&env, &host_info, block](const IR::Inst* candidate) {

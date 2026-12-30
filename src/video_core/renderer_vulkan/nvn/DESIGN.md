@@ -726,8 +726,12 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   stamps the storage and its pool (`write_clock`); when a storage is read and an overlapping one was
   written more recently, `ResolveOverlaps` brings the overlapping bytes over. When both lay the
   bytes out alike (same start, tile height and depth, GOB columns, level offsets, texel size:
-  same texels, other sizes or formats of the same texel size) it is a `vkCmdCopyImage`. Anything
-  else goes through the pool's bytes (`TransferOverlapBytes`, `nvn_alias_gpu.*`,
+  same texels, other sizes or formats of the same texel size) it is a `vkCmdCopyImage`. A native
+  BC texture and an unsigned integer image with exactly one texel per compressed block can also
+  exchange bytes through a single packed buffer. `PlanOverlapTransfer` checks that the full 2D
+  images have the same origin, storage size, block grid and tiling. Each copy uses the dimensions
+  of its own image. This transfer leaves coverage, eviction and writer selection unchanged.
+  Other layouts go through the pool's bytes (`TransferOverlapBytes`, `nvn_alias_gpu.*`,
   `host_shaders/nvn_alias_transfer.comp`), which is what the memory does: the block rows of both
   textures whose bytes reach the shared window (2D levels; 3D levels whole) are copied tightly into
   a scratch buffer (`vkCmdCopyImageToBuffer`, the pieces of `PlanStorageUpload` cut to those rows,
@@ -1023,6 +1027,12 @@ storage cache, imported chunks, pipelines and lowered programs, the lower cache'
 emitted bytes, the translated shader sets, shader modules and unique record bytes, and the driver
 pipeline cache bytes.
 
+Replay creates the pipeline cache once and owns it until shutdown. It runs both
+`OpenCache` and `DrawResources::OnPresent`. The cache mutex protects publication
+to diagnostic readers. Presentation accesses the cache on replay directly so
+that a heartbeat reading driver cache statistics cannot hold up the next frame
+on that mutex. Pipeline statistics and warmup still use their internal locks.
+
 **Texture holders.** Set `EDEN_NX2_NVN_MEMORY_LOG=1` or enable the storage census to include the
 detailed breakdown of texture ownership. This walks the recorder's lists and the replay's textures
 and can stall a frame. The heartbeat asks the recorder (`Recorder::PublishTextureHolders`) for every
@@ -1067,7 +1077,10 @@ buffers keep their host fallback.
 
 - `ClearTexture`: full level -> `vkCmdClearColorImage`; partial -> `vkCmdClearAttachments` inside a
   render pass with `LOAD`; integer clears use the uint union. Depth/stencil clears are not ClearTexture work
-  (draw path). The channel mask is not in the record and is not applied.
+  (draw path). The record flags carry the channel mask. Replay currently clears every channel.
+  On a 3D texture the view's base layer selects a depth slice. Add the region's Z offset and clip
+  the requested depth to the view and mip. Partial clears use a 2D array attachment over that slice
+  range. Only an entire mip can use the transfer clear on a volume.
 - `ClearBuffer`: `vkCmdFillBuffer` (4-byte aligned).
 - Buffer<->texture copies translate `row_stride`/`image_stride` to `bufferRowLength`/
   `bufferImageHeight` (per-row regions when they do not divide).
@@ -1685,6 +1698,12 @@ Games bind storage buffers at any multiple of 4 bytes, Vulkan only at multiples 
 to every offset, so the descriptor starts at the address rounded down and grows by the same bytes.
 The driver bank keeps the game's exact address and size.
 
+Pending inline updates are compared with that exact storage range. An update to the
+alignment prefix alone does not require an early flush. If an update reaches writable
+storage, replay flushes it to the pool before the draw and binds the writable range
+through the usual shadow and mirror handling. A temporary read copy would discard the
+shader's stores. The `[storage-inline]` test checks both guest memory and a later GPU copy.
+
 ## Storage shadows (`nvn_draw_shadow.cpp`, tests `compute_vulkan.cpp` "NVN storage shadow")
 
 Why: an imported pool is the guest's own memory mapped into the GPU, so shader stores and atomics into
@@ -1698,9 +1717,12 @@ Life cycle (per `DrawContext`, i.e. per NVN queue; `Shadow{pool, begin, end, buf
 
 1. **Create** (`PrepareOutsidePass` -> `ApplyShadows`, outside a pass): a candidate range is copied
    host -> shadow (`vkCmdCopyBuffer`, after the pending barrier) and bound through the shadow. The shadow
-   memory comes from `ShadowChunk`s (8 MiB device-local buffers, `InFlight::shadow`, returned to a free
-   list of 4 by the completion thread; one chunk serves a whole command buffer, offsets keep the pool
-   offset's alignment modulo 256 so uniform/storage offset limits hold).
+   memory comes from `ShadowChunk`s (device-local buffers of at least 8 MiB in `InFlight::shadow`).
+   Offsets keep the pool alignment modulo 256 for uniform and storage bindings. The completion thread
+   returns these chunks and alias transfer scratch to a shared free list of at most 32 chunks and
+   256 MiB. Buffers above 64 MiB leave the cache. Requests up to 32 MiB use only chunks of at most
+   32 MiB. Outside the limited memory policy, the free list keeps larger chunks only on device-local
+   memory. Returning one of the smaller chunks can displace a larger idle chunk when the list is full.
 2. **Live**: while it exists the shadow is the truth for `[begin, end)` and the host bytes are stale.
    Every use of the plan (`DrawPlan::ranges`: descriptor bindings, vertex/index buffers, and the indirect
    argument/count ranges `NoteExtraRead` adds) is classified (`ClassifyShadows`): a *descriptor binding

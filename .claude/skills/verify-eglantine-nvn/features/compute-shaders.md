@@ -46,7 +46,7 @@ with wrong arithmetic, memory or binding mapping.
   focused tags such as `[alias]`, `[attachment-load]`, `[inline]`, `[mirror]`,
   `[mirror-owned]`, `[mkw]`, `[mkw-vram]`, `[overlap]`, `[pipeline-lookahead]`,
   `[raw]`, `[raw-table-rebuild]`, `[rescale]`, `[shader-refresh]`,
-  `[uniform-snapshot]`. Covers
+  `[storage-inline]`, `[uniform-snapshot]`. Covers
   dispatch, indirect dispatch, push constants, driver-bank header, async
   pipeline wait, storage shadows, VRAM/mirror/raw aliases, render conditions,
   timestamps/occlusion, bindless cases, draw state and compute raw-global
@@ -88,6 +88,7 @@ with wrong arithmetic, memory or binding mapping.
 ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn][tessellation]"
 ./build/bin/tests "[nvn][compute]"
+./build/bin/tests "[nvn][storage-inline]"
 ./build/bin/tests "[nvn][shaders]"
 ./build/bin/tests "[nvn][mesh]"
 ./build/bin/tests "[nvn][ampere_exec]"
@@ -104,6 +105,10 @@ Use it when the change touches shared Ampere lowering outside `src/tests/nvn/`;
 record which tag actually ran.
 
 ## Fixtures and prerequisites
+
+`[storage-inline]` needs headless Vulkan. It runs once with host import disabled
+and once with import allowed, which can still use a mirror. Record the device's
+storage alignment when checking the twelve-byte prefix case.
 
 Compute control parsing, handle classification, container parsing, shader
 layout, raw-global tables and some driver-bank tests run without a GPU. GPU
@@ -155,6 +160,9 @@ do not build the desktop test binary.
   CPU control/classification coverage.
 
 ## Coverage status
+
+Track `[storage-inline]` separately until a device run verifies both the guest
+words and the later GPU copy with and without an open render pass.
 
 | Item | Status | Detail |
 | --- | --- | --- |

@@ -1303,8 +1303,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         return cached.ref.pool->Handle() == cached.ref.buffer;
     };
     const auto buffer_info = [&](const BufferBinding& binding, bool write, bool uniform,
-                                 const SinkSite* sink = nullptr,
-                                 CachedBuffer* slot_cache = nullptr, bool imported_only = false) {
+                                 const SinkSite* sink = nullptr, CachedBuffer* slot_cache = nullptr,
+                                 bool imported_only = false, bool storage_overlap = false) {
         const auto fallback = [&]() {
             if (write && !uniform && sink != nullptr) {
                 return VkDescriptorBufferInfo{
@@ -1404,7 +1404,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         const size_t snapshot_range = (uniform || impl.storage_snapshot) && !write && usnap.Active()
                                           ? usnap.Find(binding.address, size)
                                           : UniformSnapshotView::npos;
-        const bool overlaps = !unsized && InlineUpdatePending(binding.address, size);
+        const bool overlaps =
+            uniform ? InlineUpdatePending(binding.address, size) : storage_overlap;
         const bool misaligned = resolved && uniform && (ref.offset % 256) != 0;
         const auto check_needs_gpu_source = [&] {
             return resolved && !write && snapshot_range == UniformSnapshotView::npos &&
@@ -1430,9 +1431,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             }
         }
         bool flush_inline_to_pool = false;
-        if (overlaps && !misaligned && resolved && !write &&
-            snapshot_range == UniformSnapshotView::npos) {
-            if (!pass_open || check_needs_gpu_source()) {
+        if (overlaps && !misaligned && resolved && snapshot_range == UniformSnapshotView::npos) {
+            if (write || !pass_open || check_needs_gpu_source()) {
                 flush_inline_to_pool = true;
                 plan.flush_inline = true;
             }
@@ -1798,9 +1798,11 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         case VC::DescriptorKind::StorageBuffer: {
             for (u32 i = 0; i < count; ++i) {
                 const u32 slot = binding.slot + i;
+                const BufferBinding guest = ResolveStorageBinding(binding, i);
+                const bool overlaps =
+                    guest.size != 0 && InlineUpdatePending(guest.address, guest.size);
                 const BufferBinding resolved =
-                    AlignStorageBinding(ResolveStorageBinding(binding, i),
-                                        impl.device.GetStorageBufferAlignment());
+                    AlignStorageBinding(guest, impl.device.GetStorageBufferAlignment());
                 if (resolved.address == 0 || resolved.size == 0) {
                     LogUnboundStorage(graphics, pipe, binding, slot, resolved);
                 }
@@ -1817,11 +1819,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                     (resolved.address >> 20);
                     slot_cache = &indirect_storage_cache[key % indirect_storage_cache.size()];
                 }
-                if (reuse_bindings && slot_cache && resolved.address &&
-                    resolved.size && slot_cache->address == resolved.address &&
+                if (reuse_bindings && slot_cache && resolved.address && resolved.size &&
+                    slot_cache->address == resolved.address &&
                     slot_cache->binding_size == resolved.size && backing_matches(*slot_cache) &&
-                    slot_cache->ref.pool->backing == Pool::Backing::Imported &&
-                    !InlineUpdatePending(resolved.address, resolved.size)) {
+                    slot_cache->ref.pool->backing == Pool::Backing::Imported && !overlaps) {
                     const auto& ref = slot_cache->ref;
                     impl.NoteUse(*ref.pool, plan.flight->seq);
                     const bool shadowable = (!layout.uses_raw_global_memory || impl.try_storage_vram) &&
@@ -1837,8 +1838,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 const SinkSite site{stage, slot};
                 const bool indirect = binding.storage_source == VC::StorageSource::UniformBufferWord ||
                                       binding.storage_source == VC::StorageSource::ComputeUniformEntry;
-                append_buffer(
-                    buffer_info(resolved, binding.is_written, false, &site, slot_cache, indirect));
+                append_buffer(buffer_info(resolved, binding.is_written, false, &site, slot_cache,
+                                          indirect, overlaps));
             }
             break;
         }

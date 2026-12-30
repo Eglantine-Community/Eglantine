@@ -46,6 +46,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_settings_notice.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
 #include "video_core/renderer_vulkan/nvn/nvn_submit_policy.h"
+#include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
@@ -890,7 +891,7 @@ private:
 
     [[nodiscard]] Texture* FindTexture(u64 serial) const;
     bool ResolveRef(const VC::TextureRef& ref, Storage*& storage, std::shared_ptr<Storage>& owner,
-                    u32& level, u32& layer, std::string_view op);
+                    u32& level, u32& layer, std::string_view op, bool allow_slices = false);
     bool ResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset, std::string_view op,
                           bool flush_shadows = true, bool resolve_reports = true);
     bool MakeCopyGeometry(const Storage& s, u32 level, u32 layer, const VC::CopyRegion& region,
@@ -958,8 +959,9 @@ private:
                                const VC::CopyBufferTexturePayload& p, Pool& pool, u64 offset);
 
     void ClearTexture(const VC::ClearTexturePayload& p);
-    void ClearTexturePartial(Storage& s, u32 level, u32 layer, u32 layer_count, u32 x, u32 y,
-                             u32 width, u32 height, const VC::ClearTexturePayload& p);
+    void ClearTextureAttachment(Storage& s, VkFormat format, u32 level, u32 layer, u32 layer_count,
+                                u32 x, u32 y, u32 width, u32 height,
+                                const VC::ClearTexturePayload& p);
     void ClearBuffer(const VC::ClearBufferPayload& p);
     void CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p);
     bool ResolveAddress(u64 address, u64 size, Pool*& pool, GuestRange& range,
@@ -2261,7 +2263,7 @@ Texture* Recorder::FindTexture(u64 serial) const {
 
 bool Recorder::ResolveRef(const VC::TextureRef& ref, Storage*& storage,
                           std::shared_ptr<Storage>& owner, u32& level, u32& layer,
-                          std::string_view op) {
+                          std::string_view op, bool allow_slices) {
     Texture* texture = FindTexture(ref.serial);
     if (!texture) {
         Failed(op, fmt::format("unknown texture {:#x}", ref.serial));
@@ -2279,7 +2281,9 @@ bool Recorder::ResolveRef(const VC::TextureRef& ref, Storage*& storage,
     storage = owner.get();
     level = ref.level;
     layer = ref.layer;
-    if (level >= storage->levels || layer >= storage->layers) {
+    const bool volume = allow_slices && storage->type == VK_IMAGE_TYPE_3D;
+    if (level >= storage->levels ||
+        layer >= (volume ? Mip(storage->extent.depth, level) : storage->layers)) {
         Failed(op, fmt::format("texture {:#x} level {} layer {} out of range", ref.serial, level,
                                layer));
         return false;
@@ -5638,6 +5642,60 @@ bool PlanOverlapCopy(const Storage& source, const Storage& destination, OverlapC
     return true;
 }
 
+bool PlanOverlapTransfer(const Storage& source, const Storage& destination, OverlapCopyPlan& out) {
+    if (PlanOverlapCopy(source, destination, out)) {
+        return true;
+    }
+    const bool src_bc = VideoCore::Surface::IsPixelFormatBCn(source.host.pixel_format);
+    const bool dst_bc = VideoCore::Surface::IsPixelFormatBCn(destination.host.pixel_format);
+    if (src_bc == dst_bc || source.pool_serial != destination.pool_serial ||
+        source.pool_offset != destination.pool_offset ||
+        source.layout.size != destination.layout.size ||
+        source.desc.maxwell_gob_layout != destination.desc.maxwell_gob_layout) {
+        return false;
+    }
+    const auto eligible = [](const Storage& s) {
+        return s.image && s.type == VK_IMAGE_TYPE_2D && s.levels == 1 && s.layers == 1 &&
+               s.samples == VK_SAMPLE_COUNT_1_BIT && s.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
+               s.extent.width == s.desc.width && s.extent.height == s.desc.height &&
+               s.extent.depth == 1 &&
+               !s.sparse && (s.desc.flags & TexFlag::Sparse) == 0 && !IsLinearStorage(s.desc) &&
+               !s.host.needs_transcode && !s.host.bc_standin && !s.host.guest_layout_differs;
+    };
+    if (!eligible(source) || !eligible(destination)) {
+        return false;
+    }
+    const Storage& bc = src_bc ? source : destination;
+    const Storage& words = src_bc ? destination : source;
+    const BlockInfo block = FormatBlockInfo(bc.desc.format);
+    const BlockInfo word = FormatBlockInfo(words.desc.format);
+    if (block.width != 4 || block.height != 4 || (block.bytes != 8 && block.bytes != 16) ||
+        word.width != 1 || word.height != 1 || word.bytes != block.bytes ||
+        words.host.format != SameSizeUintFormat(block.bytes) ||
+        words.extent.width * block.width != bc.extent.width ||
+        words.extent.height * block.height != bc.extent.height ||
+        TextureLevelGobs(source.desc, 0) != TextureLevelGobs(destination.desc, 0)) {
+        return false;
+    }
+    u32 src_h, src_d, dst_h, dst_d;
+    TextureLevelTiles(source.desc, 0, src_h, src_d);
+    TextureLevelTiles(destination.desc, 0, dst_h, dst_d);
+    if (src_h != dst_h || src_d != dst_d) {
+        return false;
+    }
+
+    const auto region = [](const Storage& s) {
+        return VkBufferImageCopy{
+            .imageSubresource{.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1},
+            .imageExtent = s.extent,
+        };
+    };
+    out.kind = OverlapCopyPlan::Kind::BufferCopy;
+    out.buffer_levels = {{.src_region = region(source), .dst_region = region(destination)}};
+    out.scratch_bytes = static_cast<u64>(words.extent.width) * words.extent.height * block.bytes;
+    return true;
+}
+
 bool DenseStorageByteSpan(const Storage& s, u64& dense_begin, u64& dense_end) {
     if (s.samples != VK_SAMPLE_COUNT_1_BIT || s.host.needs_transcode || s.host.bc_standin ||
         std::popcount(static_cast<u32>(s.aspect)) != 1) {
@@ -5871,7 +5929,7 @@ void Recorder::ResolveOverlaps(Storage& s) {
         size_t j = i + 1;
         while (j < kept.size()) {
             OverlapCopyPlan tmp;
-            if (PlanOverlapCopy(*kept[j], s, tmp)) {
+            if (PlanOverlapTransfer(*kept[j], s, tmp)) {
                 break;
             }
             ++j;
@@ -5906,7 +5964,7 @@ bool Recorder::TransferOverlap(Storage& source, Storage& destination) {
         return false;
     }
     OverlapCopyPlan plan;
-    if (!PlanOverlapCopy(source, destination, plan)) {
+    if (!PlanOverlapTransfer(source, destination, plan)) {
         return false;
     }
     if (plan.kind == OverlapCopyPlan::Kind::ImageCopy) {
@@ -6505,7 +6563,7 @@ void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
     std::shared_ptr<Storage> owner;
     u32 level{};
     u32 ref_layer{};
-    if (!ResolveRef(p.texture, storage, owner, level, ref_layer, "ClearTexture")) {
+    if (!ResolveRef(p.texture, storage, owner, level, ref_layer, "ClearTexture", true)) {
         return;
     }
     Storage& s = *storage;
@@ -6535,35 +6593,52 @@ void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
                            ? (std::min)(static_cast<u32>(p.region.height), extent.height - y)
                            : extent.height - y;
     const bool is_3d = s.type == VK_IMAGE_TYPE_3D;
+    const u32 layers = is_3d ? extent.depth : s.layers;
     u32 first_layer = ref_layer;
     u32 layer_count = 1;
-    u32 z = 0;
-    u32 depth = 1;
     if (is_3d) {
-        z = static_cast<u32>((std::max)(p.region.z, 0));
-        if (z >= extent.depth) {
-            Failed("ClearTexture", "slice outside the texture");
+        const u32 slices =
+            RenderTargetLayerCount(p.layer_count != 0, p.layer_count, ref_layer, extent.depth);
+        const u32 z = static_cast<u32>((std::max)(p.region.z, 0));
+        if (z >= slices) {
+            Failed("ClearTexture", "slice outside the texture view");
             return;
         }
-        depth = p.region.depth > 0 ? (std::min)(static_cast<u32>(p.region.depth), extent.depth - z)
-                                   : extent.depth - z;
+        first_layer += z;
+        layer_count = p.region.depth > 0 ? (std::min)(static_cast<u32>(p.region.depth), slices - z)
+                                         : slices - z;
     } else if (p.layer_count != 0) {
         layer_count = p.layer_count;
     } else {
         first_layer = ref_layer + static_cast<u32>((std::max)(p.region.z, 0));
         layer_count = p.region.depth > 0 ? static_cast<u32>(p.region.depth) : 1u;
     }
-    if (first_layer >= s.layers) {
+    if (first_layer >= layers) {
         Failed("ClearTexture", "layer out of range");
         return;
     }
-    layer_count = (std::min)(layer_count, s.layers - first_layer);
+    layer_count = (std::min)(layer_count, layers - first_layer);
 
+    const bool all_layers = first_layer == 0 && layer_count == layers;
     const bool full_level = x == 0 && y == 0 && width == extent.width && height == extent.height &&
-                            (!is_3d || (z == 0 && depth == extent.depth));
-    const bool everything = full_level && s.levels == 1 && layer_count == s.layers;
-    EnsureContentsAs("ClearTexture", s, everything);
-    if (full_level) {
+                            (!is_3d || all_layers);
+    const bool everything = full_level && s.levels == 1 && all_layers;
+    VkFormat clear_format = s.host.format;
+    if (const Texture* texture = FindTexture(p.texture.serial);
+        texture && texture->host.format != s.host.format && s.type == VK_IMAGE_TYPE_2D &&
+        (s.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0 &&
+        (s.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0 && !s.host.needs_transcode) {
+        const HostFormat& view = texture->host;
+        const u32 bytes = Debug::PixelBytes(s.host.format, VK_IMAGE_ASPECT_COLOR_BIT);
+        if (view.attachable && !view.depth && !view.stencil && !view.needs_transcode &&
+            bytes != 0 && bytes == Debug::PixelBytes(view.format, VK_IMAGE_ASPECT_COLOR_BIT)) {
+            clear_format = view.format;
+        }
+    }
+    if (!EnsureContentsAs("ClearTexture", s, everything)) {
+        return;
+    }
+    if (full_level && clear_format == s.host.format) {
         PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
         VkClearColorValue color{};
         if (p.is_integer) {
@@ -6592,29 +6667,31 @@ void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
         MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         return;
     }
-    if (is_3d) {
-        Unsupported("ClearTexture", "partial clear of a 3D texture");
+    if (is_3d && (s.create_flags & VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT) == 0) {
+        Unsupported("ClearTexture", "3D image does not support 2D slice views");
         return;
     }
-    ClearTexturePartial(s, level, first_layer, layer_count, x, y, width, height, p);
+    ClearTextureAttachment(s, clear_format, level, first_layer, layer_count, x, y, width, height,
+                           p);
 }
 
-void Recorder::ClearTexturePartial(Storage& s, u32 level, u32 layer, u32 layer_count, u32 x, u32 y,
-                                   u32 width, u32 height, const VC::ClearTexturePayload& p) {
+void Recorder::ClearTextureAttachment(Storage& s, VkFormat format, u32 level, u32 layer,
+                                      u32 layer_count, u32 x, u32 y, u32 width, u32 height,
+                                      const VC::ClearTexturePayload& p) {
     if (!s.host.attachable) {
         Unsupported("ClearTexture", "partial clear of a texture that cannot be a render target");
         return;
     }
-    if (s.pending_unrestricted_formats || !s.FormatListAllows(s.host.format)) {
+    if (s.pending_unrestricted_formats || !s.FormatListAllows(format)) {
         if (!UpgradeImageCaps(s, false, true)) {
             return;
         }
     }
-    auto pass_it = impl.clear_render_passes.find(s.host.format);
+    auto pass_it = impl.clear_render_passes.find(format);
     if (pass_it == impl.clear_render_passes.end()) {
         const VkAttachmentDescription attachment{
             .flags = 0,
-            .format = s.host.format,
+            .format = format,
             .samples = VK_SAMPLE_COUNT_1_BIT,
             .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
             .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
@@ -6641,7 +6718,7 @@ void Recorder::ClearTexturePartial(Storage& s, u32 level, u32 layer, u32 layer_c
         };
         pass_it =
             impl.clear_render_passes
-                .emplace(s.host.format, impl.device.GetLogical().CreateRenderPass({
+                .emplace(format, impl.device.GetLogical().CreateRenderPass({
                                             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
                                             .pNext = nullptr,
                                             .flags = 0,
@@ -6667,7 +6744,7 @@ void Recorder::ClearTexturePartial(Storage& s, u32 level, u32 layer, u32 layer_c
         .flags = 0,
         .image = *s.image,
         .viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY,
-        .format = s.host.format,
+        .format = format,
         .components{},
         .subresourceRange{
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -6913,18 +6990,12 @@ void Recorder::CopyBufferToTexture(const VC::CopyBufferTexturePayload& p) {
         return;
     }
     Storage& s = *storage;
-    if (s.host.guest_layout_differs) {
-        impl.stats.depth_upload_unsupported.fetch_add(1, std::memory_order_relaxed);
-        Unsupported("CopyBufferToTexture",
-                    "depth/stencil texel layout differs between guest and host");
-        return;
-    }
     Pool* pool{};
     u64 offset{};
     if (!ResolvePoolRange(p.buffer, 1, pool, offset, "CopyBufferToTexture")) {
         return;
     }
-    if (s.host.needs_transcode) {
+    if (s.host.needs_transcode || s.host.guest_layout_differs) {
         DecodeBufferToTexture(s, level, layer, p, *pool, offset);
         return;
     }
@@ -6961,6 +7032,12 @@ bool Recorder::DecodeBufferToTexture(Storage& s, u32 level, u32 layer,
                                      const VC::CopyBufferTexturePayload& p, Pool& pool,
                                      u64 offset) {
     const BlockInfo block = FormatBlockInfo(s.desc.format);
+    const auto depth_upload = PlanPackedDepthUpload(s.host, block);
+    if (s.host.guest_layout_differs && (!depth_upload || s.samples != VK_SAMPLE_COUNT_1_BIT)) {
+        impl.stats.depth_upload_unsupported.fetch_add(1, std::memory_order_relaxed);
+        Unsupported("CopyBufferToTexture", "unsupported depth/stencil layout or sample count");
+        return false;
+    }
     if (!block.bytes || s.samples != VK_SAMPLE_COUNT_1_BIT) {
         Unsupported("CopyBufferToTexture", "multisampled or layout-less compressed texture");
         return false;
@@ -7053,11 +7130,20 @@ bool Recorder::DecodeBufferToTexture(Storage& s, u32 level, u32 layer,
                         static_cast<size_t>(row_bytes));
         }
     }
-    const u64 out_size = static_cast<u64>(width) * height * slices * DecodedTexelBytes(s.host);
+    const u64 texels = u64{width} * height * slices;
+    const u64 out_size = depth_upload ? depth_upload->StagingSize(texels)
+                                      : texels * DecodedTexelBytes(s.host);
     const StagingRange staging = AllocStaging(out_size, 64);
     const auto begin = std::chrono::steady_clock::now();
-    DecodeBlocks(s.host, block, blocks, width, height, slices,
-                 std::span<u8>{staging.pointer, static_cast<size_t>(out_size)});
+    const std::span<u8> output{staging.pointer, static_cast<size_t>(out_size)};
+    if (depth_upload) {
+        if (!depth_upload->Unpack(blocks, output)) {
+            Failed("CopyBufferToTexture", "invalid packed depth/stencil byte count");
+            return false;
+        }
+    } else {
+        DecodeBlocks(s.host, block, blocks, width, height, slices, output);
+    }
     impl.stats.decode_ns.fetch_add(
         static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                              std::chrono::steady_clock::now() - begin)
@@ -7108,7 +7194,17 @@ bool Recorder::DecodeBufferToTexture(Storage& s, u32 level, u32 layer,
         .imageOffset = {static_cast<s32>(x), static_cast<s32>(y), static_cast<s32>(is_3d ? z : 0)},
         .imageExtent = {width, height, is_3d ? slices : 1u},
     };
-    Cmd().CopyBufferToImage(staging.buffer, *s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+    if (depth_upload && depth_upload->stencil) {
+        auto stencil = region;
+        stencil.imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+        stencil.bufferOffset += depth_upload->StencilOffset(texels);
+        const std::array regions{region, stencil};
+        Cmd().CopyBufferToImage(staging.buffer, *s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                regions);
+    } else {
+        Cmd().CopyBufferToImage(staging.buffer, *s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                region);
+    }
     MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     return true;
 }

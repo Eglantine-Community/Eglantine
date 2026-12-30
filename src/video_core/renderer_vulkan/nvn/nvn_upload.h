@@ -7,6 +7,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -37,8 +38,29 @@ struct UploadPiece {
     }
 };
 
+struct PackedDepthUpload {
+    u32 input_bytes{};
+    u32 depth_bytes{};
+    bool depth_high{};
+    bool float_depth{};
+    bool stencil{};
+
+    [[nodiscard]] u64 StencilOffset(u64 texels) const {
+        return Common::AlignUp(texels * depth_bytes, u64{4});
+    }
+
+    [[nodiscard]] u64 StagingSize(u64 texels) const {
+        return stencil ? StencilOffset(texels) + texels : texels * depth_bytes;
+    }
+
+    [[nodiscard]] bool Unpack(std::span<const u8> packed, std::span<u8> staging) const;
+};
+
+[[nodiscard]] std::optional<PackedDepthUpload> PlanPackedDepthUpload(const HostFormat& host,
+                                                                    BlockInfo block);
+
 struct UploadPlan {
-    enum class Decode : u8 { None, Astc, Bcn };
+    enum class Decode : u8 { None, Astc, Bcn, PackedDepth };
 
     std::vector<UploadPiece> pieces;
     u64 staging_size{};
@@ -46,6 +68,7 @@ struct UploadPlan {
     Decode decode{Decode::None};
     VkImageAspectFlags aspect{VK_IMAGE_ASPECT_COLOR_BIT};
     const char* unsupported{nullptr};
+    std::optional<PackedDepthUpload> packed_depth;
 };
 
 struct UploadStats {

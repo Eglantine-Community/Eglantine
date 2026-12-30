@@ -53,6 +53,15 @@ The adapter exposes tools including `status`, `screenshot`, `log_tail`, `log_fil
 
 `status` reports `presents`, the number of guest presents since the game booted: `nx2:vi2` presents on the emulated GPU and successful NVN window presents on VTX-HLE. It counts frames the game handed to the display, not frames the window showed, so it keeps counting while the window is hidden; `fps` is measured from it over `fps_window_ms`, and `input` and `input_sequence` step on it. `vtx_hle` is true once the game booted on VTX-HLE (its replay context exists or its NVN hooks run), `vtx_hle_hooks` only while the hooks run, and `graphics_path` (`vtx_hle`, `emulated` or `none`) is where `capture_frame` and `read_gpu_memory` go now. `unrestored` lists the live changes the adapter's ledger still holds for this game run (see [Live-change ledger and freeze guard](#live-change-ledger-and-freeze-guard)).
 
+A Switch 2 title may supply its NVN driver through a secondary SDK module.
+When the usual `sdk` file is absent, the loader checks for a standalone bootstrap
+in `main` and then looks for the first `subsdk0` through `subsdk9` that exports
+both the bootstrap and graphics initialization functions in executable code.
+An import alone does not qualify. The layout and load passes use the same module
+so the reserved memory matches the location of the bridge. Use `vtx_hle_hooks`
+and `graphics_path` after the first present to verify the route. The
+`[sdk_provider]` tests exercise selection and reservation.
+
 `screenshot` works while the window is hidden or minimized. The emulated GPU renders the guest layers into the requested size with the window's scaling filter; VTX-HLE reads back the presented picture and scales it. If no frame is presented within `timeout_s`, the call fails and withdraws the request, so the next call is not refused as pending. If the renderer already took the request, the call says so and the renderer clears it when its readback finishes. A readback the renderer cannot complete (a failed screenshot render, a VTX-HLE present whose GPU work did not complete, or a picture that cannot be converted) fails the call with that reason instead of returning a black image. `inline: false` with `save: true` returns only the saved path.
 
 `astc_fusion` answers with the same fields on every path: `supported`, `enabled` (`null` when unknown), `requested`, `applied`, `queued`, `marked_for_refresh` and `graphics_path`, plus a `note` when nothing applied (VTX-HLE active, no frame within `timeout_s` so the request stays queued, or no GPU support). `enable` must be a boolean.
