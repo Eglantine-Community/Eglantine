@@ -9677,7 +9677,7 @@
         "src/yuzu/configuration/configure_galaxy_mouse.h"
       ],
       "owners": [],
-      "source_hash": "7c25e126e1c0e46437fe0265659543beb6717a3d10509fda26fc9820b2778c80"
+      "source_hash": "3ced833d6175a89db2100678812a36f451a02824be0631eee271b4653b4d7d53"
     },
     "src/yuzu/configuration/configure_galaxy_mouse.h": {
       "summary": "configure galaxy mouse desktop frontend declarations. Types: ConfigureGalaxyMouse.",
@@ -9686,7 +9686,7 @@
         "src/yuzu/configuration/configure_galaxy_mouse.cpp"
       ],
       "owners": [],
-      "source_hash": "fdd96c56751beb5e89f3c1ea37bfefcb2746fad4b86b1ef72d84e4110c99da14"
+      "source_hash": "390e901cb2fea678ffd036cce883a686f95e749e8724461f5543d5a8ae608abb"
     },
     "src/yuzu/configuration/configure_general.cpp": {
       "summary": "configure general desktop frontend implementation. Types: ConfigurationShared, ConfigureGeneral, Settings.",

@@ -31,6 +31,9 @@ public:
 
     void ApplyConfiguration();
 
+protected:
+    void changeEvent(QEvent* event) override;
+
 private:
     void BuildUi();
     void LoadFromConfig(Common::Input::GalaxyMouseConfig cfg);
@@ -38,6 +41,7 @@ private:
     void LiveSync();
     void BeginBind(Common::Input::GalaxySwapTarget target);
     void RefreshHardwareBadges();
+    void UpdateWarningStyle();
     void CopyToOtherGalaxyTitle();
     void ResetDefaults();
 
