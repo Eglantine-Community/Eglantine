@@ -567,6 +567,66 @@ and 45.18 and 45.48 over the last 720 presents. Both had a median of about
 46 game FPS in that interval. This change removes repeated checks without
 a clear gameplay speedup.
 
+### Direct NVN returns on ScarletNX
+
+ScarletNX resumes at the instruction following an NVN supervisor call.
+It can run an approved handler inline when that instruction returns to
+the caller. Previously, functions resolved during play still had the
+indirect branch used to call the original SDK. The bridge now writes
+direct returns to the unallocated HLE slots before guest code runs.
+It keeps allocation lazy, so the order and addresses of the functions
+stay the same. Calls outside the direct list still use normal dispatch.
+The original SDK exports, return trampoline, counting modes and save-state
+sessions keep their existing layouts. The `[nvn-direct]` test compares
+guest bytes with the compiler's copy and checks the slot map after restore.
+
+Two instrumented Hyrule Field runs sampled complete two-second windows
+covering 20 seconds of steady play each. Calls leaving ScarletNX fell
+from about 12,508 to 1,235 per present. Direct calls rose from 500 to
+11,758. Scalar calls remained near 6,800.
+
+Four separate runs without the call timers used the 7840HS and RTX 4060
+Laptop, Low accuracy, 1x resolution, BC compression, automatic host
+imports and the same warm multithreaded AOT profile. The benchmark used
+a 5,600 MiB memory pressure threshold. Both builds imported the 88 MiB
+pool in every run. Each run covered five 240-present sweeps.
+
+| Build in A-B-B-A order | Presents/s | Steady presents/s | Median game FPS | Guest CPU ms/present | Guest instructions per present (millions) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original A | 38.25 | 43.28 | 41.96 | 88.32 | 246.33 |
+| Direct returns B | 40.93 | 46.45 | 45.90 | 81.75 | 234.50 |
+
+Both pairs favored direct returns. Steady throughput increased by 7.3%.
+Guest CPU time sums the emulated core threads after the first sweep.
+GPU busy time averaged 14.83 and 14.99 ms per present. The second direct
+run had more memory throttling and page faults than the other three.
+
+### Hyrule Field at two scene resolutions
+
+On the Ryzen 7 7840HS and RTX 4060 Laptop, a single build ran Hyrule Field
+at full, half, half and full scale. The render log confirmed the active
+scene dimensions for each run. The four trials used automatic imports,
+BC compression, Low accuracy, a copy of the same warm ScarletNX AOT profile
+and a 6,340 MiB memory pressure threshold. All four imported the 88 MiB pool.
+Each trial covered five 240-present camera sweeps. Steady measurements
+exclude the first sweep.
+
+| Scene dimensions | Presents/s | Steady presents/s | Median game FPS | GPU use | GPU busy ms/present |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1920 by 1080 | 40.05 | 44.41 | 43.87 | 64.5% | 15.09 |
+| 960 by 540 | 40.59 | 43.35 | 43.83 | 52.75% | 12.79 |
+
+Reducing the pixel count by 75% saved 2.30 ms of GPU work per present.
+The game rate barely changed. The CPU limited throughput in this test.
+One half-scale run also had 328 memory throttling events during steady
+play. None of the 3,840 steady frame intervals met the 16.67 ms target.
+
+In a separate full-scale trace, GPU work occupied 15.72 ms of a 21.97 ms
+interval on average. Gaps between segments of the same submission added
+2.08 ms. In 492 of 717 intervals those two components together exceeded
+the 60 FPS budget. Improving guest execution also needs to bring GPU work
+to the driver earlier. The GPU time and guest thread times overlap.
+
 ### Module memory during AOT
 
 The NSO loader reserves the page-aligned image once, checks segment bounds

@@ -33,6 +33,8 @@
 
 #include "common/common_funcs.h"
 #include "common/game_ids.h"
+#include "common/scope_exit.h"
+#include "common/settings.h"
 #include "common/switches.h"
 #include "core/core.h"
 #include "core/file_sys/vfs/vfs_vector.h"
@@ -44,6 +46,7 @@
 #include "core/hle/nvn/dynsym.h"
 #include "core/hle/nvn/thunk_encoding.h"
 #include "core/loader/nso.h"
+#include "core/savestate/enabled.h"
 #include "tests/nvn/hle_rig.h"
 #include "tests/temp_path.h"
 
@@ -940,6 +943,96 @@ TEST_CASE("NVN bridge: HLE GetProcAddress resolves names from x1", "[nvn][bridge
     REQUIRE(fx.Call(get_proc));
     const u32 own = static_cast<u32>((fx.port.ctx.r[0] - RegionBase) / 16);
     REQUIRE(fx.bridge->GetSlotKind(own) == SlotKind::HleProcAddress);
+}
+
+TEST_CASE("NVN lazy HLE calls keep their slot numbers and return through the guest link register",
+          "[nvn][bridge][nvn-direct]") {
+    constexpr std::array<std::string_view, 4> names{
+        "nvnBufferInitialize", "nvnCommandBufferBindTexturesDeferred", "nvnQueueFinish",
+        "nvnBootstrapLoader"};
+    enum class Mode { Direct, Disabled, Census, Threads, Saves, OtherBackend };
+    const auto mode = GENERATE(Mode::Direct, Mode::Disabled, Mode::Census, Mode::Threads,
+                               Mode::Saves, Mode::OtherBackend);
+    const Config config{.census = mode == Mode::Census,
+                        .hle = true,
+                        .thread_dump = mode == Mode::Threads,
+                        .direct_calls = mode != Mode::Disabled};
+    const bool previous_saves = Core::SaveState::Enabled();
+    const auto previous_backend = Settings::values.cpu_backend.GetValue();
+    SCOPE_EXIT {
+        Core::SaveState::Detail::g_enabled = previous_saves;
+        Settings::values.cpu_backend.SetValue(previous_backend);
+    };
+    Core::SaveState::Detail::g_enabled = mode == Mode::Saves;
+    Settings::values.cpu_backend.SetValue(mode == Mode::OtherBackend ? Settings::CpuBackend::Dynarmic
+                                                                      : Settings::CpuBackend::ScarletNx);
+    CAPTURE(mode);
+    BridgeFixture fx{config, "lazy-direct", {}};
+    fx.bridge->SetFunctionNames(names);
+    fx.bridge->SetBackendProbe(&BackendAvailable);
+    for (u32 id = 0; id < 3; ++id) {
+        fx.bridge->RegisterHle(id, &IncrementBody);
+    }
+    const auto prepare = [&] {
+        fx.image = MakeSdkImage(BridgeFixture::DefaultSymbols());
+        fx.hooks = fx.bridge->PrepareSdk({fx.image, SyntheticRegionOffset, LoadBase, "synthetic"});
+        fx.bridge->Activate(&fx.owner, RegionBase, TitleId);
+    };
+    prepare();
+    const u32 first = fx.bridge->AllocatedSlots();
+    REQUIRE(first == fx.hooks);
+    REQUIRE(first == 4);
+    const u32 bootstrap = FindSlot(*fx.bridge, "nvnBootstrapLoader");
+    const auto check_code = [&](u32 slot, const std::array<u32, 4>& expected) {
+        std::array<u32, 4> words{};
+        std::memcpy(words.data(), fx.image.data() + SyntheticRegionOffset + Thunk::SlotOffset(slot),
+                    sizeof(words));
+        CHECK(words == expected);
+        CHECK(fx.bridge->SlotCode(slot) == words);
+    };
+    check_code(bootstrap, Thunk::SlotWords(bootstrap));
+    check_code(Thunk::ReturnSlot, Thunk::SlotWords(Thunk::ReturnSlot));
+    const auto resolve = [&](u32 id) {
+        fx.port.PutString(NamePointer, std::string{names[id]});
+        fx.port.ctx.r[0] = NamePointer;
+        REQUIRE(fx.Call(bootstrap));
+        return fx.port.ctx.r[0];
+    };
+    for (u32 id : {1u, 0u, 2u}) {
+        const u32 slot = fx.bridge->AllocatedSlots();
+        REQUIRE(fx.bridge->GetSlotKind(slot) == SlotKind::Free);
+        check_code(slot, mode == Mode::Direct ? Thunk::DirectSlotWords(slot) : Thunk::SlotWords(slot));
+        const u64 address = resolve(id);
+        REQUIRE(address == RegionBase + Thunk::SlotOffset(slot));
+        REQUIRE(resolve(id) == address);
+        REQUIRE(fx.bridge->AllocatedSlots() == slot + 1);
+        const u32 svc = Thunk::SvcBase + slot;
+        Context ctx{};
+        ctx.pc = address;
+        CHECK_FALSE(fx.bridge->TryDispatchDirect(fx.system, &fx.owner, svc, ctx));
+        ctx.pc += sizeof(u32);
+        CHECK_FALSE(fx.bridge->TryDispatchDirect(fx.system, nullptr, svc, ctx));
+        if (mode == Mode::Direct && id != 2) {
+            REQUIRE(fx.bridge->TryDispatchDirect(fx.system, &fx.owner, svc, ctx));
+            CHECK(ctx.r[0] == 1000);
+        } else {
+            if (config.CountCalls() || !config.direct_calls || id == 2) {
+                CHECK_FALSE(fx.bridge->TryDispatchDirect(fx.system, &fx.owner, svc, ctx));
+            }
+            fx.port.ctx.r[0] = 3;
+            REQUIRE(fx.Call(slot));
+            CHECK(fx.port.ctx.r[0] == 1003);
+            CHECK(fx.port.ctx.pc == fx.port.ctx.lr);
+        }
+    }
+    const auto saved = fx.bridge->CaptureSaveState();
+    prepare();
+    REQUIRE(fx.bridge->AllocatedSlots() == first);
+    REQUIRE(fx.bridge->CheckFreshSaveState(saved.next_slot, saved.slots, saved.binding_queues).empty());
+    REQUIRE(fx.bridge->RestoreSaveState(&fx.system, saved.next_slot, saved.slots));
+    CHECK(resolve(0) == RegionBase + Thunk::SlotOffset(first + 1));
+    CHECK(resolve(1) == RegionBase + Thunk::SlotOffset(first));
+    CHECK(fx.bridge->AllocatedSlots() == saved.next_slot);
 }
 
 TEST_CASE("NVN bridge: HLE without a Vulkan backend installs nothing", "[nvn][bridge]") {
