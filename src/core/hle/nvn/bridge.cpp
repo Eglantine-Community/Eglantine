@@ -17,6 +17,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/switches.h"
+#include "common/thread.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
@@ -1449,6 +1450,7 @@ bool Bridge::WriteReports(u64 frames, bool final_report) {
 }
 
 void Bridge::ReporterLoop(std::stop_token token) {
+    Common::SetCurrentThreadName("NvnReporter");
     const auto interval = std::chrono::seconds{std::max(1u, config.report_interval_seconds)};
     while (!token.stop_requested()) {
         {

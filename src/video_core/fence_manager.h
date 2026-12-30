@@ -349,7 +349,7 @@ private:
         Common::SetCurrentThreadName("GPUFencingThread");
         Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
         Common::SetCurrentThreadToPerformanceCores();
-        Common::PinCurrentThread(Common::PinnedRole::GuestCore);
+        Common::PinCurrentThread(Common::PinnedRole::GpuWorker);
 
         static const size_t MaxBatch = [] {
             const char* value = Common::Switch::Get("EDEN_NX2_FENCE_BATCH");

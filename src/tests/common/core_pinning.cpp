@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Adapted from https://github.com/zortos293/Lichii/commit/25f1beb3c9446c4de0f8f2c14dd4c2723cba4aeb
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -136,6 +141,139 @@ TEST_CASE("NVN thread planning needs eight fast cores behind one cache", "[core_
     CHECK(plan.encode == std::vector<u32>{11});
 }
 
+namespace {
+
+std::vector<Common::LogicalProcessor> Ccds(const std::vector<u32>& sizes, u32 threads = 2) {
+    std::vector<Common::LogicalProcessor> processors;
+    u32 cores = 0;
+    for (const u32 size : sizes) {
+        cores += size;
+    }
+    for (u32 thread = 0; thread < threads; ++thread) {
+        u32 core = 0;
+        for (u32 ccd = 0; ccd < sizes.size(); ++ccd) {
+            for (u32 i = 0; i < sizes[ccd]; ++i, ++core) {
+                processors.push_back(
+                    {thread * cores + core, ccd * 8 + i, 1, ccd, 32768, threads * sizes[ccd]});
+            }
+        }
+    }
+    return processors;
+}
+
+bool IsSplit(const std::vector<Common::LogicalProcessor>& processors) {
+    const Common::GpuThreadPinning plan = Common::PlanSplitCcdPinning(processors);
+    const bool split = !plan.guest_cores.empty();
+    CHECK(plan.front.empty() == !split);
+    CHECK(plan.gpu_worker.empty() == !split);
+    return split;
+}
+
+}
+
+TEST_CASE("Two CCDs of six cores split GPU threads and guest cores", "[core_pinning]") {
+    const auto processors = Ccds({6, 6});
+    const Common::GpuThreadPinning plan = Common::PlanSplitCcdPinning(processors);
+    CHECK(plan.performance_cores == 12);
+    CHECK(plan.domain_cores == 6);
+    CHECK(plan.render_core_dedicated);
+    CHECK(plan.front == std::vector<u32>{1, 13});
+    CHECK(plan.back == std::vector<u32>{2, 14});
+    CHECK(plan.render == std::vector<u32>{3, 15});
+    CHECK(plan.gpu_worker == std::vector<u32>{0, 12, 4, 16, 5, 17});
+    CHECK(plan.guest == std::vector<u32>{6, 18, 7, 19, 8, 20, 9, 21, 10, 22, 11, 23});
+    REQUIRE(plan.guest_cores.size() == 6);
+    for (u32 core = 0; core < 6; ++core) {
+        CHECK(plan.guest_cores[core] == std::vector<u32>{6 + core, 18 + core});
+    }
+    CHECK(Common::PlanNvnThreadPinning(processors).guest.empty());
+}
+
+TEST_CASE("The split plan needs two equal CCDs with all twelve cores", "[core_pinning]") {
+    CHECK(IsSplit(Ccds({6, 6})));
+    CHECK_FALSE(IsSplit({}));
+    const std::vector<std::vector<u32>> others{{6},    {8},    {4, 4},       {8, 8},
+                                               {4, 8}, {6, 8}, {6, 6, 6, 6}, {3, 3, 3, 3}};
+    for (const std::vector<u32>& sizes : others) {
+        CHECK_FALSE(IsSplit(Ccds(sizes)));
+    }
+    auto processors = Ccds({6, 6});
+    SECTION("limited to some of the cores") {
+        std::erase_if(processors, [](const auto& processor) { return processor.id % 12 == 11; });
+        CHECK_FALSE(IsSplit(processors));
+        std::erase_if(processors, [](const auto& processor) { return processor.id % 12 >= 6; });
+        CHECK_FALSE(IsSplit(processors));
+    }
+    SECTION("limited to six cores of each larger CCD") {
+        processors = Ccds({8, 8});
+        std::erase_if(processors, [](const auto& processor) { return processor.core % 8 >= 6; });
+        REQUIRE(processors.size() == 24);
+        CHECK_FALSE(IsSplit(processors));
+    }
+    SECTION("limited to one processor of each core") {
+        std::erase_if(processors, [](const auto& processor) { return processor.id >= 12; });
+        CHECK_FALSE(IsSplit(processors));
+    }
+    SECTION("without SMT") {
+        const Common::GpuThreadPinning plan = Common::PlanSplitCcdPinning(Ccds({6, 6}, 1));
+        CHECK(plan.back == std::vector<u32>{2});
+        REQUIRE(plan.guest_cores.size() == 6);
+        CHECK(plan.guest_cores[5] == std::vector<u32>{11});
+    }
+    SECTION("one CCD with more cache") {
+        for (auto& processor : processors) {
+            processor.cache_size = processor.cache_domain == 0 ? 98304 : 32768;
+        }
+        CHECK_FALSE(IsSplit(processors));
+    }
+    SECTION("cache unknown") {
+        for (auto& processor : processors) {
+            processor.cache_size = 0;
+        }
+        CHECK_FALSE(IsSplit(processors));
+    }
+    SECTION("one CCD of slower cores") {
+        for (auto& processor : processors) {
+            processor.efficiency_class = processor.cache_domain == 0 ? 1 : 0;
+        }
+        CHECK_FALSE(IsSplit(processors));
+    }
+    SECTION("two packages") {
+        for (auto& processor : processors) {
+            processor.core |= processor.cache_domain << 16;
+        }
+        CHECK_FALSE(IsSplit(processors));
+    }
+}
+
+TEST_CASE("NVN thread planning stays inside a restricted CPU mask", "[core_pinning]") {
+    auto processors = Ccds({8});
+    std::erase_if(processors, [](const auto& processor) { return processor.id >= 8; });
+    const Common::NvnThreadPinning plan = Common::PlanNvnThreadPinning(processors);
+    REQUIRE(plan.guest.size() == Common::NvnGuestCoreThreads);
+    CHECK(plan.guest.front() == std::vector<u32>{0});
+    CHECK(plan.replay == std::vector<u32>{6});
+    CHECK(plan.encode == std::vector<u32>{7});
+    std::erase_if(processors, [](const auto& processor) { return processor.id == 3; });
+    CHECK(Common::PlanNvnThreadPinning(processors).guest.empty());
+}
+
+TEST_CASE("Four fast and four slow cores get neither the split nor the NVN plan",
+          "[core_pinning]") {
+    std::vector<Common::LogicalProcessor> hybrid;
+    for (u32 cpu = 0; cpu < 12; ++cpu) {
+        const bool fast = cpu < 8;
+        hybrid.push_back({cpu, fast ? cpu / 2 * 4 : 8 + cpu, static_cast<u8>(fast ? 1 : 0), 0,
+                          12288, 12});
+    }
+    CHECK_FALSE(IsSplit(hybrid));
+    CHECK(Common::PlanNvnThreadPinning(hybrid).guest.empty());
+    const Common::GpuThreadPinning plan = Common::PlanGpuThreadPinning(hybrid);
+    CHECK(plan.front == std::vector<u32>{2, 3});
+    CHECK(plan.back == std::vector<u32>{4, 5});
+    CHECK(plan.guest == std::vector<u32>{0, 1, 6, 7, 8, 9, 10, 11});
+}
+
 TEST_CASE("The L3 cache is found by its level, not its position", "[core_pinning]") {
     namespace fs = std::filesystem;
     const fs::path cpu = fs::temp_directory_path() /
@@ -147,14 +285,22 @@ TEST_CASE("The L3 cache is found by its level, not its position", "[core_pinning
             std::ofstream{cpu / "cache" / index / "shared_cpu_list"} << shared << '\n';
         }
     };
-    CHECK(Common::L3CacheDomain(cpu) == std::nullopt);
+    CHECK_FALSE(Common::ReadL3Cache(cpu));
     cache("index0", "1", "8,24");
     cache("index3", "2", "8,24");
-    CHECK(Common::L3CacheDomain(cpu) == std::nullopt);
+    CHECK_FALSE(Common::ReadL3Cache(cpu));
     cache("index2", "3", nullptr);
-    CHECK(Common::L3CacheDomain(cpu) == std::nullopt);
+    CHECK_FALSE(Common::ReadL3Cache(cpu));
     cache("index2", "3", "8-15,24-31");
-    CHECK(Common::L3CacheDomain(cpu) == 8U);
+    auto l3 = Common::ReadL3Cache(cpu);
+    REQUIRE(l3);
+    CHECK(l3->domain == 8);
+    CHECK(l3->size == 0);
+    CHECK(l3->processors == 16);
+    std::ofstream{cpu / "cache" / "index2" / "size"} << "32768K\n";
+    l3 = Common::ReadL3Cache(cpu);
+    REQUIRE(l3);
+    CHECK(l3->size == 32768);
     fs::remove_all(cpu);
 }
 

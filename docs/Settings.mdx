@@ -362,6 +362,16 @@ replaces the placement above and needs eight performance cores that share one L3
 keep the placement above. The log line
 `NVN thread pinning` shows the result.
 
+On Linux, a CPU with two L3 caches of six cores each, such as a Ryzen 9 5900X, gets a plan of its own, for
+the emulated GPU and NVN alike. Each game core gets a physical core behind the second cache. The GPU front,
+back and render threads and their workers stay behind the first one. On NVN the replay and encode threads
+are not pinned there. The plan needs one package, equal caches and access to all twelve cores, and has only
+been checked with simulated processors in this project. The log line starts with
+`GPU thread pinning: two CCDs`.
+
+The plans use only the CPUs the process may run on, for example under `taskset`. If too few are left, a plan
+is skipped.
+
 `EDEN_NX2_PIN_GPU_THREADS=1` enables the same placement for a single run and
 `EDEN_NX2_PIN_GPU_THREADS=0` disables it, overriding the setting. The environment override is read once
 when the first GPU thread starts.

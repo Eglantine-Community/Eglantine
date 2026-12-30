@@ -21,7 +21,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 - Switch 2 shaders that use a compare-and-swap on global memory are no longer rejected.
 - **Pin GPU threads** also covers NVN on Linux: each game core, the replay thread and the encode
   thread get their own CPU core. It stays off by default and needs eight fast cores that share a
-  cache.
+  cache. On a Linux CPU with two six-core halves, such as a Ryzen 9 5900X, it keeps game cores and
+  emulated GPU threads on separate halves.
 - With ScarletNX and the system overlay on, Linux no longer writes an "Unhandled SIGSEGV" line for
   every tracked memory write.
 
