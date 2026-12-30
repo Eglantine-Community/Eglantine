@@ -272,8 +272,6 @@ protected:
 private:
     void RetranslateUI();
 
-    QString ButtonToText(const Common::ParamPackage& param) const;
-    QString AnalogToText(const Common::ParamPackage& param, const std::string& dir) const;
 
     void LoadConfiguration();
     void StartPolling(int button_id, std::function<void(const Common::ParamPackage&)> new_input_setter,

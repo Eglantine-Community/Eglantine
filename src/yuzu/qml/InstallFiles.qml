@@ -85,25 +85,11 @@ Rectangle {
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
-
-            SettingsButton {
-                objectName: "installButton"
-                text: qsTr("Install")
-                onClicked: dialog.accept()
-            }
+        DialogActions {
+            targetDialog: dialog
+            acceptName: "installButton"
+            acceptText: qsTr("Install")
+            cancelFirst: true
         }
     }
 }

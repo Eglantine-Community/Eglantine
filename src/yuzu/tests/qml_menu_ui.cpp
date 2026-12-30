@@ -406,12 +406,60 @@ void QmlMenuUiTest::settingsPagesCompileAndIconsResolve() {
         "qrc:/qml/PerGameInfo.qml",
         "qrc:/qml/ConfigureInputPerGame.qml",
         "qrc:/qml/ProfileSwitcher.qml",
+        "qrc:/qml/ControllerSetupWizard.qml",
+        "qrc:/qml/ControllerAdvancedView.qml",
+        "qrc:/qml/ConfigureInputAdvanced.qml",
+        "qrc:/qml/NupEdit.qml",
+        "qrc:/qml/NupMetadata.qml",
+        "qrc:/qml/NxMetadata.qml",
     };
     for (const char* path : qml_files) {
         QQmlComponent component(&engine, QUrl{QString::fromLatin1(path)});
         QVERIFY2(component.status() == QQmlComponent::Ready,
                  qPrintable(QString::fromLatin1(path) + QStringLiteral(": ") +
                             component.errorString()));
+    }
+}
+
+void QmlMenuUiTest::hotkeyCellsRouteInput() {
+    SettingsTheme theme;
+    QQuickWidget view;
+    view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    QQmlComponent model(view.engine());
+    model.setData(R"(
+        import QtQuick
+        QtObject {
+            property int hotkeyWidthHint: 140
+            property int controllerWidthHint: 140
+            property var hotkeyGroups: [{name: "Test", actions: [
+                {actionName: "Open", hotkey: "F1", controllerHotkey: "A"}]}]
+            property int menuColumn: -1
+            property int editor: -1
+            function showContextMenu(group, action, column, x, y) { menuColumn = column }
+            function configureHotkey(group, action) { editor = 0 }
+            function configureController(group, action) { editor = 1 }
+        }
+    )", QUrl{});
+    QVERIFY2(model.isReady(), qPrintable(model.errorString()));
+    auto* page = model.create();
+    QVERIFY(page != nullptr);
+    page->setParent(view.engine());
+    view.rootContext()->setContextProperty(QStringLiteral("page"), page);
+    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.resize(800, 500);
+    view.setSource(QUrl{QStringLiteral("qrc:/qml/ConfigureHotkeys.qml")});
+    QCOMPARE(view.status(), QQuickWidget::Ready);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
+    for (int column = 0; column < 3; ++column) {
+        auto* cell = FindItem(view.rootObject(), QStringLiteral("hotkeyCell%1").arg(column));
+        QVERIFY(cell != nullptr);
+        const auto center = cell->mapToScene(cell->boundingRect().center()).toPoint();
+        QTest::mouseClick(&view, Qt::RightButton, Qt::NoModifier, center);
+        QCOMPARE(page->property("menuColumn").toInt(), column);
+        page->setProperty("editor", -1);
+        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, center);
+        QCOMPARE(page->property("editor").toInt(), column == 2 ? 1 : 0);
     }
 }
 

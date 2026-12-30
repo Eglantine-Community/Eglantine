@@ -174,26 +174,11 @@ Rectangle {
             Layout.fillHeight: true
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "extractButton"
-                text: qsTr("Extract")
-                enabled: dialog.canExtract
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
+        DialogActions {
+            targetDialog: dialog
+            acceptName: "extractButton"
+            acceptText: qsTr("Extract")
+            acceptEnabled: dialog.canExtract
         }
     }
 }

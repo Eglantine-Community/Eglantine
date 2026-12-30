@@ -8,6 +8,100 @@ import QtQuick.Controls.Basic as C
 Rectangle {
     id: root
 
+    component PairingGuide: ColumnLayout {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.leftMargin: 12
+        Layout.rightMargin: 18
+        spacing: 14
+
+        Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
+
+        Text {
+            text: qsTr("%1 · Pair").arg(root.selectedModel.label)
+            color: theme.highlight
+            font.pixelSize: Math.max(10, theme.fontSize - 1)
+            font.bold: true
+        }
+        Text {
+            Layout.fillWidth: true
+            Layout.bottomMargin: 8
+            text: root.guide.title
+            color: theme.text
+            font.pixelSize: theme.fontSize + 5
+            font.bold: true
+            wrapMode: Text.Wrap
+        }
+
+        Repeater {
+            model: root.guide.steps
+            delegate: RowLayout {
+                required property var modelData
+                required property int index
+                Layout.fillWidth: true
+                Layout.topMargin: index === 0 ? 0 : 12
+                spacing: 12
+                Rectangle {
+                    width: 20
+                    height: 20
+                    radius: theme.panelRadius
+                    color: theme.withAlpha(theme.highlight, 0.12)
+                    border.width: 1
+                    border.color: theme.highlight
+                    Text {
+                        anchors.fill: parent
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: index + 1
+                        color: theme.highlight
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+                    Text {
+                        Layout.fillWidth: true
+                        text: modelData.title
+                        color: theme.text
+                        font.pixelSize: Math.max(10, theme.fontSize - 1)
+                        font.bold: true
+                        wrapMode: Text.WordWrap
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: modelData.detail
+                        color: theme.muted
+                        font.pixelSize: Math.max(9, theme.fontSize - 2)
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.topMargin: 10
+            implicitHeight: tipText.implicitHeight + 12
+            radius: theme.compactRadius
+            color: theme.alternateBase
+            border.width: 1
+            border.color: theme.border
+            Text {
+                id: tipText
+                anchors.fill: parent
+                anchors.margins: 6
+                text: root.guide.tip
+                color: theme.muted
+                font.pixelSize: Math.max(9, theme.fontSize - 2)
+                wrapMode: Text.WordWrap
+            }
+        }
+
+        Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
+    }
+
     ControllerCatalog {
         id: catalog
         cButtonPlayer: root.open && root.selectedModel.family === "switch2"
@@ -82,8 +176,8 @@ Rectangle {
     border.color: theme.border
     clip: true
 
-    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-    Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: theme.transitionDuration; easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: theme.transitionDuration; easing.type: Easing.OutCubic } }
 
     onOpenChanged: {
         if (open) {
@@ -617,8 +711,8 @@ Rectangle {
                         height: 6
                         radius: 3
                         color: index <= root.currentStep ? theme.highlight : theme.border
-                        Behavior on width { NumberAnimation { duration: 180 } }
-                        Behavior on color { ColorAnimation { duration: 180 } }
+                        Behavior on width { NumberAnimation { duration: theme.transitionDuration } }
+                        Behavior on color { ColorAnimation { duration: theme.transitionDuration } }
                     }
                 }
             }
@@ -653,7 +747,7 @@ Rectangle {
                 x: 0
                 opacity: 1
                 Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-                Behavior on opacity { NumberAnimation { duration: 180 } }
+                Behavior on opacity { NumberAnimation { duration: theme.transitionDuration } }
 
                 Item {
                     anchors.fill: parent
@@ -1059,99 +1153,7 @@ Rectangle {
                             }
                         }
 
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            Layout.leftMargin: 12
-                            Layout.rightMargin: 18
-                            spacing: 14
-
-                            Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
-
-                            Text {
-                                text: qsTr("%1 · Pair").arg(root.selectedModel.label)
-                                color: theme.highlight
-                                font.pixelSize: Math.max(10, theme.fontSize - 1)
-                                font.bold: true
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                Layout.bottomMargin: 8
-                                text: root.guide.title
-                                color: theme.text
-                                font.pixelSize: theme.fontSize + 5
-                                font.bold: true
-                                wrapMode: Text.Wrap
-                            }
-
-                            Repeater {
-                                model: root.guide.steps
-                                delegate: RowLayout {
-                                    required property var modelData
-                                    required property int index
-                                    Layout.fillWidth: true
-                                    Layout.topMargin: index === 0 ? 0 : 12
-                                    spacing: 12
-                                    Rectangle {
-                                        width: 20
-                                        height: 20
-                                        radius: theme.panelRadius
-                                        color: theme.withAlpha(theme.highlight, 0.12)
-                                        border.width: 1
-                                        border.color: theme.highlight
-                                        Text {
-                                            anchors.fill: parent
-                                            horizontalAlignment: Text.AlignHCenter
-                                            verticalAlignment: Text.AlignVCenter
-                                            text: index + 1
-                                            color: theme.highlight
-                                            font.pixelSize: 10
-                                            font.bold: true
-                                        }
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 1
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: modelData.title
-                                            color: theme.text
-                                            font.pixelSize: Math.max(10, theme.fontSize - 1)
-                                            font.bold: true
-                                            wrapMode: Text.WordWrap
-                                        }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: modelData.detail
-                                            color: theme.muted
-                                            font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                            wrapMode: Text.WordWrap
-                                        }
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.topMargin: 10
-                                implicitHeight: tipText.implicitHeight + 12
-                                radius: theme.compactRadius
-                                color: theme.alternateBase
-                                border.width: 1
-                                border.color: theme.border
-                                Text {
-                                    id: tipText
-                                    anchors.fill: parent
-                                    anchors.margins: 6
-                                    text: root.guide.tip
-                                    color: theme.muted
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                    wrapMode: Text.WordWrap
-                                }
-                            }
-
-                            Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
-                        }
+                        PairingGuide {}
                     }
 
                     RowLayout {
@@ -1251,99 +1253,7 @@ Rectangle {
                             }
                         }
 
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            Layout.leftMargin: 12
-                            Layout.rightMargin: 18
-                            spacing: 14
-
-                            Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
-
-                            Text {
-                                text: qsTr("%1 · Pair").arg(root.selectedModel.label)
-                                color: theme.highlight
-                                font.pixelSize: Math.max(10, theme.fontSize - 1)
-                                font.bold: true
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                Layout.bottomMargin: 8
-                                text: root.guide.title
-                                color: theme.text
-                                font.pixelSize: theme.fontSize + 5
-                                font.bold: true
-                                wrapMode: Text.Wrap
-                            }
-
-                            Repeater {
-                                model: root.guide.steps
-                                delegate: RowLayout {
-                                    required property var modelData
-                                    required property int index
-                                    Layout.fillWidth: true
-                                    Layout.topMargin: index === 0 ? 0 : 12
-                                    spacing: 12
-                                    Rectangle {
-                                        width: 20
-                                        height: 20
-                                        radius: theme.panelRadius
-                                        color: theme.withAlpha(theme.highlight, 0.12)
-                                        border.width: 1
-                                        border.color: theme.highlight
-                                        Text {
-                                            anchors.fill: parent
-                                            horizontalAlignment: Text.AlignHCenter
-                                            verticalAlignment: Text.AlignVCenter
-                                            text: index + 1
-                                            color: theme.highlight
-                                            font.pixelSize: 10
-                                            font.bold: true
-                                        }
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 1
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: modelData.title
-                                            color: theme.text
-                                            font.pixelSize: Math.max(10, theme.fontSize - 1)
-                                            font.bold: true
-                                            wrapMode: Text.WordWrap
-                                        }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: modelData.detail
-                                            color: theme.muted
-                                            font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                            wrapMode: Text.WordWrap
-                                        }
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.topMargin: 10
-                                implicitHeight: classicTipText.implicitHeight + 12
-                                radius: theme.compactRadius
-                                color: theme.alternateBase
-                                border.width: 1
-                                border.color: theme.border
-                                Text {
-                                    id: classicTipText
-                                    anchors.fill: parent
-                                    anchors.margins: 6
-                                    text: root.guide.tip
-                                    color: theme.muted
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                    wrapMode: Text.WordWrap
-                                }
-                            }
-
-                            Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
-                        }
+                        PairingGuide {}
                     }
                 }
 

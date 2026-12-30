@@ -126,17 +126,6 @@ void ConfigureSystem::Setup(const ConfigurationShared::Builder& builder) {
         remaining_ids.push_back(setting->Id());
     }
 
-    const auto take = [&](u32 id, std::vector<ConfigurationShared::SettingRow*>& dest,
-                          const QString& group) {
-        const auto it = built.find(id);
-        if (it == built.end()) {
-            return;
-        }
-        it->second->SetSearchGroup(group);
-        dest.push_back(it->second);
-        built.erase(it);
-    };
-
     const QString console_group = tr("Console");
     const std::array console_order{
         Settings::values.device_name.Id(),
@@ -147,7 +136,7 @@ void ConfigureSystem::Setup(const ConfigurationShared::Builder& builder) {
         Settings::values.use_docked_mode.Id(),
     };
     for (const u32 id : console_order) {
-        take(id, system_rows_, console_group);
+        ConfigurationShared::TakeSettingRow(built, id, system_rows_, console_group);
     }
 
     const QString emulation_group = tr("Emulation & Speed");
@@ -160,7 +149,7 @@ void ConfigureSystem::Setup(const ConfigurationShared::Builder& builder) {
         Settings::values.rng_seed.Id(),
     };
     for (const u32 id : emulation_order) {
-        take(id, core_rows_, emulation_group);
+        ConfigurationShared::TakeSettingRow(built, id, core_rows_, emulation_group);
     }
 
     for (const u32 id : remaining_ids) {
@@ -169,9 +158,9 @@ void ConfigureSystem::Setup(const ConfigurationShared::Builder& builder) {
             continue;
         }
         if (it->second->Setting()->GetCategory() == Settings::Category::Core) {
-            take(id, core_rows_, emulation_group);
+            ConfigurationShared::TakeSettingRow(built, id, core_rows_, emulation_group);
         } else {
-            take(id, system_rows_, console_group);
+            ConfigurationShared::TakeSettingRow(built, id, system_rows_, console_group);
         }
     }
 

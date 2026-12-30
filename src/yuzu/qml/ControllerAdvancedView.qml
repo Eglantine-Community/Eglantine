@@ -51,32 +51,6 @@ Item {
         { text: qsTr("Standard gyro") },
         { text: qsTr("Enhanced (uses compass, less drift)") }
     ]
-    readonly property var extraButtonOptions: [
-        { text: qsTr("Default") },
-        { text: qsTr("A") },
-        { text: qsTr("B") },
-        { text: qsTr("X") },
-        { text: qsTr("Y") },
-        { text: qsTr("L") },
-        { text: qsTr("R") },
-        { text: qsTr("ZL") },
-        { text: qsTr("ZR") },
-        { text: qsTr("Plus (+)") },
-        { text: qsTr("Minus (-)") },
-        { text: qsTr("Left stick click") },
-        { text: qsTr("Right stick click") },
-        { text: qsTr("D-pad up") },
-        { text: qsTr("D-pad down") },
-        { text: qsTr("D-pad left") },
-        { text: qsTr("D-pad right") },
-        { text: qsTr("SL") },
-        { text: qsTr("SR") },
-        { text: qsTr("Custom chord") },
-        { text: qsTr("Toggle both Joy-Con motion") },
-        { text: qsTr("Cycle mouse sensitivity") },
-        { text: qsTr("Right Joy-Con mouse mode") },
-        { text: qsTr("Switch mouse hand") }
-    ]
     readonly property var chordOptions: [
         { text: qsTr("None") },
         { text: qsTr("L + R") },
@@ -768,9 +742,8 @@ Item {
                                 color: theme.muted
                                 font.pixelSize: Math.max(9, theme.fontSize - 2)
                             }
-                            SettingsComboBox {
+                            ExtraButtonComboBox {
                                 Layout.fillWidth: true
-                                options: root.extraButtonOptions
                                 currentIndex: root.sw2.glAction ?? 0
                                 onActivated: function(index) { root.setSw2Int("glAction", index) }
                             }
@@ -786,9 +759,8 @@ Item {
                                 color: theme.muted
                                 font.pixelSize: Math.max(9, theme.fontSize - 2)
                             }
-                            SettingsComboBox {
+                            ExtraButtonComboBox {
                                 Layout.fillWidth: true
-                                options: root.extraButtonOptions
                                 currentIndex: root.sw2.grAction ?? 0
                                 onActivated: function(index) { root.setSw2Int("grAction", index) }
                             }
@@ -804,9 +776,8 @@ Item {
                                 color: theme.muted
                                 font.pixelSize: Math.max(9, theme.fontSize - 2)
                             }
-                            SettingsComboBox {
+                            ExtraButtonComboBox {
                                 Layout.fillWidth: true
-                                options: root.extraButtonOptions
                                 currentIndex: root.sw2.cAction ?? 0
                                 onActivated: function(index) { root.setSw2Int("cAction", index) }
                             }

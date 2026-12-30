@@ -251,17 +251,6 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         vulkan_row_->SetCustomOptions(texts, values, selected);
     }
 
-    const auto take = [&](u32 id, std::vector<ConfigurationShared::SettingRow*>& dest,
-                          const QString& group) {
-        const auto it = built.find(id);
-        if (it == built.end()) {
-            return;
-        }
-        it->second->SetSearchGroup(group);
-        dest.push_back(it->second);
-        built.erase(it);
-    };
-
     const QString api_group = tr("API & Device");
     const std::array api_order{
         Settings::values.renderer_backend.Id(),
@@ -269,7 +258,7 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         Settings::values.use_asynchronous_gpu_emulation.Id(),
     };
     for (const u32 id : api_order) {
-        take(id, api_rows_, api_group);
+        ConfigurationShared::TakeSettingRow(built, id, api_rows_, api_group);
     }
 
     const QString path_group = tr("Switch 2 Graphics Path");
@@ -281,7 +270,7 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         Settings::values.nvn_shader_refresh.Id(),
     };
     for (const u32 id : path_order) {
-        take(id, path_rows_, path_group);
+        ConfigurationShared::TakeSettingRow(built, id, path_rows_, path_group);
     }
 
     const QString display_group = tr("Display & Resolution");
@@ -294,7 +283,7 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         Settings::values.fullscreen_on_launch.Id(),
     };
     for (const u32 id : display_order) {
-        take(id, display_rows_, display_group);
+        ConfigurationShared::TakeSettingRow(built, id, display_rows_, display_group);
     }
     AddSearchItem(tr("Background Color"), display_group,
                   tr("Renderer letterbox and clear background color"));
@@ -310,11 +299,11 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         Settings::values.post_shader_enabled.Id(),
     };
     for (const u32 id : upscaling_order) {
-        take(id, upscaling_rows_, upscaling_group);
+        ConfigurationShared::TakeSettingRow(built, id, upscaling_rows_, upscaling_group);
     }
 
     for (const u32 id : remaining_ids) {
-        take(id, upscaling_rows_, upscaling_group);
+        ConfigurationShared::TakeSettingRow(built, id, upscaling_rows_, upscaling_group);
     }
 }
 

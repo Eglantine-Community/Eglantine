@@ -796,7 +796,7 @@ Item {
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     x: (connectPill.connected || connectPill.scanning) ? parent.width - width - 3 : 3
                                                     color: connectPill.scanning ? theme.highlight : (connectPill.connected ? theme.dark : theme.borderLight)
-                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : 160; easing.type: Easing.OutBack } }
+                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : theme.slideDuration; easing.type: Easing.OutBack } }
                                                     SequentialAnimation on scale {
                                                         running: connectPill.scanning && !root.reducedMotion
                                                         loops: Animation.Infinite
@@ -1068,7 +1068,7 @@ Item {
                                     border.width: 1
                                     border.color: theme.withAlpha(theme.highlight, 0.6)
                                     opacity: root.remapMode ? 1 : 0
-                                    Behavior on opacity { NumberAnimation { duration: 160 } }
+                                    Behavior on opacity { NumberAnimation { duration: theme.slideDuration } }
 
                                     RowLayout {
                                         id: bannerRow
@@ -1154,8 +1154,8 @@ Item {
                                     anchors.margins: 10
                                     opacity: visible ? 1 : 0
                                     scale: visible ? 1 : 0.96
-                                    Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : 180 } }
-                                    Behavior on scale { NumberAnimation { duration: root.reducedMotion ? 0 : 180 } }
+                                    Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : theme.transitionDuration } }
+                                    Behavior on scale { NumberAnimation { duration: root.reducedMotion ? 0 : theme.transitionDuration } }
 
                                     ColumnLayout {
                                         id: tunerColumn
@@ -1260,7 +1260,7 @@ Item {
 
                             Behavior on width { enabled: !root.compact; NumberAnimation { duration: root.reducedMotion ? 0 : 300; easing.type: Easing.OutCubic } }
                             Behavior on height { enabled: root.compact; NumberAnimation { duration: root.reducedMotion ? 0 : 300; easing.type: Easing.OutCubic } }
-                            Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : 180 } }
+                            Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : theme.transitionDuration } }
 
                             ControllerKeybinds {
                                 id: keybinds
@@ -1368,7 +1368,7 @@ Item {
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     x: root.currentPlayer && root.currentPlayer.vibrationEnabled ? parent.width - width - 2 : 2
                                                     color: root.currentPlayer && root.currentPlayer.vibrationEnabled ? theme.highlightedText : theme.borderLight
-                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : 160; easing.type: Easing.OutBack } }
+                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : theme.slideDuration; easing.type: Easing.OutBack } }
                                                 }
                                             }
                                         }
@@ -1451,7 +1451,7 @@ Item {
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     x: hostPage.motionEnabled ? parent.width - width - 2 : 2
                                                     color: hostPage.motionEnabled ? theme.highlightedText : theme.borderLight
-                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : 160; easing.type: Easing.OutBack } }
+                                                    Behavior on x { NumberAnimation { duration: root.reducedMotion ? 0 : theme.slideDuration; easing.type: Easing.OutBack } }
                                                 }
                                             }
                                         }
@@ -1575,7 +1575,7 @@ Item {
                 color: theme.withAlpha(theme.dark, 0.96)
                 border.width: 1
                 border.color: root.toastError ? theme.error : theme.border
-                Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : 180 } }
+                Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : theme.transitionDuration } }
 
                 Text {
                     id: toastTextItem

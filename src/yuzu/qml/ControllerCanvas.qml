@@ -51,7 +51,7 @@ Item {
     signal tuneRequested(string stick)
 
     opacity: connected ? 1 : 0.38
-    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: theme.transitionDuration; easing.type: Easing.OutCubic } }
 
     Component.onCompleted: rebuildGeometry()
     onVariantChanged: {

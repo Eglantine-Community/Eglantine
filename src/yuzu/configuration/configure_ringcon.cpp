@@ -20,6 +20,7 @@
 #include "input_common/drivers/keyboard.h"
 #include "input_common/drivers/mouse.h"
 #include "input_common/main.h"
+#include "yuzu/configuration/input_binding.h"
 #include "qt_common/config/qt_config.h"
 #include "yuzu/bootmanager.h"
 #include "yuzu/configuration/configure_ringcon.h"
@@ -31,93 +32,6 @@ const std::array<std::string, ConfigureRingController::ANALOG_SUB_BUTTONS_NUM>
         "left",
         "right",
     }};
-
-namespace {
-
-QString GetKeyName(int key_code) {
-    switch (key_code) {
-    case Qt::Key_Shift:
-        return QObject::tr("Shift");
-    case Qt::Key_Control:
-        return QObject::tr("Ctrl");
-    case Qt::Key_Alt:
-        return QObject::tr("Alt");
-    case Qt::Key_Meta:
-        return {};
-    default:
-        return QKeySequence(key_code).toString();
-    }
-}
-
-QString GetButtonName(Common::Input::ButtonNames button_name) {
-    switch (button_name) {
-    case Common::Input::ButtonNames::ButtonLeft:
-        return QObject::tr("Left");
-    case Common::Input::ButtonNames::ButtonRight:
-        return QObject::tr("Right");
-    case Common::Input::ButtonNames::ButtonDown:
-        return QObject::tr("Down");
-    case Common::Input::ButtonNames::ButtonUp:
-        return QObject::tr("Up");
-    case Common::Input::ButtonNames::TriggerZ:
-        return QObject::tr("Z");
-    case Common::Input::ButtonNames::TriggerR:
-        return QObject::tr("R");
-    case Common::Input::ButtonNames::TriggerL:
-        return QObject::tr("L");
-    case Common::Input::ButtonNames::ButtonA:
-        return QObject::tr("A");
-    case Common::Input::ButtonNames::ButtonB:
-        return QObject::tr("B");
-    case Common::Input::ButtonNames::ButtonX:
-        return QObject::tr("X");
-    case Common::Input::ButtonNames::ButtonY:
-        return QObject::tr("Y");
-    case Common::Input::ButtonNames::ButtonStart:
-        return QObject::tr("Start");
-    case Common::Input::ButtonNames::L1:
-        return QObject::tr("L1");
-    case Common::Input::ButtonNames::L2:
-        return QObject::tr("L2");
-    case Common::Input::ButtonNames::L3:
-        return QObject::tr("L3");
-    case Common::Input::ButtonNames::R1:
-        return QObject::tr("R1");
-    case Common::Input::ButtonNames::R2:
-        return QObject::tr("R2");
-    case Common::Input::ButtonNames::R3:
-        return QObject::tr("R3");
-    case Common::Input::ButtonNames::Circle:
-        return QObject::tr("Circle");
-    case Common::Input::ButtonNames::Cross:
-        return QObject::tr("Cross");
-    case Common::Input::ButtonNames::Square:
-        return QObject::tr("Square");
-    case Common::Input::ButtonNames::Triangle:
-        return QObject::tr("Triangle");
-    case Common::Input::ButtonNames::Share:
-        return QObject::tr("Share");
-    case Common::Input::ButtonNames::Options:
-        return QObject::tr("Options");
-    default:
-        return QObject::tr("[undefined]");
-    }
-}
-
-void SetAnalogParam(const Common::ParamPackage& input_param, Common::ParamPackage& analog_param,
-                    const std::string& button_name) {
-    if (input_param.Has("axis_x") && input_param.Has("axis_y")) {
-        analog_param = input_param;
-        return;
-    }
-    if (!analog_param.Has("engine") || analog_param.Has("axis_x") || analog_param.Has("axis_y")) {
-        analog_param = {
-            {"engine", "analog_from_button"},
-        };
-    }
-    analog_param.Set(button_name, input_param.Serialize());
-}
-}
 
 ConfigureRingController::ConfigureRingController(QWidget* parent,
                                                  InputCommon::InputSubsystem* input_subsystem_,
@@ -180,7 +94,7 @@ void ConfigureRingController::UpdateUI() {
     const Common::ParamPackage param = emulated_controller->GetRingParam();
     for (int sub_button_id = 0; sub_button_id < ANALOG_SUB_BUTTONS_NUM; ++sub_button_id) {
         analog_texts[static_cast<std::size_t>(sub_button_id)] =
-            AnalogToText(param, analog_sub_buttons[static_cast<std::size_t>(sub_button_id)]);
+            InputBinding::AnalogToText(*input_subsystem, param, analog_sub_buttons[static_cast<std::size_t>(sub_button_id)]);
     }
     deadzone_value = static_cast<int>(param.Get("deadzone", 0.15f) * 100);
     emit mappingChanged();
@@ -215,7 +129,7 @@ void ConfigureRingController::configureAnalog(int sub_button_id) {
     HandleClick(
         [this, sub_button_id](const Common::ParamPackage& params) {
             Common::ParamPackage param = emulated_controller->GetRingParam();
-            SetAnalogParam(params, param,
+            InputBinding::SetAnalogParam(params, param,
                            analog_sub_buttons[static_cast<std::size_t>(sub_button_id)]);
             emulated_controller->SetRingParam(param);
         },
@@ -389,112 +303,4 @@ bool ConfigureRingController::eventFilter(QObject* object, QEvent* event) {
         }
     }
     return QmlDialog::eventFilter(object, event);
-}
-
-QString ConfigureRingController::ButtonToText(const Common::ParamPackage& param) {
-    if (!param.Has("engine")) {
-        return QObject::tr("[not set]");
-    }
-
-    const QString toggle = QString::fromStdString(param.Get("toggle", false) ? "~" : "");
-    const QString inverted = QString::fromStdString(param.Get("inverted", false) ? "!" : "");
-    const auto common_button_name = input_subsystem->GetButtonName(param);
-
-    if (param.Get("engine", "") == "keyboard") {
-        const QString button_str = GetKeyName(param.Get("code", 0));
-        return QObject::tr("%1%2").arg(toggle, button_str);
-    }
-
-    if (common_button_name == Common::Input::ButtonNames::Invalid) {
-        return QObject::tr("[invalid]");
-    }
-
-    if (common_button_name == Common::Input::ButtonNames::Engine) {
-        return QString::fromStdString(param.Get("engine", ""));
-    }
-
-    if (common_button_name == Common::Input::ButtonNames::Value) {
-        if (param.Has("hat")) {
-            const QString hat = QString::fromStdString(param.Get("direction", ""));
-            return QObject::tr("%1%2Hat %3").arg(toggle, inverted, hat);
-        }
-        if (param.Has("axis")) {
-            const QString axis = QString::fromStdString(param.Get("axis", ""));
-            return QObject::tr("%1%2Axis %3").arg(toggle, inverted, axis);
-        }
-        if (param.Has("axis_x") && param.Has("axis_y") && param.Has("axis_z")) {
-            const QString axis_x = QString::fromStdString(param.Get("axis_x", ""));
-            const QString axis_y = QString::fromStdString(param.Get("axis_y", ""));
-            const QString axis_z = QString::fromStdString(param.Get("axis_z", ""));
-            return QObject::tr("%1%2Axis %3,%4,%5").arg(toggle, inverted, axis_x, axis_y, axis_z);
-        }
-        if (param.Has("motion")) {
-            const QString motion = QString::fromStdString(param.Get("motion", ""));
-            return QObject::tr("%1%2Motion %3").arg(toggle, inverted, motion);
-        }
-        if (param.Has("button")) {
-            const QString button = QString::fromStdString(param.Get("button", ""));
-            return QObject::tr("%1%2Button %3").arg(toggle, inverted, button);
-        }
-    }
-
-    QString button_name = GetButtonName(common_button_name);
-    if (param.Has("hat")) {
-        return QObject::tr("%1%2Hat %3").arg(toggle, inverted, button_name);
-    }
-    if (param.Has("axis")) {
-        return QObject::tr("%1%2Axis %3").arg(toggle, inverted, button_name);
-    }
-    if (param.Has("motion")) {
-        return QObject::tr("%1%2Axis %3").arg(toggle, inverted, button_name);
-    }
-    if (param.Has("button")) {
-        return QObject::tr("%1%2Button %3").arg(toggle, inverted, button_name);
-    }
-
-    return QObject::tr("[unknown]");
-}
-
-QString ConfigureRingController::AnalogToText(const Common::ParamPackage& param,
-                                              const std::string& dir) {
-    if (!param.Has("engine")) {
-        return QObject::tr("[not set]");
-    }
-
-    if (param.Get("engine", "") == "analog_from_button") {
-        return ButtonToText(Common::ParamPackage{param.Get(dir, "")});
-    }
-
-    if (!param.Has("axis_x") || !param.Has("axis_y")) {
-        return QObject::tr("[unknown]");
-    }
-
-    const auto engine_str = param.Get("engine", "");
-    const QString axis_x_str = QString::fromStdString(param.Get("axis_x", ""));
-    const QString axis_y_str = QString::fromStdString(param.Get("axis_y", ""));
-    const bool invert_x = param.Get("invert_x", "+") == "-";
-    const bool invert_y = param.Get("invert_y", "+") == "-";
-
-    if (dir == "modifier") {
-        return QObject::tr("[unused]");
-    }
-
-    if (dir == "left") {
-        const QString invert_x_str = QString::fromStdString(invert_x ? "+" : "-");
-        return QObject::tr("Axis %1%2").arg(axis_x_str, invert_x_str);
-    }
-    if (dir == "right") {
-        const QString invert_x_str = QString::fromStdString(invert_x ? "-" : "+");
-        return QObject::tr("Axis %1%2").arg(axis_x_str, invert_x_str);
-    }
-    if (dir == "up") {
-        const QString invert_y_str = QString::fromStdString(invert_y ? "-" : "+");
-        return QObject::tr("Axis %1%2").arg(axis_y_str, invert_y_str);
-    }
-    if (dir == "down") {
-        const QString invert_y_str = QString::fromStdString(invert_y ? "+" : "-");
-        return QObject::tr("Axis %1%2").arg(axis_y_str, invert_y_str);
-    }
-
-    return QObject::tr("[unknown]");
 }

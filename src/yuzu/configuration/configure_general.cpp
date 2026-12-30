@@ -77,17 +77,6 @@ void ConfigureGeneral::Setup(const ConfigurationShared::Builder& builder) {
         remaining_ids.push_back(setting->Id());
     }
 
-    const auto take = [&](u32 id, std::vector<ConfigurationShared::SettingRow*>& dest,
-                          const QString& group) {
-        const auto it = built.find(id);
-        if (it == built.end()) {
-            return;
-        }
-        it->second->SetSearchGroup(group);
-        dest.push_back(it->second);
-        built.erase(it);
-    };
-
     const QString behavior_group = tr("Behavior & Startup");
     const std::array behavior_order{
         UISettings::values.confirm_before_stopping.Id(),
@@ -98,18 +87,18 @@ void ConfigureGeneral::Setup(const ConfigurationShared::Builder& builder) {
         UISettings::values.quickstart_completed.Id(),
     };
     for (const u32 id : behavior_order) {
-        take(id, behavior_rows_, behavior_group);
+        ConfigurationShared::TakeSettingRow(built, id, behavior_rows_, behavior_group);
     }
 
     const QString platform_group = tr("Platform & Migration");
-    take(UISettings::values.enable_gamemode.Id(), platform_rows_, platform_group);
+    ConfigurationShared::TakeSettingRow(built, UISettings::values.enable_gamemode.Id(), platform_rows_, platform_group);
 #ifdef __unix__
-    take(UISettings::values.gui_force_x11.Id(), platform_rows_, platform_group);
+    ConfigurationShared::TakeSettingRow(built, UISettings::values.gui_force_x11.Id(), platform_rows_, platform_group);
 #endif
-    take(UISettings::values.check_legacy_paths.Id(), platform_rows_, platform_group);
+    ConfigurationShared::TakeSettingRow(built, UISettings::values.check_legacy_paths.Id(), platform_rows_, platform_group);
 
     for (const u32 id : remaining_ids) {
-        take(id, behavior_rows_, behavior_group);
+        ConfigurationShared::TakeSettingRow(built, id, behavior_rows_, behavior_group);
     }
 
     if (canReset()) {

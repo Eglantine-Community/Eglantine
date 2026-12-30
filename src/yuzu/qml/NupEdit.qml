@@ -56,13 +56,11 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 6
 
-                SettingsTextField {
-                    objectName: "nameField"
-                    Layout.fillWidth: true
-                    text: dialog.name
+                MetadataField {
+                    metadata: dialog
+                    field: "name"
                     placeholderText: qsTr("Name shown in the game list")
                     focus: true
-                    onTextEdited: dialog.name = text
                 }
 
                 IconButton {
@@ -126,12 +124,10 @@ Rectangle {
                 text: qsTr("Publisher")
             }
 
-            SettingsTextField {
-                objectName: "publisherField"
-                Layout.fillWidth: true
-                text: dialog.publisher
+            MetadataField {
+                metadata: dialog
+                field: "publisher"
                 placeholderText: qsTr("Publisher shown in the game list")
-                onTextEdited: dialog.publisher = text
             }
 
             FormLabel {
@@ -169,25 +165,10 @@ Rectangle {
             wrapMode: Text.WordWrap
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "saveButton"
-                text: qsTr("Save")
-                onClicked: dialog.accept()
-            }
-
-            SettingsButton {
-                objectName: "cancelButton"
-                text: qsTr("Cancel")
-                onClicked: dialog.reject()
-            }
+        DialogActions {
+            targetDialog: dialog
+            acceptName: "saveButton"
+            acceptText: qsTr("Save")
         }
     }
 }
