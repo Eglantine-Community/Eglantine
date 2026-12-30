@@ -39,7 +39,7 @@ Item {
                 color: spin.enabled ? theme.base : theme.window
                 border.width: spin.visualFocus ? 2 : 1
                 border.color: !spin.enabled ? theme.border
-                                             : (spin.visualFocus ? theme.highlight : theme.border)
+                                             : (spin.visualFocus ? theme.highlight : theme.controlBorder)
             }
             contentItem: TextInput {
                 z: 2

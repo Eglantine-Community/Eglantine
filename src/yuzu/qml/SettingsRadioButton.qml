@@ -23,7 +23,7 @@ C.RadioButton {
         radius: 8
         color: theme.base
         border.width: root.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
-        border.color: root.visualFocus ? theme.highlight : theme.border
+        border.color: root.visualFocus ? theme.focus : (root.enabled ? theme.controlBorder : theme.border)
 
         Rectangle {
             anchors.centerIn: parent

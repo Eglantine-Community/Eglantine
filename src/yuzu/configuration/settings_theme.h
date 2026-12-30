@@ -29,8 +29,21 @@ class SettingsTheme : public QObject {
     Q_PROPERTY(QColor placeholderText READ placeholderText NOTIFY changed)
     Q_PROPERTY(QColor link READ link NOTIFY changed)
     Q_PROPERTY(QColor border READ border NOTIFY changed)
+    Q_PROPERTY(QColor controlBorder READ controlBorder NOTIFY changed)
     Q_PROPERTY(QColor borderLight READ borderLight NOTIFY changed)
     Q_PROPERTY(QColor muted READ muted NOTIFY changed)
+    Q_PROPERTY(QColor focus READ focus NOTIFY changed)
+    Q_PROPERTY(QColor accentHover READ accentHover NOTIFY changed)
+    Q_PROPERTY(QColor accentPressed READ accentPressed NOTIFY changed)
+    Q_PROPERTY(QColor success READ success NOTIFY changed)
+    Q_PROPERTY(QColor onSuccess READ onSuccess NOTIFY changed)
+    Q_PROPERTY(QColor warning READ warning NOTIFY changed)
+    Q_PROPERTY(QColor error READ error NOTIFY changed)
+    Q_PROPERTY(QColor libraryCard READ libraryCard NOTIFY changed)
+    Q_PROPERTY(QColor libraryHover READ libraryHover NOTIFY changed)
+    Q_PROPERTY(QColor librarySelected READ librarySelected NOTIFY changed)
+    Q_PROPERTY(QColor libraryUnfocused READ libraryUnfocused NOTIFY changed)
+    Q_PROPERTY(QColor librarySecondary READ librarySecondary NOTIFY changed)
     Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY changed)
     Q_PROPERTY(int fontSize READ fontSize NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
@@ -59,8 +72,21 @@ public:
     [[nodiscard]] QColor placeholderText() const { return placeholder_text_; }
     [[nodiscard]] QColor link() const { return link_; }
     [[nodiscard]] QColor border() const { return border_; }
+    [[nodiscard]] QColor controlBorder() const { return disabled_text_; }
     [[nodiscard]] QColor borderLight() const { return border_light_; }
     [[nodiscard]] QColor muted() const { return muted_; }
+    [[nodiscard]] QColor focus() const { return focus_; }
+    [[nodiscard]] QColor accentHover() const { return accent_hover_; }
+    [[nodiscard]] QColor accentPressed() const { return accent_pressed_; }
+    [[nodiscard]] QColor success() const { return success_; }
+    [[nodiscard]] QColor onSuccess() const { return on_success_; }
+    [[nodiscard]] QColor warning() const { return warning_; }
+    [[nodiscard]] QColor error() const { return error_; }
+    [[nodiscard]] QColor libraryCard() const { return library_card_; }
+    [[nodiscard]] QColor libraryHover() const { return library_hover_; }
+    [[nodiscard]] QColor librarySelected() const { return library_selected_; }
+    [[nodiscard]] QColor libraryUnfocused() const { return library_unfocused_; }
+    [[nodiscard]] QColor librarySecondary() const { return library_secondary_; }
     [[nodiscard]] QString fontFamily() const { return font_family_; }
     [[nodiscard]] int fontSize() const { return font_size_; }
     [[nodiscard]] int revision() const { return revision_; }
@@ -89,6 +115,18 @@ private:
     QColor border_;
     QColor border_light_;
     QColor muted_;
+    QColor focus_;
+    QColor accent_hover_;
+    QColor accent_pressed_;
+    QColor success_;
+    QColor on_success_;
+    QColor warning_;
+    QColor error_;
+    QColor library_card_;
+    QColor library_hover_;
+    QColor library_selected_;
+    QColor library_unfocused_;
+    QColor library_secondary_;
     QString font_family_;
     int font_size_{13};
     int revision_{};

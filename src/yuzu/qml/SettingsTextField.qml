@@ -23,7 +23,7 @@ C.TextField {
         color: root.enabled ? theme.base : theme.window
         border.width: root.activeFocus ? 2 : 1
         border.color: !root.enabled ? theme.border
-                                    : (root.activeFocus ? theme.highlight : theme.border)
+                                    : (root.activeFocus ? theme.focus : theme.controlBorder)
     }
 
     HoverHandler {

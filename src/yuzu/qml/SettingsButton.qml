@@ -19,13 +19,13 @@ C.Button {
     background: Rectangle {
         radius: 8
         color: root.highlighted
-               ? (root.down ? Qt.darker(theme.highlight, 1.15)
-                            : (root.hovered ? Qt.lighter(theme.highlight, 1.08) : theme.highlight))
+               ? (root.down ? theme.accentPressed
+                            : (root.hovered ? theme.accentHover : theme.highlight))
                : (root.down ? theme.mid
                             : (root.hovered ? theme.midlight : theme.button))
         border.width: root.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
         border.color: root.visualFocus
-                      ? (root.highlighted ? theme.highlightedText : theme.highlight)
+                      ? (root.highlighted ? theme.highlightedText : theme.focus)
                       : theme.border
         opacity: root.enabled ? 1 : 0.5
     }

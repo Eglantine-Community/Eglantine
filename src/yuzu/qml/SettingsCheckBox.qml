@@ -9,6 +9,9 @@ C.CheckBox {
 
     property string toolTip: ""
     property Item tooltipHost: null
+    property color labelColor: theme.text
+    property color indicatorBorderColor: theme.controlBorder
+    property color indicatorFocusColor: root.checked ? theme.highlightedText : theme.focus
 
     hoverEnabled: true
     padding: 0
@@ -23,7 +26,8 @@ C.CheckBox {
         radius: 4
         color: root.checked ? (root.enabled ? theme.highlight : theme.disabledText) : theme.base
         border.width: root.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
-        border.color: root.visualFocus ? theme.highlight : theme.border
+        border.color: root.visualFocus ? root.indicatorFocusColor
+                                       : (root.enabled ? root.indicatorBorderColor : theme.border)
         Text {
             anchors.centerIn: parent
             visible: root.checked
@@ -41,8 +45,8 @@ C.CheckBox {
             x: root.indicator.width + root.spacing
             width: Math.max(0, root.width - x)
             text: root.text
-            color: root.enabled ? theme.text : theme.disabledText
-            font.pixelSize: theme.fontSize
+            color: root.enabled ? root.labelColor : theme.disabledText
+            font: root.font
             wrapMode: Text.WordWrap
             verticalAlignment: Text.AlignVCenter
         }
