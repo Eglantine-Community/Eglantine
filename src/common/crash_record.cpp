@@ -337,6 +337,7 @@ struct FirstFailureData {
     std::array<char, 33> error{};
     std::array<char, 33> gpu_fault{};
     u32 at_s{};
+    bool pending_gpu_fault{};
 };
 
 FirstFailureData first_failure{};
@@ -357,7 +358,7 @@ void CopyFailureText(std::span<char> out, const char* text) {
     out[at] = '\0';
 }
 
-void CaptureFirstFailure(Kind kind, const Failure& failure) {
+void CaptureFirstFailure(Kind kind, const Failure& failure, bool pending_gpu_fault = false) {
     if (first_failure.valid.load(std::memory_order_acquire)) {
         return;
     }
@@ -377,6 +378,7 @@ void CaptureFirstFailure(Kind kind, const Failure& failure) {
     CopyFailureText(first_failure.error, failure.error);
     CopyFailureText(first_failure.gpu_fault, failure.gpu_fault);
     first_failure.at_s = SessionElapsedSeconds();
+    first_failure.pending_gpu_fault = pending_gpu_fault;
     first_failure.valid.store(true, std::memory_order_release);
 }
 
@@ -1034,6 +1036,18 @@ void SetContext(std::string text) {
     context.store(kept.back().get(), std::memory_order_release);
 }
 
+void NoteDeviceLost(std::source_location where) {
+    if (!enabled.load(std::memory_order_acquire)) {
+        return;
+    }
+    const std::string_view where_name = FileName(where.file_name());
+    Failure failure{};
+    failure.kind = Kind::DeviceLost;
+    failure.code = "device_lost";
+    failure.where = where_name.data();
+    CaptureFirstFailure(Kind::DeviceLost, failure, true);
+}
+
 void Write(const Failure& failure) {
     if (!enabled.load(std::memory_order_acquire)) {
         return;
@@ -1143,8 +1157,13 @@ void Write(const Failure& failure) {
         if (first_failure.error[0] != '\0') {
             file << "first_error " << first_failure.error.data() << "\n";
         }
-        if (first_failure.gpu_fault[0] != '\0') {
-            file << "first_gpu_fault " << first_failure.gpu_fault.data() << "\n";
+        const char* first_gpu_fault = first_failure.gpu_fault.data();
+        if (first_failure.pending_gpu_fault && kind == Kind::DeviceLost &&
+            failure.gpu_fault != nullptr) {
+            first_gpu_fault = failure.gpu_fault;
+        }
+        if (first_gpu_fault[0] != '\0') {
+            file << "first_gpu_fault " << first_gpu_fault << "\n";
         }
         file << "first_at_s ";
         file.Int(static_cast<int>(first_failure.at_s));

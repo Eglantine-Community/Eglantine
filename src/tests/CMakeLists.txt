@@ -86,6 +86,7 @@ add_executable(tests
     common/savestate_archive.cpp
     common/cityhash.cpp
     common/container_hash.cpp
+    common/crash_diagnostics.cpp
     common/cpu_backend_settings.cpp
     common/cpu_layout.cpp
     common/renderer_backend_settings.cpp

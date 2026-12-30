@@ -9682,7 +9682,7 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
             }
         }
         if (result == VK_ERROR_DEVICE_LOST) {
-            impl.NoteDeviceLost("queue submit");
+            impl.NoteDeviceLost("queue submit", flight.seq);
         }
         vk::Check(result);
     }
@@ -10140,7 +10140,7 @@ void Context::Impl::RunSubmitJob(SubmitJob& job) {
                 result = VK_ERROR_DEVICE_LOST;
             }
             if (result == VK_ERROR_DEVICE_LOST) {
-                NoteDeviceLost("queue submit");
+                NoteDeviceLost("queue submit", max_seq);
             }
             vk::Check(result);
         }

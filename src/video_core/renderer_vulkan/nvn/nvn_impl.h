@@ -20,6 +20,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <source_location>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -1764,7 +1765,8 @@ struct Context::Impl {
     void FailSubmitJob(SubmitJob& job);
     void RestoreLastSubmit(const SubmitJob& job);
     [[nodiscard]] VkResult SettleDeferredSubmits();
-    void NoteDeviceLost(const char* where);
+    void NoteDeviceLost(const char* where, u64 failed_submit_seq = 0,
+                        std::source_location location = std::source_location::current());
     void NoteIfDeviceLost(const char* where);
     void DescribeDeviceFault();
     void DescribePendingFault();

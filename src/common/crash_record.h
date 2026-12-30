@@ -55,6 +55,7 @@ void MarkShutdownComplete(bool abandoned);
 std::filesystem::path CurrentPath();
 void SetContext(std::string context);
 void Write(const Failure& failure);
+void NoteDeviceLost(std::source_location where = std::source_location::current());
 bool SetOutOfMemory(bool out_of_memory);
 void WriteHere(Kind kind, std::source_location where = std::source_location::current(),
                const char* code = "", int elapsed_s = 0, int still_s = 0,

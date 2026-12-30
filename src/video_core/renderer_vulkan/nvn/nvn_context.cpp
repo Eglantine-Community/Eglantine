@@ -17,6 +17,7 @@
 #include <fmt/ranges.h>
 
 #include "common/crash_diagnostics.h"
+#include "common/crash_record.h"
 #include "common/diag_request.h"
 #include "common/frame_stats.h"
 #include "common/game_presets.h"
@@ -1341,9 +1342,17 @@ void Context::Impl::FailFlight(InFlight& flight) {
     MarkSubmitted(flight, VK_NULL_HANDLE, 0);
 }
 
-void Context::Impl::NoteDeviceLost(const char* where) {
+void Context::Impl::NoteDeviceLost(const char* where, u64 failed_submit_seq,
+                                   std::source_location location) {
     if (device_lost.exchange(true, std::memory_order_acq_rel)) {
         return;
+    }
+    if (options.report_device_loss) {
+        Common::CrashRecord::NoteDeviceLost(location);
+        if (failed_submit_seq != 0) {
+            Common::CrashDiagnostics::RecordGpuSubmitFailure(failed_submit_seq,
+                                                               "VK_ERROR_DEVICE_LOST");
+        }
     }
     LOG_CRITICAL(Render_Vulkan,
                  "[nvn] the Vulkan device was lost ({}): the replay completes every later "
