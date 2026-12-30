@@ -805,6 +805,8 @@ void PipelineCache::Impl::ClearShaders() {
     {
         std::scoped_lock lock{lowered_mutex};
         lowered.clear();
+        preparations.clear();
+        UpdateOldestPreparation();
         emitted_cache.clear();
         emitted_cache_bytes = 0;
     }
@@ -925,12 +927,17 @@ LoweredEntry PipelineCache::Impl::GetLowered(const StageProgram& program, u32 nv
     {
         std::scoped_lock lock{lowered_mutex};
         if (const auto it = lowered.find(program.hash); it != lowered.end()) {
+            if (!background && !it->second->requested) {
+                it->second->requested = true;
+                ForgetPreparation(*it->second);
+            }
             if (it->second->result.program) {
                 return it->second->result;
             }
             job = it->second;
         } else {
             job = std::make_shared<Lowering>();
+            job->requested = !background;
             lowered.emplace(program.hash, job);
         }
     }
@@ -940,6 +947,16 @@ LoweredEntry PipelineCache::Impl::GetLowered(const StageProgram& program, u32 nv
         job->result = std::move(entry);
         if (background) {
             ++stat_prepared;
+            const auto& result = job->result;
+            if (!job->requested && result.program && result.program->error.empty() && result.c1) {
+                const auto it = lowered.find(program.hash);
+                if (it != lowered.end() && it->second == job) {
+                    const u64 present = present_counter.load(std::memory_order_relaxed);
+                    job->preparation =
+                        preparations.insert(preparations.end(), {program.hash, present});
+                    UpdateOldestPreparation();
+                }
+            }
         }
     });
     return job->result;
@@ -1168,7 +1185,9 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
                    "enables them)");
             return false;
         }
-        lowered_programs[stage] = GetLowered(source, stage);
+        lowered_programs[stage] = stage == STAGE_COMPUTE && in.library_compute
+                                      ? *in.library_compute
+                                      : GetLowered(source, stage);
         const auto& lowered_program = lowered_programs[stage].program;
         if (!lowered_program || !lowered_program->error.empty()) {
             if (lowered_program && lowered_program->failed_instruction != ~0U) {

@@ -14,6 +14,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -383,6 +384,7 @@ struct PipelineCache::Impl {
     struct TranslateInput {
         enum class Purpose { Demand, Prefetch, ProgramHint };
         Purpose purpose{Purpose::Demand};
+        const LoweredEntry* library_compute{};
         std::array<const StageProgram*, STAGE_COUNT> programs{};
         const TranslationState* translation{};
         const TextureOracle* oracle{};
@@ -529,7 +531,8 @@ struct PipelineCache::Impl {
     [[nodiscard]] bool DrawPipelinesMissing() const;
     [[nodiscard]] bool MayOptimize(std::chrono::steady_clock::time_point requested) const;
     void WarmCompute(const ProgramWarmup::ComputeWork& work);
-    [[nodiscard]] std::optional<Disk::ContentId> CompileComputeAhead(const StageProgram& program);
+    [[nodiscard]] std::optional<Disk::ContentId> CompileComputeAhead(
+        const StageProgram& program, bool from_library = false);
     void StartLibraryPrograms();
     void ReadLibraryPrograms();
     void CompileLibraryPrograms(size_t index);
@@ -755,8 +758,15 @@ struct PipelineCache::Impl {
     std::unordered_map<u64, std::string> rejected_stages;
 
     mutable std::mutex lowered_mutex;
+    struct Preparation {
+        u64 hash;
+        u64 present;
+    };
+    using Preparations = std::list<Preparation>;
     struct Lowering {
+        std::optional<Preparations::iterator> preparation;
         std::once_flag once;
+        bool requested{};
         LoweredEntry result;
         static constexpr size_t MAX_EMITTED = 4;
         std::vector<std::shared_ptr<const CachedStage>> emitted;
@@ -767,6 +777,15 @@ struct PipelineCache::Impl {
         size_t bytes{};
     };
     std::unordered_map<u64, std::shared_ptr<Lowering>> lowered;
+    static constexpr size_t TRIM_BATCH = 128;
+    Preparations preparations;
+    std::atomic<u64> oldest_preparation{};
+    void UpdateOldestPreparation();
+    void ForgetPreparation(Lowering& job);
+    void RefreshPreparation(Preparations::iterator position);
+    bool PreparationDue(u64 present) const;
+    void QueuePreparationTrim();
+    void TrimPreparations();
     std::deque<EmittedCacheEntry> emitted_cache;
     size_t emitted_cache_bytes{};
     size_t preparation_stages{};
@@ -901,6 +920,7 @@ struct PipelineCache::Impl {
     ProgramWarmup::Activity warmup_activity;
     size_t warming_programs{};
     u64 gpl_outstanding{};
+    bool preparation_trim_pending{};
     std::unordered_map<const GraphicsPipeline*, DeferredOptimize> deferred_optimizes;
     std::unique_ptr<Common::ThreadWorker> part_workers;
     std::unique_ptr<Common::ThreadWorker> optimize_workers;

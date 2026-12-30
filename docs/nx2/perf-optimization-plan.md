@@ -586,6 +586,36 @@ The highest samples in the first second were 392–407 MiB before and
 415–433 MiB after, and gameplay memory depends on the resident guest pages
 and graphics caches.
 
+### NVN shader translations under memory pressure
+
+The preparation workers keep a queue of successful translations made in
+the background. A pipeline lookup removes its entry from this queue. A
+repeat preparation request refreshes the entry. Under host memory pressure
+a worker checks up to 128 entries every 15 presents, after a grace period
+of 240 presents. It leaves pending builds, live references, emitted stages
+and failed translations alone. A library compute build uses its own temporary
+translation so that it cannot erase a concurrent reservation. The
+`[pipeline-lookahead]` cases exercise these ownership rules and cache reset.
+
+On the 7840HS and RTX 4060 Laptop, four Hyrule Field runs used the same
+warm ScarletNX AOT profile, 1920 by 1080 scene resolution, BC compression,
+Low accuracy and automatic host imports. The Linux benchmark scope used
+`MemoryHigh=6340M` and `MemoryMax=7552M`. All four runs imported the 88 MiB
+pool. Each run covered six 240-present camera sweeps. Steady measurements
+exclude the first sweep.
+
+| Build in A-B-B-A order | Steady anonymous RSS plus process swap (MiB) | Presents/s | Steady presents/s |
+| --- | ---: | ---: | ---: |
+| Original A | 2,205 and 2,227 | 41.46 | 44.24 |
+| Trim unused B | 2,127 and 2,123 | 41.78 | 45.00 |
+
+The median of the two run estimates fell by 91 MiB. This estimate excludes
+shared mappings and file pages. A separate instrumented pair measured the
+capacity of native instruction, branch target and constant arrays at 116.34
+and 21.26 MiB during steady play. Host import decisions differed in that
+pair. The four clean runs support a memory saving, with too few repeats to
+establish a small throughput gain.
+
 ### NVN memory path with AOT
 
 The following four Hyrule Field trials used the same large-buffer reuse build

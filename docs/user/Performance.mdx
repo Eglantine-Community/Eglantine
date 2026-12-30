@@ -365,6 +365,12 @@ fit, and pauses optional shader preparation while memory is short. Larger cards 
 even when other programs use part of their memory. To try them on a larger card, set
 `EDEN_NX2_VRAM_LIMIT_MIB`, for example to `6144`.
 
+When system RAM runs low, NVN can release shader translations prepared in the
+background that no pipeline has used. It waits 240 presents after the last preparation
+request and checks at most 128 translations every 15 presents. Pending pipeline builds
+take priority. If a later draw needs a discarded translation, NVN prepares it again.
+Compiled shaders stay cached.
+
 On AMD's proprietary Vulkan driver, Mario Kart World on the NVN (VTX-HLE) path keeps native
 mesh shaders in Auto mode and uses sparse residency for eligible terrain maps and texture
 arrays. All three are on by default. If the game crashes or draws wrong, turn them off one at a

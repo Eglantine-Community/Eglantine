@@ -4984,6 +4984,114 @@ TEST_CASE("GPL: the preload warms parts only after a live fast link", "[nvn]") {
     }
 }
 
+TEST_CASE("NVN preparation retirement respects requests, ownership and cache reset",
+          "[nvn][pipeline-lookahead]") {
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Impl = PipelineCache::Impl;
+    PipelineCacheOptions options;
+    options.prefetch_graphics = true;
+    options.preload = false;
+    Impl cache{*vulkan->device, options};
+    auto program = std::make_shared<TestProgram>(MakeAddProgram(0, 14));
+    std::array<StageProgram, Vulkan::Nvn::STAGE_COUNT> stages{};
+    stages[0] = program->View();
+    const auto prepare = [&] {
+        cache.PrepareProgram(stages, program);
+        cache.Flush();
+        REQUIRE(cache.preparations.size() == 1);
+    };
+    prepare();
+    CHECK_FALSE(cache.PreparationDue(0));
+    CHECK_FALSE(cache.PreparationDue(240));
+    CHECK(cache.PreparationDue(241));
+    cache.present_counter = 241;
+    prepare();
+    CHECK_FALSE(cache.PreparationDue(480));
+    CHECK(cache.PreparationDue(481));
+    cache.present_counter = 481;
+
+    SECTION("pending graphics and compute builds protect stages before lookup") {
+        cache.pending_graphics.try_emplace(Vulkan::Nvn::Detail::GraphicsKey{});
+        cache.TrimPreparations();
+        CHECK(cache.lowered.contains(program->hash));
+        cache.pending_graphics.clear();
+        cache.pending_compute.try_emplace(Vulkan::Nvn::Detail::ComputeKey{});
+        cache.TrimPreparations();
+        CHECK(cache.lowered.contains(program->hash));
+        cache.pending_compute.clear();
+        (void)cache.GetLowered(stages[0], 0);
+        cache.TrimPreparations();
+        CHECK(cache.lowered.contains(program->hash));
+        CHECK(cache.oldest_preparation.load() == 0);
+    }
+    SECTION("live jobs and constant aliases get another grace period") {
+        auto active = cache.lowered.at(program->hash);
+        cache.TrimPreparations();
+        auto constants = active->result.c1;
+        active.reset();
+        cache.present_counter += 240;
+        cache.TrimPreparations();
+        CHECK(cache.lowered.contains(program->hash));
+        constants.reset();
+        cache.present_counter += 240;
+        cache.TrimPreparations();
+        CHECK(cache.lowered.empty());
+        CHECK(cache.oldest_preparation.load() == 0);
+        prepare();
+        cache.ClearShaders();
+        CHECK(cache.preparations.empty());
+        CHECK(cache.oldest_preparation.load() == 0);
+        prepare();
+    }
+    SECTION("reset drains scheduled work before accepting new preparations") {
+        cache.QueuePreparationTrim();
+        cache.ClearShaders();
+        CHECK_FALSE(cache.preparation_trim_pending);
+        CHECK(cache.gpl_outstanding == 0);
+        CHECK(cache.oldest_preparation.load() == 0);
+        prepare();
+        CHECK_FALSE(cache.PreparationDue(720));
+    }
+    SECTION("a foreground lookup wins a reserved stage before the worker starts") {
+        cache.ClearShaders();
+        cache.lowered.emplace(program->hash, std::make_shared<Impl::Lowering>());
+        (void)cache.GetLowered(stages[0], 0);
+        (void)cache.GetLowered(stages[0], 0, true);
+        CHECK(cache.preparations.empty());
+        CHECK(cache.lowered.at(program->hash)->requested);
+    }
+    SECTION("emitted stages stay cached") {
+        cache.lowered.at(program->hash)->emitted.emplace_back();
+        cache.TrimPreparations();
+        CHECK(cache.lowered.contains(program->hash));
+        CHECK(cache.preparations.empty());
+    }
+    SECTION("errors stay cached") {
+        auto failed = std::make_shared<VC::LoweredNvnProgram>();
+        failed->error = "failed";
+        cache.lowered.at(program->hash)->result = {std::move(failed), {}};
+        cache.TrimPreparations();
+        CHECK(cache.lowered.contains(program->hash));
+        CHECK(cache.preparations.empty());
+    }
+    SECTION("one pass visits only a bounded batch") {
+        for (u32 i = 0; i < Impl::TRIM_BATCH; ++i) {
+            const auto other = MakeAddProgram(0, 100 + i);
+            (void)cache.GetLowered(other.View(), 0, true);
+        }
+        REQUIRE(cache.preparations.size() == Impl::TRIM_BATCH + 1);
+        cache.present_counter += 240;
+        cache.TrimPreparations();
+        CHECK(cache.lowered.size() == 1);
+        CHECK_FALSE(cache.lowered.contains(program->hash));
+        cache.TrimPreparations();
+        CHECK(cache.lowered.empty());
+    }
+}
+
 TEST_CASE("GPL: program preparation deduplicates stages and respects the setting",
           "[nvn][nvn-shader-parts]") {
     const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
@@ -5821,6 +5929,29 @@ TEST_CASE("GPL: a new compute program is warmed once without a present",
     cache.PrepareCompute(request.program, program);
     cache.Flush();
     CHECK(cache.Stats().compute_programs_warmed == 2);
+}
+
+TEST_CASE("NVN library compilation leaves a concurrent compute reservation untouched",
+          "[nvn][pipeline-lookahead]") {
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Impl = PipelineCache::Impl;
+    PipelineCacheOptions options;
+    options.preload = false;
+    Impl cache{*vulkan->device, options};
+    const auto program = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 42);
+    const auto reserved = std::make_shared<Impl::Lowering>();
+    cache.lowered.emplace(program.hash, reserved);
+    REQUIRE(cache.CompileComputeAhead(program.View(), true).has_value());
+    REQUIRE(cache.lowered.at(program.hash) == reserved);
+    CHECK_FALSE(reserved->requested);
+    CHECK_FALSE(reserved->result.program);
+    const auto demand = cache.GetLowered(program.View(), Vulkan::Nvn::STAGE_COMPUTE);
+    REQUIRE(demand.program);
+    CHECK(demand.program == reserved->result.program);
+    CHECK(reserved->requested);
 }
 
 TEST_CASE("GPL: a library compute program is compiled before the game asks for it",
