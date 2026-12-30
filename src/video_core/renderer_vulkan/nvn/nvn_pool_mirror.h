@@ -264,6 +264,9 @@ struct PoolMirror {
     u64 ubo_thrash_present{~u64{0}};
     u64 ubo_thrash_epoch{0};
     u32 ubo_thrash_streak{0};
+    u32 ubo_write_streak{0};
+
+    [[nodiscard]] bool DetectDynamicUniform(u64 present);
 
     void InvalidateWanted() {
         wanted_dirty = true;

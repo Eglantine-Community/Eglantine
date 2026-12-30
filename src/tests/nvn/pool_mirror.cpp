@@ -272,6 +272,59 @@ TEST_CASE("NVN vertex coverage: the vtxcov line is per present, vertex/index, re
     CHECK_FALSE(Vulkan::Nvn::VtxCovServed(VtxCov::StageOff));
 }
 
+TEST_CASE("NVN uniform mirror: repeated draws, gaps and bursts do not extend a write streak",
+          "[nvn][pool_mirror][dynamic-mirror]") {
+    Vulkan::Nvn::PoolMirror mirror;
+    mirror.storage = false;
+    mirror.pages = MirrorPages{PAGE};
+    mirror.MarkWanted(PAGE, 0, PAGE);
+    CHECK_FALSE(mirror.DetectDynamicUniform(0));
+    const auto epoch = std::make_shared<std::atomic<u64>>(0);
+    mirror.write_epoch = epoch;
+    const auto observe = [&](u64 present, u64 writes) {
+        epoch->fetch_add(writes);
+        return mirror.DetectDynamicUniform(present);
+    };
+    REQUIRE_FALSE(observe(0, 0));
+    REQUIRE_FALSE(observe(1, 1));
+    REQUIRE_FALSE(observe(2, 1));
+    REQUIRE_FALSE(observe(4, 65));
+    REQUIRE_FALSE(observe(5, 1));
+    REQUIRE_FALSE(observe(5, 1));
+    REQUIRE_FALSE(observe(6, 1));
+    REQUIRE_FALSE(observe(7, 1));
+    REQUIRE_FALSE(observe(8, 0));
+    REQUIRE_FALSE(observe(9, 1));
+    REQUIRE_FALSE(observe(10, 1));
+    REQUIRE_FALSE(observe(11, 1));
+    CHECK_FALSE(mirror.ubo_dynamic);
+    REQUIRE(mirror.wanted->AllValid(0, PAGE));
+    CHECK(observe(12, 1));
+    CHECK(mirror.ubo_dynamic);
+    CHECK_FALSE(mirror.wanted->AllValid(0, PAGE));
+    CHECK_FALSE(mirror.wanted_dirty);
+    CHECK_FALSE(observe(13, 1));
+}
+
+TEST_CASE("NVN uniform mirror: separated bursts still qualify only on read-only pools",
+          "[nvn][pool_mirror][dynamic-mirror]") {
+    Vulkan::Nvn::PoolMirror mirror;
+    const auto epoch = std::make_shared<std::atomic<u64>>(0);
+    mirror.write_epoch = epoch;
+    for (u64 present = 0; present <= 4; ++present) {
+        epoch->fetch_add(65);
+        CHECK_FALSE(mirror.DetectDynamicUniform(present));
+    }
+    CHECK_FALSE(mirror.ubo_dynamic);
+    mirror.storage = false;
+    CHECK_FALSE(mirror.DetectDynamicUniform(5));
+    for (u64 present = 7; present <= 13; present += 2) {
+        epoch->fetch_add(65);
+        CHECK(mirror.DetectDynamicUniform(present) == (present == 13));
+    }
+    CHECK(mirror.ubo_dynamic);
+}
+
 TEST_CASE("NVN pool mirror: read-only prefetch consumes only copied pages",
           "[nvn][pool_mirror][mirror-prefetch]") {
     MirrorPages pages{70 * PAGE};

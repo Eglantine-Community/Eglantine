@@ -766,22 +766,193 @@ This still leaves 2.15 ms per present in Hyrule Field and 3.78 ms in
 Kakariko. The calculation uses complete intervals. The measured rates
 use interpolated sweep boundaries, which differ slightly.
 
-1. Trace the work that delays the next submission. Match guest waits
-   and wakeups to the submitting thread, replay, encode and the first
-   GPU timestamp. Separate useful guest execution from idle spinning
-   and waiting for a prior submission. Summing worker CPU times would
-   count work that ran in parallel.
-2. Measure repeated work in `DrawContext::BuildDescriptors` and
-   `DrawContext::PrepareOutsidePass`. The two scopes averaged 2.63
-   and 2.33 ms in Hyrule Field, and 2.83 and 2.67 ms in Kakariko.
-   `BindingRepeats` samples adjacent draw plans every 64 draws. Of
-   the entries it checked, 73.4% and 70.2% respectively also appeared
-   in the previous plan. A match says nothing about changes to the
-   underlying bytes. Count candidates that also pass write, lifetime,
-   alias and layout checks before implementing reuse.
-3. Investigate the long frames separately. Correlate page faults and
-   wakeups with time spent blocked on the submission path. Compare
-   runs with the same pool import decisions and memory limits.
+#### From the guest call to the first GPU work
+
+Separate diagnostic runs on the same code matched guest submissions to
+replay, deferred batches, Vulkan submits and GPU query spans using queue,
+flight and segment identifiers. In all 720 steady intervals on each save,
+the first batch doing GPU work came from guest thread 93 on queue 0. The
+first call on another queue could occur earlier. The CPU measurements use a
+monotonic clock. The last row uses only GPU timestamps. A constant offset
+between the clocks did not hold for the duration of the run.
+
+| Median interval (ms) | Hyrule Field | Kakariko |
+| --- | ---: | ---: |
+| Previous recorder present to guest call for that work | 16.422 | 17.153 |
+| Call to enqueue | 0.742 | 0.900 |
+| Enqueue to consumption | 0.010 | 0.011 |
+| Consumption to routing | 0.072 | 0.061 |
+| Replay from routing to first ready batch | 1.105 | 1.972 |
+| Ready batch to creation of the submit job | 0.010 | 0.012 |
+| Job creation to Vulkan submit | 0.019 | 0.027 |
+| Time inside the Vulkan submit | 0.024 | 0.026 |
+| End of previous GPU present work to first GPU work | 2.198 | 2.332 |
+
+The guest called late in the interval. Replay did not block on a previous
+flight in these traces. The submitting thread waited for another guest
+worker, thread 90, which also waited on GPU fences. Its blocking fence
+waits averaged 1.13 and 2.73 ms per present. Nearly all of this time
+preceded host observation of GPU completion. These waits overlap other
+work and cannot be added to the rows in the table. In a separate Field
+probe, expanding nested command lists took 0.60 ms of the queue 0 call
+on average. Snapshot capture took another 0.12 ms.
+
+#### Why descriptor reuse stopped
+
+`DrawContext::BuildDescriptors` and `DrawContext::PrepareOutsidePass`
+averaged 2.63 and 2.33 ms per present in Field, and 2.83 and 2.67 ms in
+Kakariko. Although 73.4% and 70.2% of sampled adjacent plan entries
+matched, far fewer **whole draws** could reuse a prepared plan. The
+diagnostic counted the first rejection for each draw, including the
+reason a previous plan was discarded. The table shows the largest groups
+and the two checks that rejected an initial hit.
+
+| Outcome or first reason | Hyrule Field | Kakariko |
+| --- | ---: | ---: |
+| Attempts | 1,246,885 | 1,337,510 |
+| Reused through the end of preparation | 9,651 | 20,062 |
+| Uniform generation changed | 346,488 | 248,464 |
+| GPU write to pool | 273,470 | 479,205 |
+| Previous read-only depth, uniform generation changed | 131,610 | 164,272 |
+| Previous read-only depth, pipeline changed | 125,939 | 83,297 |
+| Previous read-only depth, matching stamp | 107,295 | 20,332 |
+| Initial hit, input mirror required preparation | 6,964 | 13,959 |
+| Initial hit, stale storage | 59 | 123 |
+
+Building descriptors and preparing passes for the matching depth stamps
+cost 0.22 and 0.06 ms per present. These draws would still have to pass
+the remaining alias, view, write, report and layout checks. The late
+fallbacks cost about 0.009 and 0.021 ms per present in those two scopes.
+The traces give little reason to relax any of these checks.
+
+#### Read-only uniform mirrors
+
+The Field page tracker recorded about 298 dirty notifications per present.
+Read-only buffer mirrors accounted for about 232. Prefetching read-only
+pages alone caused about 138 protection calls per present. The busiest
+individual pool averaged only 21 dirty pages per present, below the
+existing threshold of more than 64 write epoch increments.
+
+The mirror now also recognizes a changed write epoch on four consecutive
+present transitions. A skipped present or unchanged epoch breaks this
+streak. A separate counter preserves the previous rule for large bursts.
+On either signal, a read-only uniform pool clears its prefetch requests
+and uses the existing host read path. Storage promotion still transfers
+ownership through the normal ordered path. The `[dynamic-mirror]` tests
+cover gaps, repeated draws, both thresholds, alternating visible and clipped
+geometry, and a partial GPU write after promotion.
+
+#### Uniform mirror comparison on the 7840HS
+
+The control was the frozen `8d90b16483` executable. The only runtime
+change was the uniform write test. Both builds used the warm profile,
+automatic bounded imports and 5,600 MiB memory pressure threshold from
+the earlier comparison. Each trial ran four 240-present sweeps. The
+steady rates and intervals exclude the first sweep. Each round ran
+control, candidate, candidate, control. Field and Kakariko had two
+rounds with frame statistics. Each additional save had one.
+
+Rates pool presents over elapsed seconds. Game FPS is the median of
+the whole-run medians. Each pair lists control first.
+
+| Save | Whole presents/s | Game FPS | Steady presents/s | Within 16.67 ms | Steady intervals per build |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hyrule Field | 40.01 / 42.97 | 46.91 / 51.84 | 48.48 / 52.26 | 19 / 400 | 2,880 |
+| Kakariko | 41.50 / 39.83 | 44.89 / 44.89 | 45.21 / 46.56 | 67 / 148 | 2,880 |
+| Alternate | 33.12 / 34.70 | 39.88 / 44.98 | 43.56 / 49.16 | 1 / 79 | 1,440 |
+| Second | 47.32 / 48.92 | 49.90 / 51.89 | 50.34 / 52.65 | 36 / 166 | 1,440 |
+
+| Candidate (ms) | P50 | P95 | P99 | GPU busy | GPU span | Mean still above budget |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hyrule Field | 17.70 | 26.06 | 49.61 | 14.23 | 15.55 | 2.47 |
+| Kakariko | 20.21 | 29.12 | 50.54 | 14.51 | 17.46 | 4.81 |
+| Alternate | 19.37 | 24.49 | 50.87 | 14.58 | 16.50 | 3.67 |
+| Second | 17.83 | 21.92 | 50.57 | 12.62 | 13.85 | 2.33 |
+
+Field improved in both orders in both rounds. The median run averaged
+1,799 draws per present on the control and 1,796 with the change.
+Median replay CPU time fell from 12.90 to 10.78 ms per present. In
+separate diagnostics, the dirty notifications fell from about 298
+to 68 per present. The instrumentation differed between those traces.
+All eight Field runs imported the 88 MiB pool. The last cumulative
+copy-in counter across all mirrors ranged from 1,102 to 1,597 MiB on
+the control and 409 to 547 MiB on the candidate. This counter includes
+startup and can be sampled before the end of a sweep.
+
+Kakariko was sensitive to the camera route. In the first round, the
+candidate lost 3.36 and 1.72 steady presents/s in the two orders.
+One candidate run averaged 2,612 draws per present against 1,729 on
+the adjacent control. In the repeat, the candidate gained 7.52 and
+3.49 steady presents/s. All these runs imported the 88 MiB pool. A
+separate 71.8 MiB pool could occupy one host range or several. When
+fragmented it used a device-local mirror. The repeat imported 424 to
+431 MiB in total. The first round reached 496 MiB. The table includes
+both rounds. They do not establish a consistent gain in Kakariko.
+
+The same comparison without frame statistics used two rounds per named
+save and one per additional save. An interrupted Kakariko sequence was
+excluded and restarted in full. The SDL samples cannot establish
+individual interval percentiles.
+
+| Save | Whole presents/s | Game FPS | Steady presents/s | Steady change in each order (presents/s) |
+| --- | ---: | ---: | ---: | ---: |
+| Hyrule Field | 43.00 / 44.84 | 48.45 / 51.89 | 50.00 / 52.21 | +2.08, +0.42 and +2.24, +4.21 |
+| Kakariko | 42.64 / 44.83 | 44.87 / 47.36 | 45.41 / 47.93 | +1.04, +1.63 and +2.83, +4.54 |
+| Alternate | 32.65 / 33.52 | 39.92 / 43.88 | 44.03 / 47.51 | +2.37, +4.58 |
+| Second | 47.12 / 49.65 | 49.91 / 52.84 | 50.57 / 53.25 | +3.79, +1.48 |
+
+Every order improved steady delivery. In one Kakariko pair the game
+rate fell by 0.90 FPS. The 88 MiB pool was imported in all 48 measured
+runs on this host. Without frame statistics, total Kakariko imports
+reached 500 MiB once per build and ranged from 424 to 437 MiB otherwise.
+Camera angles and memory pressure still varied between runs.
+
+The endpoints showed the expected camera movement. The location title
+on the Second save appeared at different stages of its fade on both
+builds. Both also logged four to six shader rejections at opcode
+`0x3a9` and one at `0x950` on that save. The endpoint captures cannot
+determine the effect of those rejections during play.
+
+#### Uniform mirror comparison on the Core i5-12450H
+
+The second RTX 4060 Laptop host used Linux 7.0.0-56 and NVIDIA 620.73.04.
+It compared its own frozen build of `bdebc7f6fe` with the same three
+runtime files changed as on the 7840HS. Both used Low, 1x, BC3, a warm
+multithreaded ScarletNX AOT profile and automatic bounded imports.
+The host memory limits and builds differ between laptops. Each row
+compares two runs per build on the second host with frame statistics
+enabled. Percentiles use nearest rank over 1,440 steady intervals.
+
+| Save | Whole presents/s | Game FPS | Steady presents/s | Steady gain in the two orders |
+| --- | ---: | ---: | ---: | ---: |
+| Hyrule Field | 44.69 / 45.56 | 46.86 / 47.93 | 46.73 / 48.36 | +3.00% / +3.98% |
+| Kakariko | 38.15 / 41.95 | 40.92 / 43.91 | 41.15 / 43.62 | +7.40% / +4.59% |
+
+| Save | P50 (ms) | P95 (ms) | P99 (ms) | GPU busy (ms) | GPU span (ms) | Within 16.67 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hyrule Field | 21.11 / 20.12 | 24.36 / 23.58 | 26.16 / 28.09 | 13.79 / 13.68 | 16.98 / 15.87 | 0 / 1 |
+| Kakariko | 23.59 / 22.48 | 31.03 / 27.88 | 34.79 / 30.46 | 13.16 / 13.08 | 18.37 / 16.92 | 0 / 0 |
+
+Every run created a read-only VRAM mirror for the imported 88 MiB pool.
+In Kakariko the switch to host uniform reads happened 12.92 to 13.10 s
+after mirror creation on the control and 2.64 to 2.87 s on the candidate.
+The last asynchronous counters showed 2,032 to 2,207 MiB copied into
+mirrors on the control and 575 to 612 MiB on the candidate. These totals
+cover all pools since startup. Field's P99 increased despite the faster
+median. Neither save sustained 60 FPS.
+
+The start and end views retained the expected geometry. All four
+Kakariko runs logged seven shader instruction errors each. The second
+candidate and final control also logged two five-second event waits
+each before the measured route.
+
+Another round on the same binaries disabled frame statistics. In Field,
+whole delivery rose from 43.53 to 45.82 presents/s, game FPS from 45.91
+to 48.92 and steady delivery from 46.10 to 48.59 presents/s. Kakariko
+rose from 38.57 to 40.76, 40.42 to 42.93 and 41.08 to 43.41 respectively.
+Both orders favored the change in both saves. All eight runs again used
+the imported 88 MiB pool. No event waits were reported in this round.
+The same Kakariko shader instruction errors occurred on both builds.
 
 ### Startup and long frames on the current build
 
@@ -801,6 +972,23 @@ averaged 0.27 and 0.25 ms respectively. Interpolated guest counters exceeded hal
 the 36 long intervals and 584 of 924 shorter intervals. The estimates
 use the two samples bracketing each present. Faults can occur without a long frame, and the
 counters do not measure how long a fault blocked a worker.
+
+A separate Field trace with the uniform change recorded per-thread
+context switches, major faults and the affected memory mappings.
+Of 720 steady intervals, 15 took over 33.33 ms. Interpolating the
+scope counters gave at least 10 ms of full I/O pressure in 13 of
+those intervals and 8 of the 705 shorter intervals. Only one long
+interval overlapped an increase in the memory high counter.
+
+In 10 long intervals the longest matched delay was a 14 to 32 ms
+off-CPU wait by a guest worker immediately before a major fault on
+a ScarletNX recompiled module. The match required a non-preempted
+switch out and a fault on the same thread within 200 microseconds of
+resuming. A fault up to 3 ms after the interval was eligible to allow
+for timing alignment. Most blocked task samples showed
+`folio_wait_bit_common`. The trace ties the waits to individual
+workers, but cannot establish the total frame time saved by eliminating
+page-ins. Other workers could still be running or waiting in parallel.
 
 ### NVN resolution check on the current build
 

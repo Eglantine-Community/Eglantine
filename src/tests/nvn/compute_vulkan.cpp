@@ -7797,6 +7797,58 @@ struct DrawContextTest {
 
 }
 
+TEST_CASE("NVN pool mirror: sustained uniform writes switch to host reads before storage promotion",
+          "[nvn][compute][dynamic-mirror]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, true);
+    rig.context.CreateProgram(
+        MakeProgram(PROGRAM, FillProgramBase(0x20, 100), {.uniform = 1, .storage = 1}));
+    constexpr u64 UNIFORM = 0x5000;
+    constexpr u64 ADDRESS = VERTEX_POOL_VA + UNIFORM;
+    rig.CpuSetVertex(UNIFORM, F32_ONE_64TH);
+    rig.CpuSetVertex(UNIFORM + 16, F32_ONE_64TH);
+    const auto bind = [](std::vector<u64>& list) {
+        VertexMirrorRig::BindUniform(list, UNIFORM, 256);
+    };
+    if (!rig.WarmUp(PROGRAM_UNIFORM_XY, 1, 2, 2, bind)) {
+        SKIP("uniform mirrors unavailable");
+    }
+    Vulkan::Nvn::DrawContextTest test{rig.context};
+    Vulkan::Nvn::Pool* pool{};
+    u64 offset{};
+    REQUIRE(test.impl.ResolveBuffer(ADDRESS, 256, pool, offset));
+    REQUIRE(pool->vram_mirror);
+    const auto& mirror = *pool->vram_mirror;
+    REQUIRE_FALSE(mirror.storage);
+    for (u32 frame = 1; frame <= 4; ++frame) {
+        CAPTURE(frame);
+        rig.context.Present({.seq = ++rig.seq, .queue = 0});
+        rig.CpuSetVertex(UNIFORM, frame % 2 == 0 ? F32_ONE_64TH : F32_FIVE);
+        REQUIRE(rig.Draw(PROGRAM_UNIFORM_XY, 1, 2, bind) == (frame % 2 == 0 ? 2 : 0));
+        CHECK(mirror.ubo_dynamic == (frame == 4));
+    }
+    const u64 copied = rig.context.Stats().vram_copy_in_bytes;
+    rig.CpuSetVertex(UNIFORM, F32_FIVE);
+    CHECK(rig.Draw(PROGRAM_UNIFORM_XY, 1, 2, bind) == 0);
+    rig.CpuSetVertex(UNIFORM, F32_ONE_64TH);
+    CHECK(rig.Draw(PROGRAM_UNIFORM_XY, 1, 2, bind) == 2);
+    CHECK(rig.context.Stats().vram_copy_in_bytes == copied);
+    rig.CpuSetVertex(UNIFORM, F32_FIVE);
+    const auto fill = [](std::vector<u64>& list) {
+        Dispatch(list, PROGRAM, ADDRESS, 16, 1);
+        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x21});
+    };
+    CHECK(rig.Draw(PROGRAM_UNIFORM_XY, 1, 2, bind, fill) == 2);
+    CHECK(mirror.storage);
+    CHECK(WordAt(rig.vertex, UNIFORM) == 100);
+    CHECK(WordAt(rig.vertex, UNIFORM + 16) == F32_ONE_64TH);
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
+}
+
 TEST_CASE("NVN pool mirror: dynamic reads keep host writes until storage promotion",
           "[nvn][compute][dynamic-mirror]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
