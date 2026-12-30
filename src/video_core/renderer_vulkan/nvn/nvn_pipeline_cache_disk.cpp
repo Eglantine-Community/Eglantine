@@ -303,14 +303,14 @@ void PipelineCache::Impl::PreloadGraphics(
                                   artifact.record->queries.end());
         }
     }
-    saved->build = [this, key, artifacts = std::move(artifacts),
-                    emulated_mesh = record.emulated_mesh](
+    saved->build = [this, key, saved_artifacts = std::move(artifacts),
+                    saved_mesh = record.emulated_mesh](
                        const std::shared_ptr<PendingKey>& pending) {
         SCOPE_EXIT {
             ReleasePending(pending_graphics, key, pending);
             NotePreloadStep();
         };
-        BuildSavedGraphics(key, artifacts, false, emulated_mesh ? &*emulated_mesh : nullptr);
+        BuildSavedGraphics(key, saved_artifacts, false, saved_mesh ? &*saved_mesh : nullptr);
     };
     QueueSavedRecipe(pending_graphics, key, std::move(saved));
 }
