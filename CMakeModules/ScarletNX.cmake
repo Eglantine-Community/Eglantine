@@ -63,6 +63,9 @@ set(snx_patches
 if (ARCHITECTURE_arm64)
     list(APPEND snx_patches sail-arm64.patch)
 endif()
+if (APPLE)
+    list(APPEND snx_patches sail-darwin-elf-compiler.patch)
+endif()
 if (WIN32)
     list(APPEND snx_patches sail-win64.patch)
 endif()
@@ -84,6 +87,10 @@ if (APPLE)
         -DCMAKE_OSX_ARCHITECTURES=arm64
         -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
         -DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT})
+    set(SCARLETNX_RTLIB_ELF_CC "" CACHE FILEPATH "Unwrapped compiler for ScarletNX ELF runtime on Darwin")
+    if (SCARLETNX_RTLIB_ELF_CC)
+        list(APPEND snx_platform_args "-DSNX_RTLIB_ELF_CC=${SCARLETNX_RTLIB_ELF_CC}")
+    endif()
 endif()
 
 cmake_policy(PUSH)

@@ -331,6 +331,10 @@ buildEdenEmulator (
       # so a default flip upstream cannot silently change this package.
       "-DENABLE_UPDATE_CHECKER=OFF"
     ]
+    # ScarletNX emits one Darwin-ABI ELF object; the Nix host wrapper adds Mach-O-only flags.
+    ++ lib.optionals isDarwin [
+      "-DSCARLETNX_RTLIB_ELF_CC=${llvmPackages_23.clang-unwrapped}/bin/clang"
+    ]
     # sirit and gamemode are Linux-only in nixpkgs, so both their packages
     # and the instruction to look for them are conditional.
     ++ lib.optionals (!isDarwin) [
