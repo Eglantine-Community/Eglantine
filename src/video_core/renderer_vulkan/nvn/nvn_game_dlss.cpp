@@ -15,13 +15,10 @@ namespace Vulkan::Nvn::GameDlss {
 namespace {
 
 sl::DLSSMode ModeFor(const Request& r) {
-    if (r.dlaa) {
+    if (r.dlaa || UsesDlaa(r.color.rect_width, r.output.rect_width)) {
         return sl::DLSSMode::eDLAA;
     }
     const f32 ratio = static_cast<f32>(r.color.rect_width) / static_cast<f32>(r.output.rect_width);
-    if (ratio >= 0.99f) {
-        return sl::DLSSMode::eDLAA;
-    }
     if (r.dynamic_resolution && ratio >= 0.5f) {
         return sl::DLSSMode::eMaxQuality;
     }
@@ -142,7 +139,8 @@ bool Evaluate(VkCommandBuffer cmd, const Request& r) {
     constants.clipToPrevClip = Identity();
     constants.prevClipToClip = Identity();
     constants.jitterOffset = {r.jitter[0], r.jitter[1]};
-    constants.mvecScale = {r.motion_scale[0], r.motion_scale[1]};
+    const auto motion_scale = r.StreamlineMotionScale();
+    constants.mvecScale = {motion_scale[0], motion_scale[1]};
     constants.cameraPinholeOffset = {0.0f, 0.0f};
     constants.cameraPos = {0.0f, 0.0f, 0.0f};
     constants.cameraUp = {0.0f, 1.0f, 0.0f};
@@ -158,7 +156,12 @@ bool Evaluate(VkCommandBuffer cmd, const Request& r) {
     constants.motionVectors3D = sl::eFalse;
     constants.reset = r.reset ? sl::eTrue : sl::eFalse;
     constants.motionVectorsJittered = r.motion_vectors_jittered ? sl::eTrue : sl::eFalse;
-    api.set_constants(constants, *frame, viewport);
+    if (const sl::Result result = api.set_constants(constants, *frame, viewport);
+        result != sl::Result::eOk && result != sl::Result::eWarnOutOfVRAM) {
+        LOG_ERROR(Render_Vulkan, "[nvn] Streamline rejected the DLSS constants (result {})",
+                  static_cast<int>(result));
+        return false;
+    }
 
     sl::Resource color = Resource(r.color);
     sl::Resource depth = Resource(r.depth);

@@ -1222,12 +1222,16 @@ factor is a constant of the run; at 1X nothing below exists (no twin, the push c
 - **The game's DLSS** (`Op::EvaluateDlss`). When the colour input, the depth and (for low-resolution motion
   vectors) the motion vectors are current twins and the scaled input rectangle is not larger than the output
   rectangle, DLSS (or the FSR 3.1 / FSR1 / bilinear stand-in) is evaluated on the twins: rectangles, jitter and motion
-  vector scale in scaled pixels, the output stays the guest-sized texture. Otherwise every image is read
+  vector scale in scaled pixels, the output stays the guest-sized texture. Clipping shifts the depth,
+  bias and low-resolution motion origins in guest pixels before each origin is scaled once.
+  Otherwise every image is read
   guest-sized (`EnsureContents` downscales). The status bar's `Render:` size is the size actually evaluated.
-  When the selected backend is DLSS or DLAA (which `Auto` and `Game` select for the game's own DLSS) and DLSS
-  cannot run, the evaluation tries FSR 3.1 (`EvaluateFsr3`, `nvn_fsr3_gpu.cpp`) with the game's jitter, depth
-  and motion vectors; a spatial filter alone leaves the jitter visible as shaking and grain. Selecting the FSR
-  or bilinear upscaler never tries it. FSR 3.1 also refuses a job without depth or motion vectors, with
+  For temporal requests, Auto and Game select DLSS on a supported NVIDIA device, or DLAA at native size.
+  On AMD and other devices without DLSS, and after a DLSS failure, the renderer tries FSR 3.1 directly
+  with the game's jitter, depth and motion vectors. Explicit FSR also takes this path. Bilinear bypasses it.
+  Switching away from either temporal backend invalidates its history for the affected viewport.
+  The six `upscale_*` frame counters report completed evaluations, including spatial fallbacks and copies.
+  FSR 3.1 refuses a job without depth or motion vectors, with
   jittered motion vectors, with a colour, depth or motion rectangle that does not start at 0,0, with motion
   vectors of neither the input nor the output size (`Fsr3Gpu::ClassifyMotion`; output-size vectors, which
   Lies of P passes, use the passes compiled without `FFX_FSR3UPSCALER_OPTION_LOW_RESOLUTION_MOTION_VECTORS`),
@@ -2784,6 +2788,13 @@ recompiler replaces the loop with `VK_KHR_ray_query`; the hits come back in the 
   pass for a reinterpreted output. Plain copies and sRGB decoding use separate pipelines for
   the same render pass. The headless test `NVN upscale: NDSR samples and writes RGB10A2 views
   over RGBA8 storage` checks the source and destination independently.
+- **Temporal output views.** DLSS, DLAA and FSR 3.1 render into a private floating-point
+  image. When a floating-point or normalised output view differs from the backing format,
+  `WriteTemporalOutput` makes those writes visible to the fragment shader and draws into
+  the selected view at the requested mip, layer and offset. An RGB10A2 blit would clamp
+  an R11G11B10F result and could turn finite values into NaNs on the next HDR read.
+  Matching formats keep the direct blit. The headless `[nvn][upscale][fsr3]` case reads
+  back a cropped HDR rectangle and checks that the surrounding pixels stay untouched.
 - **sRGB-decoding programs.** A game's upscale program can decode its result from sRGB to linear
   before storing it, as Splatoon Raiders' NDSR program does: SM86 `HSETP2` (opcode 0x434) against the
   0.04045 threshold immediate 0x292d292d and `HMUL2` (opcode 0x832) by the 2.4 exponent immediate
@@ -2828,10 +2839,13 @@ recompiler replaces the loop with `VK_KHR_ray_query`; the hits come back in the 
   written; rectangles that reach outside their image are clipped first. Flags map as the SDK
   forwards them to NGX: bit 0 set = LDR (clear selects DLSS's HDR path), `0x2` motion vectors at the
   render size (else the output size), `0x4` jittered motion vectors, `0x8` inverted depth, `0x40`
-  automatic exposure. The game's motion vector scale (NGX, vectors to pixels of the motion vector
-  image) divided by that image's rectangle size is Streamline's `mvecScale`. With DLSS Quality Auto
-  the network's method and preset choose Streamline's mode and preset (`Dlss::Decide`); each
-  network evaluates on its own Streamline viewport (its id), so networks keep separate histories.
+  automatic exposure. Replay divides the game's signed NGX pixel scale by the motion rectangle
+  size for the shared UV scale. Streamline 2.14.16 multiplies `mvecScale` by the colour input
+  rectangle size even for output-resolution vectors. `Request::StreamlineMotionScale` therefore
+  multiplies the UV scale by the motion-to-colour extent ratio per axis. Equal extents keep the
+  original scale. Rejected frame constants stop the evaluation before it can use stale motion.
+  `ModeFor` selects the Streamline mode from the render and output widths, the DLAA request and
+  the dynamic resolution flag. Each network uses its own viewport to keep its history separate.
 
 ## Draw diagnostics and world-geometry findings (`nvn_debug.*`, `nvn_draw_debug.cpp`)
 

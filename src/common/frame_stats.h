@@ -124,6 +124,12 @@ enum class Counter : u32 {
     Uploads,
     PoolWrites,
     CpuWrites,
+    UpscaleDlss,
+    UpscaleDlaa,
+    UpscaleFsr3,
+    UpscaleFsr1,
+    UpscaleBilinear,
+    UpscaleCopy,
     Count,
 };
 
@@ -154,6 +160,8 @@ constexpr std::array<const char*, static_cast<size_t>(Counter::Count)> CounterNa
     "repeat_checked", "repeat_same", "images_checked", "images_same_pass", "images_other_pass",
     "images_changed", "images_new_set", "images_written", "passes", "pass_splits", "barriers",
     "dispatches", "uploads", "pool_writes", "cpu_writes",
+    "upscale_dlss", "upscale_dlaa", "upscale_fsr3", "upscale_fsr1", "upscale_bilinear",
+    "upscale_copy",
 };
 
 namespace Detail {

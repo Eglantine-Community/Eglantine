@@ -845,6 +845,7 @@ struct Context::Impl {
         VkExtent2D render{};
         VkExtent2D output{};
         u32 last_evaluation{};
+        bool history_valid{};
     };
     std::unordered_map<u32, GameDlssViewport> game_dlss;
     u32 game_dlss_evaluations{};

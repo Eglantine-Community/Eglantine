@@ -110,6 +110,33 @@ struct Rect {
     return Backend::Fsr;
 }
 
+struct NvnUpscaleInputs {
+    bool temporal{};
+    bool native_size{};
+    bool dlss_available{};
+    bool fsr1_only{};
+};
+
+struct NvnUpscalePlan {
+    Backend backend;
+    bool allow_fsr3;
+};
+
+[[nodiscard]] constexpr NvnUpscalePlan SelectNvnUpscale(Settings::Upscaler setting,
+                                                        NvnUpscaleInputs inputs) noexcept {
+    if (setting == Settings::Upscaler::Bilinear) {
+        return {Backend::Bilinear, false};
+    }
+    if (!inputs.temporal || inputs.fsr1_only) {
+        return {Backend::Fsr, false};
+    }
+    if (!inputs.dlss_available || setting == Settings::Upscaler::Fsr) {
+        return {Backend::Fsr, true};
+    }
+    const bool dlaa = inputs.native_size || setting == Settings::Upscaler::Dlaa;
+    return {dlaa ? Backend::Dlaa : Backend::Dlss, true};
+}
+
 [[nodiscard]] constexpr Settings::Upscaler ResolveRequested(Settings::Upscaler setting,
                                                             bool dlss_runtime_ready) noexcept {
     if ((setting == Settings::Upscaler::Dlss || setting == Settings::Upscaler::Dlaa) &&
@@ -141,6 +168,11 @@ struct ClippedUpscaleRects {
     Rect input;
     Rect output;
     bool clipped{};
+
+    [[nodiscard]] constexpr std::array<std::int64_t, 2> InputOffset(
+        const GameRect& original) const noexcept {
+        return {input.x - original.x, input.y - original.y};
+    }
 };
 
 namespace Detail {

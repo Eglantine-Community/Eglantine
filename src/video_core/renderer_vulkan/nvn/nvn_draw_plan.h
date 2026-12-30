@@ -109,6 +109,8 @@ struct DrawPlan {
         u32 slot{};
         u64 sampler_serial{};
         u32 texture_id{};
+        u32 shader_binding{};
+        u32 element{};
     };
     struct FeedbackCopy {
         std::shared_ptr<Storage> source;

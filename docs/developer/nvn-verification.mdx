@@ -56,6 +56,7 @@ Run the public NVN tests or a focused tag:
 ./build/bin/tests "[nvn][bridge]"
 ./build/bin/tests "[nvn][state]"
 ./build/bin/tests "[nvn][dlss]"
+./build/bin/tests "[nvn][game-dlss]"
 ./build/bin/tests "[nvn][compute]"
 ./build/bin/tests "[nvn][shaders]"
 ./build/bin/tests "[nvn][tessellation]"
@@ -65,6 +66,13 @@ Run the public NVN tests or a focused tag:
 ./build/bin/tests "[nvn][recorder]"
 ./build/bin/tests "[nvn][gpu-conversion]"
 ```
+
+The `[nvn][game-dlss]` motion test checks how Streamline converts signed motion
+to pixels using the active colour rectangle. It covers render-size and
+output-size vectors, padded images and different ratios on each axis.
+To verify the image on an RTX GPU, compare a steady camera pan and a stop
+with the same scene, render size and output size. Check moving edges for
+trails and confirm the log identifies the DLSS stage.
 
 For texture binding changes, run `[nvn][compute]`, `[nvn][shaders]` and
 `[nvn][shader-refresh]`. These cover separate texture and sampler tables,

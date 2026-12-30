@@ -2206,7 +2206,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     plan.bindings.back().index == scratch_images.size()) {
                     plan.diagnostics.push_back({plan.bindings.size() - 1, game_texture, stage,
                                                 texture_ref.slot, noted_sampler,
-                                                VC::TextureIdOf(texture_word)});
+                                                VC::TextureIdOf(texture_word), binding.binding, i});
                 }
                 VkDescriptorImageInfo& appended = scratch_images.emplace_back();
                 appended.sampler = info.sampler;
