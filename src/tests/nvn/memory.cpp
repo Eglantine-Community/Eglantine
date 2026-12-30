@@ -7041,6 +7041,50 @@ TEST_CASE("NVN imported backing stays mapped until the last GPU use retires",
     impl.RetireCompleted();
     CHECK(clear());
 }
+
+TEST_CASE("NVN buffer copies check overlap across imported physical aliases",
+          "[nvn][memory][host-import-budget][import-alias]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 base = 0x6000'0000;
+    constexpr u64 size = 2_MiB;
+    PagedMemory memory{base, 2 * size / PagedMemory::PAGE, size};
+    memory.Map(base, 0, size);
+    memory.Map(base + size, 0, size);
+    REQUIRE(memory.Pointer(base) == memory.Pointer(base + size));
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                         {.host_import_limit = 2 * size});
+    context.SetGuestMemory(&memory);
+    for (u64 i = 0; i < 2; ++i) {
+        context.CreatePool({.serial = i + 1,
+                            .guest_address = base + i * size,
+                            .size = size,
+                            .flags = POOL_CPU_CACHED});
+    }
+    u64 seq = 0;
+    const auto copy = [&](u64 src, u64 dst) {
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyBufferToBuffer,
+             VC::CopyBufferToBufferPayload{.src = base + src,
+                                           .dst = base + size + dst,
+                                           .size = 4_KiB});
+        Run(context, seq, std::move(list));
+    };
+    copy(0, 4_KiB);
+    if (context.Stats().pools_imported != 2) {
+        SKIP("both host buffers must be imported");
+    }
+    REQUIRE(context.Stats().ops_unsupported == 0);
+    copy(0, 4);
+    copy(4, 0);
+    copy(4, 4);
+    CHECK(context.Stats().ops_unsupported == 3);
+    copy(4_KiB, 0);
+    CHECK(context.Stats().ops_unsupported == 3);
+    CHECK(context.Stats().ops_failed == 0);
+}
 #endif
 
 TEST_CASE("nvn memory: early backing leaves GPU-only pools and later guest writes alone",

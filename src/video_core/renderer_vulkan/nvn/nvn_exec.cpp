@@ -6764,7 +6764,13 @@ void Recorder::CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p) {
         !ResolvePoolRange(p.dst, p.size, dst, dst_offset, "CopyBufferToBuffer")) {
         return;
     }
-    if (src == dst && src_offset < dst_offset + p.size && dst_offset < src_offset + p.size) {
+    const auto overlaps = [size = p.size](u64 a, u64 b) {
+        return a < b ? b - a < size : a - b < size;
+    };
+    if ((src == dst && overlaps(src_offset, dst_offset)) ||
+        (src->backing == Pool::Backing::Imported && dst->backing == Pool::Backing::Imported &&
+         overlaps(reinterpret_cast<uintptr_t>(src->host + src_offset),
+                  reinterpret_cast<uintptr_t>(dst->host + dst_offset)))) {
         Unsupported("CopyBufferToBuffer", "overlapping source and destination");
         return;
     }

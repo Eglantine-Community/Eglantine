@@ -616,6 +616,11 @@ overlap check through the hole punch. This prevents an import from pinning
 the backing between those operations. Overlapping and repeated pins keep
 the granule mapped until the last pin is released, as `[backing-pins]` checks.
 
+Buffer copies between two imported pools also check the physical backing
+ranges. Distinct guest addresses can refer to the same bytes. The
+`[import-alias]` test covers overlapping copies in both directions and
+touching ranges that remain legal.
+
 Each scene ran in mirror, bounded, bounded, mirror order with a fresh copy
 of the same warm cache for every run. ScarletNX AOT compiled between
 74,850 and 75,123 functions per process. Each run used Low accuracy,
