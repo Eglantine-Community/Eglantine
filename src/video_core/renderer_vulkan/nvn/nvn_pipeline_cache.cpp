@@ -1410,9 +1410,9 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         VC::DescriptorLayout layout;
         try {
             if (is_compute && program.info.uses_ray_traversal) {
-                const auto& compute = lowered_programs[stage].program->control.compute;
-                if (compute.end_offset > Shader::RayTraversalTable::Offset ||
-                    compute.acceleration_count > Shader::RayTraversalTable::MaxBindings) {
+                const auto& compute_layout = lowered_programs[stage].program->control.compute;
+                if (compute_layout.end_offset > Shader::RayTraversalTable::Offset ||
+                    compute_layout.acceleration_count > Shader::RayTraversalTable::MaxBindings) {
                     reject(source.hash, stage, "layout", "ray traversal bindings exceed driver bank");
                     return false;
                 }
