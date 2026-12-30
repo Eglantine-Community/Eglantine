@@ -546,6 +546,22 @@ from 16.49 and 15.99 to 15.34 and 15.27 ms per present. The individual
 throughput comparisons went in opposite directions. This supports less replay
 work, with a small and uncertain effect on frame rate.
 
+The pipeline records whether any descriptor writes memory, including raw
+global stores. Two pipelines sharing a Vulkan layout can differ on this
+point. Read-only depth selection still checks the current attachment, depth
+writes and stencil masks. Texture slots compare the ID and serial on every
+lookup. A retirement advances the texture epoch, so a cached texture needs
+a liveness check until the next sweep clears retired entries. The
+`[descriptor-access]` cases exercise layout sharing, colliding texture IDs,
+retirement and replacement.
+
+Two Hyrule Field comparisons in opposite orders started each process with
+its own copy of the same warm cache, AOT enabled and host import allowed.
+The original and updated builds reached 42.22 and 41.97 presents/s overall
+and 45.18 and 45.48 over the last 720 presents. Both had a median of about
+46 game FPS in that interval. This change removes repeated checks without
+a clear gameplay speedup.
+
 ### NVN memory path with AOT
 
 The following four Hyrule Field trials used the same large-buffer reuse build
