@@ -97,6 +97,7 @@ public:
     void LDG(const Instruction& insn);
     void STG(const Instruction& insn);
     void ATOMG(const Instruction& insn);
+    void ATOMG_CAS(const Instruction& insn);
     void RED(const Instruction& insn);
     void LDS_STS(const Instruction& insn);
     void ATOMS(const Instruction& insn);

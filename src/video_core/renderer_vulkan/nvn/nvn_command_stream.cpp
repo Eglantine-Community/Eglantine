@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "common/assert.h"
+#include "common/core_pinning.h"
 #include "common/frame_stats.h"
 #include "common/logging.h"
 #include "common/progress_counter.h"
@@ -145,6 +146,7 @@ private:
 
     void Run() {
         Common::SetCurrentThreadName("NvnEncode");
+        const Common::NvnPinnedThread pinned_thread{Common::NvnPinnedThread::Encode};
         RaiseReplayPriority();
         constexpr std::chrono::microseconds spin{100};
         for (u64 n = 0; published.WaitFor(n + 1, spin) == Counter::WaitResult::Reached; ++n) {

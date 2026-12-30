@@ -980,7 +980,7 @@ This option can improve shader loading time significantly in cases where the Vul
   :tooltip "How the task and mesh shader geometry of Switch 2 games is drawn.
 Task/mesh shaders: the GPU's own task and mesh stages (VK_EXT_mesh_shader).
 Compute fallback: compute dispatches instead, for a driver that draws that geometry wrong or crashes.
-Auto: the compute fallback on AMD drivers, which lose the device with these task shaders, and the GPU's own stages elsewhere. Mario Kart World on NVN (VTX-HLE) keeps the GPU's own stages on AMD's Windows driver.
+Auto: the compute fallback on AMD drivers, which lose the device with these task shaders, and the GPU's own stages elsewhere. Mario Kart World on NVN (VTX-HLE) keeps the GPU's own stages on AMD's Windows driver, except on RDNA2 cards.
 GPUs without VK_EXT_mesh_shader always use the compute fallback.
 Takes effect when a game starts."
   :default (enum "Auto")
@@ -1128,7 +1128,7 @@ This option may improve rendering quality and performance consistency in some ga
 
 (defswitchable "pin_gpu_threads" :type "bool"
   :text "Pin GPU threads"
-  :tooltip "Pins the GPU front, GPU back and GPU-adjacent worker threads to separate physical performance cores when the host topology allows it."
+  :tooltip "Pins the GPU front, GPU back and GPU-adjacent worker threads to separate physical performance cores when the host topology allows it. On Linux, NVN also gives each game core its own physical core."
   :default nil
   :category "RendererHacks"
   :specialization ("Default")

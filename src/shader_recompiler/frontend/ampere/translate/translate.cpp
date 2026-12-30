@@ -299,6 +299,9 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         case Sm86::Family::ATOMG:
             visitor.ATOMG(insn);
             break;
+        case Sm86::Family::ATOMG_CAS:
+            visitor.ATOMG_CAS(insn);
+            break;
         case Sm86::Family::RED:
             visitor.RED(insn);
             break;

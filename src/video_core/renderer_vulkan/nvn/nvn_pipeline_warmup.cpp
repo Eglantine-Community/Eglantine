@@ -862,7 +862,9 @@ void PipelineCache::Impl::PrepareProgram(const std::array<StageProgram, STAGE_CO
     if (!prepare_workers || !owner || stopping.load(std::memory_order_relaxed)) {
         return;
     }
-    if (GplEnabled() && options.prefetch_graphics) {
+    const bool emulate_mesh =
+        stages[STAGE_MESH].hash != 0 && !device.IsExtMeshShaderSupported();
+    if (GplEnabled() && options.prefetch_graphics && !emulate_mesh) {
         warmup_inbox.Enqueue(stages, owner);
         QueueProgramWarmup();
     }

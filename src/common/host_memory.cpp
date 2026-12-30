@@ -548,6 +548,10 @@ public:
     {}
 
 #ifdef __linux__
+    [[nodiscard]] int BackingFd() const noexcept {
+        return fd;
+    }
+
     bool PunchHole(size_t offset, size_t length) {
         return fd >= 0 &&
                fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, static_cast<off_t>(offset),
@@ -584,6 +588,8 @@ public:
         if (fd >= 0) {
             unlink(template_path);
         }
+#elif defined(__linux__) && defined(MFD_ALLOW_SEALING)
+        fd = memfd_create("HostMemory", MFD_ALLOW_SEALING);
 #else
         fd = memfd_create("HostMemory", 0);
 #endif
@@ -598,6 +604,11 @@ public:
                 LOG_WARNING(Common_Memory, "ftruncate: {} (likely out-of-emory)", strerror(errno));
                 use_anon = true;
             }
+#if defined(__linux__) && defined(F_ADD_SEALS) && defined(F_SEAL_SHRINK)
+            if (!use_anon && fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK) != 0) {
+                LOG_DEBUG(Common_Memory, "F_SEAL_SHRINK: {}", strerror(errno));
+            }
+#endif
         }
         if (use_anon) {
             LOG_WARNING(Common_Memory, "Using private mappings instead of shared ones");
@@ -998,6 +1009,27 @@ ColdHintAction HostMemory::HintCold(size_t physical_offset, size_t length,
         hint(virtual_base + *virtual_offset, length);
     }
     return page_out ? ColdHintAction::PagedOut : ColdHintAction::MarkedCold;
+}
+
+std::optional<HostMemory::BackingFileRange> HostMemory::FindBackingFileRange(
+    const void* host, size_t length) const {
+#ifdef __linux__
+    if (host == nullptr || length == 0 || backing_base == nullptr || !impl ||
+        impl->BackingFd() < 0) {
+        return std::nullopt;
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(backing_base);
+    const uintptr_t address = reinterpret_cast<uintptr_t>(host);
+    if (address < base || address - base >= backing_size ||
+        length > backing_size - (address - base)) {
+        return std::nullopt;
+    }
+    return BackingFileRange{.fd = impl->BackingFd(), .offset = address - base};
+#else
+    static_cast<void>(host);
+    static_cast<void>(length);
+    return std::nullopt;
+#endif
 }
 
 bool HostMemory::PinHostRange(const void* host, size_t length) {

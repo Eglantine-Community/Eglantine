@@ -552,6 +552,18 @@ private:
     Common::HostMemory backing;
 };
 
+void UseGuest(Nvn::Context::Impl& impl, PagedMemory& memory) {
+    if (impl.importer) {
+        impl.importer->SetGuestBacking(memory.HostMemoryBacking(), !impl.import_budget);
+        std::string error;
+        VkResult result = VK_SUCCESS;
+        if (!impl.importer->ProbeSharedMapping(impl.pool_usage, error, result)) {
+            WARN("[nvn] shared guest memory import: " << error);
+        }
+    }
+    impl.guest.store(&memory);
+}
+
 template <typename T>
 void Push(std::vector<u64>& list, VC::Op op, const T& payload, u16 flags = 0) {
     constexpr size_t words = 1 + (sizeof(T) + 7) / 8;
@@ -7421,7 +7433,7 @@ TEST_CASE("nvn memory: split pools share the imported blocks of the guest memory
     map_split(VA + 4 * RUN, 4_MiB - RUN);
     Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
                             {.background_backing = false});
-    impl.guest.store(&memory);
+    UseGuest(impl, memory);
     if (!impl.HostImportEnabled()) {
         SKIP("requires host memory import");
     }
@@ -7499,7 +7511,7 @@ TEST_CASE("nvn memory: a pool with displaced middle pages is not one host range"
     memory.Map(VA + RUN, 512_KiB, RUN);
     Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
                             {.background_backing = false});
-    impl.guest.store(&memory);
+    UseGuest(impl, memory);
     std::vector<u8> expected(3 * RUN);
     for (size_t i = 0; i < expected.size(); ++i) {
         expected[i] = static_cast<u8>(i * 31 + i / 4096);
@@ -7537,7 +7549,7 @@ TEST_CASE("nvn memory: importing a split pool leaves the backing lock free",
     memory.Map(VA, 64_KiB, 32_KiB);
     memory.Map(VA + 32_KiB, 0, 32_KiB);
     Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {});
-    impl.guest.store(&memory);
+    UseGuest(impl, memory);
     if (!impl.HostImportEnabled()) {
         SKIP("requires host memory import");
     }
@@ -7579,7 +7591,7 @@ TEST_CASE("nvn memory: the raw table stays whole while pools are backed, used an
     constexpr u64 BACKING = 64_MiB;
     PagedMemory memory{VA, SLOTS * SLOT / PagedMemory::PAGE, BACKING};
     Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {});
-    impl.guest.store(&memory);
+    UseGuest(impl, memory);
     if (!impl.HostImportEnabled()) {
         SKIP("requires host memory import");
     }

@@ -814,15 +814,16 @@ std::atomic<PFN_vkFreeMemory> free_memory{};
 std::atomic<u64> memory_calls{};
 
 void NoteMemoryCall(const char* what, u64 bytes, u32 type,
-                    std::chrono::steady_clock::time_point start) {
+                    std::chrono::steady_clock::time_point start,
+                    std::chrono::steady_clock::duration release_wait = {}) {
+    using Milliseconds = std::chrono::duration<double, std::milli>;
     const u64 calls = memory_calls.fetch_add(1, std::memory_order_relaxed) + 1;
-    const auto ms = std::chrono::duration<double, std::milli>(
-                        std::chrono::steady_clock::now() - start)
-                        .count();
+    const auto ms = Milliseconds(std::chrono::steady_clock::now() - start).count();
     if (ms >= 4.0) {
         LOG_INFO(Render_Vulkan,
-                 "slow memory call: {} {} KiB of type {} in {:.1f} ms ({} calls so far)", what,
-                 bytes >> 10, type, ms, calls);
+                 "slow memory call: {} {} KiB of type {} in {:.1f} ms, {:.1f} ms of it waiting for "
+                 "earlier frees ({} calls so far)",
+                 what, bytes >> 10, type, ms, Milliseconds(release_wait).count(), calls);
     }
 }
 
@@ -914,12 +915,19 @@ VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
                                                    VkDeviceMemory* memory) {
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::VramAllocate};
     const auto start = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration release_wait{};
     const auto allocate = allocate_memory.load(std::memory_order_relaxed);
     constexpr u64 MAX_WAITING_BYTES = u64{64} << 20;
     auto& releaser = MemoryReleaser::Get();
-    releaser.Drain(MAX_WAITING_BYTES);
+    const auto drain = [&](u64 allowed_bytes) {
+        const auto begin = std::chrono::steady_clock::now();
+        const bool waited = releaser.Drain(allowed_bytes);
+        release_wait += std::chrono::steady_clock::now() - begin;
+        return waited;
+    };
+    drain(MAX_WAITING_BYTES);
     VkResult result = allocate(device, info, callbacks, memory);
-    if (result != VK_SUCCESS && releaser.Drain()) {
+    if (result != VK_SUCCESS && drain(0)) {
         result = allocate(device, info, callbacks, memory);
     }
     if (result == VK_SUCCESS) {
@@ -928,7 +936,7 @@ VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
         Common::CrashDiagnostics::RecordApiFailure("vkAllocateMemory", string_VkResult(result),
                                                    info->allocationSize);
     }
-    NoteMemoryCall("allocated", info->allocationSize, info->memoryTypeIndex, start);
+    NoteMemoryCall("allocated", info->allocationSize, info->memoryTypeIndex, start, release_wait);
     return result;
 }
 
@@ -1390,6 +1398,17 @@ bool Device::ShouldBoostClocks() const {
     return validated_driver && !is_steam_deck && !is_debugging;
 }
 
+bool Device::CanRequireGuestWarpForCompute(const std::array<u32, 3>& workgroup_size) const {
+    const auto [x, y, z] = workgroup_size;
+    if (!extensions.subgroup_size_control ||
+        !IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT) || x == 0 || y == 0 || z == 0) {
+        return false;
+    }
+    const u64 max_threads =
+        u64{GuestWarpSize} * properties.subgroup_size_control.maxComputeWorkgroupSubgroups;
+    return x <= max_threads / y / z;
+}
+
 bool Device::HasTimelineSemaphore() const {
     if (GetDriverID() == VK_DRIVER_ID_MESA_TURNIP) {
         return false;
@@ -1458,6 +1477,12 @@ bool Device::GetSuitability(bool requires_swapchain) {
             loaded_extensions.erase(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
             extensions.external_memory_host = false;
         }
+    }
+    if (!extensions.external_memory_host || instance_version < VK_API_VERSION_1_1 ||
+        !extensions.external_memory_dma_buf || !extensions.external_memory_fd) {
+        RemoveExtension(extensions.external_memory_dma_buf,
+                        VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+        RemoveExtension(extensions.external_memory_fd, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
     }
 
     extensions.depth_stencil_resolve =
@@ -1669,6 +1694,11 @@ bool Device::GetSuitability(bool requires_swapchain) {
     if (extensions.mesh_shader) {
         properties.mesh_shader.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;
         SetNext(next, properties.mesh_shader);
+    }
+    if (supported_extensions.contains(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME)) {
+        properties.integer_dot_product.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_PROPERTIES;
+        SetNext(next, properties.integer_dot_product);
     }
     if (extensions.custom_border_color) {
         properties.custom_border_color.sType =
@@ -1970,12 +2000,16 @@ void Device::RemoveUnsuitableExtensions() {
     const bool intel_mesh_driver{mesh_driver == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS ||
                                  mesh_driver == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA};
     const Settings::MeshShaderMode mesh_mode{Settings::values.mesh_shader_mode.GetValue()};
+    const bool amd_rdna2_mesh{
+        mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY &&
+        properties.integer_dot_product.integerDotProduct4x8BitPackedMixedSignednessAccelerated ==
+            VK_FALSE};
     if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::ComputeFallback) {
         LOG_INFO(Render_Vulkan, "Task/mesh shaders set to the compute fallback: "
                                 "VK_EXT_mesh_shader disabled");
         extensions.mesh_shader = false;
     } else if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::Auto &&
-               mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY &&
+               mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY && !amd_rdna2_mesh &&
                Settings::GetCurrentProgramID() == Common::GameIds::MarioKartWorldProgramId &&
                Settings::ResolveNvnHle().hle && Common::EnvGate("EGLANTINE_AMD_NATIVE_MESH")) {
         LOG_INFO(Render_Vulkan, "AMD driver: keeping native task/mesh shaders for Mario Kart "

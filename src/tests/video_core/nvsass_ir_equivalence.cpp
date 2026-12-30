@@ -617,11 +617,11 @@ TEST_CASE("Ampere classification and IR translation equivalence", "[nvsass][ampe
                       << uguard_supported_count << " h=0x" << std::hex << uguard_hash);
         CHECK(tier1_count == 112U);
         CHECK(tier1_hash == 0x2faf1f5f7d6eb5d1ULL);
-        CHECK(tier2_count == 150U);
-        CHECK(tier2_hash == 0x8b90f6a4793cf315ULL);
+        CHECK(tier2_count == 151U);
+        CHECK(tier2_hash == 0x639885115c651654ULL);
         CHECK(ifconv_hash == 0xe7ea3a28d20aba1eULL);
         CHECK(uguard_supported_count == 33U);
-        CHECK(uguard_hash == 0x6988025f99f00f9dULL);
+        CHECK(uguard_hash == 0xb89a859779bddaa5ULL);
     }
 
     SECTION("Ampere instruction corpus IR") {

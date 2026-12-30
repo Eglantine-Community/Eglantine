@@ -58,6 +58,13 @@ public:
 
     void ClearBackingRegion(size_t physical_offset, size_t length, u32 fill_value);
 
+    struct BackingFileRange {
+        int fd;
+        size_t offset;
+    };
+    [[nodiscard]] std::optional<BackingFileRange> FindBackingFileRange(const void* host,
+                                                                       size_t length) const;
+
     bool PinHostRange(const void* host, size_t length);
     void UnpinHostRange(const void* host, size_t length);
 

@@ -18,9 +18,11 @@
 #include "common/fs/path_util.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+#include "core/arm/dynarmic/jit_block_journal.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scoped_resource_reservation.h"
@@ -126,6 +128,23 @@ void GenerateRandom(std::span<u64> out_random) {
                                                        : static_cast<u32>(std::time(nullptr)));
     std::uniform_int_distribution<u64> distribution;
     std::generate(out_random.begin(), out_random.end(), [&] { return distribution(rng); });
+}
+
+bool CompileAheadEnabled() {
+    const char* const value = Common::Switch::Get("EDEN_NX2_JIT_AHEAD");
+    return value == nullptr || value[0] != '0';
+}
+
+std::filesystem::path JitJournalPath(u64 program_id, std::span<const u8> build_id) {
+    if (std::ranges::all_of(build_id, [](u8 byte) { return byte == 0; })) {
+        return {};
+    }
+    const char* const own_dir = Common::Switch::Get("EDEN_NX2_JIT_JOURNAL_DIR");
+    const auto dir = own_dir != nullptr && *own_dir != '\0'
+                         ? std::filesystem::path{own_dir}
+                         : Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "jit_blocks";
+    return dir / fmt::format("{:016x}.{:02x}.bin", program_id,
+                             fmt::join(build_id.first(16), ""));
 }
 
 }
@@ -1241,10 +1260,18 @@ Result KProcess::InitializeInterfaces(KernelCore& kernel) {
     } else
 #endif
     if (this->Is64Bit()) {
+        std::shared_ptr<Core::JitBlockJournal> journal;
+        if (this->IsApplication() && CompileAheadEnabled()) {
+            journal = std::make_shared<Core::JitBlockJournal>(
+                GetInteger(m_code_address), m_code_size,
+                [&system = kernel.System(), program_id = m_program_id] {
+                    return JitJournalPath(program_id, system.GetApplicationProcessBuildID());
+                });
+        }
         for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
             auto interface = std::make_unique<Core::ArmDynarmic64>(
                 kernel.System(), true, this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i);
+                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i, journal);
             R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
             interfaces[i] = std::move(interface);
         }
