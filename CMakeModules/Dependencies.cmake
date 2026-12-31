@@ -211,6 +211,7 @@ if (ENABLE_QT)
     endif()
     if (LINUX OR FREEBSD)
         list(APPEND YUZU_QT_COMPONENTS DBus)
+        list(APPEND YUZU_QT_OPTIONAL GuiPrivate)
         set(QT_NO_PRIVATE_MODULE_WARNING ON)
     endif()
 
