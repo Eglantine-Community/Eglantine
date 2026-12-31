@@ -52,6 +52,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 #include "video_core/renderer_vulkan/legends_za_padding.h"
 #include "video_core/shader_environment.h"
+#include "video_core/spirv_inline_control.h"
 #include "video_core/shader_notify.h"
 
 namespace Vulkan::Nvn {
@@ -1475,6 +1476,10 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
             }
             reject(source.hash, stage, "emit", fmt::format("{}: {}", kind, error->message));
             return false;
+        }
+        if (device.GetDriverID() != VK_DRIVER_ID_NVIDIA_PROPRIETARY ||
+            (program.stage != Shader::Stage::Task && program.stage != Shader::Stage::Mesh)) {
+            VideoCommon::MarkSharedFunctionsDontInline(spirv, 32, 2);
         }
         if (stage == STAGE_GEOMETRY) {
             const u32 limit = device.GetPhysical().GetProperties().limits.maxGeometryInputComponents;
