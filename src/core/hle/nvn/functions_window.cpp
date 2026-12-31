@@ -716,6 +716,7 @@ PresentPaceInputs PaceInputsFor(Call& c, s32 present_interval) {
         .speed_limit_percent = Settings::SpeedLimit(),
         .video_framerate = Settings::values.use_video_framerate.GetValue() && video,
         .immediate_vsync = Settings::values.vsync_mode.GetValue() == Settings::VSyncMode::Immediate,
+        .unlock_frame_rate = Settings::values.nvn_unlock_frame_rate.GetValue(),
     };
 }
 

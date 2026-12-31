@@ -100,6 +100,7 @@ void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builde
         Settings::values.nvdec_emulation.Id(),
         Settings::values.use_video_framerate.Id(),
         Settings::values.frame_pacing_mode.Id(),
+        Settings::values.nvn_unlock_frame_rate.Id(),
     };
     for (const u32 id : video_order) {
         ConfigurationShared::TakeSettingRow(built, id, video_rows_, video_group);

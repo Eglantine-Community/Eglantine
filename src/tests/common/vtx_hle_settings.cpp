@@ -50,6 +50,7 @@ TEST_CASE("VTX-HLE settings: settings with a reader on the HLE path are never li
                                        "frame_pacing_mode",
                                        "force_max_clock",
                                        "use_video_framerate",
+                                       "nvn_unlock_frame_rate",
                                        "use_disk_shader_cache",
                                        "use_vulkan_driver_pipeline_cache",
                                        "use_asynchronous_shaders",

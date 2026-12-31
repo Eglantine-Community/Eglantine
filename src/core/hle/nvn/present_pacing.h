@@ -43,6 +43,7 @@ struct PresentPaceInputs {
     u32 speed_limit_percent{100};
     bool video_framerate{};
     bool immediate_vsync{};
+    bool unlock_frame_rate{};
 };
 
 enum class PaceMode {
@@ -56,6 +57,9 @@ struct PacePlan {
 };
 
 [[nodiscard]] constexpr PacePlan PlanPresentPacing(const PresentPaceInputs& in) noexcept {
+    if (in.unlock_frame_rate && !in.video_framerate) {
+        return {PaceMode::None, {}};
+    }
     const bool limited = in.use_speed_limit && in.speed_limit_percent != 0;
     if (!in.video_framerate) {
         if (in.frame_rate_cap == 0 || !limited) {
@@ -80,6 +84,9 @@ struct PacePlan {
 }
 
 [[nodiscard]] constexpr u64 WindowSlotPeriodNs(const PresentPaceInputs& in) noexcept {
+    if (in.unlock_frame_rate && !in.video_framerate) {
+        return 0;
+    }
     if (in.immediate_vsync && !in.use_speed_limit && in.frame_rate_cap == 0 &&
         !in.video_framerate) {
         return 0;

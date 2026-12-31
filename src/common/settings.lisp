@@ -1047,6 +1047,14 @@ Compute pipelines are always enabled on all other drivers."
   :default nil
   :category "RendererAdvanced")
 
+(defswitchable "nvn_unlock_frame_rate" :type "bool"
+  :text "Unlock frame rate (VTX-HLE only)"
+  :tooltip "Runs NVN games as fast as the emulator can render. The game's present interval, Frame Pacing Mode, Speed Limit and VSync pacing are ignored, and window textures are released as soon as the GPU finishes them. Games that assume a fixed frame rate run faster; use for performance baselines. Sync to framerate of video playback still keeps videos at normal speed."
+  :default nil
+  :category "RendererAdvanced"
+  :save t
+  :runtime-modifiable t)
+
 (defswitchable "mkw_30fps" :type "bool"
   :text "Mario Kart World: 30 FPS mode"
   :tooltip "Forces the game to use its native 30 FPS mode at normal game speed. Takes effect after restarting the game."
