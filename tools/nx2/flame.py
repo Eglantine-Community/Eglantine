@@ -81,7 +81,7 @@ VIDEO_DECODE_PREFIXES = (
 )
 WAIT_FUNCTIONS = (
     ("src/core/hle/kernel/physical_core.cpp", "PhysicalCore::Idle"),
-    ("src/core/cpu_manager.cpp", "CpuManager::MultiCoreRunIdleThread"),
+    ("src/core/cpu_manager.cpp", "CpuManager::RunIdleThread"),
     ("src/core/hle/kernel/k_spin_lock.cpp", "KSpinLock::Lock"),
     ("src/common/helper_team.cpp", "SpinPause"),
     ("src/common/progress_counter.h", "CpuRelax"),
@@ -92,12 +92,12 @@ WAIT_FUNCTIONS = (
     ("src/video_core/gpu_split.cpp", "GpuSplit::Backoff"),
     ("src/video_core/renderer_vulkan/nvn/nvn_context.cpp", "Context::SetGuestMemory"),
     ("src/common/spin_recursive_mutex.h", "LockContended"),
-    ("src/dynarmic/src/dynarmic/common/spin_lock_x64.cpp", "SpinLock::Lock"),
-    ("src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp", "SpinLock::Lock"),
-    ("src/dynarmic/src/dynarmic/common/spin_lock_riscv64.cpp", "SpinLock::Lock"),
-    ("src/dynarmic/src/dynarmic/common/spin_lock_loongarch64.cpp", "SpinLock::Lock"),
 )
+PROJECT_LINE_MARKER = b"src/core/hle"
+SCARLETNX_SOURCE = "/scarletnx/source/"
+SCARLETNX_MODULE = "cpu"
 PERF_MAP_RE = re.compile(r"(^|/)perf-\d+\.map$")
+SCARLETNX_CODE_RE = re.compile(r"(^|/)recompiled(-\d+)?\.(so|dll)$|/scarletnx-sail/")
 THREAD_NUMBER_RE = re.compile(r"^(.*?)[\s_.:-]+\d+$")
 BLOCK_COUNT = 10
 FUNCTION_CAP = 2000
@@ -254,11 +254,14 @@ def parse_elf(path):
                     name = name_bytes[name_offset:end if end >= 0 else None].decode(
                         "utf-8", "replace")
                     sections[name] = (offset, size)
-                    if name == ".debug_line":
-                        has_debug_line = True
                     if name == ".note.gnu.build-id":
                         handle.seek(offset)
                         build_id = build_id or parse_build_id(handle.read(size))
+            for name in (".debug_line_str", ".debug_line"):
+                if name in sections and not has_debug_line:
+                    offset, size = sections[name]
+                    handle.seek(offset)
+                    has_debug_line = PROJECT_LINE_MARKER in handle.read(size)
             if build_id is None:
                 for offset, size in note_regions:
                     handle.seek(offset)
@@ -615,7 +618,12 @@ def build_instructions(path_value=None):
         "    -DCMAKE_C_FLAGS=\"-fno-omit-frame-pointer -gline-tables-only\" \\\n"
         "    -DCMAKE_CXX_FLAGS=\"-fno-omit-frame-pointer -gline-tables-only\" \\\n"
         "    -DYUZU_TESTS=OFF" + ignore + "\n"
-        "  ninja -C build-profile -j$(nproc) yuzu eden-cli\n"
+        "  CFLAGS=\"-fno-omit-frame-pointer -gline-tables-only\" \\\n"
+        "    CXXFLAGS=\"-fno-omit-frame-pointer -gline-tables-only\" \\\n"
+        "    ninja -C build-profile -j$(nproc) yuzu eden-cli\n"
+        "\n"
+        "ScarletNX is configured during the first ninja run and reads CFLAGS and CXXFLAGS then.\n"
+        "If it was built without them, remove build-profile/scarletnx and run ninja again.\n"
         "\n"
         "Then run build-profile/bin/eglantine or build-profile/bin/eden-cli and record that process.\n"
         "The normal build/bin binaries have no frame pointers, so their stacks are mostly one frame.\n"
@@ -823,7 +831,7 @@ def record_flame(seconds, pid=None, rate=DEFAULT_RATE, out=None, any_build=False
     elf = parse_elf(binary)
     if not elf.has_debug_line and not any_build:
         raise FlameError(
-            f"{binary} has no line tables (.debug_line), so it is not the "
+            f"{binary} has no line tables for Eglantine's own code, so it is not the "
             "frame-pointer profiling build.\n\n" + build_instructions()
             + "\n\n(flame.py build-help prints these commands.)")
     try:
@@ -844,7 +852,7 @@ def record_flame(seconds, pid=None, rate=DEFAULT_RATE, out=None, any_build=False
     warnings = []
     if any_build and not elf.has_debug_line:
         warnings.append(
-            "recorded with --any-build on a binary without .debug_line: module attribution is poor")
+            "recorded with --any-build on a binary without Eglantine line tables: module attribution is poor")
         if warn is not None:
             warn("flame: warning: binary has no line tables; recording anyway because of --any-build")
     if elf.build_id is None:
@@ -1082,7 +1090,7 @@ def parse_perf_frame(line):
     if not match:
         return None
     ip = int(match.group(1), 16)
-    rest = match.group(2)
+    rest = match.group(2).replace(" (deleted)", "")
     open_paren = rest.rfind(" (")
     if open_paren < 0:
         return None
@@ -1307,7 +1315,7 @@ def is_guest_dso(dso):
         return True
     if clean.startswith("/memfd:") or "/memfd:" in clean:
         return True
-    if PERF_MAP_RE.search(clean):
+    if PERF_MAP_RE.search(clean) or SCARLETNX_CODE_RE.search(clean):
         return True
     return False
 
@@ -1372,6 +1380,9 @@ def classify_source(root, modules, file_name):
     module = helper.module_for(root, path, modules=modules)
     if module is not None:
         return module["name"]
+    if SCARLETNX_SOURCE in normalized and any(
+            item["name"] == SCARLETNX_MODULE for item in modules or ()):
+        return SCARLETNX_MODULE
     relative = classified_source_path(root, path)
     if relative is None:
         return SPECIAL_THIRD
@@ -2226,7 +2237,7 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
     warning_list = list(warnings or []) + list(meta.get("warnings") or [])
     if meta.get("any_build") and not meta.get("has_line_tables"):
         warning_list.append(
-            "recorded with --any-build on a binary without .debug_line: module attribution is poor")
+            "recorded with --any-build on a binary without Eglantine line tables: module attribution is poor")
     if meta.get("size_limit_hit"):
         warning_list.append(
             f"perf.data reached the size limit {meta.get('max_size', DEFAULT_MAX_SIZE)}; "
@@ -4522,7 +4533,7 @@ def start_rolling_recording(keep_seconds=DEFAULT_KEEP_SECONDS,
     elf = parse_elf(binary)
     if not elf.has_debug_line:
         raise FlameError(
-            f"{binary} has no line tables (.debug_line), so it is not the "
+            f"{binary} has no line tables for Eglantine's own code, so it is not the "
             "frame-pointer profiling build.\n\n" + build_instructions()
             + "\n\n(flame.py build-help prints these commands.)")
     out_path = Path(out).expanduser() if out else default_output_dir(prefix="rolling")

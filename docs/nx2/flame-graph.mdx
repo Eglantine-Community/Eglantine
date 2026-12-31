@@ -16,14 +16,18 @@ cmake -S . -B build-profile -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_FLAGS="-fno-omit-frame-pointer -gline-tables-only" \
   -DCMAKE_CXX_FLAGS="-fno-omit-frame-pointer -gline-tables-only" \
   -DYUZU_TESTS=OFF
-ninja -C build-profile -j$(nproc) yuzu eden-cli
+CFLAGS="-fno-omit-frame-pointer -gline-tables-only" \
+  CXXFLAGS="-fno-omit-frame-pointer -gline-tables-only" \
+  ninja -C build-profile -j$(nproc) yuzu eden-cli
 ```
+
+ScarletNX is its own CMake project. It is configured during the first `ninja` run and reads `CFLAGS` and `CXXFLAGS` then; without them its compiler functions have no source file and show up as `unknown`. If it was already built without them, remove `build-profile/scarletnx` and run `ninja` again. With them, its sources count for the `cpu` module.
 
 The Qt target is `yuzu`; its output is `build-profile/bin/eglantine`. The command-line target `eden-cli` produces `build-profile/bin/eden-cli`. Run one of those for the game you want to record. The normal `build` folder stays unchanged. `flame.py build-help` prints the same commands, including the next option when it applies.
 
 If Miniconda or another toolchain is on `PATH`, add `-DCMAKE_IGNORE_PREFIX_PATH=<its prefix>` (for example `-DCMAKE_IGNORE_PREFIX_PATH=/opt/miniconda3`). CMake otherwise takes that toolchain's `fmt` library and the link fails with undefined `pcre2` symbols. `build-help` fills in the detected conda prefix automatically.
 
-Recording refuses a binary without line tables (`.debug_line`), because it cannot map frames back to source files. `record --any-build` proceeds anyway and adds a warning to the report; module attribution will be poor.
+Recording refuses a binary without line tables for Eglantine's own code, because it cannot map frames back to source files. `record --any-build` proceeds anyway and adds a warning to the report; module attribution will be poor.
 
 ## Record while playing
 
@@ -142,9 +146,9 @@ These are numbers for that machine and scene, not a guarantee for every system o
 - Samples use user-space cycles (`cycles:u`). Kernel time from `/proc` is attributed to the `kernel` bucket, not sampled per function, so kernel functions are not named. Sampled user time is split by cycle weight within each thread.
 - Time a thread sleeps or is blocked is not recorded; only CPU time spent running is sampled.
 - Sampling cannot measure call counts or time per call. The tool never reports either; a function's time is total sampled time, not per-call cost.
-- Game functions are not named. Guest JIT code is one `guest code` row; video decoder and GPU driver libraries have no usable symbols and appear as `<library> (no symbols)`.
+- Game functions are not named. Game code compiled by ScarletNX is one `guest code` row, whether it runs from anonymous memory or a `recompiled-<n>.so` file; video decoder and GPU driver libraries have no usable symbols and appear as `<library> (no symbols)`.
 - Function names depend on debug info and inline tables: project frames use the inline-resolved function, source file and start line; a sampled-line fallback is marked `~`. A function with fewer than 25 samples is marked uncertain (relative error `1/sqrt(n)` above 20%), separately for own and total time.
-- Spin waiting is detected only for the listed wait functions. A wait loop inside a large function such as the short idle spin in `gpu_thread.cpp` or the pause loops in `arm_dynarmic_64.cpp` is deliberately not marked, because marking the whole function would also mark its work; those stay charged to their module. Sleep-based waits (`BackgroundWriter::Drain`, `Context::FlushTextureToGuest`, `Context::WaitsForGuest`, `Runtime::WaitUntil`, condition variables) are not spin loops and are not listed.
+- Spin waiting is detected only for the listed wait functions. A wait loop inside a large function such as the short idle spin in `gpu_thread.cpp` is deliberately not marked, because marking the whole function would also mark its work; those stay charged to their module. Sleep-based waits (`BackgroundWriter::Drain`, `Context::FlushTextureToGuest`, `Context::WaitsForGuest`, `Runtime::WaitUntil`, condition variables) are not spin loops and are not listed.
 - A stack is limited by frame pointers. A leaf library function without a frame pointer, such as `glibc` `memcpy`, can drop its immediate caller from the walked stack; charged attribution still walks outward to the next project frame.
 - The frame limit marker is a heuristic, not proof that a thread limits FPS. The report does not observe GPU waits, frame timing or present timing.
 - The debug server is optional. Without it, `presents` is absent and comparisons use CPU ms per second.

@@ -23,7 +23,7 @@ ROOT = flame.ROOT
 MODULES = [
     {"name": "emulated-gpu", "title": "Emulated GPU", "home": "src/video_core",
      "paths": ["src/video_core"]},
-    {"name": "cpu", "title": "CPU", "home": "src/dynarmic", "paths": ["src/dynarmic"]},
+    {"name": "cpu", "title": "CPU", "home": "src/core/arm", "paths": ["src/core/arm"]},
     {"name": "shaders", "title": "Shaders", "home": "src/shader_recompiler",
      "paths": ["src/shader_recompiler"]},
 ]
@@ -244,9 +244,14 @@ class AttributionTest(unittest.TestCase):
     def test_source_file_classification_uses_modules_and_specials(self):
         real = flame.load_modules_config(ROOT)
         self.assertEqual(flame.classify_source(ROOT, real, "src/video_core/foo.cpp"), "emulated-gpu")
-        self.assertEqual(flame.classify_source(ROOT, real, "src/dynarmic/x.cpp"), "cpu")
+        self.assertEqual(flame.classify_source(ROOT, real, "src/core/arm/x.cpp"), "cpu")
         self.assertEqual(flame.classify_source(ROOT, real, str(ROOT / "src/shader_recompiler/y.cpp")),
                          "shaders")
+        for name in ("audio.cpp", "hid.cpp"):
+            self.assertEqual(flame.classify_source(
+                ROOT, real, "src/core/hle/service/" + name), "audio-input")
+        compiler = ROOT / "build-profile/scarletnx/source/src/common/cpu/recompiler/link.c"
+        self.assertEqual(flame.classify_source(ROOT, real, str(compiler)), "cpu")
         self.assertEqual(flame.classify_source(ROOT, real, "src/common/helper.cpp"), "root")
         self.assertEqual(flame.classify_source(ROOT, real, "externals/foo/bar.cpp"), "third-party")
         self.assertEqual(flame.classify_source(ROOT, real, "/usr/include/c++/v1/vector"),
@@ -264,6 +269,14 @@ class AttributionTest(unittest.TestCase):
         self.assertEqual(flame.dso_bucket("/tmp/perf-1234.map"), "guest code")
         self.assertEqual(flame.dso_bucket("/memfd:jitcode (deleted)"), "guest code")
         self.assertEqual(flame.dso_bucket("//anon"), "guest code")
+        for line, offset in (
+                ("7e846d463010 [unknown] (/tmp/.snx-rMhQdZ/recompiled-1.so (deleted)+0x1e63010)",
+                 0x1e63010),
+                ("7e846d463010 [unknown] (/memfd:jit (deleted))", None)):
+            frame = flame.parse_perf_frame(line)
+            self.assertEqual(frame.dsoff, offset)
+            self.assertEqual(flame.dso_bucket(frame.dso), "guest code", line)
+        self.assertEqual(flame.dso_bucket("/usr/lib/libprecompiled.so"), "system")
         self.assertEqual(flame.dso_bucket("[JIT]"), "guest code")
         self.assertEqual(
             flame.dso_bucket("[unknown]", 0x7f0010, [(0x7f0000, 0x7f1000, "//anon")]),
@@ -588,6 +601,42 @@ class EscapeAndHtmlTest(unittest.TestCase):
                           flame.perf_script_error(path, "incompatible file format").lower())
 
 
+class LineTableTest(unittest.TestCase):
+    @staticmethod
+    def write_elf(path, sections):
+        names = b"\0.shstrtab\0" + b"".join(name.encode() + b"\0" for name, _ in sections)
+        body = bytearray(64)
+        headers = [bytes(64)]
+        for name, data in [(".shstrtab", names), *sections]:
+            header = bytearray(64)
+            header[0:4] = names.index(name.encode() + b"\0").to_bytes(4, "little")
+            header[24:32] = len(body).to_bytes(8, "little")
+            header[32:40] = len(data).to_bytes(8, "little")
+            headers.append(bytes(header))
+            body += data
+        body[0:6] = b"\x7fELF\x02\x01"
+        body[40:48] = len(body).to_bytes(8, "little")
+        body[54:56] = (56).to_bytes(2, "little")
+        body[58:60] = (64).to_bytes(2, "little")
+        body[60:62] = len(headers).to_bytes(2, "little")
+        body[62:64] = (1).to_bytes(2, "little")
+        path.write_bytes(bytes(body) + b"".join(headers))
+
+    def test_only_line_tables_of_the_project_count(self):
+        cases = (
+            ([], False),
+            ([(".debug_line", b"/rustc/library/core/src/fmt/mod.rs\0")], False),
+            ([(".debug_line", b"x"), (".debug_line_str", b"/w/scarletnx/source/src/a.c\0")], False),
+            ([(".debug_line", b"x"), (".debug_line_str", b"/w/src/core/hle/result.h\0")], True),
+            ([(".debug_line", b"/w/src/core/hle\0")], True),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "binary"
+            for sections, expected in cases:
+                self.write_elf(path, sections)
+                self.assertEqual(flame.parse_elf(path).has_debug_line, expected, sections)
+
+
 class ReturnAddressTest(unittest.TestCase):
     def test_return_addresses_use_vaddr_minus_one_and_separate_cache_keys(self):
         self.assertEqual(flame.symbol_query_address(0x1000, False), 0x1000)
@@ -606,7 +655,7 @@ class ReturnAddressTest(unittest.TestCase):
                 if address == exact:
                     result[address] = [("leaf_fn", "src/video_core/a.cpp")]
                 elif address == exact - 1:
-                    result[address] = [("caller_fn", "src/dynarmic/b.cpp")]
+                    result[address] = [("caller_fn", "src/core/arm/b.cpp")]
                 else:
                     result[address] = [("other", "src/common/other.cpp")]
             return result
@@ -622,13 +671,13 @@ class ReturnAddressTest(unittest.TestCase):
         self.assertEqual(attributed[0].frames[0].module, "emulated-gpu")
         self.assertEqual([f.function for f in attributed[1].frames], ["leaf_fn", "caller_fn"])
         self.assertEqual([f.module for f in attributed[1].frames], ["emulated-gpu", "cpu"])
-        self.assertEqual(attributed[1].frames[1].file, "src/dynarmic/b.cpp")
+        self.assertEqual(attributed[1].frames[1].file, "src/core/arm/b.cpp")
 
     def test_wait_list_files_exist_and_contain_function_names(self):
-        required = {"PhysicalCore::Idle", "CpuManager::MultiCoreRunIdleThread",
+        required = {"PhysicalCore::Idle", "CpuManager::RunIdleThread",
                     "KSpinLock::Lock", "SpinPause", "CpuRelax", "WaitFor",
                     "WaitForFlag", "Event::SpinFor", "Pause", "GpuSplit::Backoff",
-                    "Context::SetGuestMemory", "SpinLock::Lock", "LockContended"}
+                    "Context::SetGuestMemory", "LockContended"}
         names = {name for _path, name in flame.WAIT_FUNCTIONS}
         self.assertTrue(required <= names, required - names)
         for relative, name in flame.WAIT_FUNCTIONS:
@@ -976,7 +1025,7 @@ class FunctionViewTest(unittest.TestCase):
         meta = make_meta(process_cpu=2.4, wall=2.0, frames=None, threads=threads,
                          timing={"snapshot_seconds": 2.0, "status_seconds": 2.0})
         outer_file = str(ROOT / "src/video_core/a.cpp")
-        caller_file = str(ROOT / "src/dynarmic/b.cpp")
+        caller_file = str(ROOT / "src/core/arm/b.cpp")
         split_file = str(ROOT / "src/video_core/gpu_split.cpp")
         plumbing_file = "/usr/include/c++/16/bits/invoke.h"
         samples = [
@@ -1111,7 +1160,7 @@ class FunctionViewTest(unittest.TestCase):
         meta = make_meta(process_cpu=1.0, wall=1.0, frames=None, threads=threads)
         for count, uncertain in ((24, True), (25, False)):
             samples = [make_sample("gpu", 1, [
-                flame.Frame("work", "cpu", str(ROOT / "src/dynarmic/b.cpp"), 5)
+                flame.Frame("work", "cpu", str(ROOT / "src/core/arm/b.cpp"), 5)
             ]) for _ in range(count)]
             summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
             entry = summary["functions"]["list"][0]
@@ -1122,8 +1171,8 @@ class FunctionViewTest(unittest.TestCase):
     def test_bare_name_gets_enclosing_named_caller(self):
         threads = [thread_entry(1, "gpu", 1.0, 0.0)]
         meta = make_meta(process_cpu=1.0, wall=1.0, frames=None, threads=threads)
-        lock_file = str(ROOT / "src/dynarmic/lock.h")
-        sched_file = str(ROOT / "src/dynarmic/sched.cpp")
+        lock_file = str(ROOT / "src/core/arm/lock.h")
+        sched_file = str(ROOT / "src/core/arm/sched.cpp")
         samples = [make_sample("gpu", 1, [
             flame.Frame("Unlock", "cpu", lock_file, 45, None, 45, lock_file),
             flame.Frame("std::__invoke_impl<void, x>", "system",
@@ -1209,7 +1258,7 @@ class FunctionViewTest(unittest.TestCase):
         threads = [thread_entry(1, "gpu", 1.0, 0.0)]
         meta = make_meta(process_cpu=1.0, wall=1.0, frames=None, threads=threads)
         file_name = str(ROOT / "src/video_core/a.cpp")
-        leaf = str(ROOT / "src/dynarmic/b.cpp")
+        leaf = str(ROOT / "src/core/arm/b.cpp")
         samples = []
         for index in range(30):
             samples.append(make_sample("gpu", 1, [
