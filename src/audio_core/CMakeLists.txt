@@ -129,6 +129,7 @@ add_library(audio_core STATIC
     renderer/voice/voice_info.h
     renderer/voice/voice_state.h
     sink/null_sink.h
+    sink/output_cushion.h
     sink/output_underrun.h
     sink/sink.h
     sink/sink_details.cpp
