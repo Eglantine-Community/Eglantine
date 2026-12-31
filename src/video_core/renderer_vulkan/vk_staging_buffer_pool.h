@@ -7,6 +7,7 @@
 #pragma once
 
 #include <climits>
+#include <mutex>
 #include <vector>
 
 #include "common/common_types.h"
@@ -135,6 +136,7 @@ private:
     u64 cached_gpu_tick{~u64{0}};
     u32 active_regions{};
 
+    std::mutex cache_mutex;
     StagingBuffersCache device_local_cache;
     StagingBuffersCache upload_cache;
     StagingBuffersCache download_cache;
