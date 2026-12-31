@@ -3221,6 +3221,7 @@ void Recorder::UploadStorage(Storage& s) {
     s.force_upload = false;
     s.force_check = false;
     s.coherency_unhashed = false;
+    s.baseline_pending = false;
     if (s.samples != VK_SAMPLE_COUNT_1_BIT) {
         return;
     }
@@ -3363,6 +3364,11 @@ void Recorder::UploadStorage(Storage& s) {
             s.guest_hash = 0;
             s.sample_hash = 0;
             s.coherency_unhashed = true;
+        } else if (!again && gpu_levels == 0 &&
+                   impl.VirtualRangeHiddenFromCpu(pool, s.pool_offset, size)) {
+            s.guest_hash = 0;
+            s.sample_hash = 0;
+            s.baseline_pending = true;
         } else {
             s.guest_hash = HashGuestBytes(data, size);
             s.sample_hash = SampleGuestBytes(data, size, impl.mario_kart_world);

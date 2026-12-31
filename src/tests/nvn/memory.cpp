@@ -6652,6 +6652,80 @@ TEST_CASE("NVN tracked texture: raw stores verify every byte before repeating an
     CHECK_FALSE(s.force_upload);
 }
 
+TEST_CASE("NVN upload of bytes the CPU cannot reach takes its baseline at the first check",
+          "[nvn][memory]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 address = 0x1000'0000;
+    constexpr u64 size = 64_KiB;
+    FakeMemory memory;
+    u8* const bytes = memory.Add(address, size);
+    TrackedMemory tracked{memory};
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    impl.guest.store(&tracked);
+    const auto physical = [&](u64 serial, u32 flags) {
+        auto pool = std::make_shared<Nvn::Pool>();
+        pool->address = address;
+        pool->host = bytes;
+        pool->size = size;
+        pool->serial = serial;
+        pool->flags = flags;
+        impl.pools.emplace(serial, pool);
+        return pool;
+    };
+    const auto hidden = physical(4, Nvn::PoolFlag::CpuNoAccess);
+    physical(6, static_cast<u32>(POOL_CPU_CACHED));
+    auto mapped = std::make_shared<Nvn::Pool>();
+    mapped->serial = 5;
+    mapped->size = 4 * size;
+    mapped->backing = Nvn::Pool::Backing::Virtual;
+    mapped->virtual_runs.emplace(0, Nvn::Pool::VirtualRun{size / 2, 4, 0});
+    mapped->virtual_runs.emplace(size / 2, Nvn::Pool::VirtualRun{size / 2, 4, 0});
+    mapped->virtual_runs.emplace(size, Nvn::Pool::VirtualRun{size, 6, 0});
+    impl.pools.emplace(mapped->serial, mapped);
+    CHECK(impl.VirtualRangeHiddenFromCpu(*mapped, 0, size));
+    CHECK(impl.VirtualRangeHiddenFromCpu(*mapped, size / 4, size / 2));
+    CHECK_FALSE(impl.VirtualRangeHiddenFromCpu(*mapped, 0, size + 1));
+    CHECK_FALSE(impl.VirtualRangeHiddenFromCpu(*mapped, size, size));
+    CHECK_FALSE(impl.VirtualRangeHiddenFromCpu(*mapped, 2 * size, size));
+    CHECK_FALSE(impl.VirtualRangeHiddenFromCpu(*mapped, 0, 0));
+    CHECK_FALSE(impl.VirtualRangeHiddenFromCpu(*hidden, 0, size));
+
+    Nvn::Storage s = MakeStorage(NVN_FORMAT_RGBA8, 128, 128, 1, PixelFormat::A8B8G8R8_UNORM,
+                                 VK_FORMAT_R8G8B8A8_UNORM);
+    s.pool_serial = mapped->serial;
+    s.layout.size = size / 2;
+    s.origin = Nvn::StorageOrigin::Cpu;
+    s.contents_valid = true;
+    s.baseline_pending = true;
+    u64 seq = 0;
+    const auto check = [&] {
+        ++impl.stats.presents;
+        s.force_check = true;
+        impl.DetectGuestChange(s, ++seq);
+    };
+    check();
+    CHECK_FALSE(s.baseline_pending);
+    CHECK_FALSE(s.force_upload);
+    CHECK(s.guest_hash == Nvn::HashGuestBytes(bytes, size / 2));
+    check();
+    CHECK_FALSE(s.force_upload);
+    bytes[64] ^= 1;
+    check();
+    CHECK(s.force_upload);
+
+    s.force_upload = false;
+    s.baseline_pending = true;
+    s.guest_hash = 0;
+    s.origin = Nvn::StorageOrigin::Gpu;
+    check();
+    CHECK(s.baseline_pending);
+    CHECK(s.guest_hash == 0);
+}
+
 TEST_CASE("NVN sparse overwrite detects CPU writes before alias verification", "[nvn][sparse]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {

@@ -743,6 +743,10 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   Replay checks every byte on further raw invalidations and only repeats the upload for changed
   data. A match keeps the next check due in one tick. Direct physical uploads keep their existing
   policy.
+  The first upload from a virtual pool whose range is mapped only to CPU-inaccessible physical pools
+  takes its hashes at the first check that finds the image still holding guest bytes
+  (`Storage::baseline_pending`): no CPU write can come in between, and a render target is usually
+  written by the GPU before that check, so it never pays for them.
   The check clock is the present count, plus one per 16 ms while nothing presents.
   For a GPU-written image in a readable physical pool, replay watches a guest signature
   for later changes. A nearby flush alone leaves GPU contents intact. When the GPU owns
