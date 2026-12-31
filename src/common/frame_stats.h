@@ -335,11 +335,11 @@ public:
 
 private:
     [[nodiscard]] u64 Now() const {
+        const u64 raw = Detail::Ticks();
         return ticks
-                   ? Detail::Ticks()
-                   : static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                          std::chrono::steady_clock::now().time_since_epoch())
-                                          .count());
+                   ? raw
+                   : static_cast<u64>(static_cast<double>(raw) *
+                                      Detail::g_ns_per_tick.load(std::memory_order_relaxed));
     }
 
     Cause cause;
@@ -350,12 +350,12 @@ private:
 
 class AlwaysOnStall {
 public:
-    explicit AlwaysOnStall(Cause cause_) : cause{cause_} {}
+    explicit AlwaysOnStall(Cause cause_) : cause{cause_}, start{Detail::Ticks()} {}
     ~AlwaysOnStall() {
         if (!Enabled()) {
-            AddStall(cause, static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                                 std::chrono::steady_clock::now() - start)
-                                                 .count()));
+            AddStall(cause, static_cast<u64>(
+                                static_cast<double>(Detail::Ticks() - start) *
+                                Detail::g_ns_per_tick.load(std::memory_order_relaxed)));
         }
     }
     AlwaysOnStall(const AlwaysOnStall&) = delete;
@@ -363,7 +363,7 @@ public:
 
 private:
     Cause cause;
-    std::chrono::steady_clock::time_point start{std::chrono::steady_clock::now()};
+    u64 start{};
 };
 
 class CpuScope {
