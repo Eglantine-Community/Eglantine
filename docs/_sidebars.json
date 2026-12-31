@@ -72,6 +72,7 @@
           "items": [
             "user/Storage",
             "user/SaveStates",
+            "user/CloudSaves",
             "user/HowToAccessLogs",
             "user/SyncthingGuide"
           ]
@@ -140,6 +141,7 @@
             "CPMUtil",
             "Debug",
             "Settings",
+            "developer/CloudSaves",
             "developer/ipc-services",
             "developer/scarletnx",
             "developer/shared-fonts"

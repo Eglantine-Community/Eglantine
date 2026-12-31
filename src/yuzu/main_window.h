@@ -92,11 +92,19 @@ class QtProfileSelectionDialog;
 class QtSoftwareKeyboardDialog;
 class QtNXWebEngineView;
 
+enum class GameListCloudAction;
+
 namespace VideoCore {
 class ShaderNotify;
 }
 namespace Core {
 enum class SystemResultStatus : u32;
+}
+
+namespace Core::Cloud {
+class Host;
+class Lock;
+struct OpenedHost;
 }
 
 namespace Core::Frontend {
@@ -350,6 +358,7 @@ private slots:
     void OnQuickStart();
 
     void OnGameListLoadFile(QString game_path, u64 program_id);
+    bool ShowProfilePickerForLaunch();
     void OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
                               const std::string& game_path);
     void OnGameListRemoveInstalledEntry(u64 program_id, QtCommon::Game::InstalledEntryType type);
@@ -379,6 +388,17 @@ private slots:
     void OnMenuInstallToNAND();
     void OnMenuRecentFile();
     void OnConfigure();
+    void OnUserProfiles();
+    void CloudHeartbeat();
+    void ReleaseCloudLock();
+    bool SyncCloudBeforeLaunch();
+    std::vector<u64> CloudTitlesWithState(const std::filesystem::path& state_dir);
+    bool SyncCloudTitles(Core::Cloud::Host& host, const std::string& source_id,
+                         const std::string& device_id, const std::vector<u64>& titles,
+                         const Common::UUID& user, bool closing, QStringList& failures);
+    void SyncCloudAfterStop();
+    void OnCloudSaveRequested(u64 program_id, GameListCloudAction action);
+    std::vector<u64> TitlesForProgram(u64 program_id);
     void OnConfigureProfiles();
     void OnConfigureTas();
     void OnDecreaseVolume();
@@ -524,6 +544,14 @@ private:
                   QmlMessageBox::StandardButton defaultButton = QmlMessageBox::NoButton);
 
     std::unique_ptr<Ui::MainWindow> ui;
+
+
+    std::unique_ptr<Core::Cloud::Lock> cloud_lock;
+    std::unique_ptr<Core::Cloud::OpenedHost> cloud_host;
+
+
+    u64 booted_program_id{};
+    QTimer* cloud_heartbeat_timer{};
 
     std::unique_ptr<DiscordRPC::DiscordInterface> discord_rpc;
     std::unique_ptr<PlayTime::PlayTimeManager> play_time_manager;

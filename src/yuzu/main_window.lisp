@@ -40,6 +40,7 @@
           "action_Load_State_From_File"
           separator
           "action_Configure"
+          "action_User_Profiles"
           "action_Configure_Current_Game"))
 (defmenu "menu_Reset_Window_Size" :title "&Reset Window Size")
 (defmenu "menu_View_Debugging" :title "&Debugging")
@@ -145,6 +146,7 @@
 (defaction "action_About" :text "&About Eglantine")
 (defaction "action_Single_Window_Mode" :checkable t :text "Single &Window Mode")
 (defaction "action_Configure" :text "&Configure..." :shortcut "Ctrl+," :menu-role "PreferencesRole")
+(defaction "action_User_Profiles" :text "User &Profiles..." :menu-role "NoRole")
 (defaction "action_Enable_Overlay_Applet" :checkable t :text "Enable Overlay Display Applet")
 (defaction "action_Show_Filter_Bar" :checkable t :text "Show &Filter Bar")
 (defaction "action_Customize_Home_Screen" :text "&Customize Home Screen...")

@@ -32,6 +32,7 @@ enum class Glyph {
     Pencil,
     Info,
     Archive,
+    Cloud,
     More,
 };
 

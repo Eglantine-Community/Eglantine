@@ -38,6 +38,13 @@ SettingsPage {
             }
         }
 
+        SettingsCheckBox {
+            width: parent.width
+            text: qsTr("Show profile picker when starting a game")
+            checked: page.showProfilePicker
+            onToggled: page.showProfilePicker = checked
+        }
+
         Text {
             text: qsTr("Users")
             color: theme.text

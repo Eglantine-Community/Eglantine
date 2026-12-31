@@ -46,6 +46,14 @@ add_executable(yuzu
     bootmanager.h
     configuration/configuration_shared.cpp
     configuration/configuration_shared.h
+    configuration/cloud_backup_dialog.cpp
+    configuration/cloud_backup_dialog.h
+    configuration/cloud_provider_form.cpp
+    configuration/cloud_provider_form.h
+    configuration/cloud_setup_wizard.cpp
+    configuration/cloud_setup_wizard.h
+    configuration/configure_cloud.cpp
+    configuration/configure_cloud.h
     configuration/configure_applets.cpp
     configuration/configure_applets.h
     configuration/configure_audio.cpp
@@ -257,6 +265,10 @@ add_executable(yuzu
     configuration/configure_per_game_tweaks.h
     configuration/configure_per_game_addons.cpp
     configuration/configure_per_game_addons.h
+    configuration/profile_images.cpp
+    configuration/profile_images.h
+    configuration/profile_utils.cpp
+    configuration/profile_utils.h
     configuration/configure_profile_manager.cpp
     configuration/configure_profile_manager.h
     configuration/profile_sidebar.h
@@ -350,6 +362,8 @@ add_executable(yuzu
     set_play_time_dialog.h
     util/controller_navigation.cpp
     util/controller_navigation.h
+    util/profile_picker_dialog.cpp
+    util/profile_picker_dialog.h
     util/image_store_provider.cpp
     util/image_store_provider.h
     util/image_tools.cpp
@@ -962,6 +976,50 @@ if (YUZU_QT_UI_TESTS)
     add_test(NAME qml-tab-ui-tests COMMAND qml-tab-ui-tests)
     set_tests_properties(qml-tab-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(qml-tab-ui-tests)
+    add_executable(cloud-setup-wizard-ui-tests
+        tests/cloud_setup_wizard_ui.cpp
+        tests/cloud_setup_wizard_ui.h
+        tests/vma_impl.cpp
+        libqt_common.cpp
+        configuration/configuration_shared.cpp
+        configuration/configuration_shared.h
+        configuration/cloud_setup_wizard.cpp
+        configuration/cloud_setup_wizard.h
+        configuration/cloud_provider_form.cpp
+        configuration/cloud_provider_form.h
+        configuration/configure_cloud.cpp
+        configuration/configure_cloud.h
+        configuration/cloud_backup_dialog.cpp
+        configuration/cloud_backup_dialog.h
+        configuration/profile_images.cpp
+        configuration/profile_images.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        util/qml_dialog.cpp
+        util/qml_dialog.h
+        util/qml_message_box.cpp
+        util/qml_message_box.h
+        util/qml_progress_dialog.cpp
+        util/qml_progress_dialog.h
+        util/theme_icon_provider.cpp
+        util/theme_icon_provider.h
+        util/title_bar.cpp
+        util/title_bar.h
+        util/window_decoration.cpp
+        util/window_decoration.h
+        yuzu.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
+    )
+    target_link_libraries(cloud-setup-wizard-ui-tests PRIVATE
+        common core input_common video_core frontend_common qt_common
+        Opus::opus nlohmann_json::nlohmann_json GPUOpen::VulkanMemoryAllocator ${PLATFORM_LIBRARIES}
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test Threads::Threads)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(cloud-setup-wizard-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME cloud-setup-wizard-ui-tests COMMAND cloud-setup-wizard-ui-tests)
+    set_tests_properties(cloud-setup-wizard-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    create_target_directory_groups(cloud-setup-wizard-ui-tests)
     if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         target_compile_options(qt-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
@@ -994,6 +1052,11 @@ if (YUZU_QT_UI_TESTS)
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
         target_compile_options(qml-tab-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+        target_compile_options(cloud-setup-wizard-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>

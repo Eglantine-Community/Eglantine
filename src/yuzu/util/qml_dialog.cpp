@@ -41,6 +41,10 @@ void QmlDialog::Expose(const QString& name, QObject* object) {
 
 void QmlDialog::LoadQml(const QUrl& source) {
     view->setSource(source);
+    FitToContents();
+}
+
+void QmlDialog::FitToContents() {
     if (QObject* root = view->rootObject()) {
         QSize size{root->property("implicitWidth").toInt(),
                    root->property("implicitHeight").toInt()};

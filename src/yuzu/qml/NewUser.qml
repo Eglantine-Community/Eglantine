@@ -7,7 +7,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
 
-    readonly property bool canAccept: newUser.uuidValid && newUser.usernameValid
+    readonly property bool canAccept: newUser.canAccept
 
     implicitWidth: Math.max(420, content.implicitWidth + 24)
     implicitHeight: content.implicitHeight + 24
@@ -49,6 +49,68 @@ Rectangle {
         anchors.margins: 12
         spacing: 10
 
+        RowLayout {
+            visible: newUser.cloudAvailable && !newUser.editing
+            Layout.fillWidth: true
+            spacing: 6
+
+            SettingsButton {
+                objectName: "localModeButton"
+                text: qsTr("Local profile")
+                highlighted: !newUser.cloudMode
+                onClicked: newUser.cloudMode = false
+            }
+
+            SettingsButton {
+                objectName: "cloudModeButton"
+                text: qsTr("Cloud shared profile")
+                highlighted: newUser.cloudMode
+                onClicked: newUser.cloudMode = true
+            }
+
+            Item {
+                Layout.fillWidth: true
+            }
+        }
+
+        ColumnLayout {
+            visible: newUser.cloudMode
+            Layout.fillWidth: true
+            spacing: 6
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    text: newUser.cloudLocation.length > 0
+                          ? newUser.cloudLocation
+                          : qsTr("No cloud location chosen")
+                    color: theme.text
+                    font.pixelSize: theme.fontSize
+                    elide: Text.ElideMiddle
+                }
+
+                SettingsButton {
+                    objectName: "cloudLocationButton"
+                    text: qsTr("Choose location…")
+                    onClicked: newUser.configureCloudLocation()
+                }
+            }
+
+            Text {
+                objectName: "cloudStatusLabel"
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: newUser.cloudStatus
+                color: theme.text
+                font.pixelSize: theme.fontSize - 1
+                font.italic: true
+                wrapMode: Text.WordWrap
+            }
+        }
+
         GridLayout {
             Layout.fillWidth: true
             columns: 4
@@ -67,6 +129,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.columnSpan: 2
                 text: newUser.username
+                readOnly: newUser.usernameLocked
                 maximumLength: 20
                 focus: true
                 onTextEdited: newUser.username = text
@@ -74,6 +137,7 @@ Rectangle {
 
             VerifiedMark {
                 objectName: "usernameVerified"
+                visible: !newUser.cloudMode
                 good: newUser.usernameValid
                 tip: newUser.usernameToolTip
             }
@@ -88,7 +152,7 @@ Rectangle {
                 objectName: "uuidField"
                 Layout.fillWidth: true
                 text: newUser.uuid
-                readOnly: newUser.editing
+                readOnly: newUser.editing || newUser.cloudMode
                 maximumLength: 32
                 font.family: "monospace"
                 validator: RegularExpressionValidator {
@@ -100,12 +164,13 @@ Rectangle {
             SettingsButton {
                 objectName: "generateButton"
                 text: qsTr("Generate")
-                enabled: !newUser.editing
+                enabled: !newUser.editing && !newUser.cloudMode
                 onClicked: newUser.generateUUID()
             }
 
             VerifiedMark {
                 objectName: "uuidVerified"
+                visible: !newUser.cloudMode
                 good: newUser.uuidValid
                 tip: newUser.uuidToolTip
             }
@@ -115,9 +180,10 @@ Rectangle {
             }
 
             Text {
+                objectName: "uuidHint"
                 Layout.columnSpan: 3
                 Layout.fillWidth: true
-                text: qsTr("UUID must be 32 hex characters (0-9, A-F)")
+                text: newUser.uuidHint
                 color: theme.text
                 font.pixelSize: theme.fontSize - 1
                 font.italic: true
@@ -140,12 +206,14 @@ Rectangle {
             SettingsButton {
                 objectName: "selectImageButton"
                 text: qsTr("Set Image")
+                enabled: newUser.imageControlsEnabled
                 onClicked: newUser.selectImage()
             }
 
             SettingsButton {
                 objectName: "setAvatarButton"
                 text: qsTr("Change Avatar")
+                enabled: newUser.imageControlsEnabled
                 onClicked: newUser.setAvatar()
             }
 
@@ -153,7 +221,7 @@ Rectangle {
                 objectName: "revertImageButton"
                 implicitWidth: 30
                 text: "\u2715"
-                visible: !newUser.isDefaultAvatar
+                visible: !newUser.isDefaultAvatar && newUser.imageControlsEnabled
                 onClicked: newUser.revertImage()
             }
 

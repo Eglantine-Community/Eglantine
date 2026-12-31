@@ -21,6 +21,10 @@
     (action "boot" :text "Start Game with Custom Configuration")
     (action "boot-global" :text "Start Game without Custom Configuration"))
   separator
+  (menu :text "Cloud saves..." :glyph "Cloud" :when "program-id"
+    (action "cloud-upload" :text "Upload current save")
+    (action "cloud-download" :text "Download latest save")
+    (action "cloud-manage" :text "Manage saves and snapshots"))
   (menu :text "Open Data Folders" :glyph "Folder" :when "program-id"
     (action "open-save" :text "Open Save Data Location" :glyph "SaveData")
     (action "open-mod" :text "Open Mod Data Location" :glyph "ModData")

@@ -25,6 +25,10 @@ namespace Core {
 class System;
 }
 
+namespace Core::Cloud {
+class Manager;
+}
+
 namespace Service::Account {
 class ProfileManager;
 }
@@ -72,6 +76,8 @@ class ConfigureProfileManager : public ConfigurationShared::QmlTab {
     Q_PROPERTY(QString currentUsername READ currentUsername NOTIFY currentUserChanged)
     Q_PROPERTY(QString currentAvatar READ currentAvatar NOTIFY currentUserChanged)
     Q_PROPERTY(bool addEnabled READ addEnabled NOTIFY addEnabledChanged)
+    Q_PROPERTY(bool showProfilePicker READ showProfilePicker WRITE setShowProfilePicker NOTIFY
+                   showProfilePickerChanged)
 
 public:
     explicit ConfigureProfileManager(Core::System& system_, QWidget* parent = nullptr);
@@ -95,6 +101,10 @@ public:
     [[nodiscard]] bool addEnabled() const {
         return add_enabled_;
     }
+    [[nodiscard]] bool showProfilePicker() const {
+        return show_profile_picker_;
+    }
+    void setShowProfilePicker(bool show);
 
     Q_INVOKABLE void selectProfile(int index);
     Q_INVOKABLE void showProfileMenu(int index, int global_x, int global_y);
@@ -108,26 +118,31 @@ signals:
     void profilesChanged();
     void currentUserChanged();
     void addEnabledChanged();
+    void showProfilePickerChanged();
 
 private:
     void RefreshProfiles();
     void UpdateCurrentUser();
     QString StoreAvatar(const Common::UUID& uuid);
+    QString DisplayName(const QString& username, const Common::UUID& uuid) const;
     void EditUser(int index);
     void ConfirmDeleteUser(int index);
     void DeleteUser(int index);
     void saveImage(QPixmap pixmap, Common::UUID uuid);
+    void SyncProfilePickerSetting();
 
     std::shared_ptr<ProfileAvatarStore> avatar_store_;
     ProfileSidebarSource* sidebar_source_{};
     ConfigureProfileManagerDeleteDialog* confirm_dialog_{};
     Service::Account::ProfileManager& profile_manager;
     const Core::System& system;
+    std::unique_ptr<Core::Cloud::Manager> cloud;
     QVariantList profiles_;
     QString current_username_;
     QString current_avatar_;
     int current_index_{-1};
     bool add_enabled_{};
     bool enabled_{};
+    bool show_profile_picker_{};
     qint64 avatar_revision_{};
 };

@@ -1468,6 +1468,15 @@ void GameList::RunCommand(int command, const QPersistentModelIndex& selected) {
     case GameMenuCommand::ResetRecommended:
         emit ResetRecommendedSettingsPromptRequested(program_id);
         break;
+    case GameMenuCommand::CloudUpload:
+        emit CloudSaveRequested(program_id, GameListCloudAction::Upload);
+        break;
+    case GameMenuCommand::CloudDownload:
+        emit CloudSaveRequested(program_id, GameListCloudAction::Download);
+        break;
+    case GameMenuCommand::CloudManage:
+        emit CloudSaveRequested(program_id, GameListCloudAction::Manage);
+        break;
     case GameMenuCommand::AddDirectory:
         emit AddDirectory();
         break;

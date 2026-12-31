@@ -1,7 +1,7 @@
 ;; SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
-(defcategory "General" :icon "settings" :pages (general ui updates web))
+(defcategory "General" :icon "settings" :pages (general ui updates cloud web))
 (defcategory "System" :icon "microchip" :pages (system profiles filesystem network applets))
 (defcategory "Graphics" :icon "monitor" :pages (graphics shaders frame-generation graphics-advanced graphics-extensions))
 (defcategory "Performance" :icon "sparkles" :pages (cpu gpu))

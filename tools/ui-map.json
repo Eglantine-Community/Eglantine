@@ -1,6 +1,44 @@
 {
   "version": 1,
   "files": {
+    "src/yuzu/configuration/cloud_backup_dialog.cpp": [
+      "connect(buttons, &QDialogButtonBox::accepted, this, &CloudBackupDialog::Accept)",
+      "connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject)",
+      "setWindowTitle(tr(\"Backup location\"))"
+    ],
+    "src/yuzu/configuration/cloud_provider_form.cpp": [
+      "connect(browse, &QPushButton::clicked, this, [this] { const QString chosen = QFileDialog::getExistingDirectory( this, tr(\"Choose cloud folder\"), QString(), QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks); if (!chosen.isEmpty()) { folder_path->setText(chosen); emit Changed(); } })",
+      "connect(clear, &QPushButton::clicked, this, [this] { folder_path->clear(); emit Changed(); })",
+      "connect(dav_insecure, &QCheckBox::toggled, this, &CloudProviderForm::Changed)",
+      "connect(dav_preset, &QComboBox::currentIndexChanged, this, [this] { UpdateWebdavPreset(); emit Changed(); })",
+      "connect(edit, &QLineEdit::textChanged, this, &CloudProviderForm::Changed)",
+      "connect(edit, &QLineEdit::textChanged, this, &CloudProviderForm::Changed)",
+      "connect(edit, &QLineEdit::textChanged, this, &CloudProviderForm::Changed)",
+      "connect(edit, &QLineEdit::textChanged, this, &CloudProviderForm::Changed)",
+      "connect(folder_path, &QLineEdit::textChanged, this, &CloudProviderForm::Changed)",
+      "connect(ftp_anonymous, &QCheckBox::toggled, this, [this](bool on) { ftp_user->setEnabled(!on); ftp_password->setEnabled(!on); emit Changed(); })",
+      "connect(ftp_port, &QSpinBox::valueChanged, this, &CloudProviderForm::Changed)",
+      "connect(kind_combo, &QComboBox::currentIndexChanged, this, [this] { UpdatePage(); UpdatePortForKind(); emit Changed(); })",
+      "connect(rclone_remote, &QLineEdit::textChanged, this, &CloudProviderForm::Changed)",
+      "connect(sftp_key, &QPlainTextEdit::textChanged, this, [this] { if (!sftp_key->toPlainText().isEmpty()) { kept_key.clear(); kept_key_hint.clear(); } emit Changed(); })",
+      "connect(sftp_key_login, &QRadioButton::toggled, this, [this](bool on) { sftp_key->setEnabled(on); sftp_system_key->setEnabled(on); sftp_password->setEchoMode(on ? QLineEdit::Normal : QLineEdit::Password); sftp_password->setPlaceholderText(on ? tr(\"Key passphrase, if any\") : QString()); emit Changed(); })",
+      "connect(sftp_port, &QSpinBox::valueChanged, this, &CloudProviderForm::Changed)",
+      "connect(sftp_system_key, &QPushButton::clicked, this, &CloudProviderForm::UseSystemSshKey)",
+      "connect(smb_login, &QComboBox::currentIndexChanged, this, [this](int index) { const bool password_login = index == 0; smb_user->setEnabled(password_login); smb_domain->setEnabled(password_login); smb_password->setEnabled(password_login); emit Changed(); })",
+      "connect(smb_port, &QSpinBox::valueChanged, this, &CloudProviderForm::Changed)"
+    ],
+    "src/yuzu/configuration/cloud_setup_wizard.cpp": [
+      "connect(back_button_, &QPushButton::clicked, this, &CloudSetupWizard::OnBack)",
+      "connect(backup_check_, &QCheckBox::toggled, this, [this](bool checked) { if (!checked) { ResetProbe(*backup_flow_); } UpdateButtons(); })",
+      "connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject)",
+      "connect(flow.backup_name, &QLineEdit::textChanged, this, [this, &flow] { flow.details_status->clear(); UpdateButtons(); })",
+      "connect(flow.profile_name, &QLineEdit::textChanged, this, [this, &flow] { flow.details_status->clear(); UpdateButtons(); })",
+      "connect(flow.provider_form, &CloudProviderForm::Changed, this, [this, &flow] { ResetProbe(flow); flow.connection_status->clear(); UpdateConnectionHint(flow); UpdateButtons(); QTimer::singleShot(0, this, [this] { AdjustSize(); }); })",
+      "connect(flow.test_button, &QPushButton::clicked, this, [this, &flow] { OnTestConnection(flow); })",
+      "connect(next_button_, &QPushButton::clicked, this, &CloudSetupWizard::OnNext)",
+      "connect(shared_check_, &QCheckBox::toggled, this, [this](bool checked) { if (!checked) { ResetProbe(*shared_flow_); } UpdateButtons(); })",
+      "setWindowTitle(tr(\"Set up cloud saves\"))"
+    ],
     "src/yuzu/configuration/configure_applets.cpp": [
       "Expose(QStringLiteral(\"page\"), this)",
       "LoadQml(QUrl(QStringLiteral(\"qrc:/qml/ConfigureApplets.qml\")))",
@@ -35,6 +73,17 @@
       "Q_PROPERTY(QImage frame READ frame NOTIFY frameChanged)",
       "Q_PROPERTY(QStringList devices READ devices CONSTANT)",
       "Q_PROPERTY(int deviceIndex READ deviceIndex WRITE setDeviceIndex NOTIFY deviceIndexChanged)"
+    ],
+    "src/yuzu/configuration/configure_cloud.cpp": [
+      "connect(add_button, &QPushButton::clicked, this, &ConfigureCloud::AddBackup)",
+      "connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept)",
+      "connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject)",
+      "connect(list, &QListWidget::customContextMenuRequested, this, &ConfigureCloud::ShowContextMenu)",
+      "connect(list, &QListWidget::itemSelectionChanged, this, &ConfigureCloud::UpdateControls)",
+      "connect(remove_button, &QPushButton::clicked, this, &ConfigureCloud::RemoveSelected)",
+      "connect(setup_button, &QPushButton::clicked, this, &ConfigureCloud::OpenSetupWizard)",
+      "setAccessibleName(tr(\"Cloud\"))",
+      "setWindowTitle(tr(\"Manage backup\"))"
     ],
     "src/yuzu/configuration/configure_cpu.cpp": [
       "Expose(QStringLiteral(\"page\"), this)",
@@ -94,6 +143,7 @@
     "src/yuzu/configuration/configure_dialog.cpp": [
       "SettingsPage::Applets: return {applets_tab.get()};",
       "SettingsPage::Audio: return {audio_tab.get()};",
+      "SettingsPage::Cloud: return {cloud_tab.get()};",
       "SettingsPage::Controls: return input_tab->GetSubTabs();",
       "SettingsPage::Cpu: return {cpu_tab.get()};",
       "SettingsPage::Debug: return {debug_tab_tab.get()};",
@@ -114,6 +164,7 @@
       "SettingsPage::Ui: return {ui_tab.get()};",
       "SettingsPage::Updates: if (QWidget* const updates_page = general_tab->UpdatesPage()) { return {updates_page};",
       "SettingsPage::Web: return {web_tab.get()};",
+      "connect(cloud_tab.get(), &ConfigureCloud::CloudConfigurationChanged, this, [this] { profile_tab->SetConfiguration(); })",
       "connect(filesystem_tab.get(), &ConfigureFilesystem::ExternalContentDirsChanged, this, &ConfigureDialog::ExternalContentDirsChanged)",
       "connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this, &ConfigureDialog::HandleApplyButtonClicked)",
       "connect(frame, &ConfigurationShared::SettingsFrame::pageHovered, this, &ConfigurationShared::QmlTab::PreparePage)",
@@ -753,7 +804,7 @@
       "addImageProvider(QStringLiteral(\"profiles\"), new ProfileAvatarProvider{avatar_store_})",
       "addImageProvider(QStringLiteral(\"profiles\"), new ProfileAvatarProvider{avatar_store_})",
       "connect(confirm_dialog_, &ConfigureProfileManagerDeleteDialog::deleteUser, this, &ConfigureProfileManager::DeleteUser)",
-      "connect(dialog, &NewUserDialog::userAdded, this, [dialog, this](User user) { const auto uuid = user.uuid; const auto username = user.username; const auto pixmap = user.pixmap; profile_manager.CreateNewUser(uuid, username.toStdString()); profile_manager.WriteUserSaveFile(); saveImage(pixmap, uuid); RefreshProfiles(); UpdateCurrentUser(); dialog->deleteLater(); })",
+      "connect(dialog, &NewUserDialog::userAdded, this, [dialog, this](User user) { const auto uuid = user.uuid; const auto username = user.username; const auto pixmap = user.pixmap; const bool linked = cloud != nullptr && cloud->FindByAccount(uuid.RawString()).has_value(); if (profile_manager.UserExists(uuid)) { if (linked || !dialog->isDefaultAvatar()) { saveImage(pixmap, uuid); } RefreshProfiles(); UpdateCurrentUser(); dialog->deleteLater(); return; } const auto result = profile_manager.CreateNewUser(uuid, username.toStdString()); LOG_INFO(Frontend, \"profile: create '{}' uuid={} result={:#x}\", username.toStdString(), uuid.RawString(), result.raw); if (result.IsError()) { QmlMessageBox::warning( this, tr(\"New profile\"), tr(\"The account could not be created. The account service returned error %1.\") .arg(result.raw)); RefreshProfiles(); dialog->deleteLater(); return; } profile_manager.WriteUserSaveFile(); profile_manager.ResetUserSaveFile(); if (!profile_manager.UserExists(uuid)) { QmlMessageBox::warning( this, tr(\"New profile\"), tr(\"The account was created but could not be written to disk. Check that the NAND \" \"folder is writable, then try again.\")); RefreshProfiles(); dialog->deleteLater(); return; } saveImage(pixmap, uuid); RefreshProfiles(); UpdateCurrentUser(); ApplyProfilePickerDefault(system); SyncProfilePickerSetting(); dialog->deleteLater(); })",
       "connect(dialog, &NewUserDialog::userAdded, this, [dialog, uuid, this](User user) { const auto uuid_val = uuid.value(); const auto username_std = user.username.toStdString(); profile_manager.SetProfileUsername(uuid_val, username_std); saveImage(user.pixmap, uuid_val); RefreshProfiles(); UpdateCurrentUser(); dialog->deleteLater(); })",
       "connect(dialog, &QDialog::rejected, dialog, &QObject::deleteLater)",
       "connect(dialog, &QDialog::rejected, dialog, &QObject::deleteLater)",
@@ -775,6 +826,7 @@
       "Q_PROPERTY(QString message READ message CONSTANT)",
       "Q_PROPERTY(QVariantList profiles READ profiles NOTIFY profilesChanged)",
       "Q_PROPERTY(bool addEnabled READ addEnabled NOTIFY addEnabledChanged)",
+      "Q_PROPERTY(bool showProfilePicker READ showProfilePicker WRITE setShowProfilePicker NOTIFY showProfilePickerChanged)",
       "Q_PROPERTY(int currentProfileIndex READ currentProfileIndex NOTIFY currentUserChanged)"
     ],
     "src/yuzu/configuration/configure_ringcon.cpp": [
@@ -1153,7 +1205,7 @@
       "[\"Global\",\"Audio\",[\"Audio\"]]",
       "[\"Global\",\"Controls\",[\"Controls\",\"Hotkeys\"]]",
       "[\"Global\",\"Debug\",[\"Debug\",\"Mcp\"]]",
-      "[\"Global\",\"General\",[\"General\",\"Ui\",\"Updates\",\"Web\"]]",
+      "[\"Global\",\"General\",[\"General\",\"Ui\",\"Updates\",\"Cloud\",\"Web\"]]",
       "[\"Global\",\"Graphics\",[\"Graphics\",\"Shaders\",\"FrameGeneration\",\"GraphicsAdvanced\",\"GraphicsExtensions\"]]",
       "[\"Global\",\"Performance\",[\"Cpu\",\"Gpu\"]]",
       "[\"Global\",\"System\",[\"System\",\"Profiles\",\"Filesystem\",\"Network\",\"Applets\"]]",
@@ -1529,6 +1581,8 @@
       "connect(action, &QAction::triggered, this, event_fn)",
       "connect(action_clear_recent_files, &QAction::triggered, this, [this] { UISettings::values.recent_files.clear(); UpdateRecentFiles(); })",
       "connect(actions_recent_files[i], &QAction::triggered, this, &MainWindow::OnMenuRecentFile)",
+      "connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject)",
+      "connect(cloud_heartbeat_timer, &QTimer::timeout, this, &MainWindow::CloudHeartbeat)",
       "connect(controller_hotkey, &ControllerShortcut::Activated, this, function, Qt::QueuedConnection)",
       "connect(controller_navigation, &ControllerNavigation::TriggerKeyboardEvent, [box_dialog](Qt::Key key) { QKeyEvent* event = new QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier); QCoreApplication::postEvent(box_dialog->View(), event); })",
       "connect(controls_reload_watcher, &QFileSystemWatcher::directoryChanged, this, &MainWindow::OnControlsReloadRequested)",
@@ -1544,6 +1598,7 @@
       "connect(game_list, &GameList::AddDirectory, this, &MainWindow::OnGameListAddDirectory)",
       "connect(game_list, &GameList::AddToNxRequested, nx_tools, &NxTools::AddToNx)",
       "connect(game_list, &GameList::BootGame, this, &MainWindow::BootGameFromList)",
+      "connect(game_list, &GameList::CloudSaveRequested, this, [this](u64 program_id, GameListCloudAction action) { QTimer::singleShot(0, this, [this, program_id, action] { OnCloudSaveRequested(program_id, action); }); })",
       "connect(game_list, &GameList::ConvertToNupRequested, this, &MainWindow::OnGameListConvertToNup)",
       "connect(game_list, &GameList::ConvertToNxRequested, nx_tools, &NxTools::ConvertToNx)",
       "connect(game_list, &GameList::CopyTIDRequested, this, &MainWindow::OnGameListCopyTID)",
@@ -1610,6 +1665,7 @@
       "connect(refresh_button, &StatusItem::clicked, this, &MainWindow::OnGameListRefresh)",
       "connect(render_window, &GRenderWindow::Closed, this, &MainWindow::OnStopGame)",
       "connect(render_window, &GRenderWindow::MouseActivity, this, &MainWindow::OnMouseActivity)",
+      "connect(restore, &QPushButton::clicked, &dialog, &QDialog::accept)",
       "connect(restore_action, &QAction::triggered, this, [this, previous_version] { const auto previous = previous_version(); if (previous.empty()) { return; } const auto answer = QtCommon::Frontend::Question( tr(\"Restore Previous Version\"), tr(\"Go back to the version this one replaced? Your settings and data are not \" \"changed.\"), QtCommon::Frontend::Yes | QtCommon::Frontend::No); if (answer != QtCommon::Frontend::Yes) { return; } #ifdef __linux__ const UpdateInstaller::Lock lock{UpdateInstaller::LockPath(previous)}; std::error_code ec; if (!lock.Held()) { ec = std::make_error_code(std::errc::device_or_resource_busy); } if (!lock.Held() || !UpdateInstaller::Rollback(previous, ec)) { LOG_ERROR(Frontend, \"Could not restore the previous version: {}\", ec.message()); QtCommon::Frontend::Critical(tr(\"Failed to restore\"), tr(\"Could not restore the previous version: %1\") .arg(QString::fromStdString(ec.message()))); return; } LOG_INFO(Frontend, \"Restored the previous version of {}\", previous.string()); UpdateDialog::Restart(this, QString::fromStdString(previous.string())); #else UpdateDialog::LaunchInstaller(this, QString::fromStdWString(previous.wstring())); #endif })",
       "connect(shader_warm_dialog, &ShaderWarmDialog::BuildFinished, this, &MainWindow::close, static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection | Qt::SingleShotConnection))",
       "connect(sig_interrupt_notifier, &QSocketNotifier::activated, this, &MainWindow::OnSigInterruptNotifierActivated)",
@@ -1645,7 +1701,8 @@
       "connect(worker, &MigrationWorker::finished, worker, &QObject::deleteLater)",
       "setWindowTitle(QString::fromStdString(run_title))",
       "setWindowTitle(QString::fromStdString(window_title))",
-      "setWindowTitle(tr(\"%n file(s) remaining\", \"\", remaining))"
+      "setWindowTitle(tr(\"%n file(s) remaining\", \"\", remaining))",
+      "setWindowTitle(tr(\"Saves and snapshots\"))"
     ],
     "src/yuzu/main_window.lisp": [
       "[\"defaction\",\"actionGame_Icon_Size\",\":text\",\"Game Icon Size\"]",
@@ -1723,6 +1780,7 @@
       "[\"defaction\",\"action_TAS_Reset\",\":enabled\",\"nil\",\":text\",\"&Reset\"]",
       "[\"defaction\",\"action_TAS_Start\",\":enabled\",\"nil\",\":text\",\"&Start\"]",
       "[\"defaction\",\"action_Tree_View\",\":checkable\",\"t\",\":text\",\"&Tree View\"]",
+      "[\"defaction\",\"action_User_Profiles\",\":text\",\"User &Profiles...\",\":menu-role\",\"NoRole\"]",
       "[\"defaction\",\"action_Verify_installed_contents\",\":text\",\"&Verify Installed Contents\"]",
       "[\"defaction\",\"action_Version_Manager\",\":text\",\"&Version Manager...\"]",
       "[\"defaction\",\"action_View_Lobby\",\":text\",\"&Browse Public Game Lobby\"]",
@@ -1732,7 +1790,7 @@
       "[\"defmenu\",\"menuTAS\",\":title\",\"&TAS\",\":items\",[\"action_TAS_Start\",\"action_TAS_Record\",\"action_TAS_Reset\",\"separator\",\"action_Configure_Tas\"]]",
       "[\"defmenu\",\"menu_Applets\",\":title\",\"Launch &Applet\",\":items\",[\"action_Launch_QLaunch\",\"action_Launch_MiiEdit\",\"action_Launch_Controller\",\"action_Launch_PhotoViewer\"]]",
       "[\"defmenu\",\"menu_Create_Shortcuts\",\":title\",\"&Create Home Menu Shortcut\",\":items\",[\"action_Desktop\",\"action_Application_Menu\"]]",
-      "[\"defmenu\",\"menu_Emulation\",\":title\",\"&Emulation\",\":items\",[\"action_Pause\",\"action_Stop\",\"action_Restart\",\"separator\",\"action_Save_State\",\"action_Load_State\",\"menu_Save_State_Slot\",\"action_Save_State_As\",\"action_Load_State_From_File\",\"separator\",\"action_Configure\",\"action_Configure_Current_Game\"]]",
+      "[\"defmenu\",\"menu_Emulation\",\":title\",\"&Emulation\",\":items\",[\"action_Pause\",\"action_Stop\",\"action_Restart\",\"separator\",\"action_Save_State\",\"action_Load_State\",\"menu_Save_State_Slot\",\"action_Save_State_As\",\"action_Load_State_From_File\",\"separator\",\"action_Configure\",\"action_User_Profiles\",\"action_Configure_Current_Game\"]]",
       "[\"defmenu\",\"menu_File\",\":title\",\"&File\",\":items\",[\"action_Install_File_NAND\",\"separator\",\"action_Load_File\",\"action_Load_Folder\",\"separator\",\"menu_recent_files\",\"separator\",\"action_Load_Amiibo\",\"separator\",\"menuOpen_Eden_Folders\",\"separator\",\"action_Exit\"]]",
       "[\"defmenu\",\"menu_Game_List_Mode\",\":title\",\"&Game List Mode\",\":items\",[\"action_Tree_View\",\"action_Grid_View\",\"action_Carousel_View\"]]",
       "[\"defmenu\",\"menu_Help\",\":title\",\"&Help\",\":items\",[\"action_Open_Mods_Page\",\"action_Open_UserHandbook\",\"separator\",\"action_Check_For_Updates\",\"action_Version_Manager\",\"separator\",\"action_Quick_Start\",\"action_Report_a_Bug\",\"action_Sent_Crash_Reports\",\"action_About\",\"action_Eden_Dependencies\",\"action_Restore_Previous_Version\"]]",
@@ -3454,12 +3512,15 @@
     "src/yuzu/qml/ConfigureProfileManager.qml": [
       "control: MouseArea",
       "control: SettingsButton",
+      "control: SettingsCheckBox",
       "onClicked: function(mouse) { if (mouse.button === Qt.RightButton) { const point = mapToGlobal(mouse.x, mouse.y); page.showProfileMenu(profileItem.modelData.index, Math.round(point.x), Math.round(point.y)); } else { page.selectProfile(profileItem.modelData.index); } }",
       "onClicked: page.addUser()",
+      "onToggled: page.showProfilePicker = checked",
       "qsTr(\"Add\")",
       "qsTr(\"Current User\")",
       "qsTr(\"Profile Manager\")",
       "qsTr(\"Profile management is available only when game is not running.\")",
+      "qsTr(\"Show profile picker when starting a game\")",
       "qsTr(\"Users\")",
       "text: page.currentUsername",
       "text: profileItem.modelData.username",
@@ -3467,6 +3528,7 @@
       "text: qsTr(\"Add\")",
       "text: qsTr(\"Current User\")",
       "text: qsTr(\"Profile management is available only when game is not running.\")",
+      "text: qsTr(\"Show profile picker when starting a game\")",
       "text: qsTr(\"Users\")",
       "title: qsTr(\"Profile Manager\")"
     ],
@@ -5861,11 +5923,18 @@
       "control: SettingsButton",
       "control: SettingsButton",
       "control: SettingsButton",
+      "control: SettingsButton",
+      "control: SettingsButton",
+      "control: SettingsButton",
       "control: SettingsTextField",
       "control: SettingsTextField",
       "objectName: \"avatarImage\"",
       "objectName: \"cancelButton\"",
+      "objectName: \"cloudLocationButton\"",
+      "objectName: \"cloudModeButton\"",
+      "objectName: \"cloudStatusLabel\"",
       "objectName: \"generateButton\"",
+      "objectName: \"localModeButton\"",
       "objectName: \"okButton\"",
       "objectName: \"revertImageButton\"",
       "objectName: \"selectImageButton\"",
@@ -5873,8 +5942,12 @@
       "objectName: \"usernameField\"",
       "objectName: \"usernameVerified\"",
       "objectName: \"uuidField\"",
+      "objectName: \"uuidHint\"",
       "objectName: \"uuidVerified\"",
       "onClicked: dialog.reject()",
+      "onClicked: newUser.cloudMode = false",
+      "onClicked: newUser.cloudMode = true",
+      "onClicked: newUser.configureCloudLocation()",
       "onClicked: newUser.generateUUID()",
       "onClicked: newUser.revertImage()",
       "onClicked: newUser.selectImage()",
@@ -5884,22 +5957,30 @@
       "onTextEdited: newUser.uuid = text",
       "qsTr(\"Cancel\")",
       "qsTr(\"Change Avatar\")",
+      "qsTr(\"Choose location…\")",
+      "qsTr(\"Cloud shared profile\")",
       "qsTr(\"Generate\")",
+      "qsTr(\"Local profile\")",
+      "qsTr(\"No cloud location chosen\")",
       "qsTr(\"OK\")",
       "qsTr(\"Set Image\")",
-      "qsTr(\"UUID must be 32 hex characters (0-9, A-F)",
       "qsTr(\"UUID\")",
       "qsTr(\"Username\")",
       "text: \"\\u2715\"",
       "text: mark.tip",
+      "text: newUser.cloudLocation.length > 0",
+      "text: newUser.cloudStatus",
       "text: newUser.username",
       "text: newUser.uuid",
+      "text: newUser.uuidHint",
       "text: qsTr(\"Cancel\")",
       "text: qsTr(\"Change Avatar\")",
+      "text: qsTr(\"Choose location…\")",
+      "text: qsTr(\"Cloud shared profile\")",
       "text: qsTr(\"Generate\")",
+      "text: qsTr(\"Local profile\")",
       "text: qsTr(\"OK\")",
       "text: qsTr(\"Set Image\")",
-      "text: qsTr(\"UUID must be 32 hex characters (0-9, A-F)\")",
       "text: qsTr(\"UUID\")",
       "text: qsTr(\"Username\")"
     ],
@@ -7307,7 +7388,7 @@
     ],
     "src/yuzu/util/qml_dialog.cpp": [
       "Expose(const QString& name, QObject* object) { view->rootContext()->setContextProperty(name, object); }",
-      "LoadQml(const QUrl& source) { view->setSource(source); if (QObject* root = view->rootObject()) { QSize size{root->property(\"implicitWidth\").toInt(), root->property(\"implicitHeight\").toInt()}; if (size.isValid() && !size.isEmpty()) { const bool decorated = qApp->property(\"eglantineWindowDecorationActive\").toBool() && (WindowChrome::IsDecorated(this) || WindowChrome::CanDecorate(this)); if (decorated) { size.rwidth() += 2 * TitleBarCornerRadius; size.rheight() += TitleBarCornerRadius + qMax(30, theme->fontSize() + 18); } resize(size); } } }",
+      "LoadQml(const QUrl& source) { view->setSource(source); FitToContents(); }",
       "addImageProvider(QStringLiteral(\"themeicon\"), new ThemeIconProvider{this})",
       "setContextProperty(QStringLiteral(\"dialog\"), this)",
       "setContextProperty(QStringLiteral(\"theme\"), theme)",
@@ -7905,7 +7986,7 @@
         "src/common/settings.h"
       ],
       "owners": [],
-      "source_hash": "1545450b47a0988db2349b558c88ef7d6d00f0798c0e067107ebde54c7b50d48"
+      "source_hash": "90fda16421a5232db79b966126ed209f0c1bcdb3c5932513d7f0b0a276620b81"
     },
     "src/common/settings_common.cpp": {
       "summary": "Shared settings common definitions and settings metadata.",
@@ -8359,6 +8440,7 @@
         "Pauses emulation when focusing on other windows.",
         "pauseWhenInBackground",
         "port",
+        "profilePickerDefaulted",
         "Prompt for user profile on boot",
         "Quick Start completed",
         "Release channel",
@@ -8368,13 +8450,14 @@
         "room_port",
         "showConsole",
         "showFilterBar",
+        "showProfilePicker",
         "Shows the Quick Start guide on the next launch when unchecked.",
         "showSessionTimer",
         "showStatusBar",
         "singleWindowMode",
         "Start in Home Menu",
         "Use the custom window title bar",
-        "Useful if multiple people use the same PC.",
+        "Useful if multiple people use the same device.",
         "Whether or not to check for updates upon startup."
       ],
       "related": [
@@ -8382,7 +8465,7 @@
         "src/qt_common/config/uisettings.h"
       ],
       "owners": [],
-      "source_hash": "02922ebbc9bc14f52447863c9d6a73a8ea2df4ca8eaa7a9f90e39c6898fe641a"
+      "source_hash": "e39d5b9215b96171635a3ec39851239f59b806317f0cf0e42e9acae51c668013"
     },
     "src/qt_common/discord/discord.h": {
       "summary": "discord shared Qt frontend declarations. Types: DiscordInterface, NullImpl.",
@@ -9260,6 +9343,163 @@
       "owners": [],
       "source_hash": "191ba6451902e01010c44f77837bf3f7e71e153b5c4cc3cb9fa963b07e7683c9"
     },
+    "src/yuzu/configuration/cloud_backup_dialog.cpp": {
+      "summary": "cloud backup dialog desktop frontend implementation. Types: CloudBackupDialog.",
+      "keywords": [
+        "Backup location"
+      ],
+      "related": [
+        "src/yuzu/configuration/cloud_backup_dialog.h"
+      ],
+      "owners": [],
+      "source_hash": "34a3a0bfe496bada623b1bc8ffd30878fc05a45fee6c5cfbe317b6dc2045e163"
+    },
+    "src/yuzu/configuration/cloud_backup_dialog.h": {
+      "summary": "cloud backup dialog desktop frontend declarations. Types: CloudBackupDialog.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/configuration/cloud_backup_dialog.cpp"
+      ],
+      "owners": [],
+      "source_hash": "4ea3dcb2d449e1d896f43a621af4f3a2df43ea9fd84dba9d75a14e18458b95e1"
+    },
+    "src/yuzu/configuration/cloud_provider_form.cpp": {
+      "summary": "cloud provider form desktop frontend implementation. Types: CloudProviderForm.",
+      "keywords": [
+        "Allow insecure server connection",
+        "Anonymous",
+        "Anonymous login",
+        "Choose cloud folder",
+        "Choose the folder that holds the shared profile.",
+        "Choose…",
+        "Clear",
+        "Custom WebDAV",
+        "Domain",
+        "dropbox:eglantine/chaos",
+        "eglantine",
+        "eglantine/saves",
+        "Empty for the login's home folder",
+        "Enter a username, or turn on anonymous login.",
+        "Enter the FTP server address.",
+        "Enter the rclone remote, for example dropbox:eglantine.",
+        "Enter the SFTP password.",
+        "Enter the SFTP server address.",
+        "Enter the SFTP username.",
+        "Enter the shared folder name.",
+        "Enter the SMB server address.",
+        "Enter the SMB username, or choose Guest or Anonymous.",
+        "Enter the WebDAV URL, including the folder path.",
+        "Enter your Nextcloud password or app password.",
+        "Enter your Nextcloud server address.",
+        "Enter your Nextcloud username.",
+        "Folder",
+        "ftp.example.com",
+        "Guest",
+        "https://cloud.example.com",
+        "https://cloud.example.com/remote.php/dav/files/me/eglantine/saves",
+        "Key passphrase, if any",
+        "Login",
+        "My NAS",
+        "My server",
+        "Name",
+        "nas.local",
+        "Nextcloud",
+        "No SSH key found in ~/.ssh (id_ed25519, id_rsa or id_ecdsa).",
+        "Office NAS",
+        "Password",
+        "Password login",
+        "Paste a private key, or use the system SSH key.",
+        "Paste an OpenSSH or PEM private key",
+        "Pick the folder that holds the shared profile",
+        "Port",
+        "Preset",
+        "Public key login",
+        "rclone",
+        "Remote",
+        "Server",
+        "Shared dir",
+        "ssh.example.com",
+        "Stored key - paste a new key to replace it",
+        "URL",
+        "URL (including folder)",
+        "Use system SSH key",
+        "Username",
+        "Using %1",
+        "Using the SSH key at %1.",
+        "WORKGROUP"
+      ],
+      "related": [
+        "src/yuzu/configuration/cloud_provider_form.h"
+      ],
+      "owners": [],
+      "source_hash": "6d597a26ed5f4c27c51d2605ded55cf761b6998ad313027765af297c6004867a"
+    },
+    "src/yuzu/configuration/cloud_provider_form.h": {
+      "summary": "cloud provider form desktop frontend declarations. Types: CloudProviderForm.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/configuration/cloud_provider_form.cpp"
+      ],
+      "owners": [],
+      "source_hash": "a1d2893dbf3c8b36e854f815e7084220a4cd9da3bbc6222f61e47913dec9d7f8"
+    },
+    "src/yuzu/configuration/cloud_setup_wizard.cpp": {
+      "summary": "cloud setup wizard desktop frontend implementation. Types: CloudSetupWizard.",
+      "keywords": [
+        "%1 backup",
+        "&Back",
+        "&Finish",
+        "&Next",
+        "Back up automatically when a game closes",
+        "Backup location",
+        "Backup location \"%1\" is ready.",
+        "Cannot read the shared profile: %1",
+        "Choose at least one thing to set up.",
+        "Choose one or both. Each selection gets its own connection and folder next.",
+        "Cloud backup",
+        "Cloud backups",
+        "Cloud saves",
+        "Connected.",
+        "Connected. A new shared profile will be created in this location.",
+        "Connected. Found shared profile \"%1\".",
+        "Connected. The folder will be created on the first upload.",
+        "Connection failed: %1",
+        "Enter a name for this backup location.",
+        "Enter a profile name between 1 and 20 characters.",
+        "Name",
+        "Only saves used by the Switch account selected when the game starts are backed up.",
+        "Personal cloud backups",
+        "Profile name",
+        "Set up cloud saves",
+        "Shared cloud profile",
+        "Shared profile",
+        "Shared profile \"%1\" is ready. It appears in System → Profiles with a ⇄ marker.",
+        "Test connection",
+        "Testing connection…",
+        "That location does not hold a usable shared cloud profile.",
+        "The account could not be created. The account service returned error %1.",
+        "The cloud folder does not exist or cannot be reached.",
+        "The cloud folder does not exist or cannot be reached: %1",
+        "The profile has no usable account ID.",
+        "What do you want to set up?",
+        "Where should the backups live?",
+        "Where should the shared profile live?"
+      ],
+      "related": [
+        "src/yuzu/configuration/cloud_setup_wizard.h"
+      ],
+      "owners": [],
+      "source_hash": "a62cd63f538ed86a8c83327191445c04de075a28a07cdd586fd0bc19b0cb6de2"
+    },
+    "src/yuzu/configuration/cloud_setup_wizard.h": {
+      "summary": "cloud setup wizard desktop frontend declarations. Types: CloudSetupWizard, Mode, Page.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/configuration/cloud_setup_wizard.cpp"
+      ],
+      "owners": [],
+      "source_hash": "1b4ac695d5130680673eaab57e0030e1a83eb0799a1afe3ef2164f53e8905d23"
+    },
     "src/yuzu/configuration/configuration_shared.cpp": {
       "summary": "configuration shared desktop frontend implementation. Types: Tab.",
       "keywords": [],
@@ -9344,6 +9584,36 @@
       ],
       "owners": [],
       "source_hash": "aa84e3ff5c8bf2248c7ded0578b3d516090990e22e839b5475fe1f118180f1ac"
+    },
+    "src/yuzu/configuration/configure_cloud.cpp": {
+      "summary": "configure cloud desktop frontend implementation. Types: ConfigureCloud.",
+      "keywords": [
+        "Add location…",
+        "Back up automatically when a game closes",
+        "Cloud",
+        "Edit…",
+        "Manage backup",
+        "Manage…",
+        "Remove",
+        "Remove \"%1\"? Nothing on the location is deleted.",
+        "Remove backup location",
+        "Set up cloud saves…",
+        "With this on, the saves a game used are copied to \"%1\" as soon as it closes."
+      ],
+      "related": [
+        "src/yuzu/configuration/configure_cloud.h"
+      ],
+      "owners": [],
+      "source_hash": "9a6259233d8b166cfbd999f38a5c368122634e36681b352a381e043a6af3c47d"
+    },
+    "src/yuzu/configuration/configure_cloud.h": {
+      "summary": "configure cloud desktop frontend declarations. Types: ConfigureCloud.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/configuration/configure_cloud.cpp"
+      ],
+      "owners": [],
+      "source_hash": "8178d56d2827cc1844cd3523a394174ffe95fed8ad20f0287879684b19e758b2"
     },
     "src/yuzu/configuration/configure_cpu.cpp": {
       "summary": "configure cpu desktop frontend implementation. Types: ConfigurationShared, ConfigureCpu.",
@@ -9484,7 +9754,7 @@
         "src/yuzu/configuration/configure_dialog.h"
       ],
       "owners": [],
-      "source_hash": "7004d976c10d37483d87e5526e53beae1d99207a1d039faab32fb50663e89dc5"
+      "source_hash": "54c0115881b4fd69ca7902e3e6c0e8e05bad8ddbecaa50ba66dfafb1c68e3fa2"
     },
     "src/yuzu/configuration/configure_dialog.h": {
       "summary": "configure dialog desktop frontend declarations. Types: ConfigureDialog.",
@@ -9493,7 +9763,7 @@
         "src/yuzu/configuration/configure_dialog.cpp"
       ],
       "owners": [],
-      "source_hash": "0571ffb31d3632c198a21be251c8afa86d62aab587299113880234cab6f6e856"
+      "source_hash": "3366be1374476cbceb9b4772d41c14d8c08451ae533703724a3473f44c3cbfff"
     },
     "src/yuzu/configuration/configure_filesystem.cpp": {
       "summary": "configure filesystem desktop frontend implementation. Types: ConfigureFilesystem.",
@@ -10388,17 +10658,12 @@
         "Confirm Delete",
         "Delete this user? All of the user's save data will be deleted.",
         "Edit User",
-        "Error creating user image directory",
-        "Error deleting file",
-        "Error deleting image",
-        "Error occurred attempting to overwrite previous image at: %1.",
-        "Error saving user image",
         "Name: %1 UUID: %2",
+        "New profile",
+        "Profile image",
         "Profile Manager",
         "Profiles",
-        "Unable to create directory %1 for storing user images.",
-        "Unable to delete existing file: %1.",
-        "Unable to save image to file",
+        "The account could not be created. The account service returned error %1.",
         "User Profiles"
       ],
       "related": [
@@ -10407,7 +10672,7 @@
         "src/yuzu/qml/ProfileDeleteConfirm.qml"
       ],
       "owners": [],
-      "source_hash": "260acc214825bb73fc3c4acb991cfa667c0f372347e9a2a938f3c8d2c7c4827e"
+      "source_hash": "b1b00e5c9895e22b5e2a56ba9da9856aac032f48f376ce49e3c24e3ce0e31fd9"
     },
     "src/yuzu/configuration/configure_profile_manager.h": {
       "summary": "configure profile manager desktop frontend declarations. Types: ConfigureProfileManager, ConfigureProfileManagerDeleteDialog.",
@@ -10416,7 +10681,7 @@
         "src/yuzu/configuration/configure_profile_manager.cpp"
       ],
       "owners": [],
-      "source_hash": "151cebc4b08f9946b7a7a05d5c8c5170e7f2a2dc5561ef5f5dc0a8cb8b6f70ab"
+      "source_hash": "4c39072b216008bbfa8fb763ecb4ffaecbeac05555ee385859671cd6b0ac98be"
     },
     "src/yuzu/configuration/configure_ringcon.cpp": {
       "summary": "configure ringcon desktop frontend implementation. Types: ConfigureRingController.",
@@ -11103,12 +11368,48 @@
       "owners": [],
       "source_hash": "9fe5aa726588c1d2b6348968dd195ab3bd2e30c9b1f3b8a11526c7ce799431e3"
     },
+    "src/yuzu/configuration/profile_images.cpp": {
+      "summary": "profile images desktop frontend implementation.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/configuration/profile_images.h"
+      ],
+      "owners": [],
+      "source_hash": "31b0ceccd90505af1d2395cdac0772d2e09fd233f04eef34855b188ec1d21b7c"
+    },
+    "src/yuzu/configuration/profile_images.h": {
+      "summary": "profile images desktop frontend declarations.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/configuration/profile_images.cpp"
+      ],
+      "owners": [],
+      "source_hash": "3744a0a627677fef2e4f94dcde4cb01eefaf1f70b35982a4f982c018259b43db"
+    },
     "src/yuzu/configuration/profile_sidebar.h": {
       "summary": "profile sidebar desktop frontend declarations. Types: ProfileSidebarSource.",
       "keywords": [],
       "related": [],
       "owners": [],
       "source_hash": "5d199478610ac7cab90e48c61b7782887abccd4e79721ecb4beacbd615fe22fc"
+    },
+    "src/yuzu/configuration/profile_utils.cpp": {
+      "summary": "profile utils desktop frontend implementation.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/configuration/profile_utils.h"
+      ],
+      "owners": [],
+      "source_hash": "6a5e4330eaa0aaf51e952720adf65d1645a0cb53739ca8e9d74da6b2b59ec8e5"
+    },
+    "src/yuzu/configuration/profile_utils.h": {
+      "summary": "profile utils desktop frontend declarations.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/configuration/profile_utils.cpp"
+      ],
+      "owners": [],
+      "source_hash": "31bc433c1101bb3a8bbe8eeec0bef04e86cb260293fe0e3508a15756e01083d3"
     },
     "src/yuzu/configuration/qml_tab.cpp": {
       "summary": "qml tab desktop frontend implementation. Types: Tab.",
@@ -11177,7 +11478,7 @@
       "keywords": [],
       "related": [],
       "owners": [],
-      "source_hash": "017166a23703a81ecd3bae849ef9702ecb805caef3fd62caef8dc0b4b643b43c"
+      "source_hash": "c42546c294fb112fdaefec045f3f336e483e6caabd5eb7df5491764e04c458c0"
     },
     "src/yuzu/configuration/settings_theme.cpp": {
       "summary": "settings theme desktop frontend implementation. Types: SettingsTheme.",
@@ -11563,16 +11864,16 @@
         "src/yuzu/qml/GameListPlaceholder.qml"
       ],
       "owners": [],
-      "source_hash": "c576ad3734f12579fbfcf16d4d6ea7b68e2c2e55eea0dff4e9fc76ae405fa0d3"
+      "source_hash": "18b3d501818b10109b6311e2b5d23f2393f7d370b5d442c331f6898a095ee154"
     },
     "src/yuzu/game/game_list.h": {
-      "summary": "game list desktop frontend declarations. Types: DumpRomFSTarget, GameList, GameListOpenTarget, GameListPlaceholder.",
+      "summary": "game list desktop frontend declarations. Types: DumpRomFSTarget, GameList, GameListCloudAction, GameListOpenTarget.",
       "keywords": [],
       "related": [
         "src/yuzu/game/game_list.cpp"
       ],
       "owners": [],
-      "source_hash": "64ac7c00b59ceec127a28ec2e6257cc65e7f8b57fa55fd0c83648a1a7bd63629"
+      "source_hash": "250d25d47fc53b27c5672645b1bfeced2b1acce3b83d38dcc213b587de63cfb6"
     },
     "src/yuzu/game/game_list.lisp": {
       "summary": "game list frontend definitions and metadata.",
@@ -11584,12 +11885,14 @@
         "Add Update or DLC...",
         "Ask about recommended settings the next time you start this game from the game list.",
         "Clear",
+        "Cloud saves...",
         "Configure Game",
         "Convert ROM",
         "Convert to NUP...",
         "Convert to NX...",
         "Copy Title ID to Clipboard",
         "Create Shortcut",
+        "Download latest save",
         "Dump Assets",
         "Dump Audio",
         "Dump ExeFS",
@@ -11604,6 +11907,7 @@
         "File Type",
         "Manage NX Archive",
         "Manage Play Time",
+        "Manage saves and snapshots",
         "Name",
         "Open Data Folders",
         "Open Directory Location",
@@ -11633,6 +11937,7 @@
         "Start Game Options",
         "Start Game with Custom Configuration",
         "Start Game without Custom Configuration",
+        "Upload current save",
         "Verify Integrity",
         "▲ Move Up",
         "▼ Move Down"
@@ -11642,7 +11947,7 @@
         "src/yuzu/game/game_list.h"
       ],
       "owners": [],
-      "source_hash": "1d210c50d3c46f8aa6b1ad81d26e3d4d01d58b7c798d158b52892e3c72beea9d"
+      "source_hash": "62ddf80f77dd330aa09672a6e6c14376317aa437362cb7ddaf35b1c0f38a340f"
     },
     "src/yuzu/game/game_rows_model.cpp": {
       "summary": "game rows model desktop frontend implementation. Types: GameRowsModel.",
@@ -11737,7 +12042,7 @@
         "src/yuzu/game/menu_icons.h"
       ],
       "owners": [],
-      "source_hash": "c879aa08290b3daaf12227d37abd84d947bb0f9a18367d28a3fcf70361632d6f"
+      "source_hash": "564f427bfa36d09da39dea0fc6965faf6238ed1ea657dff70e38e029f19d8b25"
     },
     "src/yuzu/game/menu_icons.h": {
       "summary": "menu icons desktop frontend declarations. Types: Glyph, GlyphProvider.",
@@ -11746,7 +12051,7 @@
         "src/yuzu/game/menu_icons.cpp"
       ],
       "owners": [],
-      "source_hash": "240120e450a20331056120bff19173083c4bb219d8400bc3e7c552fb21897da5"
+      "source_hash": "32d9a4653ae3ad060adeccbad07cd1451620779e65b2396fdda1ad5e69eeb86e"
     },
     "src/yuzu/hardware_warning.cpp": {
       "summary": "hardware warning desktop frontend implementation.",
@@ -11930,6 +12235,7 @@
         "agent: %1",
         "Allow Writes (input, memory, settings)",
         "allowed",
+        "Already up to date.",
         "Amiibo",
         "Amiibo File (%1);; All Files (*.*)",
         "An error occurred initializing the video core.",
@@ -11943,12 +12249,16 @@
         "Broken Vulkan Installation Detected",
         "Building: %n shader(s)",
         "Cancel",
+        "Cannot reach the cloud location: %1",
+        "Cannot reach the cloud profile \"%1\". %2",
         "Cannot save state right now (%1). Try again in a moment.",
         "Capture Screenshot",
         "Check for Updates",
         "claude mcp add --transport http eglantine %1",
         "Close the running game first.",
         "Closing software...",
+        "Cloud save conflict",
+        "Cloud saves",
         "Compatibility list reporting is currently disabled. Check back later!",
         "Configure Effects...",
         "Conversion Cancelled",
@@ -12027,6 +12337,9 @@
         "Installing file \"%1\"...",
         "Invalid config detected",
         "Invalid Directory Selected",
+        "Keep both",
+        "Keep the cloud save",
+        "Keep this device's save",
         "Keyboard and mouse",
         "Keyboard only",
         "Last call: %1 (%2 s ago)",
@@ -12048,12 +12361,15 @@
         "Mod Data",
         "Mute",
         "NO AA",
+        "No cloud location is set up.",
+        "No earlier versions have been uploaded yet.",
         "No firmware available",
         "NO FX",
         "No music streams were found in this game.",
         "No routes for this game yet",
         "No save state in slot %1.",
         "Not enough memory",
+        "Nothing to upload.",
         "NVIDIA DLSS",
         "NX Archive",
         "off",
@@ -12087,6 +12403,8 @@
         "Restart Failed",
         "Restart the game and load this state?",
         "Restore Previous Version",
+        "Restore this version",
+        "Restored, and set as the newest version.",
         "Resume Conversion",
         "Resume the interrupted conversion?",
         "RomFS Extraction Failed!",
@@ -12098,13 +12416,16 @@
         "Run: %1",
         "Running a game",
         "Save Data",
+        "Save downloaded.",
         "Save State",
         "Save State As",
         "Save state failed: %1",
         "Save state failed: could not create directory",
         "Save state not applied: %1",
         "Save state not saved",
+        "Save uploaded.",
         "Saved \"%1\": %2 checkpoints, %3 timed steps. %4",
+        "Saves and snapshots",
         "Saving state...",
         "Scale: %1x",
         "Select Directory",
@@ -12113,10 +12434,13 @@
         "Select RomFS Dump Target",
         "Sent Crash &Reports (%1)...",
         "Sent Crash &Reports...",
+        "Shared profile",
+        "Shared profile in use",
         "Skeleton",
         "Slot %1",
         "Slot &%1",
         "Slow",
+        "Some saves could not be synced: %1",
         "Start a game to record or run its routes",
         "Start Debug Session Automatically",
         "Starts the NX2 debug server with each game (applies at the next game start).",
@@ -12176,7 +12500,7 @@
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "bb8d658e9938000c794cd43f403579062b3a464ea1c32aad499724da24414c54"
+      "source_hash": "3e6b55828df14990ea0a64564c6cb3e1bbfcf2d3d3bbe820f4d6f69eefd01e12"
     },
     "src/yuzu/main_window.h": {
       "summary": "main window desktop frontend declarations. Types: AppletId, CabinetMode, EmulatedDirectoryTarget, MainWindow.",
@@ -12185,7 +12509,7 @@
         "src/yuzu/main_window.cpp"
       ],
       "owners": [],
-      "source_hash": "b56312062b97b7fde9e130a6beac99c32072d0022417d78eb513423a4df1501a"
+      "source_hash": "9040cffbe0fff4fbe8eb0cb9bf3fe7a1328e79bd488372470567992c10d37ca5"
     },
     "src/yuzu/main_window.lisp": {
       "summary": "main window frontend definitions and metadata.",
@@ -12294,14 +12618,15 @@
         "Single &Window Mode",
         "The amount of shaders currently being built",
         "The current selected resolution scaling multiplier.",
-        "Time taken to emulate a Switch frame, not counting framelimiting or v-sync. For full-speed emulation this should be at most 16.67 ms."
+        "Time taken to emulate a Switch frame, not counting framelimiting or v-sync. For full-speed emulation this should be at most 16.67 ms.",
+        "User &Profiles..."
       ],
       "related": [
         "src/yuzu/main_window.cpp",
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "04da26d78703e37c07fec57c8cfd96df7dde4be66038128a18766e592f181db5"
+      "source_hash": "6382729f7e6a9b9905b8f120b6d74951cc6bfd84dbc44ad75d7c1457703edf2e"
     },
     "src/yuzu/main_window_ui.h": {
       "summary": "main window ui desktop frontend declarations.",
@@ -13760,25 +14085,27 @@
       "source_hash": "fcc6f0ae92392111cad4849917499d062a6797908dbc29bcec0fb8d6d3e9fc3c"
     },
     "src/yuzu/qml/ConfigureProfileManager.qml": {
-      "summary": "Configure Profile Manager Qt Quick UI component (SettingsPage). Controls: MouseArea, SettingsButton.",
+      "summary": "Configure Profile Manager Qt Quick UI component (SettingsPage). Controls: MouseArea, SettingsButton, SettingsCheckBox.",
       "keywords": [
         "Add",
         "Current User",
         "Profile management is available only when game is not running.",
         "Profile Manager",
+        "Show profile picker when starting a game",
         "Users"
       ],
       "related": [
         "src/yuzu/configuration/configure_profile_manager.cpp",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
+        "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/qml/SettingsPage.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_profile_manager.cpp"
       ],
-      "source_hash": "b021a90f17084c6cecd782ea7377d7a09cf34d9c3d63613ce72ce2501e086ce3"
+      "source_hash": "c69d2c66fda4a7ae6cb35144b512ce3771c526f0517b3faa13fe58bc87bb02a6"
     },
     "src/yuzu/qml/ConfigureRingcon.qml": {
       "summary": "Configure Ringcon Qt Quick UI component (Rectangle). Controls: InputBindingButton, SettingsButton, SettingsSlider.",
@@ -15460,12 +15787,15 @@
       "keywords": [
         "Cancel",
         "Change Avatar",
+        "Choose location…",
+        "Cloud shared profile",
         "Generate",
+        "Local profile",
+        "No cloud location chosen",
         "OK",
         "Set Image",
         "Username",
         "UUID",
-        "UUID must be 32 hex characters (0-9, A-F)",
         "✕"
       ],
       "related": [
@@ -15476,7 +15806,7 @@
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [],
-      "source_hash": "961015f01576ed73933b8da56b7de1bd659c1e1e58e86ab852528cc76a6d3614"
+      "source_hash": "6568ba664e3b2a5154062f9da8bc1c991de6f25a9eee67d2997fc2fe34583036"
     },
     "src/yuzu/qml/NupEdit.qml": {
       "summary": "Nup Edit Qt Quick UI component (MetadataForm). Controls: IconButton, SettingsTextField.",
@@ -16273,6 +16603,7 @@
         "src/yuzu/qml/ConfigureMousePanning.qml",
         "src/yuzu/qml/ConfigureNetwork.qml",
         "src/yuzu/qml/ConfigurePerGameAddons.qml",
+        "src/yuzu/qml/ConfigureProfileManager.qml",
         "src/yuzu/qml/ConfigureTas.qml",
         "src/yuzu/qml/ConfigureUi.qml",
         "src/yuzu/qml/ConfigureVibration.qml",
@@ -16313,6 +16644,7 @@
         "src/yuzu/configuration/configure_network.cpp",
         "src/yuzu/configuration/configure_per_game_addons.cpp",
         "src/yuzu/configuration/configure_post_processing.cpp",
+        "src/yuzu/configuration/configure_profile_manager.cpp",
         "src/yuzu/configuration/configure_tas.cpp",
         "src/yuzu/configuration/configure_ui.cpp",
         "src/yuzu/configuration/configure_vibration.cpp",
@@ -17272,6 +17604,34 @@
       "owners": [],
       "source_hash": "59822708a30d8ebb71a9f432c789d3caaf52b0f10684428167d39285a66f02ad"
     },
+    "src/yuzu/tests/cloud_setup_wizard_ui.cpp": {
+      "summary": "cloud setup wizard ui desktop UI test implementation.",
+      "keywords": [
+        "Both Backup",
+        "Both Shared",
+        "https://dav.example.com/root",
+        "Live Wizard",
+        "My Saves/game saves",
+        "nextcloud.example.com",
+        "WebDAV Wizard",
+        "Wizard Backup",
+        "Wizard Shared"
+      ],
+      "related": [
+        "src/yuzu/tests/cloud_setup_wizard_ui.h"
+      ],
+      "owners": [],
+      "source_hash": "3ad8ae37acda166681f308c693d19d3a3e1f9c2adfdaaad5e733065d564c4440"
+    },
+    "src/yuzu/tests/cloud_setup_wizard_ui.h": {
+      "summary": "cloud setup wizard ui desktop UI test declarations.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/tests/cloud_setup_wizard_ui.cpp"
+      ],
+      "owners": [],
+      "source_hash": "d5238312373929c2dc241d6c303a8935c08b6ccd668eaecd74a97ad74057b490"
+    },
     "src/yuzu/tests/find_item.h": {
       "summary": "find item desktop UI test declarations.",
       "keywords": [],
@@ -17336,7 +17696,7 @@
         "src/yuzu/tests/qml_dialogs_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "2001cce897f50890a97df6009c2948a5086e4b6697cba894613380fe5824871d"
+      "source_hash": "b5fe0ed47f2156170bc1325e2d4c732f9a8297e83171a57d9e428ee70aa2af50"
     },
     "src/yuzu/tests/qml_menu_ui.cpp": {
       "summary": "qml menu ui desktop UI test implementation.",
@@ -18087,6 +18447,33 @@
       "owners": [],
       "source_hash": "fedbd925dda3d860e95a7bacf0e7f9e097de088e1a16145e3d09dab510300c4a"
     },
+    "src/yuzu/util/profile_picker_dialog.cpp": {
+      "summary": "profile picker dialog desktop frontend implementation. Types: ProfilePickerDialog.",
+      "keywords": [
+        "Add",
+        "Close",
+        "Manage Saves",
+        "New profile",
+        "Profile image",
+        "Show profile picker when starting a game",
+        "The profile could not be created.",
+        "User Profiles"
+      ],
+      "related": [
+        "src/yuzu/util/profile_picker_dialog.h"
+      ],
+      "owners": [],
+      "source_hash": "660f7bd17b4b2fa8997783b6909af83a2b4984a1cae8656febd459f7fbec3f41"
+    },
+    "src/yuzu/util/profile_picker_dialog.h": {
+      "summary": "profile picker dialog desktop frontend declarations. Types: ProfilePickerDialog.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/util/profile_picker_dialog.cpp"
+      ],
+      "owners": [],
+      "source_hash": "c27708aa7872477ca181eb4b802e22d4225cc9ce1d4fe2cc396be694d7451ee2"
+    },
     "src/yuzu/util/qml_dialog.cpp": {
       "summary": "qml dialog desktop frontend implementation.",
       "keywords": [],
@@ -18094,7 +18481,7 @@
         "src/yuzu/util/qml_dialog.h"
       ],
       "owners": [],
-      "source_hash": "ce8815a81661cfe718cda0974c9511428bf5c46d86983efaf5694916df67aa09"
+      "source_hash": "d5153732f80b21ecaec910a461de6666e54f33bc9f97389dc1c4647a2c0f07c8"
     },
     "src/yuzu/util/qml_dialog.h": {
       "summary": "qml dialog desktop frontend declarations.",
@@ -18103,7 +18490,7 @@
         "src/yuzu/util/qml_dialog.cpp"
       ],
       "owners": [],
-      "source_hash": "5bd0ad23a3d136bbf4ed5bfa51fff023714d0c4ebd6c64e4e07e0b5a3a2a9f72"
+      "source_hash": "9128436cf0aa02fad8dc6c2d6702bfe6f7c5f6b4228a325500edd99b3232ec07"
     },
     "src/yuzu/util/qml_image_item.cpp": {
       "summary": "qml image item desktop frontend implementation.",

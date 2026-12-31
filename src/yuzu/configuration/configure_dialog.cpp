@@ -26,6 +26,7 @@
 #include "qt_common/util/vk.h"
 #include "yuzu/configuration/configure_applets.h"
 #include "yuzu/configuration/configure_audio.h"
+#include "yuzu/configuration/configure_cloud.h"
 #include "yuzu/configuration/configure_cpu.h"
 #include "yuzu/configuration/configure_debug_tab.h"
 #include "yuzu/configuration/configure_dialog.h"
@@ -68,6 +69,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
       audio_tab{std::make_unique<ConfigureAudio>(system_, nullptr, *builder, this)},
       cpu_tab{std::make_unique<ConfigureCpu>(system_, nullptr, *builder, this)},
       debug_tab_tab{std::make_unique<ConfigureDebugTab>(system_, this)},
+      cloud_tab{std::make_unique<ConfigureCloud>(system_, this)},
       filesystem_tab{std::make_unique<ConfigureFilesystem>(this)},
       general_tab{std::make_unique<ConfigureGeneral>(system_, nullptr, *builder, this)},
       graphics_advanced_tab{
@@ -142,6 +144,8 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                 emit LaunchExperimentalBuildRequested(install_dir);
                 accept();
             });
+    connect(cloud_tab.get(), &ConfigureCloud::CloudConfigurationChanged, this,
+            [this] { profile_tab->SetConfiguration(); });
 
     setWindowTitle(tr("Eglantine Configuration"));
     frame->Select(0, 0);
@@ -250,6 +254,8 @@ void ConfigureDialog::PopulateSelectionList() {
                 return {updates_page};
             }
             return {};
+        case SettingsPage::Cloud:
+            return {cloud_tab.get()};
         case SettingsPage::Hotkeys:
             return {hotkeys_tab.get()};
         case SettingsPage::Ui:

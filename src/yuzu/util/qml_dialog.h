@@ -25,6 +25,7 @@ public:
 protected:
     void Expose(const QString& name, QObject* object);
     void LoadQml(const QUrl& source);
+    void FitToContents();
     void changeEvent(QEvent* event) override;
     [[nodiscard]] SettingsTheme* Theme() const { return theme; }
 

@@ -19,6 +19,15 @@ class TestNewUserModel : public QObject {
     Q_PROPERTY(QString usernameToolTip READ usernameToolTip CONSTANT)
     Q_PROPERTY(QString imageSource READ imageSource CONSTANT)
     Q_PROPERTY(bool isDefaultAvatar READ isDefaultAvatar CONSTANT)
+    Q_PROPERTY(bool cloudAvailable READ cloudAvailable CONSTANT)
+    Q_PROPERTY(bool cloudMode READ cloudMode WRITE setCloudMode NOTIFY cloudChanged)
+    Q_PROPERTY(bool cloudReady READ cloudReady CONSTANT)
+    Q_PROPERTY(QString cloudStatus READ cloudStatus CONSTANT)
+    Q_PROPERTY(QString cloudLocation READ cloudLocation CONSTANT)
+    Q_PROPERTY(QString uuidHint READ uuidHint CONSTANT)
+    Q_PROPERTY(bool usernameLocked READ usernameLocked CONSTANT)
+    Q_PROPERTY(bool imageControlsEnabled READ imageControlsEnabled CONSTANT)
+    Q_PROPERTY(bool canAccept READ canAccept CONSTANT)
 
 public:
     explicit TestNewUserModel(QObject* parent = nullptr) : QObject{parent} {}
@@ -50,7 +59,42 @@ public:
     [[nodiscard]] bool isDefaultAvatar() const {
         return true;
     }
+    [[nodiscard]] bool cloudAvailable() const {
+        return false;
+    }
+    [[nodiscard]] bool cloudMode() const {
+        return cloud_mode;
+    }
+    void setCloudMode(bool enabled) {
+        if (cloud_mode == enabled) {
+            return;
+        }
+        cloud_mode = enabled;
+        emit cloudChanged();
+    }
+    [[nodiscard]] bool cloudReady() const {
+        return true;
+    }
+    [[nodiscard]] QString cloudStatus() const {
+        return {};
+    }
+    [[nodiscard]] QString cloudLocation() const {
+        return {};
+    }
+    [[nodiscard]] QString uuidHint() const {
+        return QStringLiteral("UUID must be 32 hex characters (0-9, A-F)");
+    }
+    [[nodiscard]] bool usernameLocked() const {
+        return false;
+    }
+    [[nodiscard]] bool imageControlsEnabled() const {
+        return true;
+    }
+    [[nodiscard]] bool canAccept() const {
+        return uuidValid() && usernameValid();
+    }
 
+    Q_INVOKABLE void configureCloudLocation() {}
     Q_INVOKABLE void generateUUID() {}
     Q_INVOKABLE void selectImage() {}
     Q_INVOKABLE void setAvatar() {}
@@ -60,6 +104,10 @@ signals:
     void userChanged();
     void isDefaultAvatarChanged(bool isDefaultAvatar);
     void imageChanged();
+    void cloudChanged();
+
+private:
+    bool cloud_mode{};
 };
 
 class TestRecommendedModel : public QObject {

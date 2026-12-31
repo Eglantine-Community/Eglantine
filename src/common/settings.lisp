@@ -324,7 +324,7 @@ Doesn't affect performance/stability but may allow HD texture mods to load."
   :text "Limit Speed Percent"
   :tooltip "Controls the game's maximum rendering speed, but it's up to each game if it runs faster or not.
 200% for a 30 FPS game is 60 FPS, and for a 60 FPS game it will be 120 FPS.
-Disabling it means unlocking the framerate to the maximum your PC can reach."
+Disabling it means unlocking the framerate to the maximum your device can reach."
   :ranged t
   :default 100
   :min 0 :max 9999

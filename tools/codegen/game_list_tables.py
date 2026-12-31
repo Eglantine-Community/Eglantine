@@ -17,7 +17,7 @@ ACTION_KEYS = {"text", "glyph", "when", "alt-text", "alt-glyph", "alt-when", "en
                "checked-if", "tooltip"}
 MENU_KEYS = {"text", "glyph", "when", "enabled-if", "inline-unless"}
 COLUMN_KEYS = {"model", "stretch", "width", "chars", "shown-if"}
-GLYPHS = {"StarOutline", "StarFilled", "Play", "Configure", "Folder", "SaveData", "ModData",
+GLYPHS = {"StarOutline", "StarFilled", "Play", "Configure", "Folder", "Cloud", "SaveData", "ModData",
           "PipelineCache", "Sparkles", "Trash", "Clock", "Dump", "Verify", "Copy", "Convert",
           "Shortcut", "Pencil", "Info", "Archive", "More"}
 

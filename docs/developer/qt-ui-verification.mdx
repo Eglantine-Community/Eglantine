@@ -189,6 +189,13 @@ loads `GameListPlaceholder.qml` and checks that a double-click asks for a new
 game folder. With `EGLANTINE_UI_EVIDENCE_DIR` set it saves the placeholder and
 library view captures. These tests use Qt accessibility interfaces; they do
 not replace a native screen-reader test or test arbitrary system palettes.
+The same option builds `cloud-setup-wizard-ui-tests`
+(`src/yuzu/tests/cloud_setup_wizard_ui.cpp`), which drives the cloud save setup
+wizard through folder and rclone profiles/backups in an isolated temporary
+directory; its SFTP case runs when `EGLANTINE_TEST_SFTP_URL`,
+`EGLANTINE_TEST_SFTP_USER`, `EGLANTINE_TEST_SFTP_KEY` and
+`EGLANTINE_TEST_SFTP_PATH` are set and otherwise skips.
+
 
 The same option builds `titlebar-ui-tests` (`src/yuzu/tests/title_bar_ui.cpp`),
 which drives the custom QML title bar and decorated dialogs in an isolated

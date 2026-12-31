@@ -17,6 +17,39 @@ add_library(core STATIC
     arm/exclusive_monitor.h
     arm/symbols.cpp
     arm/symbols.h
+    cloud/avatar.cpp
+    cloud/avatar.h
+    cloud/config.cpp
+    cloud/config.h
+    cloud/hashing.cpp
+    cloud/hashing.h
+    cloud/host.cpp
+    cloud/host.h
+    cloud/host_factory.cpp
+    cloud/host_factory.h
+    cloud/local_files.cpp
+    cloud/lock.cpp
+    cloud/lock.h
+    cloud/local_files.h
+    cloud/local_host.cpp
+    cloud/local_host.h
+    cloud/manager.cpp
+    cloud/manager.h
+    cloud/manifest.cpp
+    cloud/manifest.h
+    cloud/provider.cpp
+    cloud/provider.h
+    cloud/rclone_host.cpp
+    cloud/save_path.cpp
+    cloud/save_path.h
+    cloud/rclone_host.h
+    cloud/sftp_host.h
+    cloud/webdav_host.cpp
+    cloud/webdav_host.h
+    cloud/sync_engine.cpp
+    cloud/sync_engine.h
+    cloud/sync_runner.cpp
+    cloud/sync_runner.h
     constants.h
     constants.lisp
     core.cpp
@@ -713,6 +746,7 @@ else()
 
     target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
     set_property(SOURCE
+        cloud/webdav_host.cpp
         debugger/debugger.cpp
         debugger/nx2_debug_server.cpp
         debugger/nx2_debug_tools.cpp
@@ -881,6 +915,83 @@ if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITE
         hle/service/jit.h
         hle/service/jit.h)
     target_link_libraries(core PRIVATE dynarmic::dynarmic)
+endif()
+
+
+option(EGLANTINE_BUNDLED_LIBSSH2 "Build libssh2 from source instead of using a system copy" OFF)
+
+if (NOT EGLANTINE_BUNDLED_LIBSSH2)
+    find_package(PkgConfig QUIET)
+    if (PkgConfig_FOUND)
+        pkg_check_modules(LIBSSH2 QUIET libssh2)
+    endif()
+    if (NOT LIBSSH2_FOUND)
+        find_package(Libssh2 CONFIG QUIET)
+    endif()
+endif()
+
+set(EGLANTINE_LIBSSH2_TARGET "")
+if (LIBSSH2_FOUND)
+    target_include_directories(core PRIVATE ${LIBSSH2_INCLUDE_DIRS})
+    target_link_directories(core PRIVATE ${LIBSSH2_LIBRARY_DIRS})
+    target_link_libraries(core PRIVATE ${LIBSSH2_LIBRARIES})
+    set(EGLANTINE_LIBSSH2_TARGET ${LIBSSH2_LIBRARIES})
+elseif (TARGET Libssh2::Libssh2)
+    set(EGLANTINE_LIBSSH2_TARGET Libssh2::Libssh2)
+elseif (TARGET libssh2::libssh2)
+    set(EGLANTINE_LIBSSH2_TARGET libssh2::libssh2)
+elseif (TARGET libssh2)
+    set(EGLANTINE_LIBSSH2_TARGET libssh2)
+endif()
+
+if (NOT EGLANTINE_LIBSSH2_TARGET)
+
+    include(FetchContent)
+    set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(ENABLE_ZLIB_COMPRESSION OFF CACHE BOOL "" FORCE)
+
+
+
+    if (TARGET OpenSSL::Crypto)
+        set(OPENSSL_FOUND TRUE)
+        get_target_property(_openssl_crypto OpenSSL::Crypto IMPORTED_LOCATION)
+        get_target_property(_openssl_include OpenSSL::Crypto INTERFACE_INCLUDE_DIRECTORIES)
+        if (_openssl_crypto AND _openssl_include)
+            set(OPENSSL_CRYPTO_LIBRARY "${_openssl_crypto}")
+            set(OPENSSL_INCLUDE_DIR "${_openssl_include}")
+        endif()
+        if (TARGET OpenSSL::SSL)
+            get_target_property(_openssl_ssl OpenSSL::SSL IMPORTED_LOCATION)
+            if (_openssl_ssl)
+                set(OPENSSL_SSL_LIBRARY "${_openssl_ssl}")
+            endif()
+        endif()
+    endif()
+    set(CRYPTO_BACKEND OpenSSL CACHE STRING "" FORCE)
+    FetchContent_Declare(libssh2
+        GIT_REPOSITORY https://github.com/libssh2/libssh2.git
+        GIT_TAG libssh2-1.11.1
+        GIT_SHALLOW TRUE
+        EXCLUDE_FROM_ALL)
+    FetchContent_MakeAvailable(libssh2)
+    if (TARGET libssh2::libssh2)
+        set(EGLANTINE_LIBSSH2_TARGET libssh2::libssh2)
+    elseif (TARGET libssh2)
+        set(EGLANTINE_LIBSSH2_TARGET libssh2)
+    else()
+        message(FATAL_ERROR "libssh2 was fetched but produced no target to link")
+    endif()
+endif()
+
+if (EGLANTINE_LIBSSH2_TARGET)
+    target_sources(core PRIVATE cloud/sftp_host.cpp)
+    if (NOT LIBSSH2_FOUND)
+        target_link_libraries(core PRIVATE ${EGLANTINE_LIBSSH2_TARGET})
+    endif()
+    target_compile_definitions(core PRIVATE HAS_LIBSSH2=1)
+    message(STATUS "Enabling SFTP provider")
+else()
+    message(STATUS "SFTP provider disabled: libssh2 not found")
 endif()
 
 

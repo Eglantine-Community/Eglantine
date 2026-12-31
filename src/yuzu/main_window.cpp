@@ -73,6 +73,15 @@
 #include "yuzu/nup_dialogs.h"
 #include "yuzu/quick_start_dialog.h"
 #include "yuzu/shader_warm_dialog.h"
+#include "yuzu/util/profile_picker_dialog.h"
+
+#include "core/cloud/host_factory.h"
+#include "core/cloud/local_host.h"
+#include "core/cloud/lock.h"
+#include "core/cloud/manager.h"
+#include "core/cloud/save_path.h"
+#include "core/cloud/sync_runner.h"
+#include "yuzu/configuration/profile_utils.h"
 #include "yuzu/user_data_migration.h"
 #include "yuzu/util/qml_progress_dialog.h"
 #ifdef Q_OS_LINUX
@@ -129,7 +138,18 @@
 #endif
 
 #include <QActionGroup>
+#include <algorithm>
+#include <chrono>
+
+#include <nlohmann/json.hpp>
+
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QListWidget>
+#include <QTimer>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -151,6 +171,8 @@
 #include <QSet>
 #include <QScreen>
 #include <QShortcut>
+#include <QStatusBar>
+#include <QSysInfo>
 #include <QThread>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -537,6 +559,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     SetGamemodeEnabled(UISettings::values.enable_gamemode.GetValue());
 
+
+    ApplyProfilePickerDefault(*QtCommon::system);
+
     UISettings::RestoreWindowState(config);
 
     LoadTranslation();
@@ -545,6 +570,10 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     setAcceptDrops(true);
     ui->setupUi(this);
+
+    cloud_heartbeat_timer = new QTimer(this);
+    cloud_heartbeat_timer->setInterval(static_cast<int>(std::chrono::seconds{10}.count() * 1000));
+    connect(cloud_heartbeat_timer, &QTimer::timeout, this, &MainWindow::CloudHeartbeat);
 #ifdef Q_OS_LINUX
     ui->menubar->setNativeMenuBar(false);
 #endif
@@ -2456,6 +2485,14 @@ static std::optional<std::pair<u64, u64>> ParseGuiSaveStateTest(const char* text
 void MainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::BootGame, this, &MainWindow::BootGameFromList);
     connect(game_list, &GameList::GameChosen, this, &MainWindow::OnGameListLoadFile);
+
+
+    connect(game_list, &GameList::CloudSaveRequested, this,
+            [this](u64 program_id, GameListCloudAction action) {
+                QTimer::singleShot(0, this, [this, program_id, action] {
+                    OnCloudSaveRequested(program_id, action);
+                });
+            });
     connect(game_list, &GameList::OpenDirectory, this, &MainWindow::OnGameListOpenDirectory);
     connect(game_list, &GameList::OpenFolderRequested, this, &MainWindow::OnGameListOpenFolder);
     connect(game_list, &GameList::OpenTransferableShaderCacheRequested, this,
@@ -2718,6 +2755,7 @@ void MainWindow::ConnectMenuEvents() {
         connect(action, &QAction::triggered, this, [this, slot] { SetSaveStateSlot(slot); });
     }
     connect_menu(ui->action_Configure, &MainWindow::OnConfigure);
+    connect_menu(ui->action_User_Profiles, &MainWindow::OnUserProfiles);
     connect_menu(ui->action_Configure_Current_Game, &MainWindow::OnConfigurePerGame);
 
     connect_menu(ui->action_Fullscreen, &MainWindow::ToggleFullscreen);
@@ -3911,6 +3949,9 @@ void MainWindow::OnEmulationStopped() {
         render_window->AdvanceGuestGeneration();
     }
     HideFullscreen();
+
+
+    SyncCloudAfterStop();
     shutdown_timer.stop();
     emu_terminate_timer.stop();
     if (QtCommon::emu_thread) {
@@ -4059,7 +4100,682 @@ void MainWindow::UpdateRecentFiles() {
     ui->menu_recent_files->setEnabled(num_recent_files != 0);
 }
 
+void MainWindow::OnUserProfiles() {
+    ProfilePickerDialog dialog{*QtCommon::system, this};
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    if (const auto uuid = dialog.SelectedProfile(); uuid) {
+        if (const auto index = QtCommon::system->GetProfileManager().GetUserIndex(*uuid);
+            index) {
+            Settings::values.current_user = static_cast<s32>(*index);
+        }
+    }
+}
+
+bool MainWindow::ShowProfilePickerForLaunch() {
+    if (!UISettings::values.show_profile_picker.GetValue()) {
+        return true;
+    }
+
+    ProfilePickerDialog dialog{*QtCommon::system, this};
+    if (dialog.exec() != QDialog::Accepted) {
+
+        return false;
+    }
+
+    const auto uuid = dialog.SelectedProfile();
+    if (!uuid) {
+        return false;
+    }
+    if (const auto index = QtCommon::system->GetProfileManager().GetUserIndex(*uuid); index) {
+        Settings::values.current_user = static_cast<s32>(*index);
+    }
+    return true;
+}
+
+
+namespace {
+std::filesystem::path CloudConfigPath() {
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "cloud";
+}
+
+s64 CloudNow() {
+    return std::chrono::duration_cast<std::chrono::seconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+}
+
+static Core::Cloud::ConflictPrompt MakeCloudConflictPrompt(QWidget* parent) {
+    return [parent](const Core::Cloud::Manifest&, const std::string& reason) {
+        QmlMessageBox box{parent, QmlMessageBox::Icon::Question,
+                          QObject::tr("Cloud save conflict"),
+                          QObject::tr("The cloud save and this device's save both changed (%1).\n\nWhat "
+                                      "should be kept?")
+                              .arg(QString::fromStdString(reason))};
+        const int keep_local =
+            box.AddButton(QObject::tr("Keep this device's save"), QmlMessageBox::Role::Accept);
+        const int keep_cloud =
+            box.AddButton(QObject::tr("Keep the cloud save"), QmlMessageBox::Role::Destructive);
+        box.AddButton(QObject::tr("Keep both"), QmlMessageBox::Role::Action);
+        box.Exec();
+        if (box.ClickedButton() == keep_local) {
+            return Core::Cloud::ConflictChoice::KeepLocal;
+        }
+        if (box.ClickedButton() == keep_cloud) {
+            return Core::Cloud::ConflictChoice::KeepCloud;
+        }
+        return Core::Cloud::ConflictChoice::KeepBoth;
+    };
+}
+
+std::vector<u64> MainWindow::CloudTitlesWithState(const std::filesystem::path& state_dir) {
+    std::vector<u64> titles;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator{state_dir, ec}) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".json") {
+            continue;
+        }
+        if (const auto title = Core::Cloud::ParseTitleIdString(entry.path().stem().string());
+            title) {
+            titles.push_back(*title);
+        }
+    }
+    return titles;
+}
+
+bool MainWindow::SyncCloudTitles(Core::Cloud::Host& host, const std::string& source_id,
+                                 const std::string& device_id, const std::vector<u64>& titles,
+                                 const Common::UUID& user, bool closing, QStringList& failures) {
+    if (titles.empty()) {
+        return true;
+    }
+
+    const std::filesystem::path state_dir = CloudConfigPath() / "state" / source_id;
+    std::error_code ec;
+    std::filesystem::create_directories(state_dir, ec);
+
+    bool ok = true;
+    for (const u64 title : titles) {
+        Core::Cloud::SyncTarget target{};
+        target.host = &host;
+        target.profile_id = source_id;
+        target.title_id = title;
+        target.local_dir = Core::Cloud::LocalSaveDirectory(user, title);
+        target.state_path = state_dir / (Core::Cloud::FormatTitleId(title) + std::string{".json"});
+        target.device_id = device_id;
+        target.now_utc = CloudNow();
+        target.closing = closing;
+        target.prompt = MakeCloudConflictPrompt(this);
+
+        const auto title_start = std::chrono::steady_clock::now();
+        Core::Cloud::SyncResult result{};
+        const Core::Cloud::Status synced =
+            Core::Cloud::RunSync(target, CloudConfigPath() / "conflicts" / source_id, result);
+        const auto title_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now() - title_start)
+                                  .count();
+        if (synced) {
+            LOG_INFO(Frontend, "cloud: {} {} in {} ms", Core::Cloud::FormatTitleId(title),
+                     result.message, title_ms);
+        }
+        if (!synced) {
+            ok = false;
+            failures << QStringLiteral("%1: %2")
+                            .arg(QString::fromStdString(Core::Cloud::FormatTitleId(title)),
+                                 QString::fromStdString(synced.message));
+        }
+    }
+    return ok;
+}
+
+void MainWindow::ReleaseCloudLock() {
+    if (cloud_heartbeat_timer != nullptr) {
+        cloud_heartbeat_timer->stop();
+    }
+    if (cloud_lock != nullptr) {
+        cloud_lock->Release();
+        cloud_lock.reset();
+    }
+    cloud_host.reset();
+}
+
+void MainWindow::CloudHeartbeat() {
+    if (cloud_lock == nullptr) {
+        return;
+    }
+
+    const Core::Cloud::Lock::Result beat = cloud_lock->Heartbeat();
+    if (beat.state == Core::Cloud::Lock::State::Granted) {
+        return;
+    }
+
+    if (cloud_heartbeat_timer != nullptr) {
+        cloud_heartbeat_timer->stop();
+    }
+    LOG_WARNING(Frontend, "cloud: lost the shared profile lock: {}", beat.message);
+    QmlMessageBox::warning(this, tr("Shared profile"),
+                         tr("Lost the lock on this shared profile:\n\n%1\n\nThe save stays on "
+                            "this device and is resolved when the game closes.")
+                             .arg(QString::fromStdString(beat.message)));
+    cloud_lock.reset();
+}
+
+bool MainWindow::SyncCloudBeforeLaunch() {
+    const auto& manager = QtCommon::system->GetProfileManager();
+    const auto uuid =
+        manager.GetUser(static_cast<size_t>(Settings::values.current_user.GetValue()));
+    if (!uuid) {
+        return true;
+    }
+
+    Core::Cloud::Manager cloud{CloudConfigPath() / "profiles.json"};
+    cloud.Load();
+
+    QStringList failures;
+    const auto known_hosts = CloudConfigPath() / "known_hosts";
+
+
+    if (const auto link = cloud.FindByAccount(uuid->RawString());
+        link && Core::Cloud::ProviderIsAvailable(link->provider.kind)) {
+        const auto started = std::chrono::steady_clock::now();
+        const auto elapsed_ms = [&started]() -> long long {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now() - started)
+                .count();
+        };
+        LOG_INFO(Frontend, "cloud: launch sync starting for \"{}\"", link->name);
+
+        std::string error;
+        Core::Cloud::OpenedHost opened;
+        const Core::Cloud::Status connected =
+            Core::Cloud::OpenHost(link->provider, known_hosts, opened, error);
+        if (!connected) {
+            QmlMessageBox::warning(this, tr("Cloud saves"),
+                                 tr("Cannot reach the cloud profile \"%1\".\n\n%2")
+                                     .arg(QString::fromStdString(link->name))
+                                     .arg(QString::fromStdString(connected.message)));
+        } else {
+            LOG_INFO(Frontend, "cloud: connected to \"{}\" in {} ms", link->name, elapsed_ms());
+            cloud_host = std::make_unique<Core::Cloud::OpenedHost>();
+            cloud_host->host = std::move(opened.host);
+            cloud_host->base = std::move(opened.base);
+
+            Service::Account::ProfileBase account{};
+            std::string nickname = link->name;
+            if (manager.GetProfileBase(*uuid, account)) {
+                nickname = Common::StringFromFixedZeroTerminatedBuffer(
+                    reinterpret_cast<const char*>(account.username.data()),
+                    account.username.size());
+            }
+
+            cloud_lock = std::make_unique<Core::Cloud::Lock>(
+                *cloud_host->host, link->profile_id, cloud.Config().device_id, nickname,
+                QSysInfo::machineHostName().toStdString());
+            const Core::Cloud::Lock::Result taken =
+                cloud_lock->Acquire(std::chrono::seconds{2}, std::chrono::seconds{90});
+            LOG_INFO(Frontend, "cloud: shared profile lock {} after {} ms",
+                     taken.state == Core::Cloud::Lock::State::Granted ? "granted"
+                     : taken.state == Core::Cloud::Lock::State::Denied ? "denied"
+                                                                      : "failed",
+                     elapsed_ms());
+
+            if (taken.state == Core::Cloud::Lock::State::Denied) {
+
+
+                const std::string name = !taken.holder.device_name.empty()
+                                             ? taken.holder.device_name
+                                             : taken.holder.nickname.empty()
+                                                   ? taken.holder.device_id
+                                                   : taken.holder.nickname;
+                QmlMessageBox::information(
+                    this, tr("Shared profile in use"),
+                    tr("%1 is currently playing this game on the %2 ⇄ Profile. Try again when they "
+                       "are done.")
+                        .arg(QString::fromStdString(name),
+                             QString::fromStdString(link->name)));
+                cloud_lock.reset();
+                cloud_host.reset();
+                return false;
+            }
+            if (taken.state == Core::Cloud::Lock::State::Failed) {
+                LOG_WARNING(Frontend, "cloud: could not take the shared profile lock: {}",
+                            taken.message);
+                QmlMessageBox::warning(
+                    this, tr("Shared profile"),
+                    tr("Could not confirm that nobody else is playing this profile:\n\n%1\n\n"
+                       "Starting anyway; conflicts are resolved when the game closes.")
+                        .arg(QString::fromStdString(taken.message)));
+                cloud_lock.reset();
+            } else if (cloud_heartbeat_timer != nullptr) {
+                cloud_heartbeat_timer->start();
+            }
+
+            const auto state_dir = CloudConfigPath() / "state" / link->profile_id;
+            SyncCloudTitles(*cloud_host->host, link->profile_id, cloud.Config().device_id,
+                            CloudTitlesWithState(state_dir), *uuid, false, failures);
+            LOG_INFO(Frontend, "cloud: launch sync finished in {} ms", elapsed_ms());
+        }
+    }
+
+
+    for (const Core::Cloud::CloudBackup& backup : cloud.Backups()) {
+        if (!backup.auto_backup || !Core::Cloud::ProviderIsAvailable(backup.provider.kind)) {
+            continue;
+        }
+        std::string error;
+        Core::Cloud::OpenedHost opened;
+        if (const Core::Cloud::Status connected =
+                Core::Cloud::OpenHost(backup.provider, known_hosts, opened, error);
+            !connected) {
+            failures << QStringLiteral("%1: %2").arg(QString::fromStdString(backup.name),
+                                                     QString::fromStdString(connected.message));
+            continue;
+        }
+
+        const std::string source_id = "backup-" + backup.id;
+        SyncCloudTitles(*opened.host, source_id, cloud.Config().device_id,
+                        CloudTitlesWithState(CloudConfigPath() / "state" / source_id), *uuid,
+                        false, failures);
+    }
+
+    if (!failures.isEmpty()) {
+        QmlMessageBox::warning(this, tr("Cloud saves"),
+                             tr("Some saves could not be synced:\n\n%1")
+                                 .arg(failures.join(QStringLiteral("\n"))));
+    }
+    return true;
+}
+
+void MainWindow::SyncCloudAfterStop() {
+    const auto& manager = QtCommon::system->GetProfileManager();
+    const auto uuid =
+        manager.GetUser(static_cast<size_t>(Settings::values.current_user.GetValue()));
+    if (!uuid) {
+        QtCommon::system->ClearOpenedSaves();
+        ReleaseCloudLock();
+        return;
+    }
+
+    const std::vector<std::pair<u64, u128>> opened = QtCommon::system->GetOpenedSaves();
+    QtCommon::system->ClearOpenedSaves();
+
+    const u128 account = uuid->AsU128();
+    std::vector<u64> titles;
+    for (const auto& [title, user] : opened) {
+        if (user == account && std::ranges::find(titles, title) == titles.end()) {
+            titles.push_back(title);
+        }
+    }
+
+    if (booted_program_id != 0 && !titles.empty()) {
+        const auto mapping_path = CloudConfigPath() / "game-saves.json";
+        nlohmann::json mapping = nlohmann::json::object();
+        QFile file{QString::fromStdString(mapping_path.string())};
+        if (file.open(QIODevice::ReadOnly)) {
+            const nlohmann::json parsed =
+                nlohmann::json::parse(file.readAll().toStdString(), nullptr, false);
+            if (!parsed.is_discarded() && parsed.is_object()) {
+                mapping = parsed;
+            }
+        }
+        nlohmann::json list = nlohmann::json::array();
+        for (const u64 title : titles) {
+            list.push_back(Core::Cloud::FormatTitleId(title));
+        }
+        mapping[Core::Cloud::FormatTitleId(booted_program_id)] = list;
+        std::error_code mapping_ec;
+        std::filesystem::create_directories(mapping_path.parent_path(), mapping_ec);
+        QFile out{QString::fromStdString(mapping_path.string())};
+        if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            out.write(mapping.dump(2).c_str());
+        }
+    }
+
+    Core::Cloud::Manager cloud{CloudConfigPath() / "profiles.json"};
+    cloud.Load();
+
+    QStringList failures;
+    const auto known_hosts = CloudConfigPath() / "known_hosts";
+
+    if (!titles.empty()) {
+        if (const auto link = cloud.FindByAccount(uuid->RawString());
+            link && Core::Cloud::ProviderIsAvailable(link->provider.kind)) {
+            std::string error;
+            Core::Cloud::OpenedHost host;
+            if (const Core::Cloud::Status connected =
+                    Core::Cloud::OpenHost(link->provider, known_hosts, host, error);
+                connected) {
+                SyncCloudTitles(*host.host, link->profile_id, cloud.Config().device_id, titles,
+                                *uuid, true, failures);
+            } else {
+                failures << QStringLiteral("%1: %2").arg(QString::fromStdString(link->name),
+                                                         QString::fromStdString(connected.message));
+            }
+        }
+
+        for (const Core::Cloud::CloudBackup& backup : cloud.Backups()) {
+            if (!backup.auto_backup || !Core::Cloud::ProviderIsAvailable(backup.provider.kind)) {
+                continue;
+            }
+            std::string error;
+            Core::Cloud::OpenedHost host;
+            if (const Core::Cloud::Status connected =
+                    Core::Cloud::OpenHost(backup.provider, known_hosts, host, error);
+                !connected) {
+                failures << QStringLiteral("%1: %2").arg(QString::fromStdString(backup.name),
+                                                         QString::fromStdString(connected.message));
+                continue;
+            }
+            SyncCloudTitles(*host.host, "backup-" + backup.id, cloud.Config().device_id, titles,
+                            *uuid, true, failures);
+        }
+    }
+
+    if (!failures.isEmpty()) {
+        QmlMessageBox::warning(this, tr("Cloud saves"),
+                             tr("Some saves could not be synced:\n\n%1")
+                                 .arg(failures.join(QStringLiteral("\n"))));
+    }
+
+    ReleaseCloudLock();
+}
+
+std::vector<u64> MainWindow::TitlesForProgram(u64 program_id) {
+    std::vector<u64> titles;
+    QFile file{QString::fromStdString((CloudConfigPath() / "game-saves.json").string())};
+    if (file.open(QIODevice::ReadOnly)) {
+        const nlohmann::json parsed =
+            nlohmann::json::parse(file.readAll().toStdString(), nullptr, false);
+        if (!parsed.is_discarded() && parsed.is_object()) {
+            const std::string key = Core::Cloud::FormatTitleId(program_id);
+            if (const auto it = parsed.find(key); it != parsed.end() && it->is_array()) {
+                for (const auto& value : *it) {
+                    if (!value.is_string()) {
+                        continue;
+                    }
+                    if (const auto id = Core::Cloud::ParseTitleIdString(value.get<std::string>());
+                        id) {
+                        titles.push_back(*id);
+                    }
+                }
+            }
+        }
+    }
+    if (titles.empty()) {
+        titles.push_back(program_id);
+    }
+    return titles;
+}
+
+void MainWindow::OnCloudSaveRequested(u64 program_id, GameListCloudAction action) {
+    LOG_WARNING(Frontend, "cloud: menu action {} for {:016X}", static_cast<int>(action),
+                program_id);
+
+
+
+    const auto uuid = GetProfileID();
+    if (!uuid) {
+        return;
+    }
+
+    Core::Cloud::Manager cloud{CloudConfigPath() / "profiles.json"};
+    cloud.Load();
+
+    const auto titles = TitlesForProgram(program_id);
+    const auto known_hosts = CloudConfigPath() / "known_hosts";
+
+    struct Source {
+        std::string name;
+        std::string id;
+        std::unique_ptr<Core::Cloud::OpenedHost> host;
+    };
+    std::vector<Source> sources;
+    std::string error;
+    QStringList unreachable;
+
+    if (const auto link = cloud.FindByAccount(uuid->RawString());
+        link && Core::Cloud::ProviderIsAvailable(link->provider.kind)) {
+        auto host = std::make_unique<Core::Cloud::OpenedHost>();
+        if (Core::Cloud::OpenHost(link->provider, known_hosts, *host, error)) {
+            sources.push_back({link->name, link->profile_id, std::move(host)});
+        } else {
+            unreachable << QStringLiteral("%1: %2").arg(QString::fromStdString(link->name),
+                                                        QString::fromStdString(error));
+        }
+    }
+    for (const Core::Cloud::CloudBackup& backup : cloud.Backups()) {
+        if (!Core::Cloud::ProviderIsAvailable(backup.provider.kind)) {
+            continue;
+        }
+        auto host = std::make_unique<Core::Cloud::OpenedHost>();
+        if (Core::Cloud::OpenHost(backup.provider, known_hosts, *host, error)) {
+            sources.push_back({backup.name, "backup-" + backup.id, std::move(host)});
+        } else {
+            unreachable << QStringLiteral("%1: %2").arg(QString::fromStdString(backup.name),
+                                                        QString::fromStdString(error));
+        }
+    }
+
+    LOG_WARNING(Frontend, "cloud: {} location(s) reachable, {} unreachable", sources.size(),
+                unreachable.size());
+    if (sources.empty()) {
+        QmlMessageBox::warning(
+            this, tr("Cloud saves"),
+            unreachable.isEmpty()
+                ? tr("No cloud location is set up.")
+                : tr("Cannot reach the cloud location:\n\n%1").arg(unreachable.join(QStringLiteral("\n"))));
+        return;
+    }
+
+    if (action == GameListCloudAction::Manage) {
+        struct Snapshot {
+            QString label;
+            Core::Cloud::Host* host{};
+            std::string source_id;
+            Core::Cloud::Manifest manifest;
+            u64 version{};
+            u64 title{};
+        };
+
+        std::vector<Snapshot> snapshots;
+        for (const Source& source : sources) {
+            for (const u64 title : titles) {
+                std::vector<Core::Cloud::Entry> entries;
+                const std::string prefix = "versions/" + Core::Cloud::FormatTitleId(title);
+                if (!source.host->host->List(prefix, entries)) {
+                    continue;
+                }
+                for (const Core::Cloud::Entry& entry : entries) {
+                    if (entry.is_dir) {
+                        continue;
+                    }
+
+                    const std::string_view relative{entry.path.data() + prefix.size() + 1,
+                                                    entry.path.size() - prefix.size() - 1};
+                    const size_t slash = relative.find('/');
+                    if (slash == std::string_view::npos) {
+                        continue;
+                    }
+                    const std::string version_text{relative.substr(0, slash)};
+                    char* end = nullptr;
+                    const unsigned long long version_value =
+                        std::strtoull(version_text.c_str(), &end, 10);
+                    const bool version_ok = end != nullptr && *end == '\0' &&
+                                            !version_text.empty();
+                    std::vector<u8> downloaded;
+                    if (!version_ok || !source.host->host->Download(entry.path, downloaded)) {
+                        continue;
+                    }
+                    std::string parse_error;
+                    const auto manifest = Core::Cloud::ParseManifest(
+                        std::string_view{reinterpret_cast<const char*>(downloaded.data()),
+                                         downloaded.size()},
+                        parse_error);
+                    if (!manifest) {
+                        continue;
+                    }
+                    snapshots.push_back(
+                        {QStringLiteral("%1 — %2 — v%3")
+                             .arg(QString::fromStdString(source.name),
+                                  QString::fromStdString(Core::Cloud::FormatTitleId(title)),
+                                  QString::number(version_value)),
+                         source.host->host.get(), source.id, *manifest,
+                         static_cast<u64>(version_value), title});
+                }
+            }
+        }
+
+        if (snapshots.empty()) {
+            QmlMessageBox::information(this, tr("Cloud saves"),
+                                     tr("No earlier versions have been uploaded yet."));
+            return;
+        }
+
+        QDialog dialog{this};
+        dialog.setWindowTitle(tr("Saves and snapshots"));
+        auto* list = new QListWidget(&dialog);
+        for (const Snapshot& snapshot : snapshots) {
+            list->addItem(snapshot.label);
+        }
+        list->setCurrentRow(0);
+
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        auto* restore = buttons->addButton(tr("Restore this version"), QDialogButtonBox::AcceptRole);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(restore, &QPushButton::clicked, &dialog, &QDialog::accept);
+
+        auto* layout = new QVBoxLayout(&dialog);
+        layout->addWidget(new QLabel(tr("Restoring replaces this device's copy; the current one is "
+                                        "kept in the conflicts folder first."),
+                                     &dialog));
+        layout->addWidget(list);
+        layout->addWidget(buttons);
+
+        if (dialog.exec() != QDialog::Accepted || list->currentRow() < 0) {
+            return;
+        }
+        const Snapshot& chosen = snapshots[static_cast<size_t>(list->currentRow())];
+
+        Core::Cloud::LocalHost local{Core::Cloud::LocalSaveDirectory(*uuid, chosen.title)};
+        const std::filesystem::path backup =
+            CloudConfigPath() / "conflicts" / Core::Cloud::FormatTitleId(chosen.title) /
+            std::to_string(CloudNow());
+        if (const Core::Cloud::Status saved = Core::Cloud::BackupLocal(local, backup); !saved) {
+            QmlMessageBox::warning(this, tr("Cloud saves"),
+                                 QString::fromStdString(saved.message));
+            return;
+        }
+        if (const Core::Cloud::Status pulled =
+                Core::Cloud::Pull(*chosen.host, local, chosen.manifest);
+            !pulled) {
+            QmlMessageBox::warning(this, tr("Cloud saves"),
+                                 QString::fromStdString(pulled.message));
+            return;
+        }
+
+
+        Core::Cloud::SyncTarget target{};
+        target.host = chosen.host;
+        target.profile_id = chosen.source_id;
+        target.title_id = chosen.title;
+        target.local_dir = Core::Cloud::LocalSaveDirectory(*uuid, chosen.title);
+        target.state_path = CloudConfigPath() / "state" / chosen.source_id /
+                            (Core::Cloud::FormatTitleId(chosen.title) + std::string{".json"});
+        target.device_id = cloud.Config().device_id;
+        target.now_utc = CloudNow();
+        target.closing = true;
+        target.bias = Core::Cloud::SyncBias::PreferLocal;
+        target.prompt = MakeCloudConflictPrompt(this);
+
+        Core::Cloud::SyncResult result{};
+        if (const Core::Cloud::Status pushed =
+                Core::Cloud::RunSync(target, CloudConfigPath() / "conflicts" / chosen.source_id,
+                                     result);
+            !pushed) {
+            QmlMessageBox::warning(this, tr("Cloud saves"),
+                                 QString::fromStdString(pushed.message));
+            return;
+        }
+
+        QmlMessageBox::information(this, tr("Cloud saves"),
+                                 tr("Restored, and set as the newest version."));
+        return;
+    }
+
+    const bool upload = action == GameListCloudAction::Upload;
+    QStringList failures = unreachable;
+    bool pulled_something = false;
+    bool pushed_something = false;
+    bool had_local = false;
+    for (const Source& source : sources) {
+        const auto state_dir = CloudConfigPath() / "state" / source.id;
+        std::error_code ec;
+        std::filesystem::create_directories(state_dir, ec);
+
+        for (const u64 title : titles) {
+            Core::Cloud::SyncTarget target{};
+            target.host = source.host->host.get();
+            target.profile_id = source.id;
+            target.title_id = title;
+            target.local_dir = Core::Cloud::LocalSaveDirectory(*uuid, title);
+            target.state_path =
+                state_dir / (Core::Cloud::FormatTitleId(title) + std::string{".json"});
+            target.device_id = cloud.Config().device_id;
+            target.now_utc = CloudNow();
+            target.closing = upload;
+            target.bias = upload ? Core::Cloud::SyncBias::PreferLocal
+                                 : Core::Cloud::SyncBias::PreferCloud;
+            target.prompt = MakeCloudConflictPrompt(this);
+
+            LOG_WARNING(Frontend, "cloud: {} title {:016X} at {} ({})", source.name, title,
+                        target.local_dir.string(),
+                        std::filesystem::exists(target.local_dir) ? "present" : "missing");
+
+            Core::Cloud::SyncResult result{};
+            const Core::Cloud::Status synced =
+                Core::Cloud::RunSync(target, CloudConfigPath() / "conflicts" / source.id, result);
+            if (!synced) {
+                failures << QStringLiteral("%1: %2")
+                                .arg(QString::fromStdString(source.name),
+                                     QString::fromStdString(synced.message));
+            } else if (result.decision == Core::Cloud::Decision::Pull) {
+                pulled_something = true;
+            } else if (result.decision == Core::Cloud::Decision::Push) {
+                pushed_something = true;
+            }
+            if (result.decision != Core::Cloud::Decision::UpToDate) {
+                had_local = true;
+            }
+        }
+    }
+
+    if (!failures.isEmpty()) {
+        QmlMessageBox::warning(this, tr("Cloud saves"),
+                             tr("Some saves could not be synced:\n\n%1")
+                                 .arg(failures.join(QStringLiteral("\n"))));
+    } else if (upload) {
+        QmlMessageBox::information(
+            this, tr("Cloud saves"),
+            pushed_something ? tr("Save uploaded.")
+                             : had_local ? tr("Already up to date.") : tr("Nothing to upload."));
+    } else {
+        QmlMessageBox::information(this, tr("Cloud saves"),
+                                 pulled_something ? tr("Save downloaded.")
+                                                  : tr("Already up to date."));
+    }
+}
+
 void MainWindow::OnGameListLoadFile(QString game_path, u64 program_id) {
+    if (!ShowProfilePickerForLaunch()) {
+        return;
+    }
+    if (!SyncCloudBeforeLaunch()) {
+        return;
+    }
+
+    booted_program_id = program_id;
     auto params = ApplicationAppletParameters();
     params.program_id = program_id;
 
@@ -4587,6 +5303,13 @@ void MainWindow::OnMenuLoadFile() {
     }
 
     UISettings::values.roms_path = QFileInfo(filename).path().toStdString();
+
+    if (!ShowProfilePickerForLaunch()) {
+        return;
+    }
+    if (!SyncCloudBeforeLaunch()) {
+        return;
+    }
     BootGame(filename, ApplicationAppletParameters());
 }
 
@@ -6330,6 +7053,9 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     }
     if (UISettings::values.enable_gamemode.GetValue() != old_gamemode) {
         SetGamemodeEnabled(UISettings::values.enable_gamemode.GetValue());
+
+
+    ApplyProfilePickerDefault(*QtCommon::system);
     }
 #ifdef __unix__
     if (UISettings::values.gui_force_x11.GetValue() != old_force_x11) {

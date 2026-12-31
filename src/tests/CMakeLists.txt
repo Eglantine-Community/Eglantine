@@ -13,7 +13,12 @@ add_executable(tests
     audio_core/multi_tap_biquad.cpp
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
+    cloud/hosts.cpp
+    cloud/lock.cpp
+    cloud/profiles.cpp
+    cloud/sync.cpp
     audio_core/xspe_dsp.cpp
+    cloud/webdav.cpp
     audio_core/renderer_hold.cpp
     audio_core/sink_restore.cpp
     common/test_shader_cache_isolation.cpp
