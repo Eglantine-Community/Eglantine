@@ -4790,6 +4790,7 @@ TEST_CASE("NVN shader sets compare only the state their stages read", "[nvn]") {
     check([](auto& s) { s.alpha_func = 1; }, false);
     check([](auto& s) { s.convert_depth_mode = 1; }, false);
     check([](auto& s) { s.dual_source_blend = 1; }, false);
+    check([](auto& s) { s.alpha_to_coverage = 1; }, false);
     base.alpha_func = 1;
     check([](auto& s) { s.alpha_ref_bits = 1; }, false);
 }
@@ -6361,13 +6362,14 @@ TEST_CASE("dedup_dynamic_state: dynamic states and unread vertex inputs share on
     base.state.attributes[0] = F_RGBA8;
     base.targets.depth = VK_FORMAT_D32_SFLOAT;
 
+    u32 built = 1;
     {
         PipelineCache cold{*vulkan->device, options};
         cold.Flush();
 
         const auto first = cold.GetGraphics(base);
         REQUIRE(first != nullptr);
-        REQUIRE(cold.Stats().compiled_at_runtime == 1);
+        REQUIRE(cold.Stats().compiled_at_runtime == built);
 
         GraphicsRequest unread_attr = base;
         unread_attr.state.attributes[1] = F_RGBA8UI;
@@ -6405,7 +6407,12 @@ TEST_CASE("dedup_dynamic_state: dynamic states and unread vertex inputs share on
             GraphicsRequest a2c_var = base;
             a2c_var.state.multisample[VC::MultisampleState::OFFSET_ALPHA_TO_COVERAGE] = 1;
             a2c_var.state.multisample[VC::MultisampleState::OFFSET_ALPHA_TO_COVERAGE_DITHER] = 1;
-            REQUIRE(cold.GetGraphics(a2c_var) == first);
+            const auto p_a2c = cold.GetGraphics(a2c_var);
+            REQUIRE(p_a2c != nullptr);
+            REQUIRE(p_a2c != first);
+            a2c_var.state.multisample[VC::MultisampleState::OFFSET_ALPHA_TO_COVERAGE_DITHER] = 0;
+            REQUIRE(cold.GetGraphics(a2c_var) == p_a2c);
+            ++built;
         }
         if (dev.IsExtExtendedDynamicState3BlendingSupported() &&
             dev.SupportsDynamicState3LogicOpEnable() &&
@@ -6418,7 +6425,7 @@ TEST_CASE("dedup_dynamic_state: dynamic states and unread vertex inputs share on
                 VC::BlendState::WithSrcRgbFunc(VC::BlendState::Defaults(), 5);
             REQUIRE(cold.GetGraphics(blend_var) == first);
         }
-        REQUIRE(cold.Stats().compiled_at_runtime == 1);
+        REQUIRE(cold.Stats().compiled_at_runtime == built);
 
         GraphicsRequest read_attr = base;
         read_attr.state.attributes[0] = F_RGBA8UI;
@@ -6443,7 +6450,8 @@ TEST_CASE("dedup_dynamic_state: dynamic states and unread vertex inputs share on
         const auto p_dual = cold.GetGraphics(dual_src);
         REQUIRE(p_dual != nullptr);
         REQUIRE(p_dual != first);
-        REQUIRE(cold.Stats().compiled_at_runtime == 4);
+        built += 3;
+        REQUIRE(cold.Stats().compiled_at_runtime == built);
 
         cold.Flush();
     }
@@ -6451,7 +6459,7 @@ TEST_CASE("dedup_dynamic_state: dynamic states and unread vertex inputs share on
     {
         PipelineCache warm{*vulkan->device, options};
         warm.Flush();
-        REQUIRE(warm.Stats().loaded == 4);
+        REQUIRE(warm.Stats().loaded == built);
 
         const auto w_first = warm.GetGraphics(base);
         REQUIRE(w_first != nullptr);

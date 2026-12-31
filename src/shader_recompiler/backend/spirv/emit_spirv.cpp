@@ -290,6 +290,21 @@ spv::ExecutionMode ExecutionMode(TessSpacing spacing) {
     throw InvalidArgument("Tessellation spacing {}", spacing);
 }
 
+bool OnlyMissReportsWriteMemory(const Info& info) {
+    const auto is_written = [](const auto& desc) { return desc.is_written; };
+    return info.raw_coverage && info.uses_raw_global_memory && !info.stores_global_memory &&
+           std::ranges::none_of(info.storage_buffers_descriptors, is_written) &&
+           std::ranges::none_of(info.image_buffer_descriptors, is_written) &&
+           std::ranges::none_of(info.image_descriptors, is_written);
+}
+
+bool KeepsCoverageAndDepth(const Info& info, const RuntimeInfo& runtime_info) {
+    return !info.uses_demote_to_helper_invocation && !info.stores_frag_depth &&
+           !info.stores_sample_mask && !runtime_info.alpha_to_coverage &&
+           runtime_info.alpha_test_func.value_or(CompareFunction::Always) ==
+               CompareFunction::Always;
+}
+
 void DefineEntryPoint(const IR::Program& program, EmitContext& ctx, Id main) {
     const std::span interfaces(ctx.interfaces.data(), ctx.interfaces.size());
     spv::ExecutionModel execution_model{};
@@ -399,7 +414,9 @@ void DefineEntryPoint(const IR::Program& program, EmitContext& ctx, Id main) {
         if (program.info.stores_frag_depth) {
             ctx.AddExecutionMode(main, spv::ExecutionMode::DepthReplacing);
         }
-        if (ctx.runtime_info.force_early_z) {
+        if (ctx.runtime_info.force_early_z ||
+            (OnlyMissReportsWriteMemory(program.info) &&
+             KeepsCoverageAndDepth(program.info, ctx.runtime_info))) {
             ctx.AddExecutionMode(main, spv::ExecutionMode::EarlyFragmentTests);
         }
         if (ctx.profile.support_shader_quad_control && program.info.uses_quad_shuffles) {
