@@ -103,7 +103,8 @@ struct ProgramDesc {
 class IdSnapshot {
 public:
     IdSnapshot() = default;
-    explicit IdSnapshot(std::shared_ptr<const std::vector<u64>> table_) : table{std::move(table_)} {}
+    explicit IdSnapshot(std::shared_ptr<const std::vector<u64>> table_, u64 revision_ = 0)
+        : table{std::move(table_)}, revision{revision_} {}
     [[nodiscard]] size_t size() const noexcept {
         return table ? table->size() : 0;
     }
@@ -117,9 +118,13 @@ public:
     [[nodiscard]] const void* Identity() const noexcept {
         return table.get();
     }
+    [[nodiscard]] u64 Revision() const noexcept {
+        return revision;
+    }
 
 private:
     std::shared_ptr<const std::vector<u64>> table;
+    u64 revision{};
 };
 
 struct UniformSnapshot {
