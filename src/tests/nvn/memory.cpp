@@ -1461,6 +1461,23 @@ TEST_CASE("nvn format: sRGB textures get storage views of their UNORM bits", "[n
     CHECK(host->storage_view == VK_FORMAT_A8B8G8R8_UNORM_PACK32);
 }
 
+TEST_CASE("nvn format: a wider substitute counts with its own texel size", "[nvn]") {
+    using VideoCore::Surface::PixelFormat;
+    const auto bytes = [](PixelFormat pixel_format, VkFormat format) {
+        Nvn::HostFormat host{};
+        host.pixel_format = pixel_format;
+        host.format = format;
+        return Nvn::HostTexelBytes(host);
+    };
+    CHECK(bytes(PixelFormat::B10G11R11_FLOAT, VK_FORMAT_B10G11R11_UFLOAT_PACK32) == 4);
+    CHECK(bytes(PixelFormat::B10G11R11_FLOAT, VK_FORMAT_R16G16B16A16_SFLOAT) == 8);
+    CHECK(bytes(PixelFormat::B10G11R11_FLOAT, VK_FORMAT_A8B8G8R8_SRGB_PACK32) == 4);
+    CHECK(bytes(PixelFormat::R32G32B32_FLOAT, VK_FORMAT_R32G32B32_SFLOAT) == 12);
+    CHECK(bytes(PixelFormat::R32G32B32_FLOAT, VK_FORMAT_R32G32B32A32_SFLOAT) == 16);
+    CHECK(bytes(PixelFormat::R16G16_UINT, VK_FORMAT_R16G16_UINT) == 4);
+    CHECK(bytes(PixelFormat::BC1_RGBA_UNORM, VK_FORMAT_BC1_RGBA_UNORM_BLOCK) == 0);
+}
+
 TEST_CASE("nvn format: unstorable colour formats get storage for views of their texel size",
           "[nvn]") {
     CHECK(Nvn::SameSizeUintFormat(1) == VK_FORMAT_R8_UINT);

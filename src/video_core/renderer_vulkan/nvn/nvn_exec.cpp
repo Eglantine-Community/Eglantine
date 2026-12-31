@@ -6880,9 +6880,14 @@ void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
         if (p.view_format != 0) {
             view = ResolveHostFormat(impl.device, p.view_format).value_or(view);
         }
-        const u32 bytes = Debug::PixelBytes(s.host.format, VK_IMAGE_ASPECT_COLOR_BIT);
+        const BlockInfo image_block = FormatBlockInfo(s.desc.format);
+        const BlockInfo view_block =
+            FormatBlockInfo(p.view_format != 0 ? s32{p.view_format} : texture->desc.format);
         if (view.attachable && !view.depth && !view.stencil && !view.needs_transcode &&
-            bytes != 0 && bytes == Debug::PixelBytes(view.format, VK_IMAGE_ASPECT_COLOR_BIT)) {
+            image_block.width == 1 && image_block.height == 1 && view_block.width == 1 &&
+            view_block.height == 1 && image_block.bytes != 0 &&
+            image_block.bytes == view_block.bytes &&
+            HostTexelBytes(s.host) == HostTexelBytes(view)) {
             clear_format = view.format;
         }
     }
