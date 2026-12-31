@@ -79,7 +79,7 @@ struct GraphicsFixedState {
     u32 point_size_bits;
     u32 alpha_ref_bits;
     u32 provoking_first;
-    u32 discard_keeps_depth;
+    u32 pad1;
     u64 depth_stencil;
     std::array<u64, MAX_COLOR_TARGETS> blend;
     std::array<u8, 16> multisample;
@@ -228,10 +228,6 @@ struct PipelineBatch {
 };
 
 [[nodiscard]] bool StoresGlobalMemory(const GraphicsRequest& request) noexcept;
-
-[[nodiscard]] bool MayDropSamples(const GraphicsRequest& request) noexcept;
-
-[[nodiscard]] bool DiscardKeepsDepth(const GraphicsFixedState& state) noexcept;
 
 [[nodiscard]] bool ShadesEarlierDepth(const GraphicsFixedState& state) noexcept;
 

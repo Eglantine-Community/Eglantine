@@ -3091,12 +3091,6 @@ texture/buffer a draw bound, by reason.
   run under an alpha test or draw with alpha to coverage keep the late tests, because early tests would write
   depth for samples the shader drops. For that reason alpha to coverage is part of the pipeline key even where
   it is dynamic state. A miss on a hidden pixel is no longer reported; its colour was never shown.
-  A draw that writes neither depth nor stencil, with no sample count running, has nothing for a dropped sample
-  to spoil but colour, and colour still follows the drop after early tests. `DiscardKeepsDepth` finds that state
-  and `GraphicsFixedState::discard_keeps_depth` keeps it in the pipeline key, so programs that discard, use an
-  alpha test or draw with alpha to coverage get early tests there too. The key bit is cleared for programs that
-  never drop samples (`MayDropSamples`, from the program header). A sample count that starts or ends between two
-  draws selects the pipeline again. Depth and sample mask outputs always keep the late tests.
   A task or mesh shader that runs as compute does not write a report at every access. The driver
   copies helper functions into each caller, and one mesh shader in Ocarina of Time has 145 raw
   loads, so the reports alone were about 40% of its compile time on RADV. Each invocation keeps one

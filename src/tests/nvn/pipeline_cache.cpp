@@ -1036,47 +1036,6 @@ TEST_CASE("ShadesEarlierDepth finds opaque draws that rely on a depth pre-pass",
     CHECK_FALSE(Vulkan::Nvn::ShadesEarlierDepth(depth_only));
 }
 
-TEST_CASE("DiscardKeepsDepth needs a draw that writes neither depth nor stencil", "[nvn]") {
-    using VideoCommon::Nvn::DepthStencilState;
-    Vulkan::Nvn::GraphicsFixedState state{};
-    state.depth_stencil = DepthStencilState::Defaults();
-    state.depth_stencil = DepthStencilState::WithDepthTestEnable(state.depth_stencil, 1);
-    state.depth_stencil = DepthStencilState::WithDepthWriteEnable(state.depth_stencil, 0);
-    CHECK(Vulkan::Nvn::DiscardKeepsDepth(state));
-    auto writes_depth = state;
-    writes_depth.depth_stencil =
-        DepthStencilState::WithDepthWriteEnable(writes_depth.depth_stencil, 1);
-    CHECK_FALSE(Vulkan::Nvn::DiscardKeepsDepth(writes_depth));
-    writes_depth.depth_stencil =
-        DepthStencilState::WithDepthTestEnable(writes_depth.depth_stencil, 0);
-    CHECK(Vulkan::Nvn::DiscardKeepsDepth(writes_depth));
-    auto stencil = state;
-    stencil.depth_stencil = DepthStencilState::WithStencilTestEnable(stencil.depth_stencil, 1);
-    stencil.depth_stencil = DepthStencilState::WithFrontDepthPassOp(stencil.depth_stencil, 3);
-    CHECK_FALSE(Vulkan::Nvn::DiscardKeepsDepth(stencil));
-}
-
-TEST_CASE("MayDropSamples finds discards, alpha tests and alpha to coverage", "[nvn]") {
-    const std::vector<u8> control(0x100, 0);
-    const std::vector<u8> plain(0x50, 0);
-    std::vector<u8> kills = plain;
-    kills[1] = 0x80;
-    Vulkan::Nvn::GraphicsRequest request;
-    request.state.color = VideoCommon::Nvn::ColorState::Defaults();
-    request.stages[0] = {1, &control, &kills};
-    CHECK_FALSE(MayDropSamples(request));
-    request.stages[1] = {2, &control, &plain};
-    CHECK_FALSE(MayDropSamples(request));
-    request.stages[1] = {2, &control, &kills};
-    CHECK(MayDropSamples(request));
-    request.stages[1] = {2, &control, &plain};
-    request.state.color = VideoCommon::Nvn::ColorState::WithAlphaFunc(request.state.color, 5);
-    CHECK(MayDropSamples(request));
-    request.state.color = VideoCommon::Nvn::ColorState::Defaults();
-    request.state.multisample[VideoCommon::Nvn::MultisampleState::OFFSET_ALPHA_TO_COVERAGE] = 1;
-    CHECK(MayDropSamples(request));
-}
-
 TEST_CASE("StoresGlobalMemory reads the DoesGlobalStore bit of each present stage's header",
           "[nvn]") {
     const std::vector<u8> control(0x100, 0);
@@ -1834,6 +1793,7 @@ void AddGuestGarbage(GraphicsFixedState& s, std::mt19937_64& random) {
     if (s.provoking_first != 0) {
         s.provoking_first = 1 + static_cast<u32>(random() % 1000);
     }
+    s.pad1 = static_cast<u32>(random());
     s.restart_index = static_cast<u32>(random());
     s.polygon |= static_cast<u32>(random()) & ~0xFFu;
     s.color |= static_cast<u32>(random()) & 0xFFFF'0000u;
@@ -1936,7 +1896,6 @@ TEST_CASE("CanonicalizeState: keys survive guest garbage and a relaunch", "[nvn]
             return Bytes(other) != Bytes(base);
         };
         REQUIRE(differs([](GraphicsFixedState& s) { s.topology = 4; }));
-        REQUIRE(differs([](GraphicsFixedState& s) { s.discard_keeps_depth = 1; }));
         REQUIRE(differs([](GraphicsFixedState& s) { s.polygon ^= 1; }));
         REQUIRE(differs([](GraphicsFixedState& s) { s.polygon ^= 1u << 7; }));
         REQUIRE(differs([](GraphicsFixedState& s) { s.color ^= 1u << 8; }));
@@ -4832,7 +4791,6 @@ TEST_CASE("NVN shader sets compare only the state their stages read", "[nvn]") {
     check([](auto& s) { s.convert_depth_mode = 1; }, false);
     check([](auto& s) { s.dual_source_blend = 1; }, false);
     check([](auto& s) { s.alpha_to_coverage = 1; }, false);
-    check([](auto& s) { s.discard_keeps_depth = 1; }, false);
     base.alpha_func = 1;
     check([](auto& s) { s.alpha_ref_bits = 1; }, false);
 }

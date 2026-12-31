@@ -569,9 +569,6 @@ public:
             occlusion = impl.counters_engine->BeginOcclusion(Cmd(), Counters());
         }
     }
-    bool HostCountsSamples() const override {
-        return queue.occlusion_counting || occlusion.has_value();
-    }
     void HostPassEnding() override {
         if (occlusion && InPassCounters()) {
             impl.counters_engine->EndOcclusion(Cmd(), Counters(), *occlusion);

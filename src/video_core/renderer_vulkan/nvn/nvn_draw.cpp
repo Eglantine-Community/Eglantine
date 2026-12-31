@@ -3050,9 +3050,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         }
         return true;
     };
-    const bool counts_samples = host != nullptr && host->HostCountsSamples();
     if (!lookahead && !pipeline_dirty && pipeline && mode == last_mode &&
-        counts_samples == pipeline_counts_samples &&
         queries_ok(*pipeline, query_cache.handle_gen, query_cache.sub_seq,
                    query_cache.tex_epoch)) {
         ++counters.pipeline_state_reuses;
@@ -3086,7 +3084,6 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         input.vertex_types.fill(0);
     }
     input.depth_mode = DepthMode();
-    input.discard_keeps_depth = !counts_samples && DiscardKeepsDepth(input) ? 1 : 0;
     if (lookahead) {
         input.window_origin = impl.device_window_origin.load(std::memory_order_relaxed);
     }
@@ -3141,7 +3138,6 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
             pipeline = memo.pipeline;
             last_mode = mode;
             pipeline_dirty = false;
-            pipeline_counts_samples = counts_samples;
             query_cache = {memo.query_sub_seq, memo.query_tex_epoch, memo.query_handle_gen};
             return pipeline;
         }
@@ -3292,7 +3288,6 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     pipeline = result;
     last_mode = mode;
     pipeline_dirty = false;
-    pipeline_counts_samples = counts_samples;
     query_cache = {sub_seq, tex_epoch, handle_gen};
     if (memoizable && memo_set) {
         memo_set->tags[victim] = memo_hash;

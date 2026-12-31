@@ -103,10 +103,9 @@ struct TranslationState {
     u8 convert_depth_mode;
     u8 dual_source_blend;
     u8 alpha_to_coverage;
-    u8 discard_keeps_depth;
     std::array<u8, MAX_COLOR_TARGETS> color_output_types;
     std::array<u8, MAX_VERTEX_ATTRIBUTES> vertex_types;
-    std::array<u8, 4> pad;
+    std::array<u8, 5> pad;
 };
 static_assert(sizeof(TranslationState) == 64, "TranslationState must have no padding");
 static_assert(std::is_trivially_copyable_v<TranslationState>);

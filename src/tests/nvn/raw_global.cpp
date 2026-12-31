@@ -537,27 +537,8 @@ TEST_CASE("NVN fragment tests run early when miss reports are the only writes",
     SECTION("a discard") {
         ir.DemoteToHelperInvocation();
     }
-    SECTION("a discard that only drops colour") {
-        ir.DemoteToHelperInvocation();
-        runtime_info.discard_keeps_depth = true;
-        early = true;
-    }
-    SECTION("an alpha test that only drops colour") {
-        runtime_info.alpha_test_func = Shader::CompareFunction::Greater;
-        runtime_info.discard_keeps_depth = true;
-        early = true;
-    }
-    SECTION("alpha to coverage that only drops colour") {
-        runtime_info.alpha_to_coverage = true;
-        runtime_info.discard_keeps_depth = true;
-        early = true;
-    }
     SECTION("a depth output") {
         ir.SetFragDepth(ir.Imm32(0.5f));
-    }
-    SECTION("a depth output without depth writes") {
-        ir.SetFragDepth(ir.Imm32(0.5f));
-        runtime_info.discard_keeps_depth = true;
     }
     SECTION("a sample mask output") {
         ir.SetSampleMask(value);

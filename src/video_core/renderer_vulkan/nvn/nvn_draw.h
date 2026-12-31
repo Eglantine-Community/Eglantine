@@ -252,9 +252,6 @@ public:
     }
     virtual void HostResumeCondition() {}
     virtual void HostBeforeDraw() {}
-    [[nodiscard]] virtual bool HostCountsSamples() const {
-        return false;
-    }
     virtual void HostPassEnding() {}
     virtual void HostPassEnded() {}
     virtual void HostPauseCounting() {}
@@ -1142,7 +1139,6 @@ private:
     void NoteIndirectReads(const BufferRef* args, u64 args_size, const BufferRef* count);
     bool targets_dirty{true};
     bool pipeline_dirty{true};
-    bool pipeline_counts_samples{};
     bool submission_scanned{false};
     DrawShape draw_shape;
     AbsentShapes absent_shapes;

@@ -117,24 +117,6 @@ bool StoresGlobalMemory(const GraphicsRequest& request) noexcept {
     return false;
 }
 
-bool MayDropSamples(const GraphicsRequest& request) noexcept {
-    const StageProgram& fragment = request.stages[STAGE_FRAGMENT];
-    if (fragment.hash == 0) {
-        return false;
-    }
-    const auto alpha = ToAlphaTestFunction(VC::ColorState::AlphaFunc(request.state.color));
-    if (VC::MultisampleState::AlphaToCoverage(request.state.multisample.data()) ||
-        alpha.value_or(Shader::CompareFunction::Always) != Shader::CompareFunction::Always) {
-        return true;
-    }
-    Shader::ProgramHeader header;
-    if (fragment.code == nullptr || fragment.code->size() < sizeof(header.common0)) {
-        return false;
-    }
-    std::memcpy(&header.common0, fragment.code->data(), sizeof(header.common0));
-    return header.common0.kills_pixels != 0;
-}
-
 static bool TextureQueriesMatch(std::span<const TextureQuery> queries, const TextureOracle& oracle) {
     for (const TextureQuery& query : queries) {
         if (!query.Matches(oracle.Query(query.stage, query.record))) {
@@ -280,7 +262,6 @@ ByteBuffer RuntimeKey(u32 nvn_stage, const Shader::RuntimeInfo& info,
     buf.Add(info.convert_depth_mode);
     buf.Add(info.force_early_z);
     buf.Add(info.alpha_to_coverage);
-    buf.Add(info.discard_keeps_depth);
     buf.Add(static_cast<u32>(info.tess_primitive));
     buf.Add(static_cast<u32>(info.tess_spacing));
     buf.Add(info.tess_clockwise);
@@ -1147,7 +1128,6 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
         info.alpha_test_reference = std::bit_cast<float>(ts.alpha_ref_bits);
         info.dual_source_blend = ts.dual_source_blend != 0;
         info.alpha_to_coverage = ts.alpha_to_coverage != 0;
-        info.discard_keeps_depth = ts.discard_keeps_depth != 0;
         for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
             info.color_output_types[slot] =
                 static_cast<Shader::AttributeType>(ts.color_output_types[slot]);
@@ -2074,9 +2054,6 @@ void PipelineCache::Impl::ScanAhead(const std::function<void(u64)>& look_ahead, 
 
 void PipelineCache::Impl::SetGraphicsKeyState(GraphicsRequest& request) {
     MakeKeyState(request.state, vertex_input_mode, must_emulate_scaled_formats);
-    if (!MayDropSamples(request)) {
-        request.state.discard_keeps_depth = 0;
-    }
     if (options.dedup_dynamic_state) {
         if (vertex_input_mode == VertexInputMode::Dynamic &&
             request.stages[STAGE_VERTEX].hash != 0 &&
