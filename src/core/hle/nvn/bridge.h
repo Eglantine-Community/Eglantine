@@ -120,6 +120,14 @@ public:
     [[nodiscard]] bool DirectCallsOn() const {
         return direct_calls;
     }
+    [[nodiscard]] bool HasScalarSlot(u32 svc) const {
+        return svc >= Thunk::SvcBase && svc < Thunk::SvcBase + Thunk::SlotCount &&
+               slots[svc - Thunk::SvcBase].scalar_candidate.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] bool HasDirectSlot(u32 svc) const {
+        return svc >= Thunk::SvcBase && svc < Thunk::SvcBase + Thunk::SlotCount &&
+               slots[svc - Thunk::SvcBase].direct_candidate.load(std::memory_order_acquire);
+    }
     [[nodiscard]] bool ReturnPredictionOn() const {
         return config.return_prediction;
     }
