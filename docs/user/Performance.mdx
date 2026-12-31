@@ -364,10 +364,10 @@ screens, otherwise one at a time with a pause of at most 100 ms after each. A pi
 minute for this while programs that the game created are still to be prepared, unless the GPU is busy
 for more than 60% of the time.
 
-On NVIDIA and AMD's proprietary Vulkan driver, Mario Kart World keeps fast-linked graphics
-pipelines during play to leave driver time for required builds. Set
+On NVIDIA and AMD's proprietary Vulkan driver, Ocarina of Time and Mario Kart World keep
+fast-linked graphics pipelines during play to leave driver time for required builds. Set
 `--set EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional whole-pipeline optimization
-during play.
+during play. Setting it to `0` disables live optimization for other titles on those drivers.
 
 On the NVN (VTX-HLE) path, every game follows the same rules on GPUs with up to 8 GiB of video
 memory. Eglantine keeps some memory free for render targets, sizes its image cache by what the
