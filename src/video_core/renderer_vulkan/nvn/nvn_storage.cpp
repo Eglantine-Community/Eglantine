@@ -428,6 +428,26 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         stats.cpu_changes.fetch_add(1, std::memory_order_relaxed);
         return;
     }
+    if (s.baseline_pending) {
+        Common::ScratchBuffer<u8> baseline_scratch;
+        const auto baseline_begin = std::chrono::steady_clock::now();
+        const u8* const bytes = GuestBytes(pool, s.pool_offset, size, baseline_scratch);
+        if (!bytes) {
+            return;
+        }
+        s.guest_hash = HashGuestBytes(bytes, size);
+        s.sample_hash = SampleGuestBytes(bytes, size, mario_kart_world);
+        s.baseline_pending = false;
+        s.next_full_tick = tick + FULL_VERIFY_PRESENTS;
+        stats.hash_bytes.fetch_add(size, std::memory_order_relaxed);
+        stats.hash_ns.fetch_add(
+            static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - baseline_begin)
+                                 .count()),
+            std::memory_order_relaxed);
+        schedule_unchanged(true);
+        return;
+    }
     const u64 first_page = check_offset / Pool::MIRROR_PAGE;
     const u64 last_page = (check_offset + size - 1) / Pool::MIRROR_PAGE;
     const auto page_hash = [&](const u8* data, u64 page) {
@@ -1225,6 +1245,33 @@ void Context::Impl::GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* ou
     if (cursor < offset + size) {
         std::memset(out + (cursor - offset), 0, offset + size - cursor);
     }
+}
+
+bool Context::Impl::VirtualRangeHiddenFromCpu(const Pool& virtual_pool, u64 offset,
+                                              u64 size) const {
+    if (!virtual_pool.IsVirtual() || size == 0) {
+        return false;
+    }
+    const auto& runs = virtual_pool.virtual_runs;
+    const u64 end = offset + size;
+    u64 cursor = offset;
+    auto it = runs.upper_bound(offset);
+    if (it != runs.begin()) {
+        --it;
+    }
+    for (; it != runs.end() && it->first <= cursor && cursor < end; ++it) {
+        const u64 run_end = it->first + it->second.size;
+        if (run_end <= cursor) {
+            return false;
+        }
+        const auto physical = pools.find(it->second.physical_serial);
+        if (physical == pools.end() || !physical->second ||
+            (physical->second->flags & PoolFlag::CpuNoAccess) == 0) {
+            return false;
+        }
+        cursor = run_end;
+    }
+    return cursor >= end;
 }
 
 bool Context::Impl::ResolveVirtualRange(const Pool& virtual_pool, u64 offset, u64 size,
@@ -3536,6 +3583,7 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
     s.guest_hash = HashGuestBytes(storage_bytes, storage_size);
     s.sample_hash = SampleGuestBytes(storage_bytes, storage_size, mario_kart_world);
     s.coherency_unhashed = false;
+    s.baseline_pending = false;
     s.cpu_trusted_gen = 0;
     s.page_hashes.clear();
     s.unchanged_checks = 0;
