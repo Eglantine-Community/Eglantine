@@ -922,9 +922,7 @@ void Context::Impl::NoteNewTarget(const Storage& s) {
 
 void Context::Impl::RecycleImage(Storage& s, u64 capacity) {
     const bool target = (s.usage & TARGET_USAGE) != 0;
-    const u64 limit = capacity >= StorageTrimPlan::FULL_RECYCLE_BUDGET ? capacity / 2
-                      : target                                         ? capacity / 4
-                                                                       : capacity / 32;
+    const u64 limit = SpareImageLimit(target, capacity);
     if (!s.image || s.sparse || !s.vram_bytes) {
         return;
     }
@@ -940,11 +938,29 @@ void Context::Impl::RecycleImage(Storage& s, u64 capacity) {
         stats.images_too_large_to_spare.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    const ImageRecycleKey key = RecycleKeyOf(s);
+    KeepSpareImage(RecycleKeyOf(s), std::move(s.image), bytes, capacity);
+}
+
+void Context::Impl::KeepRetiredImage(const ImageRecycleKey& key, vk::Image image) {
+    if (!image || image.IsUnbacked() || !image.IsDeviceLocal()) {
+        return;
+    }
+    const u64 bytes = image.GetMemoryBlock().size;
+    if (bytes == 0 ||
+        bytes > SpareImageLimit((key.usage & TARGET_USAGE) != 0, retired_spare_capacity)) {
+        stats.images_too_large_to_spare.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    stats.images_kept_after_retire.fetch_add(1, std::memory_order_relaxed);
+    KeepSpareImage(key, std::move(image), bytes, retired_spare_capacity);
+}
+
+void Context::Impl::KeepSpareImage(const ImageRecycleKey& key, vk::Image image, u64 bytes,
+                                   u64 capacity) {
     const u64 presents = stats.presents.load(std::memory_order_relaxed);
     const auto node = recycled_images.insert(recycled_images.end(), RecycledImage{
         .key = key,
-        .image = std::move(s.image),
+        .image = std::move(image),
         .vram_bytes = bytes,
         .present = presents,
     });
@@ -2384,6 +2400,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     if (presents < trim_slack_credit_resume_present) {
         plan.recycle_budget = 0;
     }
+    retired_spare_capacity = plan.hard ? 0 : plan.recycle_budget;
     TrimRecycledImages(plan.recycle_budget, presents);
     const u64 cached_before = storage_cache_bytes;
     const bool incomplete = TrimResidentImages(plan, at_present, retire_seq);
@@ -2712,13 +2729,18 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                 draw_resources && draw_resources->framebuffer_views_epoch != fb_epoch_before;
             const bool pinned = s.bindless_active_count != 0;
             if (had_fb_view || pinned) {
+                const bool keep = recycle && !s.sparse;
+                const ImageRecycleKey key = keep ? RecycleKeyOf(s) : ImageRecycleKey{};
                 auto old_image = std::make_shared<vk::Image>(std::move(s.image));
                 auto old_views = std::make_shared<std::vector<vk::ImageView>>(std::move(views));
                 const u64 after_seq = pinned ? (std::max)(retire_seq, s.last_used_seq)
                                       : retire_seq != 0 ? retire_seq
                                                         : s.last_used_seq;
-                retired.push_back({after_seq, [old_image, old_views]() mutable {
+                retired.push_back({after_seq, [this, old_image, old_views, keep, key]() mutable {
                                        old_views->clear();
+                                       if (keep) {
+                                           KeepRetiredImage(key, std::move(*old_image));
+                                       }
                                        *old_image = vk::Image{};
                                    }});
             } else {

@@ -1020,7 +1020,10 @@ asks for the same image at another pool offset, which is another `Storage`. Unde
 `EnsureImage` first looks for a superseded target with the same create info that no texture names,
 no bindless slot holds, no unfinished submission uses and that has been idle for 16 presents, and
 moves its `VkImage` to the new storage (`TakeSupersededImage`): no allocation, no destroy and no
-second copy in memory. The candidates are listed again every 4 presents. Superseded targets the
+second copy in memory. The candidates are listed again every 4 presents. An image that still had
+views or a bindless slot at its release becomes a spare only after every submission up to the
+release has completed and its views are gone (`KeepRetiredImage`), within the same limits and not
+when the last pass found usage over the budget. Superseded targets the
 trim releases become spares too, except while usage is over the budget; under pressure one may take
 a quarter of the spare budget (at most 16 of 64 MiB), other images 1/32. New contents start
 undefined either way.

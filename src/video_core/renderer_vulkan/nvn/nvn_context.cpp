@@ -3365,10 +3365,10 @@ std::string Context::DescribeState() const {
         impl->stats.device_peak_bytes.exchange(0, std::memory_order_relaxed) >> 20);
     text += fmt::format(
         " image_reuse(allocated/recycled/taken_over={}/{}/{} freed(over_limit/too_large)={}/{} "
-        "spares_MiB={})",
+        "spares_MiB={} kept_after_retire={})",
         s.images_allocated.load(), s.storages_recycled.load(), s.storages_taken_over.load(),
         s.spare_images_freed.load(), s.images_too_large_to_spare.load(),
-        s.spare_image_bytes.load() >> 20);
+        s.spare_image_bytes.load() >> 20, s.images_kept_after_retire.load());
     text += fmt::format(" bc7_upgrades(done/dropped/MiB/gpu_ms)={}/{}/{}/{}",
                         impl->standin_upgrades.finished.load(),
                         impl->standin_upgrades.dropped.load(),

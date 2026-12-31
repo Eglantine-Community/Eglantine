@@ -977,6 +977,7 @@ struct Context::Impl {
         std::atomic<u64> images_allocated{};
         std::atomic<u64> spare_images_freed{};
         std::atomic<u64> images_too_large_to_spare{};
+        std::atomic<u64> images_kept_after_retire{};
         std::atomic<u64> spare_image_bytes{};
         std::atomic<u64> targets_new_shape{};
         std::atomic<u64> targets_new_place{};
@@ -1465,6 +1466,7 @@ struct Context::Impl {
     RecycledImages recycled_images;
     std::map<ImageRecycleKey, std::deque<RecycledImages::iterator>> image_recycle_pool;
     u64 image_recycle_bytes{};
+    u64 retired_spare_capacity{StorageTrimPlan::FULL_RECYCLE_BUDGET};
     static constexpr VkImageUsageFlags TARGET_USAGE =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     std::map<ImageRecycleKey, std::vector<std::weak_ptr<Storage>>> superseded_images;
@@ -1908,7 +1910,14 @@ struct Context::Impl {
     [[nodiscard]] ImageRecycleKey RecycleKeyOf(const Storage& s) const;
     void RemoveStorageSpan(const Storage& s);
     void NoteNewTarget(const Storage& s);
+    [[nodiscard]] static constexpr u64 SpareImageLimit(bool target, u64 capacity) {
+        return capacity >= StorageTrimPlan::FULL_RECYCLE_BUDGET ? capacity / 2
+               : target                                         ? capacity / 4
+                                                                : capacity / 32;
+    }
     void RecycleImage(Storage& s, u64 capacity);
+    void KeepRetiredImage(const ImageRecycleKey& key, vk::Image image);
+    void KeepSpareImage(const ImageRecycleKey& key, vk::Image image, u64 bytes, u64 capacity);
     void TrimRecycledImages(u64 capacity, u64 presents);
     void ClearRecycledImages();
     bool EnsureImage(Storage& s);

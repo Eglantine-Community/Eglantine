@@ -5827,6 +5827,33 @@ TEST_CASE("NVN storage trim releases dead targets and keeps up with their creati
             REQUIRE(impl.EnsureImage(*old));
             CHECK_FALSE(old->released_superseded);
         }
+        SECTION("gives its image away once the submissions that may sample it are done") {
+            const Nvn::StorageTrimPlan soft{.pressure = true, .recycle_budget = 64_MiB};
+            impl.retired_spare_capacity = GENERATE(u64{0}, 64_MiB);
+            const u64 spares = impl.retired_spare_capacity != 0 ? 1 : 0;
+            const VkImage image = *old->image;
+            impl.TrimResidentImages(soft, true, 12);
+            impl.completed_seq.store(12);
+            impl.TrimResidentImages(soft, true, 14);
+            REQUIRE_FALSE(old->image);
+            REQUIRE(impl.retired.size() == 1);
+            CHECK(impl.recycled_images.empty());
+            impl.completed_seq.store(13);
+            impl.RetireCompleted();
+            CHECK(impl.recycled_images.empty());
+            impl.completed_seq.store(14);
+            impl.RetireCompleted();
+            CHECK(impl.retired.empty());
+            REQUIRE(impl.recycled_images.size() == spares);
+            CHECK(impl.stats.images_kept_after_retire.load() == spares);
+            if (spares != 0) {
+                REQUIRE(impl.EnsureImage(*old));
+                CHECK(*old->image == image);
+                CHECK(old->current_layout == VK_IMAGE_LAYOUT_UNDEFINED);
+                CHECK_FALSE(old->contents_valid);
+                CHECK(impl.image_recycle_bytes == 0);
+            }
+        }
         SECTION("a completed bindless read is rechecked before the next scan range") {
             impl.TrimResidentImages(hard, true, 12);
             REQUIRE(impl.trim_superseded_pending);
