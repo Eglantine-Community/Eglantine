@@ -216,6 +216,7 @@ let
     [
       ffmpeg-headless
       openssl
+      libssh2
       qt6.qtbase
       sdl3Pinned
     ]
