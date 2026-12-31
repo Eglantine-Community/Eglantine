@@ -1040,8 +1040,11 @@ views or a bindless slot at its release becomes a spare only after every submiss
 release has completed and its views are gone (`KeepRetiredImage`), within the same limits and not
 when the last pass found usage over the budget. Superseded targets the
 trim releases become spares too, except while usage is over the budget; under pressure one may take
-a quarter of the spare budget (at most 16 of 64 MiB), other images 1/32. New contents start
-undefined either way.
+a quarter of the spare budget (at most 16 of 64 MiB), other images 1/32. While the cache is over its
+own limit and usage is below the budget, the spare budget under pressure is 1/32 of the device
+budget instead (at most 1/8 of the cache limit and 512 MiB): the game is then re-creating targets,
+mostly in shapes just released. From 256 MiB on, one image may take half of it, as without pressure.
+New contents start undefined either way.
 
 **Spilled render targets.** A render target that VMA placed in host memory while the budget was
 full is copied to a new device-local image at its next use as an attachment, once usage is below

@@ -308,6 +308,21 @@ TEST_CASE("NVN storage trim bounds the working set without flushing it on hard p
     CHECK(small.working_set_target <= small.target + 32_MiB);
 }
 
+TEST_CASE("NVN storage trim keeps more spares while the cache is over its limit",
+          "[nvn][nvn-storage-pressure]") {
+    const auto spares = [](u64 cache, u64 cache_budget, u64 device_budget, u64 used) {
+        return Nvn::PlanStorageTrim(cache, cache_budget, device_budget,
+                                    Nvn::MeasureStoragePressure(device_budget, used, 0))
+            .recycle_budget;
+    };
+    CHECK(spares(5_GiB, 4_GiB, 10_GiB, 9_GiB) == 320_MiB);
+    CHECK(spares(4_GiB, 4_GiB, 10_GiB, 9_GiB) == 64_MiB);
+    CHECK(spares(5_GiB, 4_GiB, 10_GiB, 11_GiB) == 64_MiB);
+    CHECK(spares(5_GiB, 4_GiB, 10_GiB, 5_GiB) == Nvn::StorageTrimPlan::FULL_RECYCLE_BUDGET);
+    CHECK(spares(2_GiB, 1_GiB, 4_GiB, 3840_MiB) == 128_MiB);
+    CHECK(spares(20_GiB, 16_GiB, 32_GiB, 30_GiB) == 512_MiB);
+}
+
 TEST_CASE("NVN storage trim sizes its dead target quota by the targets created",
           "[nvn][nvn-storage-pressure]") {
     using Plan = Nvn::StorageTrimPlan;
