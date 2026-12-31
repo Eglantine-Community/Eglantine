@@ -205,7 +205,8 @@ class ProofFileTest(unittest.TestCase):
     def test_rejected(self):
         for change in ({"bug": " "}, {"sides": {"fixed": {}}}, {"detector": {"metric": "log"}},
                        {"detector": {"metric": "stripes"}}, {"detector": {"metric": "stripes", "below": 1}},
-                       {"detector": {"metric": "difference", "above": 0.1}}):
+                       {"detector": {"metric": "difference", "above": 0.1}},
+                       {"detector": {"metric": "tint", "above": 0.1}}):
             with self.subTest(change), self.assertRaises(ValueError):
                 self.load(**change)
 
@@ -255,7 +256,7 @@ class ObserveLedgerTest(unittest.TestCase):
                 adapter.emulator.close()
                 args = argparse.Namespace(
                     proof=proof, side="broken", gpu="G", driver="D", label=None,
-                    output=output, server=f"127.0.0.1:{fake.port}", frames=1,
+                    output=output, server=f"127.0.0.1:{fake.port}", frames=1, interval=0,
                     frame_check=folder / "frame-check", allow_changes=None)
                 with self.assertRaises(ValueError) as caught:
                     prove_fix.command_observe(args)
@@ -269,9 +270,9 @@ class ObserveLedgerTest(unittest.TestCase):
                     "import sys\n"
                     "sep = chr(9)\n"
                     "print(sep.join(['path', 'dark', 'stripes', 'seam', 'flicker', 'jump', "
-                    "'difference']))\n"
+                    "'difference', 'tint']))\n"
                     "for image in sys.argv[1:]:\n"
-                    "    print(sep.join([image, '0', '0', '0', '0', '0', '0']))\n",
+                    "    print(sep.join([image, '0', '0', '0', '0', '0', '0', '0']))\n",
                     encoding="utf-8")
                 frame_check.chmod(0o755)
                 args.frame_check = frame_check

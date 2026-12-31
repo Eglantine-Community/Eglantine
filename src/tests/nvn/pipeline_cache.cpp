@@ -36,6 +36,7 @@
 #include "common/game_presets.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/frontend/emu_window.h"
 #include "tests/temp_path.h"
 #include "video_core/nvn/state_layouts.h"
@@ -6271,6 +6272,51 @@ TEST_CASE("GPL: background optimization waits for gpl_optimize_after_presents", 
     REQUIRE(cache.Stats().gpl_optimized == 1);
     REQUIRE(pipeline->optimized_handle.load() != VK_NULL_HANDLE);
     REQUIRE(pipeline->Handle() == *pipeline->optimized);
+}
+
+TEST_CASE("GPL: Ocarina of Time keeps fast-linked pipelines unless optimization is enabled",
+          "[nvn]") {
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
+    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
+    }
+    auto& device = *vulkan->device;
+    if (!device.IsNvidia() && device.GetDriverID() != VK_DRIVER_ID_AMD_PROPRIETARY) {
+        SKIP("live optimization policy differs on this driver");
+    }
+    const char* previous = Common::Switch::Find("EDEN_NX2_NVN_GPL_OPTIMIZE");
+    const std::optional<std::string> saved =
+        previous ? std::optional<std::string>{previous} : std::nullopt;
+    SCOPE_EXIT {
+        Common::Switch::Set("EDEN_NX2_NVN_GPL_OPTIMIZE",
+                            saved ? std::optional<std::string_view>{*saved} : std::nullopt);
+    };
+    Common::Switch::Set("EDEN_NX2_NVN_GPL_OPTIMIZE", std::nullopt);
+    const TestProgram vertex = MakeAddProgram(0, 16);
+    const TestProgram fragment = MakeTexturedFragment();
+    FreezableOracle oracle;
+    const GraphicsRequest request = MakeGraphicsRequest(vertex, fragment, &oracle);
+    const auto check = [&](bool enabled) {
+        PipelineCacheOptions options = GplOptions();
+        options.title_id = Settings::OcarinaOfTimeProgramId;
+        options.gpl_optimize_after_presents = 2;
+        PipelineCache cache{device, options};
+        bool not_ready = false;
+        REQUIRE(cache.GetGraphics(request, &not_ready) == nullptr);
+        REQUIRE(not_ready);
+        cache.Flush();
+        const auto pipeline = cache.GetGraphics(request, &not_ready);
+        REQUIRE(pipeline != nullptr);
+        REQUIRE(pipeline->fast_linked);
+        cache.OnPresent();
+        REQUIRE(cache.GetGraphics(request, &not_ready) == pipeline);
+        cache.Flush();
+        CHECK(cache.Stats().gpl_optimized == (enabled ? 1u : 0u));
+        CHECK((pipeline->optimized_handle.load() != VK_NULL_HANDLE) == enabled);
+    };
+    check(false);
+    Common::Switch::Set("EDEN_NX2_NVN_GPL_OPTIMIZE", "1");
+    check(true);
 }
 
 TEST_CASE("dedup_dynamic_state: dynamic states and unread vertex inputs share one pipeline",

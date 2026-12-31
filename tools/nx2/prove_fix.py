@@ -38,7 +38,8 @@ Emulator = debug_mcp.Emulator
 EmulatorError = debug_mcp.EmulatorError
 
 ROOT = HERE.parents[1]
-IMAGE_METRICS = ("dark", "stripes", "seam", "flicker", "jump", "difference")
+IMAGE_METRICS = ("dark", "stripes", "seam", "flicker", "jump", "difference", "tint")
+REFERENCE_METRICS = ("difference", "tint")
 SEQUENCE_METRICS = ("flicker", "jump")
 METRICS = (*IMAGE_METRICS, "fps", "stops", "boot_seconds")
 SIDES = ("broken", "fixed")
@@ -74,7 +75,7 @@ def load_proof(path, need_reference=True):
     frames = detector.get("frames", 1)
     require(type(detector.get("capture", frames)) is int and detector.get("capture", frames) >= frames,
             "capture must be an integer of at least frames")
-    require(metric != "difference" or detector.get("reference"), "difference needs a reference image")
+    require(metric not in REFERENCE_METRICS or detector.get("reference"), f"{metric} needs a reference image")
     if "reference" in detector:
         reference = (path.parent / Path(os.path.expandvars(detector["reference"])).expanduser()).resolve()
         require(reference.is_file() or not need_reference, f"missing reference image: {reference}")
@@ -541,6 +542,7 @@ def command_observe(args):
     run["machine"] = {**machine_of(""), "gpu": args.gpu, "driver": args.driver}
     images = []
     for index in range(args.frames):
+        time.sleep(args.interval if index else 0)
         png = client.call("screenshot", {"height": 720, "timeout_s": 10}, 40)["png_base64"]
         images.append(out / f"frame-{index:03d}.png")
         images[-1].write_bytes(base64.b64decode(png))
@@ -623,6 +625,8 @@ def main():
     observe.add_argument("--output", type=Path, required=True)
     observe.add_argument("--server", default="127.0.0.1:6545")
     observe.add_argument("--frames", type=int, default=20)
+    observe.add_argument("--interval", type=float, default=0,
+                         help="seconds between screenshots, when a steady stream of them hides the bug")
     observe.add_argument("--allow-changes", metavar="REASON",
                          help="record evidence despite unrestored live debug changes, recording "
                               "this reason in results.json")

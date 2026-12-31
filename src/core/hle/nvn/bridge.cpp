@@ -1019,22 +1019,23 @@ Bridge* Bridge::ScalarCandidate(u32 svc) {
 }
 
 Bridge* Bridge::FastCandidate(u32 svc) {
-    if (Bridge* const bridge = ScalarCandidate(svc)) {
-        return bridge;
-    }
     if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount) {
         return nullptr;
     }
     Bridge* const bridge = InstancePointer().load(std::memory_order_acquire);
-    if (!bridge || !bridge->IsActive() || bridge->count_calls ||
-        !bridge->slots[svc - Thunk::SvcBase].direct_candidate.load(std::memory_order_acquire)) {
+    if (!bridge || !bridge->IsActive() || bridge->count_calls) {
+        return nullptr;
+    }
+    const Slot& slot = bridge->slots[svc - Thunk::SvcBase];
+    if (!slot.scalar_candidate.load(std::memory_order_acquire) &&
+        !slot.direct_candidate.load(std::memory_order_acquire)) {
         return nullptr;
     }
     return bridge;
 }
 
 bool Bridge::TryHandleScalar(Core::System& system, const void* process, u32 svc, u64 pc,
-                             u64& x0, const std::array<u64, 4>& values) {
+                             u64& x0, const std::array<u64, 6>& values) {
     auto* const recorder = Hle::Runtime::Instance().ReadyScalarRecorder(system);
     return recorder && TryDispatchScalar(process, svc, pc, *recorder, x0, values,
                                           system.Kernel().GetCurrentHostThreadID());
@@ -1042,7 +1043,7 @@ bool Bridge::TryHandleScalar(Core::System& system, const void* process, u32 svc,
 
 bool Bridge::TryDispatchScalar(const void* process, u32 svc, u64 pc,
                                VideoCommon::Nvn::Recorder& recorder, u64& x0,
-                               const std::array<u64, 4>& values, u32 core) {
+                               const std::array<u64, 6>& values, u32 core) {
     if (core >= scalar_cores.size() || svc < Thunk::SvcBase ||
         svc >= Thunk::SvcBase + Thunk::SlotCount || hle_state.load(std::memory_order_acquire) != 1) {
         return false;

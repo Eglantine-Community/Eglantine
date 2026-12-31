@@ -57,6 +57,7 @@
 #include "core/arm/scarletnx/scarletnx_dispatch_cache.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
+#include "core/arm/scarletnx/scarletnx_x64_atomic.h"
 #include "core/arm/scarletnx/scarletnx_x64_store.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -801,6 +802,192 @@ TEST_CASE("ScarletNX decodes x86-64 cached stores", "[scarletnx][fastmem]") {
     CHECK_FALSE(decode({0xc7, 0x0c, 0x0c, 0, 0, 0, 0}, 0x1020));
     regs[4] = Arena + 0xff8;
     CHECK_FALSE(decode({0x0f, 0x29, 0x04, 0x0c}, 0xff8));
+}
+
+TEST_CASE("ScarletNX decodes x86-64 atomics on cached pages", "[scarletnx][fastmem]") {
+    using Core::ScarletNxX64::Atomic;
+    using Core::ScarletNxX64::DecodeAtomic;
+    using Operation = Atomic::Operation;
+    constexpr u64 Arena = 0x100000000ULL;
+    std::array<u64, 16> regs{};
+    regs[10] = Arena;
+    regs[6] = 0x1880;
+    Atomic atomic;
+    const auto decode = [&](std::initializer_list<u8> bytes, u64 fault = 0x1880) {
+        std::array<u8, 16> buffer{};
+        std::copy(bytes.begin(), bytes.end(), buffer.begin());
+        return DecodeAtomic(buffer.data(), regs, Arena, fault, 4096, atomic);
+    };
+
+    REQUIRE(decode({0xf0, 0x41, 0x0f, 0xb1, 0x14, 0x32}));
+    CHECK(atomic.operation == Operation::CompareExchange);
+    CHECK(atomic.address == 0x1880);
+    CHECK(atomic.size == 4);
+    CHECK(atomic.length == 6);
+    CHECK(atomic.index == 2);
+
+    REQUIRE(decode({0xf0, 0x49, 0x0f, 0xb1, 0x0c, 0x32}));
+    CHECK(atomic.size == 8);
+    CHECK(atomic.index == 1);
+    REQUIRE(decode({0x66, 0xf0, 0x41, 0x0f, 0xb1, 0x14, 0x32}));
+    CHECK(atomic.size == 2);
+    CHECK(atomic.length == 7);
+    REQUIRE(decode({0xf0, 0x66, 0x41, 0x0f, 0xb1, 0x14, 0x32}));
+    CHECK(atomic.size == 2);
+    REQUIRE(decode({0xf0, 0x41, 0x0f, 0xb0, 0x14, 0x32}));
+    CHECK(atomic.size == 1);
+
+    REQUIRE(decode({0xf0, 0x49, 0x0f, 0xc1, 0x04, 0x32}));
+    CHECK(atomic.operation == Operation::ExchangeAdd);
+    CHECK(atomic.size == 8);
+    CHECK(atomic.index == 0);
+    REQUIRE(decode({0x41, 0x87, 0x04, 0x32}));
+    CHECK(atomic.operation == Operation::Exchange);
+    CHECK(atomic.size == 4);
+    CHECK(atomic.length == 4);
+    REQUIRE(decode({0x41, 0x86, 0x04, 0x32}));
+    CHECK(atomic.size == 1);
+    REQUIRE(decode({0xf0, 0x49, 0x0f, 0xc7, 0x0c, 0x32}));
+    CHECK(atomic.operation == Operation::CompareExchangePair);
+    CHECK(atomic.size == 16);
+
+    CHECK_FALSE(decode({0xf0, 0x41, 0x0f, 0xb1, 0x14, 0x32}, 0x1884));
+    CHECK_FALSE(decode({0xf0, 0x41, 0x0f, 0xc7, 0x0c, 0x32}));
+    CHECK_FALSE(decode({0xf0, 0x49, 0x0f, 0xc7, 0x14, 0x32}));
+    CHECK_FALSE(decode({0x41, 0x0f, 0xb1, 0x14, 0x32}));
+    CHECK_FALSE(decode({0x41, 0x89, 0x14, 0x32}));
+    CHECK_FALSE(decode({0x41, 0x87, 0xc2}));
+    regs[6] = 0x1ffe;
+    CHECK_FALSE(decode({0xf0, 0x41, 0x0f, 0xb1, 0x14, 0x32}, 0x1ffe));
+}
+
+#if defined(ARCHITECTURE_x86_64) && defined(__GNUC__)
+TEST_CASE("ScarletNX completes atomics like the processor", "[scarletnx][fastmem]") {
+    using Core::ScarletNxX64::Atomic;
+    using Core::ScarletNxX64::AtomicValue;
+    using Core::ScarletNxX64::CompleteAtomic;
+    using Operation = Atomic::Operation;
+    constexpr u64 ArithmeticFlags = 0x8d5;
+    constexpr std::array<u64, 12> Values{0,          1,          0x7f,       0x80,
+                                         0xff,       0x7fff,     0x8000,     0x7fffffff,
+                                         0x80000000, 0xffffffff, 0x8000000000000000, ~u64{0}};
+    struct State {
+        u64 rax;
+        u64 rdx;
+        u64 flags;
+        alignas(16) std::array<u64, 2> memory;
+        bool operator==(const State&) const = default;
+    };
+#define RUN_ATOMIC(instruction)                                                                    \
+    [](State& s) {                                                                                 \
+        asm volatile("leaq -128(%%rsp), %%rsp\n\tpushq %[flags]\n\tpopfq\n\t" instruction           \
+                     "\n\tpushfq\n\tpopq %[flags]\n\tleaq 128(%%rsp), %%rsp"                       \
+                     : "+a"(s.rax), "+d"(s.rdx), [flags] "+r"(s.flags), "+m"(s.memory)             \
+                     : "S"(s.memory.data()), "b"(0x1111222233334444ULL), "c"(0x5555666677778888ULL) \
+                     : "cc", "memory");                                                            \
+    }
+    struct Case {
+        Operation operation;
+        std::size_t size;
+        void (*native)(State&);
+    };
+    const std::array cases{
+        Case{Operation::CompareExchange, 1, RUN_ATOMIC("lock cmpxchgb %%dl, (%%rsi)")},
+        Case{Operation::CompareExchange, 2, RUN_ATOMIC("lock cmpxchgw %%dx, (%%rsi)")},
+        Case{Operation::CompareExchange, 4, RUN_ATOMIC("lock cmpxchgl %%edx, (%%rsi)")},
+        Case{Operation::CompareExchange, 8, RUN_ATOMIC("lock cmpxchgq %%rdx, (%%rsi)")},
+        Case{Operation::ExchangeAdd, 1, RUN_ATOMIC("lock xaddb %%dl, (%%rsi)")},
+        Case{Operation::ExchangeAdd, 2, RUN_ATOMIC("lock xaddw %%dx, (%%rsi)")},
+        Case{Operation::ExchangeAdd, 4, RUN_ATOMIC("lock xaddl %%edx, (%%rsi)")},
+        Case{Operation::ExchangeAdd, 8, RUN_ATOMIC("lock xaddq %%rdx, (%%rsi)")},
+        Case{Operation::Exchange, 1, RUN_ATOMIC("xchgb %%dl, (%%rsi)")},
+        Case{Operation::Exchange, 2, RUN_ATOMIC("xchgw %%dx, (%%rsi)")},
+        Case{Operation::Exchange, 4, RUN_ATOMIC("xchgl %%edx, (%%rsi)")},
+        Case{Operation::Exchange, 8, RUN_ATOMIC("xchgq %%rdx, (%%rsi)")},
+        Case{Operation::CompareExchangePair, 16, RUN_ATOMIC("lock cmpxchg16b (%%rsi)")},
+    };
+#undef RUN_ATOMIC
+    for (const auto& test : cases) {
+        const Atomic atomic{.address = 0, .size = test.size, .length = 1,
+                            .operation = test.operation,
+                            .index = test.operation == Operation::CompareExchangePair ? 1u : 2u};
+        for (const u64 rax : Values) {
+            for (const u64 rdx : Values) {
+                for (const u64 stored : Values) {
+                    for (const u64 flags : {u64{0x202}, 0x202 | ArithmeticFlags}) {
+                        const State initial{rax, rdx, flags, {stored, 1}};
+                        State native = initial;
+                        test.native(native);
+                        native.flags &= ArithmeticFlags;
+
+                        State emulated = initial;
+                        std::array<u64, 16> regs{rax, 0x5555666677778888ULL, rdx,
+                                                 0x1111222233334444ULL};
+                        REQUIRE(CompleteAtomic(
+                            atomic, regs, emulated.flags,
+                            [&](AtomicValue& value) {
+                                std::memcpy(value.data(), emulated.memory.data(), test.size);
+                                return true;
+                            },
+                            [&](const AtomicValue& data, const AtomicValue& expected) {
+                                CHECK(std::memcmp(expected.data(), emulated.memory.data(),
+                                                  test.size) == 0);
+                                std::memcpy(emulated.memory.data(), data.data(), test.size);
+                                return true;
+                            }));
+                        emulated.rax = regs[0];
+                        emulated.rdx = regs[2];
+                        emulated.flags &= ArithmeticFlags;
+                        if (!(emulated == native)) {
+                            CAPTURE(static_cast<int>(test.operation), test.size, rax, rdx, stored,
+                                    flags, native.rax, emulated.rax, native.rdx, emulated.rdx,
+                                    native.flags, emulated.flags, native.memory, emulated.memory);
+                            FAIL("differs from the processor");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+#endif
+
+TEST_CASE("ScarletNX repeats an atomic that loses a race", "[scarletnx][fastmem]") {
+    using Core::ScarletNxX64::Atomic;
+    using Core::ScarletNxX64::AtomicValue;
+    using Core::ScarletNxX64::CompleteAtomic;
+    constexpr u64 Rounds = 20000;
+    std::atomic<u64> counter{};
+    const auto add = [&] {
+        const Atomic atomic{.size = 8, .operation = Atomic::Operation::ExchangeAdd, .index = 2};
+        for (u64 i = 0; i < Rounds; ++i) {
+            std::array<u64, 16> regs{};
+            regs[2] = 1;
+            u64 flags{};
+            (void)CompleteAtomic(
+                atomic, regs, flags,
+                [&](AtomicValue& value) {
+                    value[0] = counter.load();
+                    return true;
+                },
+                [&](const AtomicValue& data, const AtomicValue& expected) {
+                    u64 previous = expected[0];
+                    return counter.compare_exchange_strong(previous, data[0]);
+                });
+        }
+    };
+    std::vector<std::jthread> threads;
+    for (int i = 0; i < 4; ++i) {
+        threads.emplace_back(add);
+    }
+    threads.clear();
+    CHECK(counter.load() == Rounds * 4);
+
+    std::array<u64, 16> regs{};
+    u64 flags{};
+    CHECK_FALSE(CompleteAtomic(
+        Atomic{.size = 4}, regs, flags, [](AtomicValue&) { return false; },
+        [](const AtomicValue&, const AtomicValue&) { return true; }));
 }
 
 TEST_CASE("ScarletNX identifies unaligned stores faulting on the next page",
@@ -1623,6 +1810,60 @@ TEST_CASE("ScarletNX links direct calls within a batch and retires a changed cal
     }
     table.PublishModule(other.get());
     CHECK(snx_lookup(&cpu, callee) == snx_recompiled_function(other.get(), callee));
+}
+
+TEST_CASE("ScarletNX links direct calls within an AOT range batch and retires a changed callee",
+          "[scarletnx][local-links]") {
+    constexpr u64 entry = 0x104000;
+    constexpr u64 callee = entry + 20;
+    constexpr u64 return_pc = 0x1240000;
+    constexpr std::array<u32, 7> code{
+        0xaa1e03e9,
+        0x94000004,
+        0x91000400,
+        0xaa0903fe,
+        0xd65f03c0,
+        0x91000800,
+        0xd65f03c0,
+    };
+    const snx_code_range range{entry, code.data(), sizeof(code)};
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    const bool linked = GENERATE(false, true);
+    snx_recompiler_set_local_links(compiler.get(), linked);
+    using Module = std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)>;
+    Module module{snx_recompile_ranges(compiler.get(), &range, 1, &entry, 1),
+                  &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+    const auto caller = snx_recompiled_function(module.get(), entry);
+    REQUIRE(caller);
+    REQUIRE(snx_recompiled_function(module.get(), callee));
+
+    RtAPI rt{};
+    snx_runtime_defaults(&rt);
+    rt.miss = +[](CPU* cpu, u64) {
+        ++cpu->x[1];
+        cpu->pc = cpu->x[30];
+    };
+    CPU cpu{};
+    cpu.rt = &rt;
+    cpu.x[30] = return_pc;
+    caller(&cpu, entry);
+    CHECK(cpu.pc == return_pc);
+    CHECK(cpu.x[0] == (linked ? 3 : 1));
+    CHECK(cpu.x[1] == (linked ? 0 : 1));
+
+    if (linked) {
+        REQUIRE(snx_recompiled_invalidate(module.get(), callee, sizeof(u32), nullptr, nullptr) == 1);
+        cpu.x[0] = 7;
+        caller(&cpu, entry);
+        CHECK(cpu.pc == callee);
+        CHECK(cpu.x[0] == 7);
+    }
 }
 
 TEST_CASE("ScarletNX requires fastmem without reactive flushing", "[scarletnx][cpu-backend]") {

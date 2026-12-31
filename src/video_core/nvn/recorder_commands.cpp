@@ -684,7 +684,7 @@ bool Recorder::Impl::DrainBindings(CommandBufferObject& cb, bool fast) {
     return true;
 }
 
-bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::array<u64, 4>& args) {
+bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::array<u64, 6>& args) {
     if (command == ScalarCommand::None || cmd_va == 0) {
         return false;
     }

@@ -218,12 +218,9 @@ NvnThreadPinning PlanNvnThreadPinning(std::span<const LogicalProcessor> processo
         std::ranges::all_of(cores, [](const auto& core) { return core.second.size() == 2; })) {
         NvnThreadPinning shared;
         std::vector<u32> guests;
+        std::vector<u32> slow;
         std::vector<u32> slow_cores;
         for (const auto& cpu : processors) {
-            if (std::ranges::find(shared.replay, cpu.id) != shared.replay.end()) {
-                return {};
-            }
-            shared.replay.push_back(cpu.id);
             if (cpu.efficiency_class == fastest) {
                 guests.push_back(cpu.id);
             } else {
@@ -232,9 +229,11 @@ NvnThreadPinning PlanNvnThreadPinning(std::span<const LogicalProcessor> processo
                     return {};
                 }
                 slow_cores.push_back(cpu.core);
+                slow.push_back(cpu.id);
             }
         }
-        shared.encode = shared.replay;
+        shared.replay = slow;
+        shared.encode = slow;
         shared.guest.assign(NvnGuestCoreThreads, guests);
         return shared;
     }

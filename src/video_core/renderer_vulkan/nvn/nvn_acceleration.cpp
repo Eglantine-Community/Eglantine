@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "common/alignment.h"
+#include "common/common_types.h"
 #include "video_core/host_shaders/nvn_acceleration_instances_comp_spv.h"
 #include "video_core/host_shaders/nvn_acceleration_triangles_comp_spv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_acceleration.h"

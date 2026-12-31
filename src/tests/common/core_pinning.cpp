@@ -272,7 +272,7 @@ TEST_CASE("Four fast and four slow cores share fast cores across NVN guests",
     for (const auto& mask : nvn.guest) {
         CHECK(mask == std::vector<u32>{0, 1, 2, 3, 4, 5, 6, 7});
     }
-    CHECK(nvn.replay == std::vector<u32>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
+    CHECK(nvn.replay == std::vector<u32>{8, 9, 10, 11});
     CHECK(nvn.encode == nvn.replay);
     const Common::GpuThreadPinning plan = Common::PlanGpuThreadPinning(hybrid);
     CHECK(plan.front == std::vector<u32>{2, 3});
@@ -289,7 +289,7 @@ TEST_CASE("NVN shared performance cores require a complete hybrid cache domain",
     const auto plan = Common::PlanNvnThreadPinning(cpus);
     REQUIRE(plan.guest.size() == Common::NvnGuestCoreThreads);
     CHECK(plan.guest[0] == std::vector<u32>{12, 13, 14, 15, 16, 17, 18, 19});
-    CHECK(plan.encode == std::vector<u32>{8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19});
+    CHECK(plan.encode == std::vector<u32>{8, 9, 10, 11});
     SECTION("missing sibling") {
         cpus.pop_back();
     }
@@ -393,7 +393,7 @@ TEST_CASE("Only threads that inherited an NVN pin lose it", "[core_pinning]") {
             Common::SetCurrentThreadName("NvnEncode");
             const Common::NvnPinnedThread encode{Common::NvnPinnedThread::Encode};
             const auto mask = affinity(0);
-            late_encode = !equal(mask, process) && !equal(mask, pin);
+            late_encode = !equal(mask, process);
         }}.join();
         std::thread{[&] {
             inherited = equal(affinity(0), pin);

@@ -901,6 +901,10 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
             }
             pipeline = next;
         }
+        if (!pipeline->DeltaImagesCurrent()) {
+            ++fast_draw_stats.state_break_reasons[3];
+            return full(FullDraw::StateChanged);
+        }
     }
     if (draw.map_serial != gpu_memory->GetMapSerial()) {
         ++fast_draw_stats.breaks[static_cast<size_t>(FastDraw::Reason::Map)];
@@ -1094,10 +1098,11 @@ void RasterizerVulkan::ReportFastDraws() {
              own_rejects.empty() ? std::string{" none"} : own_rejects);
     LOG_INFO(Render_Vulkan,
              "Fast draw state breaks per second: {:.0f} old pipeline, {:.0f} no next, "
-             "{:.0f} handoff rejected",
+             "{:.0f} handoff rejected, {:.0f} outdated images",
              static_cast<double>(stats.state_break_reasons[0]) / seconds,
              static_cast<double>(stats.state_break_reasons[1]) / seconds,
-             static_cast<double>(stats.state_break_reasons[2]) / seconds);
+             static_cast<double>(stats.state_break_reasons[2]) / seconds,
+             static_cast<double>(stats.state_break_reasons[3]) / seconds);
     if (fast_draw_verify) {
         LOG_INFO(Render_Vulkan,
                  "Fast draw verify per second: {:.0f} checked, {:.0f} pipeline mismatches, {:.0f} "

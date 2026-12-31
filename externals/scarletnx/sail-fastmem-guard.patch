@@ -69,7 +69,7 @@ diff --git a/src/common/cpu/recompiler/snx_recompiler.h b/src/common/cpu/recompi
 --- a/src/common/cpu/recompiler/snx_recompiler.h
 +++ b/src/common/cpu/recompiler/snx_recompiler.h
 @@ -105,6 +105,9 @@
- /* With direct call hooks enabled, allow guarded links inside a snx_recompile_from batch.
+ /* With direct call hooks enabled, allow guarded links inside a recompiled batch.
     The caller must not install replacement functions inside the batch through CPU.disp. */
  SNX_RECOMPILER_API void snx_recompiler_set_local_links(struct snx_recompiler* r, int enabled);
 +/* Confine a guest address with CPU.fastmem_mask alone. The caller must own every host address from CPU.mem to
