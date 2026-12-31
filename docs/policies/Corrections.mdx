@@ -16,7 +16,7 @@ strengthen it.
 | A desktop UI source map must list individual relevant files with their roles and searchable UI text, not only page routes | `tools/ui_map.py` generates and checks the per-file index, including the staged pre-commit check; `tools/tests/test_ui_map.py` |
 | A smooth sidebar can still make game cards jump between rows | Track a card that wraps between rows when opening and closing each panel and when dragging its resize handle in both directions. During a drag the panel already matches its target width, so the grid also checks the drag state. |
 | Controller silhouettes and button positions must match the hardware from each angle | Compare single, paired and handheld views at Controls page size. Match the width of the plus, minus and shoulder buttons relative to the Joy-Con body across views. Check stick heights, rail orientation and click targets after switching models. |
-| Use the user's stated version-control workflow for the checkout | Use Git in this checkout as specified in `AGENTS.md`. Follow any newer explicit user instruction if the workflow changes. |
+| Use the user's stated version-control workflow for the checkout | The Git instruction in this repository's `AGENTS.md` takes precedence over inherited GitButler instructions. |
 | Keep swarm tooling public and use private GitHub resources for all shared coordination | `tools/swarm.py` checks tracker and Project visibility and restricts destinations. `tools/tests/test_swarm.py` checks public and external targets. |
 | Stay in the project's languages; no Java or other runtimes | `tools/stack-lint.py` in the hook and CI |
 | The library icon sizing checkbox must respond to clicks on its label | The library UI test clicks the label and verifies that it switches both ways. |
@@ -26,6 +26,7 @@ strengthen it.
 | A model must describe the current code | `tools/formal-coverage.py` in the hook and CI |
 | Release notes must cover major user-facing features, including controller support | Review the release diff and user documentation for major features before finalizing the changelog; this requires editorial judgment |
 | Test with the default debug knobs (0), never with others | `tools/nx2/benchmark.py` refuses other values, `tools/nx2/prove_fix.py` ignores leftovers; `tools/tests/test_prove_fix.py` |
+| Keep recursive searches out of mounted drives and game libraries unless the user explicitly authorizes a narrow directory | Use an exact path or an existing index to locate a game. Ask for its path if neither identifies it. The Codex filesystem search rule applies before any shell tool call. |
 | Lab runs must not stall the PC with disk writes | Captured frames go to memory and runs share one unpacked game: `tools/nx2/prove_fix.py`, `tools/nx2/benchmark.py` |
 | One utilization reading does not mean the GPU is busy | `nx2-lab-automation` skill |
 | Account for both RAM and swap changes when estimating a run's system-wide memory impact; distinguish that estimate from process ownership | Review before-and-after system measurements together and state their limits |
