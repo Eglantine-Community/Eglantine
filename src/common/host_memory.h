@@ -38,7 +38,7 @@ class HostMemory {
 public:
     static constexpr size_t BackingViewSize = size_t{64} << 20;
 
-    explicit HostMemory(size_t backing_size_, size_t virtual_size_);
+    explicit HostMemory(size_t backing_size_, size_t virtual_size_, u32 guard_bits_ = 0);
     ~HostMemory();
 
     HostMemory(const HostMemory& other) = delete;
@@ -103,6 +103,10 @@ public:
         return virtual_size;
     }
 
+    [[nodiscard]] u64 GuardMask() const noexcept {
+        return virtual_base && guard_bits != 0 ? (u64{1} << guard_bits) - 1 : 0;
+    }
+
     bool IsInVirtualRange(void* address) const noexcept {
         return address >= virtual_base && address < virtual_base + virtual_size;
     }
@@ -110,6 +114,7 @@ public:
 private:
     size_t backing_size{};
     size_t virtual_size{};
+    u32 guard_bits{};
 
 #if !(defined(__OPENORBIS__) || defined(__managarm__))
     class Impl;

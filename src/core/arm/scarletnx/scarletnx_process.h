@@ -133,6 +133,7 @@ private:
     System& m_system;
     Kernel::KProcess& m_process;
     u8* m_arena{};
+    u64 m_guard_mask{};
     const std::size_t m_compile_instruction_budget;
     std::vector<snx_recompiler*> m_recompilers;
     std::vector<snx_recompiler*> m_free_recompilers;
@@ -197,6 +198,7 @@ struct ScarletNxFaultScope {
     const Common::PageTable* page_table{};
     u8* arena{};
     u64 arena_size{};
+    u64 guarded_size{};
     ScarletNxFault fault{};
     ScarletNxFault last_attempt{};
     ScarletNxFaultAction action{};

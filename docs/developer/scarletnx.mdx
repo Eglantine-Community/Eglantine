@@ -189,10 +189,12 @@ the old environment variables. The full switch list and accepted values are in
 | `EDEN_SCARLETNX_DISK_CACHE` | Controls the persistent module cache and the AOT profile. Disabling it disables profile-guided batching too. |
 | `EDEN_SCARLETNX_UNIT_CACHE` | Enables the recompiler translation unit cache. |
 | `EDEN_SCARLETNX_INPROCESS_LOADER` | Selects the in-process delta loader on Linux x86-64 when the host W^X policy permits it. Forcing it on an unsafe host rejects compilation. |
+| `EDEN_SCARLETNX_FASTMEM_GUARD` | Confines guest addresses with one mask over a guarded reservation on Linux x86-64. `0` restores the mask and limit check. See [ADR 0059](../adr/0059-guarded-fastmem-reservation). |
 | `EDEN_SCARLETNX_FILE_RX` | Keeps module RX mappings file-backed and re-enables disk-backed RX with the in-process loader. |
 | `EDEN_SCARLETNX_PRUNE_HELPERS` | Drops unreachable runtime helpers from incremental modules. |
 
 Useful log lines are `Using ScarletNX for process` (backend selected), `ScarletNX
+fastmem address check` (one mask, or mask and limit), `ScarletNX
 AOT compiling`/`compiled` (module-load AOT), `ScarletNX profile` (profiling
 summaries), and the `ScarletNX: ...; using Dynarmic` warning (fallback reason).
 For a failed fault, `ReportMemoryFault` logs the guest address, host PC, access
@@ -267,6 +269,10 @@ workflow and [Local checks](./local-checks.mdx) for the optional host tools.
   `EDEN_NX2_READ_TRAPS` unset.
 - Only the application process runs on ScarletNX; applet processes stay on
   Dynarmic. The 64-bit fastmem arena is confined to 39 bits.
+- On Linux x86-64 the arena is followed by an inaccessible reservation up to 46
+  bits, and generated code only masks an address to 46 bits. Tools that show
+  virtual size report about 64 TiB. Addresses that differ only in bits 46 and 47
+  refer to the same guest memory; every other address outside the arena faults.
 - The in-process ELF loader is limited to Linux x86-64; Windows uses its COFF
   loader. Linux ARM64 needs 4 KiB pages for normal fastmem.
 - A pinned ScarletNX update or patch change can change `SNX_ABI`; rebuild the

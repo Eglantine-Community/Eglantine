@@ -150,7 +150,9 @@ static void ForEachBackingView(size_t offset, size_t length, F&& fn) {
 
 class HostMemory::Impl {
 public:
-    explicit Impl(size_t backing_size_, size_t virtual_size_)
+    static constexpr u32 guard_bits = 0;
+
+    explicit Impl(size_t backing_size_, size_t virtual_size_, u32)
         : backing_size{backing_size_}
         , virtual_size{virtual_size_}
         , process{GetCurrentProcess()}
@@ -542,9 +544,10 @@ static int shm_open_anon(int flags, mode_t mode) {
 
 class HostMemory::Impl {
 public:
-    explicit Impl(size_t backing_size_, size_t virtual_size_)
+    explicit Impl(size_t backing_size_, size_t virtual_size_, u32 guard_bits_)
         : backing_size{backing_size_}
         , virtual_size{virtual_size_}
+        , guard_bits{guard_bits_}
     {}
 
 #ifdef __linux__
@@ -625,7 +628,12 @@ public:
             return false;
         }
 
-        virtual_base = virtual_map_base = static_cast<u8*>(ChooseVirtualBase(virtual_size));
+        virtual_base = virtual_map_base = static_cast<u8*>(ReserveGuarded());
+        if (virtual_base == MAP_FAILED) {
+            guard_bits = 0;
+            virtual_base = virtual_map_base =
+                static_cast<u8*>(ChooseVirtualBase(virtual_size));
+        }
         if (virtual_base == MAP_FAILED) {
             LOG_CRITICAL(HW_Memory, "mmap failed: {}", strerror(errno));
             return false;
@@ -705,6 +713,7 @@ public:
 
     const size_t backing_size;
     const size_t virtual_size;
+    u32 guard_bits;
 
     u8* backing_base{reinterpret_cast<u8*>(MAP_FAILED)};
     u8* virtual_base{reinterpret_cast<u8*>(MAP_FAILED)};
@@ -713,7 +722,7 @@ public:
 private:
     void Release() {
         if (virtual_map_base != MAP_FAILED) {
-            int ret = munmap(virtual_map_base, virtual_size);
+            int ret = munmap(virtual_map_base, guard_bits != 0 ? GuardedSize() : virtual_size);
             ASSERT_MSG(ret == 0, "munmap failed: {}", strerror(errno));
         }
 
@@ -726,6 +735,40 @@ private:
             int ret = close(fd);
             ASSERT_MSG(ret == 0, "close failed: {}", strerror(errno));
         }
+    }
+
+    [[nodiscard]] size_t GuardedSize() const noexcept {
+        return (size_t{1} << guard_bits) + HugePageSize;
+    }
+
+    void* ReserveGuarded() const {
+        const size_t arena_size = virtual_size - HugePageSize;
+        if (guard_bits == 0 || arena_size > size_t{1} << guard_bits) {
+            return MAP_FAILED;
+        }
+        constexpr int Flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+        const size_t guarded_size = GuardedSize();
+        void* const pointer =
+            mmap(nullptr, guarded_size + HugePageSize, PROT_NONE, Flags, -1, 0);
+        if (pointer == MAP_FAILED) {
+            LOG_WARNING(HW_Memory, "Cannot reserve a {}-bit guest address guard: {}", guard_bits,
+                        strerror(errno));
+            return MAP_FAILED;
+        }
+        u8* const begin = static_cast<u8*>(pointer);
+        u8* const base = reinterpret_cast<u8*>(AlignUp(uintptr_t(begin), HugePageSize));
+        if (base != begin) {
+            munmap(begin, base - begin);
+        }
+        if (const size_t tail = HugePageSize - (base - begin); tail != 0) {
+            munmap(base + guarded_size, tail);
+        }
+        if (mmap(base, arena_size, PROT_READ | PROT_WRITE, Flags | MAP_FIXED, -1, 0) ==
+            MAP_FAILED) {
+            munmap(base, guarded_size);
+            return MAP_FAILED;
+        }
+        return base;
     }
 
     void AdjustMap(size_t* virtual_offset, size_t* length) {
@@ -761,7 +804,7 @@ public:
     bool dirty{false};
 };
 
-HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
+HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_, [[maybe_unused]] u32 guard_bits_)
     : backing_size(backing_size_)
     , virtual_size(virtual_size_)
     , num_granules(Common::DivCeil(backing_size_, size_t{1} << GranuleShift))
@@ -773,8 +816,9 @@ HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
     backing_base = static_cast<u8*>(mmap(nullptr, backing_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     virtual_base = nullptr;
 #else
-    impl = std::make_unique<HostMemory::Impl>(AlignUp(backing_size, PageAlignment), AlignUp(virtual_size, PageAlignment) + HugePageSize);
+    impl = std::make_unique<HostMemory::Impl>(AlignUp(backing_size, PageAlignment), AlignUp(virtual_size, PageAlignment) + HugePageSize, guard_bits_);
     if (impl->Init()) {
+        guard_bits = impl->guard_bits;
         backing_base = impl->backing_base;
         virtual_base = impl->virtual_base;
         if (virtual_base) {
@@ -1240,6 +1284,7 @@ void HostMemory::EnableDirectMappedAddress() {
 #if !(defined(__OPENORBIS__) || defined(__managarm__))
     if (impl) {
         impl->EnableDirectMappedAddress();
+        guard_bits = 0;
         virtual_size += reinterpret_cast<uintptr_t>(virtual_base);
     }
 #endif
