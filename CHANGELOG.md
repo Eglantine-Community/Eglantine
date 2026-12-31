@@ -23,6 +23,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   thread get their own CPU core. It stays off by default and needs eight fast cores that share a
   cache. On a Linux CPU with two six-core halves, such as a Ryzen 9 5900X, it keeps game cores and
   emulated GPU threads on separate halves.
+- NVN scaled texture copies without filtering pick the right pixel when a destination pixel falls on
+  the edge between two source pixels. Some AMD cards picked its neighbour.
 - With ScarletNX and the system overlay on, Linux no longer writes an "Unhandled SIGSEGV" line for
   every tracked memory write.
 
