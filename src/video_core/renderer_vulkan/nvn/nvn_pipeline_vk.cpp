@@ -547,7 +547,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             CreateLayoutObjects(pipeline->descriptors, false, push_stages, emulated_mesh);
         std::optional<VkPrimitiveTopology> emulated_topology;
         if (emulated_mesh) {
-            auto& emulation = pipeline->mesh_emulation.emplace();
+            auto& emulation = pipeline->mesh_emulation.emplace(GraphicsPipeline::MeshEmulation{});
             emulation.has_task = emulated_mesh->has_task;
             emulation.output_binding = emulated_mesh->output_binding;
             emulation.payload_stride = emulated_mesh->payload_stride;

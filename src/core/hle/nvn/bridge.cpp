@@ -1019,15 +1019,16 @@ Bridge* Bridge::ScalarCandidate(u32 svc) {
 }
 
 Bridge* Bridge::FastCandidate(u32 svc) {
-    if (Bridge* const bridge = ScalarCandidate(svc)) {
-        return bridge;
-    }
     if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount) {
         return nullptr;
     }
     Bridge* const bridge = InstancePointer().load(std::memory_order_acquire);
-    if (!bridge || !bridge->IsActive() || bridge->count_calls ||
-        !bridge->slots[svc - Thunk::SvcBase].direct_candidate.load(std::memory_order_acquire)) {
+    if (!bridge || !bridge->IsActive() || bridge->count_calls) {
+        return nullptr;
+    }
+    const Slot& slot = bridge->slots[svc - Thunk::SvcBase];
+    if (!slot.scalar_candidate.load(std::memory_order_acquire) &&
+        !slot.direct_candidate.load(std::memory_order_acquire)) {
         return nullptr;
     }
     return bridge;

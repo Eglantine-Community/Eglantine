@@ -364,10 +364,10 @@ screens, otherwise one at a time with a pause of at most 100 ms after each. A pi
 minute for this while programs that the game created are still to be prepared, unless the GPU is busy
 for more than 60% of the time.
 
-On NVIDIA and AMD's proprietary Vulkan driver, Mario Kart World keeps fast-linked graphics
-pipelines during play to leave driver time for required builds. Set
+On NVIDIA and AMD's proprietary Vulkan driver, Ocarina of Time and Mario Kart World keep
+fast-linked graphics pipelines during play to leave driver time for required builds. Set
 `--set EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional whole-pipeline optimization
-during play.
+during play. Setting it to `0` disables live optimization for other titles on those drivers.
 
 On the NVN (VTX-HLE) path, every game follows the same rules on GPUs with up to 8 GiB of video
 memory. Eglantine keeps some memory free for render targets, sizes its image cache by what the
@@ -452,7 +452,7 @@ The following NX2 switches are verified in the current source. Use **Open nx2_sw
 | `--set EDEN_NX2_NVN_QUEUE_FINISH_PROGRESS=0` | Makes NVN `QueueFinish` wait for the global completion order even when its queue-local marker has completed. This is useful when comparing how a parked submission affects another queue. |
 | `--set EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` | Disables reuse of released NVN command recording storage. By default, the recorder can retain up to 16 MiB of idle storage for subsequent recordings. |
 | `--set EDEN_NX2_FENCE_BATCH=1` | Recommended batching of GPU fence releases to smooth frame times. |
-| `EDEN_NX2_IDLE_SPIN_US` | How long an idle guest CPU core polls before sleeping, in microseconds. Outside Android the Switch 2 default is 100, or 20 for Mario Kart World with its dynamic FPS patch on the emulated GPU. Android defaults to 0. |
+| `EDEN_NX2_IDLE_SPIN_US` | How long an idle guest CPU core polls before sleeping, in microseconds. Outside Android the Switch 2 default is 100, or 20 for Ocarina of Time on VTX-HLE and Mario Kart World with its dynamic FPS patch on the emulated GPU. Android defaults to 0. |
 | `EDEN_NX2_FRAMES_AHEAD` | Values starting with `1` wait for the previous frame's fence, so the game can prepare the next frame while the GPU finishes the current one. If the previous frame is still on the GPU, the present also waits for the current frame. Other explicit values, including `0` and `2`, select the current frame. When unset, Hyrule Warriors: Age of Imprisonment and Xenoblade Chronicles 2 default to `1`. Donkey Kong Bananza, Ocarina of Time, Splatoon Raiders, and Pokémon Legends: Z-A default to `0` because running ahead can expose stale data. Other titles wait for the current frame unless a suspended GPU channel needs the game to proceed. |
 | `EDEN_NX2_TC_EXPECTED_MIB` and `EDEN_NX2_TC_CRITICAL_MIB` | Texture-cache memory thresholds in MiB. Raising thresholds may help with eviction under VRAM pressure, but can worsen out-of-memory problems. Adjust cautiously and only when investigating memory pressure. |
 | `--set EDEN_NX2_TC_BURST_RESERVE_MIB=<MiB>` | Extra texture-cache headroom for scene changes in MiB. Defaults to 1024 when the driver's texture budget is at least 8 GiB and 0 on smaller budgets; `0` disables it. It is printed as `burst reserve` in the `Memory margins:` log line. |
