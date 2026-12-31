@@ -213,10 +213,15 @@ public:
 };
 
 std::vector<u32> EmitGlobalLoadPair(Stage stage, bool output_parameters = false,
-                                   bool raw = false, bool as_compute = false) {
+                                   bool raw = false, bool as_compute = false,
+                                   bool report_misses = false, bool sample_misses = false) {
     ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     IR::IREmitter ir{block};
+    const bool whole_program{report_misses && stage != Stage::Compute};
+    if (whole_program) {
+        ir.Prologue();
+    }
     const IR::U64 table{ir.PackUint2x32(ir.CompositeConstruct(
         ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x110)), ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x114))))};
     const IR::Value pointer{ir.LoadGlobal64(table)};
@@ -226,6 +231,9 @@ std::vector<u32> EmitGlobalLoadPair(Stage stage, bool output_parameters = false,
     const IR::Value origin{ir.LoadGlobal128(ir.IAdd(header, ir.Imm64(u64{0x10})))};
     const IR::U32 cell{ir.IAdd(IR::U32{ir.CompositeExtract(dims, 2)}, ir.Imm32(~0U))};
     ir.WriteGlobal32(table, ir.IAdd(cell, IR::U32{ir.CompositeExtract(origin, 2)}));
+    if (whole_program) {
+        ir.Epilogue();
+    }
 
     IR::Program program;
     program.stage = stage;
@@ -240,6 +248,8 @@ std::vector<u32> EmitGlobalLoadPair(Stage stage, bool output_parameters = false,
     StubEnvironment env{stage};
     if (raw) {
         program.info.nvn_raw_global_memory = true;
+        program.info.raw_coverage = report_misses;
+        program.info.raw_miss_sampling = sample_misses;
     } else {
         Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
         program.info.native_global_bounds = true;
@@ -262,6 +272,39 @@ std::vector<u32> EmitGlobalLoadPair(Stage stage, bool output_parameters = false,
     }
     Backend::Bindings bindings;
     return SPIRV::EmitSPIRV(profile, runtime, program, bindings);
+}
+
+bool MergesPrecedeBranches(const std::vector<u32>& code) {
+    const auto instructions{Instructions(code)};
+    for (size_t index = 0; index < instructions.size(); ++index) {
+        if (instructions[index].op != spv::Op::OpSelectionMerge) {
+            continue;
+        }
+        if (index + 1 == instructions.size() ||
+            (instructions[index + 1].op != spv::Op::OpBranchConditional &&
+             instructions[index + 1].op != spv::Op::OpSwitch)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+size_t RawMissReportCalls(const std::vector<u32>& code) {
+    const auto instructions{Instructions(code)};
+    u32 function{};
+    std::vector<u32> reporters;
+    for (const Instruction& inst : instructions) {
+        if (inst.op == spv::Op::OpFunction) {
+            function = inst.operands[1];
+        } else if (inst.op == spv::Op::OpAtomicIAdd &&
+                   std::ranges::find(reporters, function) == reporters.end()) {
+            reporters.push_back(function);
+        }
+    }
+    REQUIRE(reporters.size() == 1);
+    return static_cast<size_t>(std::ranges::count_if(instructions, [&](const Instruction& inst) {
+        return inst.op == spv::Op::OpFunctionCall && inst.operands[2] == reporters.front();
+    }));
 }
 
 std::vector<u32> GlobalVectorLoadControls(Stage stage) {
@@ -291,6 +334,23 @@ void RequireNoMeshShading(const std::vector<u32>& code) {
     REQUIRE_FALSE(UsesStorageClass(code, spv::StorageClass::TaskPayloadWorkgroupEXT));
     REQUIRE_FALSE(HasVariable(code, spv::StorageClass::Output));
 }
+}
+
+TEST_CASE("Mesh fallback reports a sampled raw memory miss once per invocation",
+          "[video_core][spirv][mesh_fallback][raw_global]") {
+    for (const Stage stage : {Stage::Task, Stage::Mesh}) {
+        CAPTURE(stage);
+        const auto every{EmitGlobalLoadPair(stage, false, true, true, true, false)};
+        const auto sampled{EmitGlobalLoadPair(stage, false, true, true, true, true)};
+        Dump(sampled, stage == Stage::Mesh ? "sampled-miss-mesh" : "sampled-miss-task");
+        CHECK(RawMissReportCalls(every) > 1);
+        CHECK(RawMissReportCalls(sampled) == 1);
+        CHECK(MergesPrecedeBranches(sampled));
+        const auto native{EmitGlobalLoadPair(stage, false, true, false, true, true)};
+        CHECK(RawMissReportCalls(native) == RawMissReportCalls(every));
+    }
+    const auto compute{EmitGlobalLoadPair(Stage::Compute, false, true, false, true, true)};
+    CHECK(RawMissReportCalls(compute) > 1);
 }
 
 TEST_CASE("SPIR-V emission reports rejection without changing its outputs", "[spirv]") {

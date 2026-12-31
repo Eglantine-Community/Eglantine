@@ -1202,6 +1202,40 @@ void EmitContext::ReturnGlobalLoad(Id output, Id value) {
     }
 }
 
+void EmitContext::SampleRawMiss(Id address, Id op) {
+    static_assert(std::has_single_bit(RawCoverage::SAMPLED_MISSES));
+    const Id thread{OpCompositeExtract(U32[1], OpLoad(U32[3], local_invocation_id), 0U)};
+    const Id group{OpCompositeExtract(U32[1], OpLoad(U32[3], workgroup_id), 0U)};
+    const Id invocation{
+        OpIAdd(U32[1], OpIMul(U32[1], group, Const((std::max)(mesh_threads, 1U))), thread)};
+    const Id last{OpBitwiseAnd(U32[1], invocation, Const(RawCoverage::SAMPLED_MISSES - 1))};
+    const Id count{OpLoad(U32[1], sampled_miss_count)};
+    const Id addressed{OpUGreaterThanEqual(
+        U1, address, Constant(U64, u64{RawCoverage::NULL_ADDRESS_LIMIT}))};
+    const Id take{OpLogicalAnd(U1, addressed, OpULessThanEqual(U1, count, last))};
+    OpStore(sampled_miss_address,
+            OpSelect(U64, take, address, OpLoad(U64, sampled_miss_address)));
+    OpStore(sampled_miss_op, OpSelect(U32[1], take, op, OpLoad(U32[1], sampled_miss_op)));
+    OpStore(sampled_miss_count,
+            OpIAdd(U32[1], count, OpSelect(U32[1], take, Const(1u), u32_zero_value)));
+}
+
+void EmitContext::ReportSampledRawMiss() {
+    if (!Sirit::ValidId(report_raw_miss)) {
+        return;
+    }
+    const Id op{OpLoad(U32[1], sampled_miss_op)};
+    const Id missed{OpINotEqual(U1, op, u32_zero_value)};
+    const Id report_label{OpLabel()};
+    const Id end_label{OpLabel()};
+    OpSelectionMerge(end_label, spv::SelectionControlMask::MaskNone);
+    OpBranchConditional(missed, report_label, end_label);
+    AddLabel(report_label);
+    OpFunctionCall(void_id, report_raw_miss, OpLoad(U64, sampled_miss_address), op);
+    OpBranch(end_label);
+    AddLabel(end_label);
+}
+
 void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     raw_global_memory = true;
     const spv::FunctionControlMask helper_control{LeanGlobalMemory(stage)
@@ -1583,8 +1617,25 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         OpReturn();
         OpFunctionEnd();
     }
+    if (Sirit::ValidId(report_miss) && info.raw_miss_sampling && runtime_info.mesh_as_compute &&
+        (stage == Stage::Task || stage == Stage::Mesh)) {
+        const Id private_u32_type{TypePointer(spv::StorageClass::Private, U32[1])};
+        const Id private_u64_type{TypePointer(spv::StorageClass::Private, U64)};
+        sampled_miss_address =
+            AddGlobalVariable(private_u64_type, spv::StorageClass::Private, zero64);
+        sampled_miss_op = AddGlobalVariable(private_u32_type, spv::StorageClass::Private, zero);
+        sampled_miss_count = AddGlobalVariable(private_u32_type, spv::StorageClass::Private, zero);
+        if (profile.supported_spirv >= 0x00010400) {
+            interfaces.push_back(sampled_miss_address);
+            interfaces.push_back(sampled_miss_op);
+            interfaces.push_back(sampled_miss_count);
+        }
+        report_raw_miss = report_miss;
+    }
     const auto report{[&](Id addr, RawCoverage::Op op) {
-        if (Sirit::ValidId(report_miss)) {
+        if (Sirit::ValidId(report_raw_miss)) {
+            SampleRawMiss(addr, Const(static_cast<u32>(op)));
+        } else if (Sirit::ValidId(report_miss)) {
             OpFunctionCall(void_id, report_miss, addr, Const(static_cast<u32>(op)));
         }
     }};

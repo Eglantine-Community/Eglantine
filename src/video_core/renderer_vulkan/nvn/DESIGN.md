@@ -3062,6 +3062,13 @@ texture/buffer a draw bound, by reason.
   a hit can go straight to the physical load. A miss still searches the directory and
   sorted table, updates the same private range and reports an unmapped address as before.
   Programs with raw stores or atomics keep the shared translation check.
+  A task or mesh shader that runs as compute does not write a report at every access. The driver
+  copies helper functions into each caller, and one mesh shader in Ocarina of Time has 145 raw
+  loads, so the reports alone were about 40% of its compile time on RADV. Each invocation keeps one
+  missed address (`SampleRawMiss`) and reports it at the end (`ReportSampledRawMiss`). Invocation n
+  keeps its miss number `n % 256 + 1`, or its last one if it has fewer, so a miss that never
+  resolves cannot hide another one. Addresses below 4096 are not kept, as no pool can be added for
+  them. `EDEN_NX2_RAW_COVERAGE=1` brings back a report for every miss.
   Unit tests: `tests/nvn/raw_global.cpp`; `EDEN_NVN_RAW_GLOBAL=1` runs the coverage tool with the path.
 - Diagnostics added: `EDEN_NX2_NVN_ONLY_VS=h,..`, `_DEPTH_PROBE=3` (ALWAYS+write), `_OPLOG=1` (buffer/pass ops
   and dispatch bindings of the selected frame), `_WATCH=gs|ind|<hex addr>[:<hex bytes>]` (a buffer range

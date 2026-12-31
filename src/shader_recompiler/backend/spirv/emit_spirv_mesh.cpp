@@ -497,6 +497,7 @@ void EmitMeshPrologue(EmitContext& ctx) {
 }
 
 void EmitMeshEpilogue(EmitContext& ctx) {
+    ctx.ReportSampledRawMiss();
     if (ctx.stage == Stage::Task) {
         TaskEpilogue(ctx);
     } else if (ctx.stage == Stage::Mesh) {
