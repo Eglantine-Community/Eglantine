@@ -114,13 +114,12 @@ struct IpAddressSetting {
 };
 XSPE_LAYOUT(IpAddressSetting, Service::Xspe::nn::nifm::IpAddressSetting);
 
-constexpr Network::IPv4Address RoomSubnetMask{255, 255, 0, 0};
 constexpr std::string_view RoomNetworkName{"Emulator Room"};
 
 static void ApplyRoomAddress(IpAddressSetting& setting) {
     if (const auto room_ip = Network::GetRoomIPv4Address()) {
         setting.ip_address = *room_ip;
-        setting.subnet_mask = RoomSubnetMask;
+        setting.subnet_mask = Network::RoomSubnetMask;
     }
 }
 
@@ -603,7 +602,7 @@ void IGeneralService::EnumerateNetworkInterfaces(HLERequestContext& ctx) {
         *reinterpret_cast<u32*>(base + 0x0) = 2u;
         *reinterpret_cast<u32*>(base + 0x4) = 1u;
         std::memcpy(base + 0x18, room_ip->data(), room_ip->size());
-        std::memcpy(base + 0x1C, RoomSubnetMask.data(), RoomSubnetMask.size());
+        std::memcpy(base + 0x1C, Network::RoomSubnetMask.data(), Network::RoomSubnetMask.size());
         std::memcpy(base + 0x2E0, RoomNetworkName.data(), RoomNetworkName.size());
     }
 
@@ -620,7 +619,7 @@ void IGeneralService::EnumerateNetworkInterfaces(HLERequestContext& ctx) {
 
         if (room_ip && (selected ? host.name == selected->name : i == 0)) {
             std::memcpy(base + 0x18, room_ip->data(), room_ip->size());
-            std::memcpy(base + 0x1C, RoomSubnetMask.data(), RoomSubnetMask.size());
+            std::memcpy(base + 0x1C, Network::RoomSubnetMask.data(), Network::RoomSubnetMask.size());
         }
 
         std::string name_utf8 = host.name;
