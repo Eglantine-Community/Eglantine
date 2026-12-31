@@ -1373,6 +1373,11 @@ waits, it does not limit the frame rate, so no code change was made and the defa
   scales its vsync event). Limit off or 0: the 60 Hz slots as before, except under Immediate VSync
   with Auto cap, no video and no speed limit, where `WindowSlotPeriodNs` releases each slot as soon
   as its GPU present completes so the unlocked benchmark measures the real frame cost.
+- *Unlock frame rate* (`nvn_unlock_frame_rate`, VTX-HLE only): `PlanPresentPacing` returns no sleep
+  and `WindowSlotPeriodNs` returns 0 regardless of the game's present interval, Frame Pacing Mode,
+  Speed Limit or VSync mode, and the Vulkan swapchain chooses Immediate or Mailbox presentation.
+  Sync to framerate of video playback still takes precedence while a video plays. Games that assume
+  a fixed frame rate run faster, so the setting is for measuring maximum presentation throughput.
 - *Sync to framerate of video playback* (`use_video_framerate`): while the guest has NVDEC open
   (`System::GetNVDECActive`) the present is paced at the swap interval's period at 100%, whatever
   the speed limit (turbo, slow motion or off) says, as the VI conductor does for its vsync event.

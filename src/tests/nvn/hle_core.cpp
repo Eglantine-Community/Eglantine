@@ -15,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/switches.h"
 #include "core/core.h"
@@ -607,6 +608,37 @@ TEST_CASE("nvn hle window: the display wait is in the window sync, not in the ac
         CHECK(rig.sink.presents.size() == 3);
         CHECK(rig.Call("nvnSyncWait", {Rig::I(SYNC), Rig::I(0)}) == 0);
     }
+}
+
+TEST_CASE("nvn hle window: unlocking the frame rate releases the display slot at once",
+          "[nvn]") {
+    const bool saved_unlock = Settings::values.nvn_unlock_frame_rate.GetValue();
+    SCOPE_EXIT { Settings::values.nvn_unlock_frame_rate.SetValue(saved_unlock); };
+    Settings::values.nvn_unlock_frame_rate.SetValue(true);
+    WaitProbe probe;
+    probe.infinite_limit = std::chrono::seconds{20};
+    Rig rig;
+    probe.Install(rig);
+    MakeWindow(rig, 2);
+    const u64 index = Rig::SCRATCH + 0x100;
+    rig.Call("nvnWindowSetPresentInterval", {Rig::I(WINDOW), Rig::I(4)});
+    const auto acquire = [&] {
+        REQUIRE(rig.Call("nvnWindowAcquireTexture",
+                         {Rig::I(WINDOW), Rig::I(SYNC), Rig::I(index)}) == 0);
+        return rig.memory.Get<s32>(index);
+    };
+    const auto present = [&](s32 slot) {
+        rig.Call("nvnQueuePresentTexture", {Rig::I(QUEUE), Rig::I(WINDOW), Rig::I(slot)});
+        rig.sink.Complete(rig.sink.presents.back().seq);
+    };
+    present(acquire());
+    present(acquire());
+    CHECK(acquire() == 0);
+    const auto start = std::chrono::steady_clock::now();
+    const u32 wait_result = rig.Call("nvnSyncWait", {Rig::I(SYNC), Rig::I(~0ull)});
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    CHECK(wait_result <= 1);
+    CHECK(elapsed < std::chrono::milliseconds{50});
 }
 
 TEST_CASE("nvn hle window: a thread waiting for a texture sleeps until another thread frees one",

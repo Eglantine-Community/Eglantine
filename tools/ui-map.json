@@ -7934,6 +7934,7 @@
         "Resolution multiplier:",
         "RNG Seed",
         "Run the game at normal speed during video playback, even when the framerate is unlocked.",
+        "Runs NVN games as fast as the emulator can render. The game's present interval, Frame Pacing Mode, Speed Limit and VSync pacing are ignored, and window textures are released as soon as the GPU finishes them. Games that assume a fixed frame rate run faster; use for performance baselines. Sync to framerate of video playback still keeps videos at normal speed.",
         "Runs work in the background while waiting for graphics commands to keep the GPU from lowering its clock speed.",
         "Sample Shading",
         "sample_shading_fraction",
@@ -7964,6 +7965,7 @@
         "Time Zone:",
         "touch_from_button_map",
         "Turbo Speed",
+        "Unlock frame rate (VTX-HLE only)",
         "Use asynchronous GPU emulation",
         "Use NVIDIA DLSS in place of a game's DLSS or anti-aliasing",
         "Use persistent pipeline cache",
@@ -7986,7 +7988,7 @@
         "src/common/settings.h"
       ],
       "owners": [],
-      "source_hash": "90fda16421a5232db79b966126ed209f0c1bcdb3c5932513d7f0b0a276620b81"
+      "source_hash": "6840ec9dad6828a95778d64925496aebc3cd11e374962395de41be8ec5aca2ef"
     },
     "src/common/settings_common.cpp": {
       "summary": "Shared settings common definitions and settings metadata.",
@@ -10033,7 +10035,7 @@
         "src/yuzu/qml/ConfigureGraphicsAdvanced.qml"
       ],
       "owners": [],
-      "source_hash": "5ba553cd949db50c2a207080605f6207aafd2991670b5b7c3df72ab7628415fe"
+      "source_hash": "2341e73284ceda9844ae325503caa838bb3accd0a08cbea8b97cd656eea6ee86"
     },
     "src/yuzu/configuration/configure_graphics_advanced.h": {
       "summary": "configure graphics advanced desktop frontend declarations. Types: ConfigureGraphicsAdvanced.",
@@ -11568,7 +11570,7 @@
         "src/yuzu/crash_report.h"
       ],
       "owners": [],
-      "source_hash": "49fc73c671255663130d4d75693e0feb4b706601cf66753dc2a369dbd88881b7"
+      "source_hash": "1eed3e2db20b13daea9ef6d65952635d90b10f4536835e374cef440a2a391c43"
     },
     "src/yuzu/crash_report.h": {
       "summary": "crash report desktop frontend declarations. Types: Attachment, ManualReport, PendingReport, ReportCapture.",

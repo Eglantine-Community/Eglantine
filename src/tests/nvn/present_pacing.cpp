@@ -203,6 +203,37 @@ TEST_CASE("NVN present pacing: Immediate vsync with no speed limit unlocks the w
     }
 }
 
+TEST_CASE("NVN present pacing: unlock frame rate bypasses presentation pacing",
+          "[nvn][present]") {
+    using Core::NvnHle::WindowSlotPeriodNs;
+    constexpr u64 PERIOD = 16'666'667;
+    SECTION("no present sleep and no slot hold while unlocked") {
+        const PresentPaceInputs unlocked{.present_interval = 3,
+                                         .frame_rate_cap = 60,
+                                         .use_speed_limit = true,
+                                         .speed_limit_percent = 50,
+                                         .unlock_frame_rate = true};
+        REQUIRE(PlanPresentPacing(unlocked).mode == PaceMode::None);
+        REQUIRE(WindowSlotPeriodNs(unlocked) == 0);
+    }
+    SECTION("without an explicit cap or limit") {
+        const PresentPaceInputs unlocked{.present_interval = 2, .unlock_frame_rate = true};
+        REQUIRE(PlanPresentPacing(unlocked).mode == PaceMode::None);
+        REQUIRE(WindowSlotPeriodNs(unlocked) == 0);
+    }
+    SECTION("video playback stays paced when sync to video framerate is enabled") {
+        const PresentPaceInputs video{.present_interval = 2,
+                                      .frame_rate_cap = 0,
+                                      .use_speed_limit = false,
+                                      .video_framerate = true,
+                                      .unlock_frame_rate = true};
+        const auto plan = PlanPresentPacing(video);
+        REQUIRE(plan.mode == PaceMode::Interval);
+        REQUIRE(plan.interval == nanoseconds{33'333'333});
+        REQUIRE(WindowSlotPeriodNs(video) == 2 * PERIOD);
+    }
+}
+
 TEST_CASE("NVN present depth limit: a present waits for the one n frames before it",
           "[nvn][present]") {
     using Core::NvnHle::PresentDepthLimit;
