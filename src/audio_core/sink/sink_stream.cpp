@@ -16,12 +16,13 @@
 #include <vector>
 
 #include "audio_core/audio_core.h"
-#include "audio_core/common/common.h"
+#include "audio_core/common.h"
 #include "audio_core/sink/sink_stream.h"
 #include "common/common_types.h"
 #include "common/fixed_point.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 
@@ -31,6 +32,19 @@ void SinkStream::AppendBuffer(SinkBuffer& buffer, std::span<s16> samples) {
     if (type == StreamType::In)
         return;
 
+    if (const auto silence = sound_onset.Add(samples, buffer.frames)) {
+        LOG_INFO(Audio_Sink,
+                 "{} sound begins after {} ms of silence, {} buffers queued, voice starts: {}", name,
+                 *silence, GetQueueSize(),
+                 VoiceStarts::Instance().Describe(VoiceStarts::Clock::now()));
+    }
+    if (const auto gaps = SoundGaps::Instance().Take(SoundGaps::Clock::now())) {
+        LOG_INFO(Audio_Sink,
+                 "sound gaps: the device ran out {} times ({} frames missing), {} voice channels "
+                 "ran out of data",
+                 gaps->device_gaps, gaps->device_frames, gaps->voice_gaps);
+    }
+
     constexpr s32 min = (std::numeric_limits<s16>::min)();
     constexpr s32 max = (std::numeric_limits<s16>::max)();
 
@@ -39,7 +53,7 @@ void SinkStream::AppendBuffer(SinkBuffer& buffer, std::span<s16> samples) {
         yuzu_volume = 0.6f + 20.0f * std::log10(yuzu_volume);
     auto const volume = GetSystemVolume() * GetDeviceVolume() * yuzu_volume;
     output_muted.store(yuzu_volume == 0.0f, std::memory_order_relaxed);
-    if (static const bool meter = std::getenv("EDEN_NX2_AUDIO_LEVEL") != nullptr; meter) {
+    if (static const bool meter = Common::Switch::Get("EDEN_NX2_AUDIO_LEVEL") != nullptr; meter) {
         s32 peak = 0;
         for (const s16 v : samples) {
             peak = std::max<s32>(peak, std::abs(static_cast<s32>(v)));
@@ -185,7 +199,7 @@ void SinkStream::ProcessAudioIn(std::span<const s16> input_buffer, std::size_t n
             playing_buffer.consumed = true;
     }
 
-    if (static const bool meter = std::getenv("EDEN_NX2_AUDIO_IN_LEVEL") != nullptr; meter) {
+    if (static const bool meter = Common::Switch::Get("EDEN_NX2_AUDIO_IN_LEVEL") != nullptr; meter) {
         for (size_t i = 0; i < frames_written * frame_size; ++i) {
             level_peak = std::max<s32>(level_peak, std::abs(static_cast<s32>(input_buffer[i])));
         }
@@ -214,6 +228,7 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
     const std::size_t channels = GetDeviceChannels();
     output_buffer = output_buffer.first(num_frames * channels);
     std::size_t guest_frames_elapsed{};
+    device_buffers = static_cast<u32>((num_frames + TargetSampleCount - 1) / TargetSampleCount);
 
     const bool shutting_down = system.IsShuttingDown();
     if (IsPaused() || system.IsPaused() || shutting_down) {
@@ -280,9 +295,10 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
         std::ranges::fill(output_buffer, s16{0});
     } else if (guest_frames_elapsed < num_frames) {
         output_underrun.Fill(output_buffer.subspan(guest_frames_elapsed * channels), channels);
+        SoundGaps::Instance().AddDevice(num_frames - guest_frames_elapsed);
     }
 
-    if (static const bool meter = std::getenv("EDEN_NX2_AUDIO_LEVEL") != nullptr; meter) {
+    if (static const bool meter = Common::Switch::Get("EDEN_NX2_AUDIO_LEVEL") != nullptr; meter) {
         for (size_t i = 0; i < num_frames * channels; ++i) {
             level_peak = std::max<s32>(level_peak, std::abs(static_cast<s32>(output_buffer[i])));
         }
@@ -331,15 +347,13 @@ u64 SinkStream::GetExpectedPlayedSampleCount() {
 void SinkStream::WaitFreeSpace(std::stop_token stop_token) {
     std::unique_lock lk{release_mutex};
 
-    auto can_continue = [this]() {
-        return paused || queued_buffers < max_queue_size;
-    };
-
-    release_cv.wait_for(lk, std::chrono::milliseconds(7), can_continue);
-
-    if (queued_buffers > max_queue_size + 3) {
-        release_cv.wait(lk, stop_token, can_continue);
-    }
+    release_cv.wait(lk, stop_token, [this] {
+        return paused || queued_buffers < (std::max)(max_queue_size, device_buffers + SpareBuffers);
+    });
+    release_cv.wait_until(lk, stop_token, last_list_time + LeastListInterval, [this] {
+        return paused || queued_buffers < (std::max)(FewQueuedBuffers, device_buffers.load());
+    });
+    last_list_time = std::chrono::steady_clock::now();
 }
 
 void SinkStream::SignalPause() {

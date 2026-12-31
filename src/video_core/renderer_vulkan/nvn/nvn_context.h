@@ -13,6 +13,7 @@
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vtxcov.h"
+#include "video_core/shader_warm/library_programs.h"
 
 namespace Core::Frontend {
 class EmuWindow;
@@ -79,6 +80,7 @@ public:
 
 struct ContextOptions {
     bool allow_host_import{true};
+    std::optional<u64> host_import_limit;
     bool background_backing{true};
     std::chrono::milliseconds parked_timeout{5000};
     bool allow_conditional_rendering{true};
@@ -109,6 +111,7 @@ struct ContextOptions {
     std::function<void()> on_queue_submit{};
     std::optional<u32> barrier_merge{};
     std::chrono::seconds shader_refresh_interval{60};
+    VideoCommon::ShaderWarm::LibraryProgramSource library_programs{};
 };
 
 struct ContextStats {
@@ -155,6 +158,7 @@ struct ContextStats {
     u64 alias_unsupported{};
     u64 alias_events{};
     u64 storages_created{};
+    u64 storages_recycled{};
     u64 storages_reused{};
     u64 storages_evicted{};
     u64 storages_superseded_evicted{};
@@ -183,6 +187,7 @@ struct ContextStats {
     u64 driver_bank_uploads{};
     u64 handle_bank_uploads{};
     u64 pipeline_state_reuses{};
+    u64 repeated_descriptors{};
     u64 texels_flushed{};
     u64 ops_unsupported{};
     u64 ops_failed{};
@@ -198,6 +203,7 @@ struct ContextStats {
     u64 indirect_counted_draws{};
     u64 indirect_unsupported{};
     u64 mesh_task_draws{};
+    u64 draw_records{};
     u64 raw_global_draws{};
     u64 raw_global_pools_skipped{};
     u64 raw_global_ranges_dropped{};
@@ -217,6 +223,13 @@ struct ContextStats {
     u64 render_conditions_cpu{};
     u64 render_conditions_false{};
     u64 render_conditions_unresolved{};
+    u64 render_condition_batches{};
+    u64 render_conditions_unused{};
+    u64 render_conditions_cleared_raw{};
+    u64 render_conditions_cleared_boundary{};
+    u64 counter_slot_waits{};
+    u64 counter_slot_wait_ns{};
+    u64 counter_timestamp_reads{};
     u64 render_ops_gated{};
     u64 render_ops_skipped{};
     u64 counter_reports_timestamp{};
@@ -227,6 +240,7 @@ struct ContextStats {
     u64 counter_occlusion_folds{};
     u64 device_lost{};
     u64 dropped_after_device_loss{};
+    u64 device_fault_lookups{};
 };
 
 class Context final : public VideoCommon::Nvn::Sink {
@@ -234,7 +248,8 @@ public:
     Context(const Device& device, Scheduler& scheduler, PresentManager& present_manager,
             Core::Frontend::EmuWindow& render_window, VideoCore::ShaderNotify& shader_notify,
             VideoCore::LoadProgressSink& load_progress,
-            std::function<void()> on_queue_submit = {});
+            std::function<void()> on_queue_submit = {},
+            VideoCommon::ShaderWarm::LibraryProgramSource library_programs = {});
 
     Context(const Device& device, std::mutex& submit_mutex, std::unique_ptr<PresentTarget> present,
             ContextOptions options = {});
@@ -254,9 +269,9 @@ public:
     [[nodiscard]] u64 GpuWriteMarker() override;
     [[nodiscard]] VideoCommon::Nvn::GpuWriteState PollGpuWrites(u64 marker, u64 guest_address,
                                                                 u64 size, u64 max_seq) override;
-    void NotifyTextureWritten(u64 texture_serial) override;
+    void NotifyTextureWritten(u64 texture_serial, u32 replacement_mask = 0) override;
     void NotifyEventCpu(u64 address, VideoCommon::Nvn::EventCpuChange change, u32 value) override;
-    bool FlushTextureToGuest(u64 texture_serial) override;
+    bool FlushTextureToGuest(u64 texture_serial, u32 replacement_mask = 0) override;
     [[nodiscard]] bool WaitsForGuest(std::chrono::nanoseconds timeout) override;
     bool WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) override;
     bool CaptureVirtualMappings(std::vector<VideoCommon::Nvn::VirtualPoolMapping>& out) override;
@@ -286,6 +301,7 @@ public:
     void RestoreCompletedSync(u64 serial) override;
     void ClearSync(u64 serial) override;
 
+    friend struct DrawContextTest;
     struct Impl;
 
 private:

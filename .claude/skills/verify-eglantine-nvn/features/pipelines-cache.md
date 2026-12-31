@@ -8,10 +8,15 @@
 - `nvn_pipeline_state.cpp`, `.h`
 - `nvn_pipeline_vk.cpp`
 - `nvn_pipeline_gpl.cpp`
+- `nvn_pipeline_warmup.cpp`
 - `nvn_pipeline_impl.h`
 - `nvn_pipeline_log.cpp`
 - `nvn_pipeline_discovery.h`
 - `nvn_program_warmup.cpp`, `.h`
+- `nvn_recipe_schedule.*`
+- `nvn_input_use.*`
+- `src/common/loading_signal.cpp`, `.h` (warm worker count while loading)
+- `src/video_core/shader_warm/library_programs.cpp`, `.h` (compute programs of shared libraries)
 - `nvn_descriptor_template.h`, `nvn_pass_state.h` (shared with draw replay)
 - `nvn_shader_refresh` integration in `nvn_context.cpp`, `nvn_draw_resources.cpp`
 - Disk cache naming and cleanup in `src/video_core/renderer_vulkan/vk_pipeline_cache.cpp`
@@ -33,6 +38,9 @@ up as wrong rendering or state bleeding, not a test crash.
 
 ## Tests, tags, and files
 
+- `src/tests/nvn/pipeline_cache.cpp` with `[nvn][nvn-absent-shapes]` checks
+  that skipping colour after depth requires a matching omitted depth draw
+  on the same view in this frame, with immediate and deferred depth indexing.
 - `src/tests/nvn/pipeline_cache.cpp` with `[nvn][tessellation]` checks paired patch stages and winding changes on Vulkan devices with `IsTessellationSupported()`.
 - `src/tests/nvn/pipeline_cache.cpp`: mostly `[nvn]` with focused tags
   `[nvn][pipeline-lookahead]`, `[shader-refresh]`,
@@ -43,6 +51,14 @@ up as wrong rendering or state bleeding, not a test crash.
   pipeline lookup/build, disk format and profile identity, vertex input
   static/dynamic modes, GPL parts and linking, preload order, shader refresh,
   portable discovery, cache transition and title cache cleanup.
+- `src/tests/nvn/compile_claims.cpp`: `[nvn][compile-claims]` one driver compile
+  per shader in flight, and the priority raise when another caller waits.
+- `src/tests/common/loading_signal.cpp`: when a run of simple frames counts as
+  loading, and that films and busy frames do not.
+- `src/tests/video_core/shader_precache.cpp`: `[video_core]` code length of archived programs and the
+  choice of shared library programs.
+- `src/tests/nvn/input_use.cpp`: `[nvn]` types that a program reads its vertex
+  inputs as, and corrections for missing inputs.
 - `src/tests/nvn/draw_debug.cpp`: `[nvn]` fallback reason names and debug dump
   behavior related to pipeline/resource fallback reporting.
 - `src/tests/nvn/pipeline_cache.cpp` contains GPU-backed sections that skip
@@ -60,6 +76,7 @@ up as wrong rendering or state bleeding, not a test crash.
 ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn][tessellation]"
 ./build/bin/tests "[nvn][pipeline-lookahead]"
+./build/bin/tests "[nvn][nvn-absent-shapes]"
 ./build/bin/tests "[nvn][shader-refresh]"
 ./build/bin/tests "[nvn][portable-discovery]"
 ./build/bin/tests "[nvn][nvn-preload-demand]"
@@ -115,7 +132,7 @@ other dynamic state extensions and skip those cases.
 | --- | --- | --- |
 | Patch pipelines | `verified` on an RX 9070 XT with RADV (Mesa 26.3.2) only | `[nvn][tessellation]`; skips without Vulkan tessellation |
 | Pipeline keys, state, disk cache, GPL, shader refresh | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO; `skipped` without GPL or dynamic state | All GPU pipeline tests use the shared device fixture and `EDEN_TEST_VK_DEVICE`; GPL cases opt into `.nvn_hle = true, .nvn_pipeline_library = true` |
-| `GPL: the emulated GPU path ignores nvn_pipeline_library` | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | Uses the fixture explicit `.graphics_path = Emulated` with `.nvn_pipeline_library = true`, which clears `EDEN_NX2_NVN_HLE` for the device and restores it; passes in a plain `[nvn]` run and with `EDEN_NX2_NVN_HLE=1` | None |
+| `GPL: the emulated GPU path ignores nvn_pipeline_library` | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | Uses the fixture explicit `.graphics_path = Emulated` with `.nvn_pipeline_library = true`, which clears `EDEN_NX2_NVN_HLE` for the device and restores it; passes in a plain `[nvn]` run and with `--set EDEN_NX2_NVN_HLE=1` | None |
 | `nvn_pipeline_log.*` | `gap` | No test reads the pipeline log output |
 
 ## Known gaps

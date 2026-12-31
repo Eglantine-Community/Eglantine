@@ -81,12 +81,8 @@ if (NETBSD)
     set(ENV{PKG_CONFIG_PATH} "${PKG_CONFIG_PATH}:${CMAKE_SYSROOT}/usr/pkg/lib/ffmpeg7/pkgconfig")
 endif()
 
-if(EXISTS ${PROJECT_SOURCE_DIR}/hooks/pre-commit AND NOT EXISTS ${PROJECT_SOURCE_DIR}/.git/hooks/pre-commit)
-    if (IS_DIRECTORY ${PROJECT_SOURCE_DIR}/.git)
-        message(STATUS "Copying pre-commit hook")
-        file(COPY hooks/pre-commit DESTINATION ${PROJECT_SOURCE_DIR}/.git/hooks)
-    endif()
-endif()
+include(GitHooks)
+enable_git_hooks(${PROJECT_SOURCE_DIR})
 
 if (ARCHITECTURE_arm64 AND (ANDROID OR LINUX))
     set(HAS_NCE 1)
@@ -101,41 +97,14 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)
 
 include(Dependencies)
 
-set(SCARLETNX_DEFAULT OFF)
-if (NIGHTLY_BUILD AND NOT CMAKE_CROSSCOMPILING AND
-    ((LINUX AND EGLANTINE_RELEASE_PLATFORM MATCHES "^linux-(x86_64|aarch64)(-pgo)?$") OR
-     (WIN32 AND ARCHITECTURE_x86_64 AND EGLANTINE_RELEASE_PLATFORM MATCHES "^windows-x86_64(-pgo)?$")) AND
-    EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/GIT-TAG")
-    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/GIT-TAG" scarletnx_daily_tag
-         LIMIT_COUNT 1 REGEX "^daily-[0-9]+$")
-    if (scarletnx_daily_tag)
-        set(SCARLETNX_DEFAULT ON)
-    endif()
-endif()
-option(ENABLE_SCARLETNX "Build the experimental ScarletNX AArch64 CPU backend" ${SCARLETNX_DEFAULT})
-message(STATUS "ScarletNX CPU backend: ${ENABLE_SCARLETNX}")
-if (ENABLE_SCARLETNX)
+if (NOT YUZU_STATIC_ROOM)
+    set(ENABLE_SCARLETNX ON)
     include(ScarletNX)
 endif()
 
+include(DeclarativeSources)
+
 add_subdirectory(src)
-
-if (ENABLE_SCARLETNX)
-    set_property(SOURCE src/common/settings.cpp TARGET_DIRECTORY common
-                 APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
-    if (ENABLE_QT)
-        set_property(SOURCE src/qt_common/config/shared_translation.cpp TARGET_DIRECTORY qt_common
-                     APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
-        set_property(SOURCE src/yuzu/configuration/configure_cpu.cpp TARGET_DIRECTORY yuzu
-                     APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
-    endif()
-endif()
-
-if (ENABLE_DEBUG_TOOLS)
-    add_subdirectory(tools/maxwell-disas)
-    add_subdirectory(tools/maxwell-spirv)
-    add_subdirectory(tools/maxwell-ir)
-endif()
 
 if(ENABLE_QT)
     set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT yuzu)

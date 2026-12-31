@@ -11,7 +11,6 @@
 #include <map>
 #include <bit>
 
-#include "common/container/unordered_map.h"
 #include "boost/container/small_vector.hpp"
 #include "dynarmic/frontend/A32/a32_ir_emitter.h"
 #include "dynarmic/frontend/A32/a32_location_descriptor.h"
@@ -697,7 +696,7 @@ static void FoldAdd(IR::Inst& inst, bool is_32_bit) {
         const IR::Inst* lhs_inst = lhs.GetInstRecursive();
         if (lhs_inst->GetOpcode() == inst.GetOpcode() && lhs_inst->GetArg(1).IsImmediate() && lhs_inst->GetArg(2).IsImmediate()) {
             const u64 combined = rhs.GetImmediateAsU64() + lhs_inst->GetArg(1).GetImmediateAsU64() + lhs_inst->GetArg(2).GetU1();
-            if (combined == 0) {
+            if (combined == 0 && carry.IsZero()) {
                 inst.ReplaceUsesWith(lhs_inst->GetArg(0));
                 return;
             }
@@ -954,6 +953,18 @@ static void FoldZeroExtendXToLong(IR::Inst& inst) {
     inst.ReplaceUsesWith(IR::Value{value});
 }
 
+static void FoldLowElement(IR::Inst& inst, bool is_32_bit) {
+    const auto source = inst.GetArg(0);
+    if (inst.GetArg(1).GetU8() != 0 || source.IsImmediate()) {
+        return;
+    }
+    const auto* const extend = source.GetInst();
+    const auto wanted = is_32_bit ? Op::ZeroExtendWordToQuad : Op::ZeroExtendLongToQuad;
+    if (extend->GetOpcode() == wanted) {
+        inst.ReplaceUsesWith(extend->GetArg(0));
+    }
+}
+
 static void ConstantPropagation(IR::Block& block) {
     for (auto& inst : block.instructions) {
         auto const opcode = inst.GetOpcode();
@@ -1118,6 +1129,10 @@ static void ConstantPropagation(IR::Block& block) {
         case Op::ZeroExtendHalfToLong:
         case Op::ZeroExtendWordToLong:
             FoldZeroExtendXToLong(inst);
+            break;
+        case Op::VectorGetElement32:
+        case Op::VectorGetElement64:
+            FoldLowElement(inst, opcode == Op::VectorGetElement32);
             break;
         case Op::ByteReverseWord:
         case Op::ByteReverseHalf:
@@ -1372,14 +1387,28 @@ static void VerificationPass(const IR::Block& block) {
             ASSERT(IR::AreTypesCompatible(t1, t2));
         }
     }
-    ::Common::unordered_map<IR::Inst*, size_t> actual_uses;
+    struct Uses {
+        IR::Inst* inst;
+        size_t count;
+    };
+    size_t num_uses = 0;
+    for (auto const& inst : block.instructions)
+        num_uses += inst.NumArgs();
+    boost::container::small_vector<Uses, 256> actual_uses(std::bit_ceil(num_uses * 2 + 1), Uses{});
+    size_t const mask = actual_uses.size() - 1;
     for (auto const& inst : block.instructions) {
         for (size_t i = 0; i < inst.NumArgs(); i++)
             if (IR::Value const arg = inst.GetArg(i); !arg.IsImmediate())
-                actual_uses[arg.GetInst()]++;
+{
+                size_t slot = (std::bit_cast<uintptr_t>(arg.GetInst()) / sizeof(IR::Inst)) & mask;
+                while (actual_uses[slot].inst && actual_uses[slot].inst != arg.GetInst())
+                    slot = (slot + 1) & mask;
+                actual_uses[slot].inst = arg.GetInst();
+                actual_uses[slot].count++;
+            }
     }
-    for (auto const& pair : actual_uses)
-        ASSERT(pair.first->UseCount() == pair.second);
+    for (auto const& uses : actual_uses)
+        ASSERT(!uses.inst || uses.inst->UseCount() == uses.count);
 }
 
 void Optimize(IR::Block& block, const A32::UserConfig& conf, const Optimization::PolyfillOptions& polyfill_options) {

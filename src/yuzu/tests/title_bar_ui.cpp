@@ -3,24 +3,27 @@
 
 #include "title_bar_ui.h"
 
-#include <array>
 #include <filesystem>
 #include <memory>
 
 #include <QApplication>
+#include <QColor>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QIcon>
 #include <QImage>
 #include <QLabel>
-#include <QMessageBox>
+#include <QMouseEvent>
 #include <QPalette>
+#include <QPointer>
 #include <QQuickItem>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextStream>
 #include <QVBoxLayout>
+#include <QWindow>
+#include <qpa/qwindowsysteminterface.h>
 
 #include "common/fs/path_util.h"
 #include "qt_common/config/uisettings.h"
@@ -72,6 +75,9 @@ void ApplyTheme(const std::string& theme_id) {
                   dark_check_ink ? QStringLiteral("dark") : QStringLiteral("light"));
     rules.replace(QStringLiteral("@menu-bar-background@"),
                   palette.color(QPalette::Window).name());
+    const QColor border = SettingsTheme::Border(palette);
+    rules.replace(QStringLiteral("@border@"),
+                  border.alpha() == 0 ? QStringLiteral("transparent") : border.name());
     rules.replace(QStringLiteral("@gpu-accurate-background@"), QStringLiteral("transparent"));
     rules.replace(QStringLiteral("@gpu-accurate-border@"), QStringLiteral("none"));
     rules.replace(QStringLiteral("@gpu-accurate-text@"), QStringLiteral("palette(button-text)"));
@@ -182,12 +188,12 @@ void TitleBarUiTest::closeButtonClosesWindow() {
 }
 
 void TitleBarUiTest::titleBarRendersInEveryTheme() {
-    constexpr std::array themes{
-        "system", "default_light", "default_dark", "eglantine_light", "eglantine_dark",
-    };
     auto fixture = MakeWindow();
-    for (const char* theme : themes) {
+    for (const auto& preset : UISettings::themes) {
+        const char* theme = preset.id;
         ApplyTheme(theme);
+        const QColor border = SettingsTheme::Border(qApp->palette());
+        QCOMPARE(border.alpha() == 255, preset.high_contrast);
         QCoreApplication::processEvents();
         const QPixmap grab = fixture->title_bar->grab();
         QVERIFY2(!grab.isNull(), theme);
@@ -228,7 +234,10 @@ void TitleBarUiTest::dialogGetsCustomDecoration() {
     dialog.show();
     QCoreApplication::processEvents();
 
+    QVERIFY(dialog.property("eglantineWindowDecoration").toBool());
+#ifndef _WIN32
     QVERIFY(dialog.windowFlags().testFlag(Qt::FramelessWindowHint));
+#endif
     const auto title_bars = dialog.findChildren<TitleBar*>(QString(), Qt::FindDirectChildrenOnly);
     QCOMPARE(title_bars.size(), 1);
     TitleBar* title_bar = title_bars.first();
@@ -329,6 +338,76 @@ void TitleBarUiTest::roundedCornersFollowTheme() {
     QCOMPARE(window_image.pixelColor(0, dialog.height() - 1), QColor(Qt::magenta));
     QCOMPARE(window_image.pixelColor(dialog.width() - 1, dialog.height() - 1), QColor(Qt::magenta));
     QVERIFY(window_image.pixelColor(dialog.width() / 2, dialog.height() / 2) != QColor(Qt::magenta));
+}
+
+void TitleBarUiTest::resizeBeforeShowKeepsNativeWindow() {
+    UISettings::values.custom_window_decoration = true;
+    WindowDecoration decoration{qApp};
+    QDialog dialog;
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* label = new QLabel(QStringLiteral("Content"));
+    layout->addWidget(label);
+    dialog.resize(420, 160);
+    dialog.winId();
+    const QPointer<QWindow> native_window = dialog.windowHandle();
+    QVERIFY(!native_window.isNull());
+
+    QWindowSystemInterface::handleGeometryChange<QWindowSystemInterface::SynchronousDelivery>(
+        native_window, QRect(0, 0, 500, 220));
+    QCOMPARE(dialog.size(), QSize(500, 220));
+    QVERIFY(!native_window.isNull());
+    QVERIFY(FindTitleBar(&dialog) == nullptr);
+
+    dialog.show();
+    QCoreApplication::processEvents();
+    TitleBar* title_bar = FindTitleBar(&dialog);
+    QVERIFY(title_bar != nullptr);
+    QCOMPARE(title_bar->width(), dialog.width());
+    QVERIFY(label->geometry().top() >= title_bar->height());
+    QVERIFY(label->width() > dialog.width() / 2);
+
+    dialog.resize(600, 300);
+    QCoreApplication::processEvents();
+    QCOMPARE(title_bar->width(), 600);
+    QVERIFY(label->width() > 500);
+}
+
+void TitleBarUiTest::titleBarButtonsAreNotCaption() {
+    auto fixture = MakeWindow();
+    TitleBar* const title_bar = FindTitleBar(fixture->window.get());
+    QVERIFY(title_bar != nullptr);
+    QVERIFY(title_bar->IsCaptionPoint(QPoint{20, title_bar->height() / 2}));
+    auto* maximize = FindItem(fixture->window.get(), "titleBarMaximizeButton");
+    QVERIFY(maximize != nullptr);
+    const QPointF center =
+        maximize->mapToItem(title_bar->rootObject(), QPointF{maximize->width() / 2,
+                                                             maximize->height() / 2});
+    QVERIFY(!title_bar->IsCaptionPoint(center.toPoint()));
+}
+
+void TitleBarUiTest::modalDialogResizesFromEdge() {
+    UISettings::values.custom_window_decoration = true;
+    WindowDecoration decoration{qApp};
+    QDialog dialog;
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(QStringLiteral("Content")));
+    dialog.resize(420, 200);
+    dialog.setModal(true);
+    dialog.show();
+    QCoreApplication::processEvents();
+    QCOMPARE(QApplication::activeModalWidget(), static_cast<QWidget*>(&dialog));
+
+    const QPoint local_edge{dialog.width() - 1, dialog.height() / 2};
+    const QPoint global_edge = dialog.mapToGlobal(local_edge);
+    QMouseEvent move{QEvent::MouseMove, QPointF{local_edge}, QPointF{global_edge},
+                     Qt::NoButton, Qt::NoButton, Qt::NoModifier};
+    QCoreApplication::sendEvent(&dialog, &move);
+    QVERIFY(QApplication::overrideCursor() != nullptr);
+    QCOMPARE(QApplication::overrideCursor()->shape(), Qt::SizeHorCursor);
+
+    QEvent leave{QEvent::Leave};
+    QCoreApplication::sendEvent(&dialog, &leave);
+    QVERIFY(QApplication::overrideCursor() == nullptr);
 }
 
 int main(int argc, char** argv) {

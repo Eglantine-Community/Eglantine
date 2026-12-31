@@ -55,10 +55,10 @@ SettingsPage {
         Rectangle {
             width: parent.width
             height: profileColumn.implicitHeight + 12
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
-            border.color: theme.mid
+            border.color: theme.border
 
             Column {
                 id: profileColumn
@@ -79,7 +79,7 @@ SettingsPage {
 
                         width: profileColumn.width
                         height: 76
-                        radius: 4
+                        radius: theme.smallRadius
                         color: selected ? theme.highlight
                                         : (profileMouse.containsMouse ? theme.alternateBase
                                                                       : "transparent")

@@ -15,6 +15,7 @@
 #include <variant>
 
 #include "common/dynamic_library.h"
+#include "video_core/framebuffer_config.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/renderer_base.h"
 #ifdef HAS_LSFG
@@ -49,7 +50,8 @@ class RendererVulkan final : public VideoCore::RendererBase {
 public:
     explicit RendererVulkan(Core::Frontend::EmuWindow& emu_window,
                             Tegra::MaxwellDeviceMemoryManager& device_memory_, Tegra::GPU& gpu_,
-                            std::unique_ptr<Core::Frontend::GraphicsContext> context_);
+                            std::unique_ptr<Core::Frontend::GraphicsContext> context_,
+                            VideoCommon::ShaderWarm::LibraryProgramSource library_programs = {});
     ~RendererVulkan() override;
 
     void Composite(std::span<const Tegra::FramebufferConfig> framebuffers) override;
@@ -67,6 +69,8 @@ public:
     [[nodiscard]] std::string GetDeviceName() const override {
         return std::string{device.GetModelName()};
     }
+
+    [[nodiscard]] std::string GetDeviceDriverVersion() const override;
 
     [[nodiscard]] VideoCommon::Nvn::Sink* NvnSink() override {
         return nvn_context ? &*nvn_context : nullptr;
@@ -109,6 +113,7 @@ private:
     vk::Instance instance;
 
     vk::DebugUtilsMessenger debug_messenger;
+    vk::DebugUtilsMessenger address_messenger;
 
     vk::SurfaceKHR surface;
 

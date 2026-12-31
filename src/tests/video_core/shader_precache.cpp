@@ -20,6 +20,7 @@
 #include "video_core/pipeline_cache_backups.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/shader_environment.h"
+#include "video_core/shader_warm/library_programs.h"
 #include "video_core/shader_warm/shader_archives.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
 #include "video_core/shader_warm/warm_records.h"
@@ -207,6 +208,70 @@ TEST_CASE("ShaderPrecache: tensor flags only change the key for HMMA programs",
     CHECK(restored->options.compact_tensor);
 }
 
+TEST_CASE("Native compute retries supported half precision HMMA after the device test",
+          "[video_core][tensor][ampere]") {
+    using namespace Shader::Ampere;
+    constexpr Instruction multiply{{0x1018723c, 0x20, 0x08ff, 0}};
+    constexpr Instruction accumulate{{0x0418723c, 0x08, 0x0818, 0}};
+    constexpr Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
+    constexpr std::array program{multiply, accumulate, exit};
+
+    SECTION("a successful retry persists the compact translation in the shader key") {
+        LoweringOptions options{.native_code_address = 0x2000};
+        const auto analysis = VideoCommon::AnalyzeNativeShader(program, options, true);
+        REQUIRE(analysis);
+        CHECK(analysis.instruction_count == program.size());
+        CHECK(options.native_code_address == 0x2000);
+        CHECK(options.tensor);
+        CHECK(options.compact_tensor);
+        constexpr std::array<u64, 10> header{};
+        const auto packed = PackNativeAmpereCode(header, program, options, false);
+        const auto restored = UnpackNativeAmpereCode(packed);
+        REQUIRE(restored);
+        CHECK(restored->options.tensor);
+        CHECK(restored->options.compact_tensor);
+    }
+    SECTION("the ordinary path and previously selected lowering keep their options") {
+        LoweringOptions options{};
+        CHECK(VideoCommon::AnalyzeNativeShader(std::array{exit}, options, true));
+        CHECK_FALSE(options.tensor);
+        CHECK_FALSE(options.compact_tensor);
+        options.tensor = true;
+        CHECK(VideoCommon::AnalyzeNativeShader(program, options, true));
+        CHECK_FALSE(options.compact_tensor);
+    }
+    SECTION("without a verified backend the original refusal stands") {
+        LoweringOptions options{};
+        const auto original = AnalyzeProgram(program);
+        REQUIRE_FALSE(original);
+        const auto analysis = VideoCommon::AnalyzeNativeShader(program, options, false);
+        CHECK_FALSE(analysis);
+        CHECK(analysis.error == original.error);
+        CHECK(analysis.error_offset == original.error_offset);
+        CHECK_FALSE(options.tensor);
+        CHECK_FALSE(options.compact_tensor);
+    }
+    SECTION("a mixed program keeps the original refusal for the caller's fallback") {
+        for (const Instruction& other : std::array{
+                 Instruction{{0x0418023c, 0x08, 0x0818, 0}},
+                 Instruction{{0x0418723c, 0x08, 0x0018, 0}},
+                 Instruction{{0x0418723c, 0x08, 0x1818, 0}},
+                 Instruction{{0x0418723c, 0x09, 0x0818, 0}},
+             }) {
+            const std::array mixed{multiply, other, exit};
+            LoweringOptions options{};
+            const auto original = AnalyzeProgram(mixed);
+            REQUIRE_FALSE(original);
+            const auto analysis = VideoCommon::AnalyzeNativeShader(mixed, options, true);
+            CHECK_FALSE(analysis);
+            CHECK(analysis.error == original.error);
+            CHECK(analysis.error_offset == original.error_offset);
+            CHECK_FALSE(options.tensor);
+            CHECK_FALSE(options.compact_tensor);
+        }
+    }
+}
+
 TEST_CASE("ShaderPrecache: restored Ampere gather analysis stops at branch targets",
           "[video_core][ampere]") {
     using namespace Shader::Ampere;
@@ -312,6 +377,131 @@ TEST_CASE("ShaderPrecache: a particle effect without shader programs is not an e
         [&](const std::string&) { ++errors; }, {}));
     REQUIRE(records == 0);
     REQUIRE(errors == 0);
+}
+
+namespace {
+
+void PutWord(std::vector<u8>& bytes, size_t offset, u32 value) {
+    std::memcpy(bytes.data() + offset, &value, sizeof(value));
+}
+
+std::vector<u8> ComputeControlBlock(u32 instruction_bytes, u32 code_bytes) {
+    std::vector<u8> control(0x100, 0);
+    PutWord(control, 0, 0x98761234);
+    PutWord(control, 4, 0xc9);
+    PutWord(control, 0x38, instruction_bytes);
+    PutWord(control, 0x40, instruction_bytes);
+    PutWord(control, 0x44, code_bytes);
+    control[0x56] = 5;
+    return control;
+}
+
+std::vector<u8> ComputeArchive(const std::vector<u8>& control, const std::vector<u8>& code) {
+    constexpr size_t METADATA = 32;
+    constexpr size_t TABLE = METADATA + 0x150;
+    constexpr size_t RECORD = TABLE + 8;
+    const auto control_size = static_cast<u32>(control.size());
+    const auto pool = static_cast<u32>(RECORD + 32 + control.size());
+    std::vector<u8> archive(pool, 0);
+    std::memcpy(archive.data(), "BAHS", 4);
+    PutWord(archive, 4, 11);
+    PutWord(archive, 8, pool + static_cast<u32>(code.size()));
+    PutWord(archive, 12, 5);
+    PutWord(archive, 20, METADATA);
+    PutWord(archive, 24, static_cast<u32>(code.size()));
+    PutWord(archive, 28, pool);
+    PutWord(archive, TABLE, 8 + 32 + control_size);
+    PutWord(archive, TABLE + 4, 1);
+    PutWord(archive, RECORD, 32 + control_size);
+    PutWord(archive, RECORD + 4, 3);
+    PutWord(archive, RECORD + 12, 16 + control_size);
+    PutWord(archive, RECORD + 24, control_size);
+    PutWord(archive, RECORD + 28, 16);
+    std::memcpy(archive.data() + RECORD + 32, control.data(), control.size());
+    archive.insert(archive.end(), code.begin(), code.end());
+    return archive;
+}
+
+}
+
+TEST_CASE("ShaderPrecache: an archived program keeps the constants behind its instructions",
+          "[video_core]") {
+    const auto control = ComputeControlBlock(32, 96);
+    std::vector<u8> code(96);
+    for (size_t i = 0; i < code.size(); ++i) {
+        code[i] = static_cast<u8>(i + 1);
+    }
+    const auto archive = ComputeArchive(control, code);
+    std::vector<std::vector<u8>> found;
+    ShaderWarm::WalkArchive(
+        archive, "Library.sharcb", nullptr,
+        [&](const ShaderWarm::ShaderRecord& record) {
+            CHECK(record.stage == ShaderWarm::ProgramStage::Compute);
+            CHECK(std::vector<u8>(record.control.begin(), record.control.end()) == control);
+            found.emplace_back(record.code.begin(), record.code.end());
+        },
+        [](const std::string& error) { FAIL(error); }, {});
+    REQUIRE(found.size() == 1);
+    CHECK(found[0] == code);
+}
+
+TEST_CASE("ShaderPrecache: shared libraries give each compute program once",
+          "[video_core]") {
+    using ShaderWarm::ProgramStage;
+    const std::vector<u8> small(64, 1);
+    const std::vector<u8> large(ShaderWarm::MaxLibraryComputeBytes, 2);
+    const std::vector<u8> too_large(ShaderWarm::MaxLibraryComputeBytes + 16, 3);
+    const auto small_control = ComputeControlBlock(32, 64);
+    const auto large_control = ComputeControlBlock(32, static_cast<u32>(large.size()));
+    const auto too_large_control = ComputeControlBlock(32, static_cast<u32>(too_large.size()));
+
+    ShaderWarm::LibraryProgramSet programs;
+    CHECK(programs.Add({ProgramStage::Compute, small, small_control}));
+    CHECK_FALSE(programs.Add({ProgramStage::Compute, small, small_control}));
+    CHECK_FALSE(programs.Add({ProgramStage::Vertex, large, large_control}));
+    CHECK_FALSE(programs.Add({ProgramStage::Compute, small, large_control}));
+    CHECK_FALSE(programs.Add({ProgramStage::Compute, too_large, too_large_control}));
+    CHECK(programs.Add({ProgramStage::Compute, large, large_control}));
+    CHECK(programs.ComputeCount() == 2);
+
+    const auto taken = programs.TakeInOrder().compute;
+    REQUIRE(taken.size() == 2);
+    CHECK(taken[0].code == large);
+    CHECK(taken[1].code == small);
+    CHECK(taken[1].control == small_control);
+    CHECK(programs.ComputeCount() == 0);
+
+    ShaderWarm::LibraryProgramSet only_small{ShaderWarm::MaxLibraryProgramBytes};
+    CHECK_FALSE(only_small.Add({ProgramStage::Compute, large, large_control}));
+    CHECK(only_small.Add({ProgramStage::Compute, small, small_control}));
+
+    CHECK(ShaderWarm::IsLibraryArchive("Shader/Shared.release.sarc.zs"));
+    CHECK(ShaderWarm::IsLibraryArchive("Shader/Shared.sharcb"));
+    CHECK_FALSE(ShaderWarm::IsLibraryArchive("Shader/Model.bfsha.zs"));
+    CHECK_FALSE(ShaderWarm::IsLibraryArchive("Effect/Fx.sharcb"));
+    CHECK_FALSE(ShaderWarm::IsLibraryArchive("Model/Mesh.bfres.zs"));
+}
+
+TEST_CASE("ShaderPrecache: shared libraries put the largest compute programs behind the other large ones",
+          "[video_core]") {
+    using ShaderWarm::ProgramStage;
+    constexpr size_t KIB = 1024;
+    const std::array<size_t, 7> sizes{8 * KIB,   ShaderWarm::LateLibraryComputeBytes + 16,
+                                      32 * KIB,  ShaderWarm::MaxLibraryProgramBytes,
+                                      400 * KIB, ShaderWarm::LateLibraryComputeBytes,
+                                      ShaderWarm::MaxLibraryProgramBytes + 16};
+    ShaderWarm::LibraryProgramSet programs;
+    for (const size_t size : sizes) {
+        const std::vector<u8> code(size, 1);
+        CHECK(programs.Add(
+            {ProgramStage::Compute, code, ComputeControlBlock(32, static_cast<u32>(size))}));
+    }
+    std::vector<size_t> order;
+    for (const auto& program : programs.TakeInOrder().compute) {
+        order.push_back(program.code.size());
+    }
+    CHECK(order == std::vector<size_t>{sizes[5], sizes[2], sizes[6], sizes[4], sizes[1], sizes[3],
+                                       sizes[0]});
 }
 
 TEST_CASE("ShaderPrecache: programs that cannot be lowered are refused", "[video_core]") {

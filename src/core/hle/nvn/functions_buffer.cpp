@@ -5,11 +5,15 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <string>
+
+#include <fmt/format.h>
 
 #include "common/boot_counter.h"
 #include "common/logging.h"
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
+#include "core/hle/nvn/thunk_encoding.h"
 
 namespace Core::NvnHle::Hle {
 
@@ -23,11 +27,34 @@ constexpr u64 BbOffset = 0x10;
 constexpr u64 BbSize = 0x18;
 constexpr u64 BbBytes = 0x20;
 
+using Thunk::StoreField;
+constexpr auto BufferDefaultsCode = Thunk::LeafWords(
+    StoreField<u64, BbPool, 31>, StoreField<u64, BbOffset, 31>, StoreField<u64, BbSize, 31>);
+constexpr auto BufferDeviceCode = Thunk::LeafWords(StoreField<u64, BbDevice>);
+constexpr auto BufferStorageCode = Thunk::LeafWords(
+    StoreField<u64, BbPool>, StoreField<u64, BbOffset, 2>, StoreField<u64, BbSize, 3>);
+
 constexpr u32 PoolCpuNoAccess = 0x1;
 constexpr u32 PoolPhysical = 0x100;
 constexpr u32 PoolVirtual = 0x200;
 
 constexpr u64 BufferObjectBytes = 0x30;
+
+constexpr u32 LoggedCallers = 8;
+
+std::string DescribeCallers(Call& c) {
+    std::string callers = fmt::format("{:#x}", c.ctx.lr);
+    u64 frame = c.ctx.fp;
+    for (u32 i = 0; i < LoggedCallers && frame != 0 && frame % 16 == 0; ++i) {
+        callers += fmt::format(" {:#x}", c.Load<u64>(frame + 8));
+        const u64 next = c.Load<u64>(frame);
+        if (next <= frame) {
+            break;
+        }
+        frame = next;
+    }
+    return callers;
+}
 
 void nvnBufferBuilderSetDefaults(Call& c) {
     const u64 builder = c.args.NextPointer();
@@ -87,8 +114,8 @@ void nvnBufferInitialize(Call& c) {
         if (logged.First()) {
             LOG_WARNING(Core,
                         "[nvn] BufferInitialize failed (pool {:#x} offset {:#x} size {:#x}): the "
-                        "pool is not an initialized memory pool",
-                        pool, offset, size);
+                        "pool is not an initialized memory pool, called from {}",
+                        pool, offset, size, DescribeCallers(c));
         }
         c.ret.SetBool(false);
         return;
@@ -180,9 +207,10 @@ void nvnBufferGetDebugID(Call& c) {
 }
 
 void RegisterBufferFunctions(Registry& registry) {
-    NVN_HLE(registry, nvnBufferBuilderSetDefaults);
-    NVN_HLE(registry, nvnBufferBuilderSetDevice);
-    NVN_HLE(registry, nvnBufferBuilderSetStorage);
+    registry.AddGuest<&nvnBufferBuilderSetDefaults, BufferDefaultsCode>(
+        "nvnBufferBuilderSetDefaults");
+    registry.AddGuest<&nvnBufferBuilderSetDevice, BufferDeviceCode>("nvnBufferBuilderSetDevice");
+    registry.AddGuest<&nvnBufferBuilderSetStorage, BufferStorageCode>("nvnBufferBuilderSetStorage");
     NVN_HLE(registry, nvnBufferBuilderGetDevice);
     NVN_HLE(registry, nvnBufferBuilderGetMemoryPool);
     NVN_HLE(registry, nvnBufferBuilderGetMemoryOffset);

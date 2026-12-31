@@ -141,6 +141,7 @@ struct Submission {
     ~Submission();
 
     u64 seq{};
+    u64 completed_seq{};
     u32 queue{};
     bool may_wait_sync{true};
     std::vector<std::vector<u64>> lists;
@@ -266,12 +267,14 @@ public:
 
     virtual void NotifyEventCpu(u64 address, EventCpuChange change, u32 value) = 0;
 
-    virtual void NotifyTextureWritten(u64 texture_serial) {
+    virtual void NotifyTextureWritten(u64 texture_serial, u32 replacement_mask = 0) {
         static_cast<void>(texture_serial);
+        static_cast<void>(replacement_mask);
     }
 
-    virtual bool FlushTextureToGuest(u64 texture_serial) {
+    virtual bool FlushTextureToGuest(u64 texture_serial, u32 replacement_mask = 0) {
         static_cast<void>(texture_serial);
+        static_cast<void>(replacement_mask);
         return true;
     }
 

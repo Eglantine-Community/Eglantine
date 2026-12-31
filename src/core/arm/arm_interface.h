@@ -11,6 +11,7 @@
 
 #include "common/common_funcs.h"
 #include "common/common_types.h"
+#include "core/arm/stall_gate.h"
 #include "core/hardware_properties.h"
 
 #include "core/hle/kernel/svc_types.h"
@@ -46,10 +47,6 @@ enum class Architecture {
     AArch32,
 };
 
-struct StallGate {
-    std::atomic<u32> stalls{0};
-};
-
 class ArmInterface {
 public:
     YUZU_NON_COPYABLE(ArmInterface);
@@ -61,6 +58,8 @@ public:
     virtual void Initialize() {}
 
     virtual void RequestStallHalt() {}
+
+    virtual void PrepareCode(u64 address, std::size_t size) {}
 
     virtual bool CompileAhead() {
         return false;

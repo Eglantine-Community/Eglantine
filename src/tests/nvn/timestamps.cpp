@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/settings.h"
+#include "common/switches.h"
 #include "tests/nvn/hle_rig.h"
 #include "video_core/nvn/timestamp_mode.h"
 
@@ -204,7 +205,12 @@ TEST_CASE("NVN timestamps: time the host GPU sat idle is not GPU time", "[nvn][t
         CHECK(reports.Map(154'000, clock, 114'000) == 50'000 + 4'000 / divisor);
         reports.NoteGpuSpan(113'000, 118'000);
         CHECK(reports.Map(158'000, clock, 118'000) == 50'000 + 8'000 / divisor);
-        reports.EndFrame();
+        const FrameReportSummary frame = reports.EndFrame();
+        CHECK(frame.reports == 3);
+        CHECK(frame.elapsed_ns == 108'000);
+        CHECK(frame.idle_ns == 100'000);
+        CHECK(frame.reported_ns == 8'000 / divisor);
+        CHECK(reports.EndFrame().reports == 0);
         reports.NoteGpuSpan(200'000, 201'000);
         CHECK(reports.Map(240'000, clock, 200'000) == 240'000);
         CHECK(reports.Map(241'000, clock, 201'000) == 240'000 + 1'000 / divisor);
@@ -381,7 +387,7 @@ TEST_CASE("NVN timestamps: GpuClockMap forgets a window nothing was read in", "[
 }
 
 TEST_CASE("NVN timestamps: the mapping policy comes from EDEN_NX2_NVN_TS_OFFSET", "[nvn][timestamps]") {
-    const char* const value = std::getenv("EDEN_NX2_NVN_TS_OFFSET");
+    const char* const value = Common::Switch::Get("EDEN_NX2_NVN_TS_OFFSET");
     const auto expected = value != nullptr && std::string_view{value} == "global"
                               ? GpuClockMap::Policy::Global
                               : GpuClockMap::Policy::Window;

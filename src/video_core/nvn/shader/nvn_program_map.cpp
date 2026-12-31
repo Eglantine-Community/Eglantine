@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <utility>
 
 #include <fmt/format.h>
@@ -35,6 +36,7 @@ u32 ReadU16(std::span<const u8> bytes, size_t offset) {
 }
 
 constexpr u32 UnknownHandleKey = 0xFFF;
+constexpr u32 HandlePairBase = 0x80000;
 
 Shader::Ampere::LoweringOptions MakeLoweringOptions(ShaderStage stage,
                                                     NativeTensorLowering tensor) {
@@ -48,6 +50,20 @@ Shader::Ampere::LoweringOptions MakeLoweringOptions(ShaderStage stage,
                               : stage == ShaderStage::TessEval ? TessellationStage::Evaluation
                                                                : TessellationStage::None,
     };
+}
+
+u32 DeclaredGenericInputs(const LoweredNvnProgram& program) noexcept {
+    Shader::ProgramHeader sph;
+    static_assert(sizeof(sph) == SphBytes);
+    std::memcpy(&sph, program.sph.data(), sizeof(sph));
+    u32 mask = 0;
+    for (u32 location = 0; location < 32; ++location) {
+        const auto components = sph.vtg.InputGeneric(location);
+        if (std::ranges::any_of(components, std::identity{})) {
+            mask |= 1U << location;
+        }
+    }
+    return mask;
 }
 
 std::shared_ptr<LoweredNvnProgram> CaptureNvnProgram(const NvnProgramBinary& binary,
@@ -132,7 +148,7 @@ std::shared_ptr<LoweredNvnProgram> CaptureNvnProgram(const NvnProgramBinary& bin
         return instruction.words[0] == 0x00ff7802U && instruction.words[1] == immediate;
     };
     const u32 limit = (std::min<u32>)(instruction_count, Capture::MaximumInstructions);
-    result->native.reserve(limit);
+    result->native.reserve((std::min<u32>)(limit, 512));
     for (u32 index = 0; index < limit; ++index) {
         Instruction instruction;
         std::memcpy(&instruction, binary.code.data() + out_header_bytes + index * sizeof(Instruction),
@@ -164,6 +180,7 @@ std::shared_ptr<LoweredNvnProgram> CaptureNvnProgram(const NvnProgramBinary& bin
         }
     }
     result->capture_complete = complete;
+    result->native.shrink_to_fit();
     result->native_key = Shader::Ampere::NativeProgramKey(result->native);
     return result;
 }
@@ -296,6 +313,7 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
         layout.separate_texture_count = control[0xb4];
         layout.separate_sampler_count = control[0xb5];
         layout.image_count = control[0xb6];
+        layout.acceleration_count = control[0xb7];
         layout.declared_total = ReadU16(control, 0xba);
         layout.uniform_offset = Common::AlignUp(
             layout.push_constant_offset + layout.push_constant_words * 4, ComputeEntryTableAlign);
@@ -307,7 +325,9 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
             layout.separate_texture_offset + layout.separate_texture_count * HandleStride;
         layout.image_offset =
             layout.separate_sampler_offset + layout.separate_sampler_count * HandleStride;
-        layout.end_offset = layout.image_offset + layout.image_count * HandleStride;
+        layout.acceleration_offset = layout.image_offset + layout.image_count * HandleStride;
+        layout.end_offset =
+            layout.acceleration_offset + layout.acceleration_count * HandleStride;
         layout.total_matches = layout.end_offset == layout.declared_total;
         if (layout.declared_total == 0 && layout.end_offset == layout.push_constant_offset) {
             layout.storage_offset = StorageBufferBase(ShaderStage::Compute);
@@ -407,6 +427,9 @@ std::shared_ptr<const LoweredNvnProgram> PrepareNvnProgram(const NvnProgramBinar
     result->source_size = header_bytes + analysis.source_size;
     result->instruction_count = analysis.instruction_count;
     result->attributes_read_mask = analysis.generic_attributes_read;
+    if (analysis.indexed_attributes_read) {
+        result->attributes_read_mask |= DeclaredGenericInputs(*result);
+    }
     result->uses_async_copy = analysis.uses_async_copy;
     result->branch_targets = std::move(analysis.branch_targets);
     return result;
@@ -519,6 +542,24 @@ u32 NvnEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
     return key;
 }
 
+std::optional<u32> NvnEnvironment::ProgramConstant(u32 cbuf_index, u32 cbuf_offset) {
+    return cbuf_index == ProgramBank ? std::optional<u32>{ReadCbufValue(cbuf_index, cbuf_offset)}
+                                     : std::nullopt;
+}
+
+u32 NvnEnvironment::CombineHandleWords(u32 lhs, u32 rhs) {
+    if (lhs == rhs || RecordOf(lhs) == nullptr || RecordOf(rhs) == nullptr) {
+        return lhs | rhs;
+    }
+    const std::pair pair{lhs, rhs};
+    const auto it = std::ranges::find(handle_pairs, pair);
+    const auto index = static_cast<u32>(it - handle_pairs.begin());
+    if (it == handle_pairs.end()) {
+        handle_pairs.push_back(pair);
+    }
+    return HandlePairBase + index;
+}
+
 u32 NvnEnvironment::RecordHandle(NvnHandleRecord record) {
     const u64 word_key =
         (u64{record.storage_image} << 63) | (u64{record.bank} << 32) | record.offset;
@@ -530,6 +571,7 @@ u32 NvnEnvironment::RecordHandle(NvnHandleRecord record) {
         return UnknownHandleKey;
     }
     records.push_back(record);
+    reads.push_back(0);
     const u32 key = static_cast<u32>(records.size());
     record_index.emplace(word_key, key);
     return key;
@@ -543,9 +585,37 @@ const NvnHandleRecord* NvnEnvironment::RecordOf(u32 raw_handle) const noexcept {
     return &records[key - 1];
 }
 
-NvnTextureInfo NvnEnvironment::InfoOf(u32 raw_handle) const {
+NvnTextureInfo VisibleTextureInfo(const NvnTextureInfo& info, u8 reads) noexcept {
+    NvnTextureInfo visible;
+    if ((reads & TextureRead::Type) != 0 ||
+        ((reads & TextureRead::IsRectangle) != 0 &&
+         info.type == Shader::TextureType::Color2DRect) ||
+        ((reads & TextureRead::IsBuffer) != 0 && info.type == Shader::TextureType::Buffer)) {
+        visible.type = info.type;
+    }
+    if ((reads & TextureRead::Format) != 0) {
+        visible.format = info.format;
+    }
+    visible.is_integer = (reads & TextureRead::Integer) != 0 && info.is_integer;
+    return visible;
+}
+
+NvnTextureInfo NvnEnvironment::InfoOf(u32 raw_handle, u8 read) {
+    if (const u32 key = TextureIdOf(raw_handle);
+        key >= HandlePairBase && key - HandlePairBase < handle_pairs.size()) {
+        const auto [lhs, rhs] = handle_pairs[key - HandlePairBase];
+        const NvnTextureInfo first = InfoOf(lhs, read);
+        const NvnTextureInfo second = InfoOf(rhs, read);
+        constexpr NvnTextureInfo none{};
+        return {
+            .type = first.type == none.type ? second.type : first.type,
+            .format = first.format == none.format ? second.format : first.format,
+            .is_integer = first.is_integer || second.is_integer,
+        };
+    }
     if (options.texture_info) {
         if (const NvnHandleRecord* record = RecordOf(raw_handle)) {
+            reads[static_cast<size_t>(record - records.data())] |= read;
             return options.texture_info(*record);
         }
     }
@@ -553,15 +623,22 @@ NvnTextureInfo NvnEnvironment::InfoOf(u32 raw_handle) const {
 }
 
 Shader::TextureType NvnEnvironment::ReadTextureType(u32 raw_handle) {
-    return InfoOf(raw_handle).type;
+    return InfoOf(raw_handle, TextureRead::Type).type;
+}
+
+bool NvnEnvironment::IsTextureType(u32 raw_handle, Shader::TextureType type) {
+    const u8 read = type == Shader::TextureType::Color2DRect ? TextureRead::IsRectangle
+                    : type == Shader::TextureType::Buffer    ? TextureRead::IsBuffer
+                                                             : TextureRead::Type;
+    return InfoOf(raw_handle, read).type == type;
 }
 
 Shader::TexturePixelFormat NvnEnvironment::ReadTexturePixelFormat(u32 raw_handle) {
-    return InfoOf(raw_handle).format;
+    return InfoOf(raw_handle, TextureRead::Format).format;
 }
 
 bool NvnEnvironment::IsTexturePixelFormatInteger(u32 raw_handle) {
-    return InfoOf(raw_handle).is_integer;
+    return InfoOf(raw_handle, TextureRead::Integer).is_integer;
 }
 
 bool NvnEnvironment::IsStorageImageFormatInteger(u32 raw_handle) {
@@ -569,7 +646,8 @@ bool NvnEnvironment::IsStorageImageFormatInteger(u32 raw_handle) {
     if (!record) {
         return false;
     }
-    return InfoOf(RecordHandle({record->bank, record->offset, true})).is_integer;
+    return InfoOf(RecordHandle({record->bank, record->offset, true}), TextureRead::Integer)
+        .is_integer;
 }
 
 u32 NvnEnvironment::ReadViewportTransformState() {
@@ -686,7 +764,6 @@ Shader::Profile MakeReferenceProfile() {
     profile.support_demote_to_helper_invocation = true;
     profile.support_int64_atomics = true;
     profile.support_shared_int64_atomics = true;
-    profile.support_derivative_control = true;
     profile.support_native_ndc = true;
     profile.support_scaled_attributes = true;
     profile.support_multi_viewport = true;

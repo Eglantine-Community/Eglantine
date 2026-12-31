@@ -62,6 +62,8 @@ struct DebugCaptureImage {
 struct DebugCaptureOptions {
     bool sampled{};
     bool buffers{};
+    bool previews_only{};
+    u32 preview_max{};
     size_t sampled_max_bytes{};
     std::vector<u32> sampled_tics;
     size_t max_bytes{size_t{2} << 30};
@@ -80,6 +82,9 @@ public:
         return options;
     }
     [[nodiscard]] bool WantSampled(u32 texture_id) const;
+    [[nodiscard]] bool WantUpscaleImages() const noexcept {
+        return options.sampled && options.sampled_tics.empty() && !truncated;
+    }
     [[nodiscard]] bool FirstSampledUse(u64 scope, const void* storage, u32 level, u32 layer);
     [[nodiscard]] std::optional<size_t> Reserve(std::string base, DebugCaptureImage image);
     [[nodiscard]] std::optional<size_t> ReserveBuffer(std::string tags, size_t bytes);
@@ -144,6 +149,8 @@ struct DebugCaptureJob {
     std::optional<u32> draws;
     std::optional<u32> dispatches;
     bool buffers{};
+    bool previews_only{};
+    u32 preview_max{};
     u32 present_sequence{};
     bool collect_truncated{};
 };

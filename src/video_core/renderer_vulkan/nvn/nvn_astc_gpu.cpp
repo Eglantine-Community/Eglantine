@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "common/common_types.h"
+#include "common/switches.h"
 #include "video_core/host_shaders/nvn_astc_bc_comp_spv.h"
 #include "video_core/host_shaders/nvn_astc_decoder_comp_spv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
@@ -54,7 +55,7 @@ u32 AstcGpuDecoder::Level::TileRowTexels() const {
 }
 
 u64 AstcGpuDecoder::Level::TileRowBytes() const {
-    const u32 stride = columns * ASTC_BLOCK_BYTES;
+    const u32 stride = (pitch_columns != 0 ? pitch_columns : columns) * ASTC_BLOCK_BYTES;
     const u32 gobs_in_x =
         (stride + Tegra::Texture::GOB_SIZE_X - 1) >> Tegra::Texture::GOB_SIZE_X_SHIFT;
     return u64{gobs_in_x} << (Tegra::Texture::GOB_SIZE_SHIFT + tile_height + tile_depth);
@@ -63,6 +64,11 @@ u64 AstcGpuDecoder::Level::TileRowBytes() const {
 u64 AstcGpuDecoder::Level::InputBytes() const {
     const u32 shift = Tegra::Texture::GOB_SIZE_Y_SHIFT + tile_height;
     const u32 tile_rows = (rows + (1u << shift) - 1) >> shift;
+    if (pitch_columns != 0) {
+        const u32 gobs = (columns + 3) / 4;
+        return u64{layers - 1} * layer_stride + u64{tile_rows - 1} * TileRowBytes() +
+               (u64{gobs} << (Tegra::Texture::GOB_SIZE_SHIFT + tile_height + tile_depth));
+    }
     return u64{layers - 1} * layer_stride + tile_rows * TileRowBytes();
 }
 
@@ -76,9 +82,22 @@ AstcGpuDecoder::Level AstcGpuDecoder::Level::Slice(u32 first_layer, u32 count, u
     return part;
 }
 
+u32 AstcGpuDecoder::Level::TileColumnTexels() const {
+    return block_width * (Tegra::Texture::GOB_SIZE_X / ASTC_BLOCK_BYTES);
+}
+
+AstcGpuDecoder::Level AstcGpuDecoder::Level::Columns(u32 x, u32 width) const {
+    Level part = *this;
+    part.pitch_columns = pitch_columns != 0 ? pitch_columns : columns;
+    part.columns = (width + block_width - 1) / block_width;
+    part.offset += u64{x / TileColumnTexels()}
+                   << (Tegra::Texture::GOB_SIZE_SHIFT + tile_height + tile_depth);
+    return part;
+}
+
 bool AstcGpuDecoder::Supported(const Device& device) {
     static const bool disabled = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_NO_ASTC_GPU");
+        const char* value = Common::Switch::Get("EDEN_NX2_NVN_NO_ASTC_GPU");
         return value != nullptr && *value != '\0' && std::strcmp(value, "0") != 0;
     }();
     if (disabled || !device.IsKhrPushDescriptorSupported() || device.MaxPushDescriptors() < 2) {

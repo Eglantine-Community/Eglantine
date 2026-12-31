@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <vector>
@@ -185,6 +186,17 @@ struct StorageBufferDescriptor {
     auto operator<=>(const StorageBufferDescriptor&) const = default;
 };
 
+struct RawPointerDescriptor {
+    static constexpr s32 NO_LOAD{-1};
+
+    u32 cbuf_index{};
+    u32 cbuf_offset{};
+    s32 load_offset{NO_LOAD};
+
+    auto operator<=>(const RawPointerDescriptor&) const = default;
+};
+using RawPointerDescriptors = boost::container::small_vector<RawPointerDescriptor, 4>;
+
 inline constexpr u32 RAW_GLOBAL_TABLE_CBUF{0xffffffffU};
 
 [[nodiscard]] constexpr bool IsRawGlobalTable(const StorageBufferDescriptor& desc) noexcept {
@@ -310,6 +322,7 @@ struct Info {
     bool uses_subgroup_invocation_id{};
     bool uses_subgroup_shuffles{};
     bool uses_quad_shuffles{};
+    bool uses_ray_traversal{};
     std::array<bool, 30> uses_patches{};
 
     std::array<Interpolation, 32> interpolation{};
@@ -379,6 +392,7 @@ struct Info {
     bool nvn_raw_global_memory{};
     bool uses_raw_global_memory{};
     bool stores_raw_global_memory{};
+    RawPointerDescriptors raw_pointers;
     u64 global_atomics{};
     bool raw_global_table_ssbo{};
     u32 raw_global_table_index{};
@@ -387,7 +401,6 @@ struct Info {
     bool raw_global_last_hit{};
     bool raw_global_store_alias{};
     bool uses_atomic_image_u32{};
-    bool uses_shadow_lod{};
     bool uses_rescaling_uniform{};
     bool uses_cbuf_indirect{};
     bool uses_render_area{};
@@ -408,7 +421,6 @@ struct Info {
     bool requires_layer_emulation{};
     IR::Attribute emulated_layer{};
 
-    u32 used_clip_distances{};
 
     boost::container::static_vector<ConstantBufferDescriptor, MAX_CBUFS>
         constant_buffer_descriptors;
@@ -467,11 +479,50 @@ enum class HandleOp : u32 {
     Tee,
     Load,
     Index,
+    Global,
 };
 
-template <typename ReadCbuf, typename ReadStorage>
+template <typename ReadConstant>
+void FoldHandleProgram(std::span<const u32> code, std::vector<u32>& folded, ReadConstant&& read_constant) {
+    folded.clear();
+    for (size_t pc = 0; pc < code.size();) {
+        const HandleOp op = static_cast<HandleOp>(code[pc]);
+        size_t words = 1;
+        switch (op) {
+        case HandleOp::Cbuf:
+        case HandleOp::Global:
+            words = 3;
+            break;
+        case HandleOp::Immediate:
+        case HandleOp::CbufDynamic:
+        case HandleOp::Storage:
+        case HandleOp::Tee:
+        case HandleOp::Load:
+            words = 2;
+            break;
+        default:
+            break;
+        }
+        words = (std::min)(words, code.size() - pc);
+        std::optional<u32> constant;
+        if (op == HandleOp::Cbuf && words == 3) {
+            constant = read_constant(code[pc + 1], code[pc + 2]);
+        }
+        if (constant) {
+            folded.push_back(static_cast<u32>(HandleOp::Immediate));
+            folded.push_back(*constant);
+        } else {
+            const auto operation = code.subspan(pc, words);
+            folded.insert(folded.end(), operation.begin(), operation.end());
+        }
+        pc += words;
+    }
+}
+
+template <typename ReadCbuf, typename ReadStorage, typename ReadGlobal = std::nullptr_t>
 std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& read_cbuf,
-                                         ReadStorage&& read_storage, u32 element = 0) {
+                                         ReadStorage&& read_storage, u32 element = 0,
+                                         ReadGlobal&& read_global = nullptr) {
     std::array<u32, 64> stack{};
     std::array<u32, 256> slots{};
     size_t size = 0;
@@ -495,6 +546,24 @@ std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& r
             const u32 index = operand();
             push(read_cbuf(index, pop()));
             continue;
+        }
+        if (op == HandleOp::Global) {
+            if constexpr (requires { read_global(u64{}); }) {
+                if (size < 2 || code.size() - pc < 2) {
+                    return std::nullopt;
+                }
+                const u64 high = pop();
+                const u64 address = (high << 32) | pop();
+                const u64 offset_low = operand();
+                const u64 offset = (u64{operand()} << 32) | offset_low;
+                const auto word = read_global(address + offset);
+                if (!word) {
+                    return std::nullopt;
+                }
+                push(*word);
+                continue;
+            }
+            return std::nullopt;
         }
         if (op == HandleOp::Storage) {
             const u32 binding = operand();

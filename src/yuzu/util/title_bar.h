@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPoint>
 #include <QQuickWidget>
 #include <QString>
 
@@ -54,6 +55,7 @@ public:
     explicit TitleBar(QWidget* window, QWidget* parent = nullptr);
 
     void RefreshTheme();
+    [[nodiscard]] bool IsCaptionPoint(const QPoint& position) const;
     [[nodiscard]] TitleBarController* Controller() const {
         return controller_;
     }

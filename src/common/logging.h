@@ -9,8 +9,9 @@
 
 #pragma once
 
-#include <chrono>
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <string_view>
 #include <type_traits>
 #include <fmt/ranges.h>
@@ -123,5 +124,13 @@ void SetColorConsoleBackendEnabled(bool enabled);
 
 using ExternalSink = void (*)(const char* class_name, Level level, std::string_view message);
 void SetExternalSink(ExternalSink sink);
+
+#ifndef __OPENORBIS__
+#ifdef _WIN32
+void SaveCrashLog(const wchar_t* path);
+#else
+void SaveCrashLog(const char* path);
+#endif
+#endif
 
 }

@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "common/common_types.h"
@@ -53,6 +54,8 @@ struct ComputeDriverLayout {
     u32 separate_sampler_count{};
     u32 image_offset{};
     u32 image_count{};
+    u32 acceleration_offset{};
+    u32 acceleration_count{};
     u32 end_offset{};
     u32 declared_total{};
     bool total_matches{};
@@ -172,7 +175,22 @@ struct NvnTextureInfo {
     Shader::TextureType type{Shader::TextureType::Color2D};
     Shader::TexturePixelFormat format{Shader::TexturePixelFormat::A8B8G8R8_UNORM};
     bool is_integer{};
+
+    [[nodiscard]] bool operator==(const NvnTextureInfo&) const = default;
 };
+
+namespace TextureRead {
+inline constexpr u8 Type = 1 << 0;
+inline constexpr u8 IsRectangle = 1 << 1;
+inline constexpr u8 IsBuffer = 1 << 2;
+inline constexpr u8 Format = 1 << 3;
+inline constexpr u8 Integer = 1 << 4;
+inline constexpr u8 All = Type | Format | Integer;
+inline constexpr u8 Mask = All | IsRectangle | IsBuffer;
+}
+
+[[nodiscard]] NvnTextureInfo VisibleTextureInfo(const NvnTextureInfo& info, u8 reads) noexcept;
+
 using NvnTextureInfoFn = std::function<NvnTextureInfo(const NvnHandleRecord&)>;
 
 struct NvnEnvironmentOptions {
@@ -197,7 +215,10 @@ public:
     }
     [[nodiscard]] bool IsCbufStorageBufferPointer(u32 cbuf_index, u32 cbuf_offset) override;
     [[nodiscard]] u32 ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) override;
+    [[nodiscard]] std::optional<u32> ProgramConstant(u32 cbuf_index, u32 cbuf_offset) override;
+    [[nodiscard]] u32 CombineHandleWords(u32 lhs, u32 rhs) override;
     [[nodiscard]] Shader::TextureType ReadTextureType(u32 raw_handle) override;
+    [[nodiscard]] bool IsTextureType(u32 raw_handle, Shader::TextureType type) override;
     [[nodiscard]] Shader::TexturePixelFormat ReadTexturePixelFormat(u32 raw_handle) override;
     [[nodiscard]] bool IsTexturePixelFormatInteger(u32 raw_handle) override;
     [[nodiscard]] bool IsStorageImageFormatInteger(u32 raw_handle) override;
@@ -219,6 +240,9 @@ public:
     [[nodiscard]] std::span<const NvnHandleRecord> HandleRecords() const noexcept {
         return records;
     }
+    [[nodiscard]] std::span<const u8> HandleReads() const noexcept {
+        return reads;
+    }
     [[nodiscard]] bool HandleKeyOverflow() const noexcept {
         return key_overflow;
     }
@@ -226,12 +250,14 @@ public:
 private:
     [[nodiscard]] u32 RecordHandle(NvnHandleRecord record);
     [[nodiscard]] const NvnHandleRecord* RecordOf(u32 raw_handle) const noexcept;
-    [[nodiscard]] NvnTextureInfo InfoOf(u32 raw_handle) const;
+    [[nodiscard]] NvnTextureInfo InfoOf(u32 raw_handle, u8 read);
 
     std::shared_ptr<const LoweredNvnProgram> lowered;
     NvnEnvironmentOptions options;
     std::vector<NvnHandleRecord> records;
+    std::vector<u8> reads;
     std::unordered_map<u64, u32> record_index;
+    std::vector<std::pair<u32, u32>> handle_pairs;
     u32 texture_bound{};
     u32 local_memory_size{};
     u32 shared_memory_size{};

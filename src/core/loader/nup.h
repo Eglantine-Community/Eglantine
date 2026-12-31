@@ -37,6 +37,7 @@ public:
 
     ResultStatus ReadRomFS(FileSys::VirtualFile& out_file) override;
     ResultStatus ReadProgramRomFS(u64 program_id, FileSys::VirtualFile& out_file) override;
+    ResultStatus ReadExeFS(Core::System& system, FileSys::VirtualDir& out_exefs) override;
     bool IsRomFSUpdatable() const override;
     ResultStatus ReadProgramId(u64& out_program_id) override;
     ResultStatus ReadProgramIds(std::vector<u64>& out_program_ids) override;
@@ -46,6 +47,7 @@ public:
     ResultStatus ReadAddOnContent(std::vector<std::pair<u64, u32>>& out_content) override;
     ResultStatus ReadControlData(FileSys::NACP& control) override;
     ResultStatus ReadNSOModules(Modules& modules) override;
+    void CancelReads() override;
 
 private:
     [[nodiscard]] u64 AddonApplicationId() const;

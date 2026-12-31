@@ -19,9 +19,11 @@
 #include "common/settings.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
+#include "video_core/renderer_vulkan/nvn/nvn_movie_network.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sampler_aniso.h"
 #include "video_core/sampler_overrides.h"
+#include "video_core/upscaler.h"
 
 VideoCommon::NvnCacheTransition VideoCommon::ClearShaderCachesForNvn(
     const std::filesystem::path& title_dir, bool mario_kart_world) {
@@ -91,7 +93,8 @@ constexpr u64 ARENA_CHUNK_SIZE = u64{4} << 20;
 constexpr u64 DUMMY_BUFFER_SIZE = 64 * 1024;
 constexpr u64 SHADOW_CHUNK_SIZE = u64{8} << 20;
 constexpr u32 MAX_FREE_SHADOWS = 32;
-constexpr u64 SHADOW_KEEP_MAX = u64{32} << 20;
+constexpr u64 SHADOW_STANDARD_MAX = u64{32} << 20;
+constexpr u64 SHADOW_KEEP_MAX = u64{64} << 20;
 constexpr u32 MAX_FREE_DESCRIPTOR_POOLS = 32;
 constexpr u64 MAX_FREE_SHADOW_BYTES = u64{256} << 20;
 
@@ -104,7 +107,8 @@ constexpr VkBufferUsageFlags ARENA_USAGE =
     VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
     VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
     VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-    VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
+    VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
+    VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT;
 
 VkSamplerAddressMode WrapMode(u32 nvn) {
     switch (nvn) {
@@ -163,11 +167,16 @@ VkFormat DummyFormat() {
 }
 
 DrawResources::DrawResources(Context::Impl& impl_)
-    : impl{impl_}, clears{impl_.device}, upscale_decode{impl_.device} {
+    : impl{impl_}, clears{impl_.device}, upscale_colour{impl_.device} {
     shader_refresh = Settings::values.nvn_shader_refresh.GetValue();
     dummy_buffer = impl.CreateHostBuffer(DUMMY_BUFFER_SIZE, ARENA_USAGE, MemoryUsage::Upload);
     std::memset(dummy_buffer.Mapped().data(), 0, DUMMY_BUFFER_SIZE);
     dummy_buffer.Flush();
+    missing_input_buffer =
+        impl.CreateHostBuffer(sizeof(MISSING_INPUT_VALUE), ARENA_USAGE, MemoryUsage::Upload);
+    std::memcpy(missing_input_buffer.Mapped().data(), MISSING_INPUT_VALUE.data(),
+                sizeof(MISSING_INPUT_VALUE));
+    missing_input_buffer.Flush();
     sink_buffer =
         impl.CreateHostBuffer(SINK_SLICE_SIZE * SINK_SLICES, ARENA_USAGE, MemoryUsage::Upload);
     std::memset(sink_buffer.Mapped().data(), 0, SINK_SLICE_SIZE * SINK_SLICES);
@@ -244,6 +253,9 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
     options.shader_notify = impl.options.shader_notify;
     options.load_progress = impl.options.load_progress;
     options.raw_miss_reporting = true;
+    if (!shader_refresh) {
+        options.library_programs = impl.options.library_programs;
+    }
     if (options.async_compile) {
         LOG_INFO(Render_Vulkan,
                  "[nvn] asynchronous shaders on: run-time pipeline compiles run on workers; the "
@@ -305,7 +317,6 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
 DrawResources::~DrawResources() = default;
 
 void DrawResources::OnPresent() {
-    std::scoped_lock lock{cache_mutex};
     if (cache_instance) {
         cache_instance->OnPresent();
     }
@@ -382,14 +393,22 @@ void DrawResources::NoteAsyncSkips(u64 present) {
     if (draws == noted_draw_skips) {
         return;
     }
-    counters.frames_with_async_skips.fetch_add(1, std::memory_order_relaxed);
+    const u64 absent = counters.shapes_absent.load(std::memory_order_relaxed);
+    const u64 open = counters.shapes_left_open.load(std::memory_order_relaxed);
+    const u64 depth_passes = counters.depth_passes_left_out.load(std::memory_order_relaxed);
+    ++counters.frames_with_async_skips;
     constexpr u64 MAX_LINES = 6000;
     if (async_skip_lines < MAX_LINES) {
         ++async_skip_lines;
         LOG_INFO(Render_Vulkan,
-                 "[nvn] async pipelines: present {}: {} draws skipped awaiting a pipeline", present,
-                 draws - noted_draw_skips);
+                 "[nvn] async pipelines: present {}: {} draws skipped awaiting a pipeline, {} of "
+                 "them with their depth pass left out and {} with it drawn; {} depth draws left out",
+                 present, draws - noted_draw_skips, absent - noted_shapes_absent,
+                 open - noted_shapes_left_open, depth_passes - noted_depth_passes);
     }
+    noted_shapes_absent = absent;
+    noted_shapes_left_open = open;
+    noted_depth_passes = depth_passes;
     noted_draw_skips = draws;
 }
 
@@ -418,6 +437,27 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
         ParsedComputeControl parsed;
         parsed.clear_grass_counter = VC::IsMkwGrassCull(desc.code[STAGE_COMPUTE]);
         parsed.control = VC::ParseControl(desc.control[STAGE_COMPUTE], parsed.error);
+        if (!shader_refresh && cache_instance && hashes[STAGE_COMPUTE] != 0 && parsed.control &&
+            parsed.control->has_compute_counts) {
+            const auto& code = desc.code[STAGE_COMPUTE];
+            const size_t bytes = (std::min<size_t>)(code.size(), parsed.control->inst_bytes);
+            const bool tensor = VideoCore::Upscaler::CodeUsesTensorMath({code.data(), bytes});
+            const bool movie = IsMovieNetworkProgram(parsed.control->thread_group, tensor) &&
+                               cache_instance->Profile().support_cooperative_hmma;
+            if (movie) {
+                LOG_INFO(Render_Vulkan,
+                         "[nvn] movie network program {:016x} created: group {}x{}x{}, {} textures, "
+                         "{} images",
+                         hashes[STAGE_COMPUTE], parsed.control->thread_group[0],
+                         parsed.control->thread_group[1], parsed.control->thread_group[2],
+                         parsed.control->compute.texture_count,
+                         parsed.control->compute.image_count);
+            }
+            if (!tensor || movie) {
+                cache_instance->PrepareCompute(
+                    {hashes[STAGE_COMPUTE], &desc.control[STAGE_COMPUTE], &code}, program, movie);
+            }
+        }
         compute_controls[desc.serial] = std::move(parsed);
     }
 }
@@ -865,13 +905,23 @@ void DrawResources::ReleaseArenas(std::vector<std::shared_ptr<ArenaChunk>>& chun
     chunks.clear();
 }
 
+void DrawResources::SetShadowPressure(bool active) {
+    std::shared_ptr<ShadowChunk> evicted;
+    std::scoped_lock lock{shadow_mutex};
+    shadow_pressure = active;
+    if (!active && spilled_shadow) {
+        evicted = std::move(spilled_shadow);
+        counters.shadow_chunks_destroyed.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
 std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
     {
         std::scoped_lock lock{shadow_mutex};
         auto best = free_shadows.end();
         for (auto it = free_shadows.begin(); it != free_shadows.end(); ++it) {
             if ((*it)->size >= min_size &&
-                !(min_size <= SHADOW_KEEP_MAX && (*it)->size > SHADOW_KEEP_MAX) &&
+                !(min_size <= SHADOW_STANDARD_MAX && (*it)->size > SHADOW_STANDARD_MAX) &&
                 (best == free_shadows.end() || (*it)->size < (*best)->size)) {
                 best = it;
                 if ((*it)->size == (std::max)(min_size, SHADOW_CHUNK_SIZE)) {
@@ -886,9 +936,13 @@ std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
             chunk->used = 0;
             return chunk;
         }
+        if (min_size > SHADOW_STANDARD_MAX && spilled_shadow && spilled_shadow->size >= min_size) {
+            spilled_shadow->used = 0;
+            return std::move(spilled_shadow);
+        }
     }
     auto chunk = std::make_shared<ShadowChunk>();
-    const u64 granularity = impl.limited_amd_vram && min_size > SHADOW_KEEP_MAX
+    const u64 granularity = impl.LimitedVram() && min_size > SHADOW_STANDARD_MAX
                                 ? SHADOW_CHUNK_SIZE
                                 : 256;
     chunk->size = ((std::max)(min_size, SHADOW_CHUNK_SIZE) + granularity - 1) /
@@ -912,15 +966,47 @@ void DrawResources::ReleaseShadows(std::vector<std::shared_ptr<ShadowChunk>>& ch
         for (const auto& existing : free_shadows) {
             free_bytes += existing->size;
         }
+        const bool limited = impl.LimitedVram();
+        const auto use_free_list = [&](const ShadowChunk& chunk) {
+            if (limited || chunk.size <= SHADOW_STANDARD_MAX) {
+                return true;
+            }
+            const VkPhysicalDeviceMemoryProperties* memory{};
+            vmaGetMemoryProperties(impl.vma, &memory);
+            const u32 type = chunk.buffer.Location().memory_type;
+            return type < memory->memoryTypeCount &&
+                   (memory->memoryTypes[type].propertyFlags &
+                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+        };
         for (auto& chunk : chunks) {
-            const u64 keep_max = impl.limited_amd_vram ? (u64{64} << 20) : SHADOW_KEEP_MAX;
-            if (chunk->size <= keep_max && free_shadows.size() < MAX_FREE_SHADOWS &&
-                free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES) {
+            const bool fits = chunk->size <= SHADOW_KEEP_MAX &&
+                              free_shadows.size() < MAX_FREE_SHADOWS &&
+                              free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES;
+            if (fits && use_free_list(*chunk)) {
                 free_bytes += chunk->size;
                 free_shadows.push_back(std::move(chunk));
-            } else {
-                counters.shadow_chunks_destroyed.fetch_add(1, std::memory_order_relaxed);
+                if (!spilled_shadow ||
+                    (free_shadows.size() < MAX_FREE_SHADOWS &&
+                     free_bytes + spilled_shadow->size <= MAX_FREE_SHADOW_BYTES)) {
+                    continue;
+                }
+                chunk = std::move(spilled_shadow);
+            } else if (fits && shadow_pressure &&
+                       (!spilled_shadow || spilled_shadow->size < chunk->size)) {
+                std::swap(spilled_shadow, chunk);
+                if (!chunk) {
+                    continue;
+                }
+            } else if (!limited && chunk->size <= SHADOW_STANDARD_MAX) {
+                const auto large = std::ranges::find_if(free_shadows, [](const auto& cached) {
+                    return cached->size > SHADOW_STANDARD_MAX;
+                });
+                if (large != free_shadows.end()) {
+                    free_bytes = free_bytes - (*large)->size + chunk->size;
+                    std::swap(*large, chunk);
+                }
             }
+            counters.shadow_chunks_destroyed.fetch_add(1, std::memory_order_relaxed);
         }
     }
     chunks.clear();

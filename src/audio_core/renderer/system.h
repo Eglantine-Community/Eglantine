@@ -11,16 +11,17 @@
 
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/command/command_processing_time_estimator.h"
-#include "audio_core/renderer/effect/effect_context.h"
-#include "audio_core/renderer/memory/memory_pool_info.h"
-#include "audio_core/renderer/mix/mix_context.h"
+#include "audio_core/renderer/effect.h"
+#include "audio_core/renderer/memory.h"
+#include "audio_core/renderer/mix.h"
 #include "audio_core/renderer/performance/performance_manager.h"
-#include "audio_core/renderer/sink/sink_context.h"
+#include "audio_core/renderer/sink.h"
 #include "audio_core/renderer/splitter/splitter_context.h"
-#include "audio_core/renderer/upsampler/upsampler_manager.h"
+#include "audio_core/renderer/upsampler.h"
 #include "audio_core/renderer/voice/voice_context.h"
+#include "audio_core/sink/sound_onset.h"
 #include "common/thread.h"
-#include "core/hle/service/audio/errors.h"
+#include "core/hle/service/audio_types.h"
 
 namespace Core {
 namespace Memory {
@@ -125,6 +126,8 @@ public:
     u64 GenerateCommand(std::span<u8> command_buffer, u64 command_buffer_size);
 
     u32 DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time, u32 time_limit);
+    void ReportHeldVoices();
+    void ReportLateUpdate();
 
     f32 GetVoiceDropParameter() const;
 
@@ -183,6 +186,8 @@ private:
     std::atomic<u64> frames_elapsed{};
     bool adsp_behind{};
     u32 num_voices_dropped{};
+    Sink::HeldVoiceReport held_voice_report;
+    Sink::UpdateGap update_gap;
     u64 render_start_tick{};
     f32 drop_voice_param{1.0f};
     bool adopt_attached_pools{};

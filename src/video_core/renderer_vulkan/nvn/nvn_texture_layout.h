@@ -50,6 +50,7 @@ constexpr s32 Linear = 0x10;
 constexpr s32 Sparse = 0x20;
 constexpr s32 LinearRenderTarget = 0x40;
 constexpr s32 MinimalLayout = 0x200;
+constexpr s32 SingleGobLayout = 0x2000;
 }
 
 struct TextureLayoutDesc {
@@ -89,6 +90,8 @@ TextureLayout ComputeTextureLayout(const TextureLayoutDesc& desc);
 u64 TextureLevelOffset(const TextureLayoutDesc& desc, u32 level);
 
 u32 TextureLevelGobs(const TextureLayoutDesc& desc, u32 level);
+
+u32 TextureLevelStrideAlignment(const TextureLayoutDesc& desc, u32 level);
 
 void TextureLevelTiles(const TextureLayoutDesc& desc, u32 level, u32& tile_h, u32& tile_d);
 

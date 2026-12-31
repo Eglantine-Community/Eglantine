@@ -30,7 +30,7 @@
 #include "core/cloud/manager.h"
 #include "core/core.h"
 #include "core/file_sys/savedata_factory.h"
-#include "core/hle/service/acc/profile_manager.h"
+#include "core/hle/service/acc.h"
 #include "qt_common/config/uisettings.h"
 #include "yuzu/configuration/profile_images.h"
 #include "yuzu/configuration/profile_utils.h"

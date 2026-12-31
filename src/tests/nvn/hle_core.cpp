@@ -13,8 +13,10 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/hle/nvn/bridge.h"
 #include "tests/nvn/hle_rig.h"
@@ -38,7 +40,7 @@ constexpr u64 SYNC = Rig::Obj(8);
 class ScopedEnv {
 public:
     ScopedEnv(const char* name_, const char* value) : name{name_} {
-        if (const char* old = std::getenv(name); old != nullptr) {
+        if (const char* old = Common::Switch::Find(name); old != nullptr) {
             previous = old;
         }
         Set(value);
@@ -50,15 +52,8 @@ public:
 
 private:
     void Set(const char* value) const {
-#ifdef _WIN32
-        _putenv_s(name, value != nullptr ? value : "");
-#else
-        if (value != nullptr) {
-            setenv(name, value, 1);
-        } else {
-            unsetenv(name);
-        }
-#endif
+        Common::Switch::Set(name, value != nullptr ? std::optional<std::string_view>{value}
+                                                  : std::nullopt);
     }
 
     const char* name;
@@ -207,15 +202,16 @@ TEST_CASE("nvn hle device: ray tracing sizing, uniform handles and fast-clear in
              {Rig::I(DEVICE), Rig::I(info), Rig::I(out_as), Rig::I(0), Rig::I(0)});
     CHECK(rig.memory.Get<u64>(out_as) == 0x100000);
 
-    rig.memory.Put<std::array<u64, 4>>(geom, {});
+    rig.memory.Put<std::array<u64, 8>>(geom, {});
     rig.memory.Put<u32>(geom, 3);
     rig.memory.Put<u64>(geom + 0x10, 4096);
     rig.memory.Put<u64>(info + 0x08, geom);
-    rig.memory.Put<u64>(info + 0x10, 1);
+    rig.memory.Put<u32>(info + 0x10, 1);
+    rig.memory.Put<u32>(info + 0x14, 0x10);
     rig.Call("nvnDeviceCalculateAccelerationStructureMemoryRequirements",
              {Rig::I(DEVICE), Rig::I(info), Rig::I(out_as), Rig::I(out_build), Rig::I(out_update)});
-    CHECK(rig.memory.Get<u64>(out_as) == 0x1000 + u64{4096} * 0x130);
-    CHECK(rig.memory.Get<u64>(out_build) == u64{4096} * 0x70);
+    CHECK(rig.memory.Get<u64>(out_as) == 0x200 + u64{4096} * 0x40);
+    CHECK(rig.memory.Get<u64>(out_build) == 0x100);
     CHECK(rig.memory.Get<u64>(out_update) == 0);
 
     CHECK(rig.Call("nvnDeviceRegisterFastClearStencil", {Rig::I(DEVICE), Rig::I(0)}) == 1);
@@ -564,6 +560,222 @@ TEST_CASE("nvn hle window: EDEN_NX2_MAX_FRAMES_IN_FLIGHT=0 or off disables the e
             rig.Call("nvnQueuePresentTexture", {Rig::I(QUEUE), Rig::I(WINDOW), Rig::I(slot)});
         }
         CHECK(rig.sink.presents.size() == 3);
+    }
+}
+
+TEST_CASE("nvn hle window: the display wait is in the window sync, not in the acquire", "[nvn]") {
+    constexpr u64 PRESENT_PERIOD_NS = 66'000'000;
+    WaitProbe probe;
+    probe.infinite_limit = std::chrono::seconds{20};
+    Rig rig;
+    probe.Install(rig);
+    MakeWindow(rig, 2);
+    const u64 index = Rig::SCRATCH + 0x100;
+    rig.Call("nvnWindowSetPresentInterval", {Rig::I(WINDOW), Rig::I(4)});
+    const auto elapsed_since = [](std::chrono::steady_clock::time_point start) {
+        return static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                    std::chrono::steady_clock::now() - start)
+                                    .count());
+    };
+    const auto acquire = [&] {
+        REQUIRE(rig.Call("nvnWindowAcquireTexture",
+                         {Rig::I(WINDOW), Rig::I(SYNC), Rig::I(index)}) == 0);
+        return rig.memory.Get<s32>(index);
+    };
+    const auto present = [&](s32 slot) {
+        rig.Call("nvnQueuePresentTexture", {Rig::I(QUEUE), Rig::I(WINDOW), Rig::I(slot)});
+        rig.sink.Complete(rig.sink.presents.back().seq);
+    };
+    const auto start = std::chrono::steady_clock::now();
+    present(acquire());
+    present(acquire());
+    REQUIRE(rig.sink.presents.size() == 2);
+
+    CHECK(acquire() == 0);
+    CHECK(probe.waiting.load() == 0);
+    CHECK(rig.Call("nvnSyncWait", {Rig::I(SYNC), Rig::I(0)}) == 2);
+    CHECK(rig.Call("nvnQueueWaitSync", {Rig::I(QUEUE), Rig::I(SYNC)}) == 1);
+
+    SECTION("nvnSyncWait returns when the display has let go of the texture") {
+        CHECK(rig.Call("nvnSyncWait", {Rig::I(SYNC), Rig::I(~0ull)}) == 1);
+        CHECK(elapsed_since(start) >= PRESENT_PERIOD_NS);
+        CHECK(rig.Call("nvnSyncWait", {Rig::I(SYNC), Rig::I(0)}) == 0);
+    }
+    SECTION("a present without a sync wait does not run ahead of the display") {
+        present(0);
+        CHECK(elapsed_since(start) >= PRESENT_PERIOD_NS);
+        CHECK(rig.sink.presents.size() == 3);
+        CHECK(rig.Call("nvnSyncWait", {Rig::I(SYNC), Rig::I(0)}) == 0);
+    }
+}
+
+TEST_CASE("nvn hle window: a thread waiting for a texture sleeps until another thread frees one",
+          "[nvn]") {
+    ScopedEnv legacy{"EDEN_NX2_TRY_MAX_FRAMES_IN_FLIGHT", nullptr};
+    ScopedEnv configured{"EDEN_NX2_MAX_FRAMES_IN_FLIGHT", "off"};
+    SleepingWaiters waiters;
+    Rig rig;
+    waiters.Install(rig);
+    MakeWindow(rig, 2);
+    const u64 index = Rig::SCRATCH + 0x100;
+    const u64 other_index = index + 0x10;
+    const auto acquire = [&] {
+        return rig.Call("nvnWindowAcquireTexture", {Rig::I(WINDOW), Rig::I(SYNC), Rig::I(index)});
+    };
+    const auto present = [&](s32 slot) {
+        rig.Call("nvnQueuePresentTexture", {Rig::I(QUEUE), Rig::I(WINDOW), Rig::I(slot)});
+    };
+    rig.sink.on_present = [&](u64 seq) { rig.sink.Complete(seq); };
+    std::atomic<u64> result{99};
+    std::atomic<bool> done{false};
+    std::thread waiter;
+    const auto start_waiter = [&] {
+        const u64 before = waiters.Sleeps();
+        waiter = std::thread{[&] {
+            result = rig.Call("nvnWindowAcquireTexture",
+                              {Rig::I(WINDOW), Rig::I(SYNC), Rig::I(other_index)});
+            done = true;
+        }};
+        CHECK(waiters.AwaitSleepAfter(before));
+        CHECK_FALSE(done.load());
+    };
+    const auto finish_soon = [&] {
+        const auto begin = std::chrono::steady_clock::now();
+        waiter.join();
+        CHECK(std::chrono::steady_clock::now() - begin < std::chrono::seconds{1});
+    };
+
+    SECTION("a present whose GPU work ends before the window state changes") {
+        for (s32 slot = 0; slot < 2; ++slot) {
+            REQUIRE(acquire() == 0);
+            REQUIRE(rig.memory.Get<s32>(index) == slot);
+            present(slot);
+        }
+        REQUIRE(acquire() == 0);
+        REQUIRE(rig.memory.Get<s32>(index) == 0);
+        start_waiter();
+        bool slept_again = false;
+        rig.sink.on_present = [&](u64 seq) {
+            const u64 before = waiters.Sleeps();
+            rig.sink.Complete(seq);
+            slept_again = waiters.AwaitSleepAfter(before);
+        };
+        present(0);
+        finish_soon();
+        CHECK(slept_again);
+        CHECK(result.load() == 0);
+        CHECK(rig.memory.Peek<s32>(other_index) == 1);
+    }
+    SECTION("a larger number of active textures") {
+        rig.Call("nvnWindowSetNumActiveTextures", {Rig::I(WINDOW), Rig::I(1)});
+        REQUIRE(acquire() == 0);
+        start_waiter();
+        rig.Call("nvnWindowSetNumActiveTextures", {Rig::I(WINDOW), Rig::I(2)});
+        finish_soon();
+        CHECK(result.load() == 0);
+        CHECK(rig.memory.Peek<s32>(other_index) == 1);
+    }
+    SECTION("the end of the window") {
+        REQUIRE(acquire() == 0);
+        REQUIRE(acquire() == 0);
+        start_waiter();
+        rig.Call("nvnWindowFinalize", {Rig::I(WINDOW)});
+        finish_soon();
+        CHECK(result.load() != 0);
+    }
+}
+
+TEST_CASE("nvn hle window: a texture taken while on display is released after one display period",
+          "[nvn]") {
+    SleepingWaiters waiters;
+    Rig rig;
+    waiters.Install(rig);
+    MakeWindow(rig, 2);
+    const u64 index = Rig::SCRATCH + 0x100;
+    rig.sink.on_present = [&](u64 seq) { rig.sink.Complete(seq); };
+    rig.Call("nvnWindowSetNumActiveTextures", {Rig::I(WINDOW), Rig::I(1)});
+    for (int i = 0; i < 2; ++i) {
+        REQUIRE(rig.Call("nvnWindowAcquireTexture",
+                         {Rig::I(WINDOW), Rig::I(SYNC), Rig::I(index)}) == 0);
+        REQUIRE(rig.memory.Get<s32>(index) == 0);
+        if (i == 0) {
+            rig.Call("nvnQueuePresentTexture", {Rig::I(QUEUE), Rig::I(WINDOW), Rig::I(0)});
+        }
+    }
+    rig.Call("nvnWindowSetNumActiveTextures", {Rig::I(WINDOW), Rig::I(2)});
+    const auto begin = std::chrono::steady_clock::now();
+    const u64 waited = rig.Call("nvnSyncWait", {Rig::I(SYNC), Rig::I(1'000'000'000)});
+    CHECK(waited <= 1);
+    CHECK(std::chrono::steady_clock::now() - begin < std::chrono::milliseconds{500});
+}
+
+TEST_CASE("nvn hle window: fewer active textures take the lead away without a long frame",
+          "[nvn]") {
+    constexpr u64 PERIOD_NS = 66'666'668;
+    Rig rig;
+    MakeWindow(rig, 3);
+    const u64 index = Rig::SCRATCH + 0x100;
+    rig.sink.on_present = [&](u64 seq) { rig.sink.Complete(seq); };
+    rig.Call("nvnWindowSetPresentInterval", {Rig::I(WINDOW), Rig::I(4)});
+    std::vector<std::chrono::steady_clock::time_point> times;
+    const auto frame = [&] {
+        REQUIRE(rig.Call("nvnWindowAcquireTexture",
+                         {Rig::I(WINDOW), Rig::I(SYNC), Rig::I(index)}) == 0);
+        const s32 slot = rig.memory.Get<s32>(index);
+        REQUIRE(rig.Call("nvnSyncWait", {Rig::I(SYNC), Rig::I(~0ull)}) <= 1);
+        rig.Call("nvnQueuePresentTexture", {Rig::I(QUEUE), Rig::I(WINDOW), Rig::I(slot)});
+        times.push_back(std::chrono::steady_clock::now());
+    };
+    for (int i = 0; i < 5; ++i) {
+        frame();
+    }
+    rig.Call("nvnWindowSetNumActiveTextures", {Rig::I(WINDOW), Rig::I(2)});
+    for (int i = 0; i < 20; ++i) {
+        frame();
+    }
+    const auto span = static_cast<u64>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(times[24] - times[4]).count());
+    CHECK(span > PERIOD_NS * 41 / 2);
+    CHECK(span < PERIOD_NS * 43 / 2);
+    for (size_t i = 5; i < times.size(); ++i) {
+        const auto gap = static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(times[i] - times[i - 1]).count());
+        INFO("present " << i << " after " << gap << " ns");
+        CHECK(gap > PERIOD_NS / 2);
+        CHECK(gap < PERIOD_NS * 3 / 2);
+    }
+}
+
+TEST_CASE("nvn hle window: switching the active textures often adds no lead", "[nvn]") {
+    constexpr u64 PERIOD_NS = 66'666'668;
+    const u32 every = GENERATE(2u, 5u);
+    Rig rig;
+    MakeWindow(rig, 3);
+    const u64 index = Rig::SCRATCH + 0x100;
+    rig.sink.on_present = [&](u64 seq) { rig.sink.Complete(seq); };
+    rig.Call("nvnWindowSetPresentInterval", {Rig::I(WINDOW), Rig::I(4)});
+    const auto begin = std::chrono::steady_clock::now();
+    const auto frame = [&] {
+        REQUIRE(rig.Call("nvnWindowAcquireTexture",
+                         {Rig::I(WINDOW), Rig::I(SYNC), Rig::I(index)}) == 0);
+        const s32 slot = rig.memory.Get<s32>(index);
+        REQUIRE(rig.Call("nvnSyncWait", {Rig::I(SYNC), Rig::I(~0ull)}) <= 1);
+        rig.Call("nvnQueuePresentTexture", {Rig::I(QUEUE), Rig::I(WINDOW), Rig::I(slot)});
+    };
+    u32 frames = 0;
+    u32 active = 3;
+    for (; frames < 20; ++frames) {
+        if (frames != 0 && frames % every == 0) {
+            active = active == 3 ? 2 : 3;
+            rig.Call("nvnWindowSetNumActiveTextures", {Rig::I(WINDOW), Rig::I(active)});
+        }
+        frame();
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed = static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(now - begin).count());
+        INFO("switch every " << every << ", present " << frames << " after " << elapsed << " ns");
+        CHECK(elapsed + 2 * PERIOD_NS + PERIOD_NS / 4 > frames * PERIOD_NS);
+        CHECK(elapsed < (frames + 1) * PERIOD_NS);
     }
 }
 

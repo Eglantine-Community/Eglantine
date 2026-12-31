@@ -15,6 +15,7 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "core/frontend/framebuffer_layout.h"
+#include "core/hle/service/nvnflinger_types.h"
 #include "video_core/gpu.h"
 #include "video_core/rasterizer_interface.h"
 
@@ -99,6 +100,10 @@ public:
 
     [[nodiscard]] virtual std::string GetDeviceName() const = 0;
 
+    [[nodiscard]] virtual std::string GetDeviceDriverVersion() const {
+        return {};
+    }
+
     [[nodiscard]] virtual VideoCommon::Nvn::Sink* NvnSink() {
         return nullptr;
     }
@@ -119,14 +124,6 @@ public:
 
     [[nodiscard]] int GetCurrentFrame() const {
         return m_current_frame;
-    }
-
-    [[nodiscard]] Core::Frontend::GraphicsContext& Context() {
-        return *context;
-    }
-
-    [[nodiscard]] const Core::Frontend::GraphicsContext& Context() const {
-        return *context;
     }
 
     [[nodiscard]] Core::Frontend::EmuWindow& GetRenderWindow() {

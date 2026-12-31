@@ -8,19 +8,21 @@
 - Draws and pass state: `nvn_draw.cpp`, `nvn_draw.h`, `nvn_draw_clear.cpp`,
   `nvn_draw_descriptors.cpp`, `nvn_draw_indirect.cpp`,
   `nvn_draw_mesh.cpp`, `nvn_draw_resources.cpp`, `nvn_draw_shadow.cpp`,
-  `nvn_draw_plan.h`, `nvn_pass_state.h`, `nvn_vertex_stage.h`,
+  `nvn_draw_plan.h`, `nvn_target_history.h`, `nvn_absent_shapes.h`,
+  `nvn_pipeline_backlog.h`, `nvn_pass_state.h`, `nvn_vertex_stage.h`,
   `nvn_vertex_stage_gpu.*`, `nvn_mesh_indirect.*`, `nvn_quad_indirect.*`,
-  `nvn_alias_gpu.*`
+  `nvn_acceleration.*`, `nvn_alias_gpu.*`, `nvn_bindless.*`
 - Sync and hazards: `nvn_barrier.h`, `nvn_barrier_track.h`, `nvn_gpu_writes.h`,
   `nvn_condition_prefetch.h`, `nvn_line_guard.*`, `nvn_counter*`
 - Present and scaling: `src/core/hle/nvn/present_pacing.h`,
   `src/video_core/renderer_vulkan/nvn/nvn_screenshot.*`,
-  `nvn_rescale.*`, `nvn_upscale.cpp`, `nvn_game_dlss.*`, `nvn_viewport.h`,
+  `nvn_present_chain.*`, `nvn_rescale.*`, `nvn_depth_resample.*`, `nvn_upscale.cpp`, `nvn_fsr3_gpu.*`,
+  `nvn_game_dlss.*`, `nvn_camera_motion.*`, `nvn_viewport.h`,
   `nvn_draw_probe.cpp`
-- Debug, profile and discovery: `nvn_debug.*`, `nvn_draw_debug.cpp`,
-  `nvn_draw_log.cpp`, `nvn_diag_textures.*`, `nvn_discovery_writer.*`,
-  `nvn_gpu_profile.*`, `nvn_costsplit.*`, `nvn_pathdiff.cpp`, `nvn_vtxcov.*`,
-  `DESIGN.md`
+- Debug, profile and discovery: `nvn_debug.*`, `nvn_debug_capture.*`,
+  `nvn_debug_requests.cpp`, `nvn_draw_debug.cpp`, `nvn_draw_log.cpp`,
+  `nvn_diag_textures.*`, `nvn_discovery_writer.*`, `nvn_gpu_profile.*`,
+  `nvn_costsplit.*`, `nvn_pathdiff.cpp`, `nvn_vtxcov.*`, `DESIGN.md`
 - Renderer ownership and sink hookup:
   `src/video_core/renderer_vulkan/renderer_vulkan.cpp`,
   `renderer_vulkan.h`, `src/video_core/renderer_vulkan/nvn/nvn_impl.h`
@@ -50,6 +52,21 @@ feature. Pure state/planning/layout tests run on CPU.
   switches, merged barriers, inline uniform updates, 3D slice targets, window
   origin viewport/winding, block views of compressed textures. GPU cases skip
   without a Vulkan device or native BC4 images.
+  The `[nvn][clear-view]` case reads back full and rectangular clears
+  through RGBA8 and R11G11B10F textures that share storage in both orders.
+  The `[nvn][clear-3d]` cases use headless Vulkan to check individual
+  volume slices, partial rectangles, mip depth and invalid ranges.
+  The `[nvn][present-cache]` case checks that the present callback can run
+  during a memory report. It skips without a headless Vulkan device.
+- `src/tests/nvn/binding_repeats.cpp`: `[nvn][binding-repeats]` CPU-only
+  comparison of the bindings of one draw in 64 with the draw before it.
+- `src/tests/nvn/image_check_repeats.cpp`: `[nvn][image-check-repeats]` CPU-only
+  reasons why a texture set is checked again (`nvn_image_check_repeats.h`).
+- `src/tests/nvn/barrier_track.cpp`: `[nvn][barrier]` CPU-only barrier tracker
+  and pass-read tracker cases: read/write conflicts, disjoint and adjacent
+  ranges, bucket collisions, barrier reset, write-back chains, copy-in
+  snapshot hazards, range limits, malformed accesses, `BarrierMergeMask` and
+  indexed pass-read growth and reset.
 - `src/tests/nvn/pass_state.cpp`: `[nvn][pass_state]` plus `[nvn]`,
   `[descriptor-template]`, `[nvn-uniform]`; pass state, descriptor elision,
   feedback scratch, vertex/index staging, draw plan collisions and barrier
@@ -72,9 +89,14 @@ feature. Pure state/planning/layout tests run on CPU.
 - `src/tests/nvn/screenshot.cpp`: `[nvn][screenshot]` and `[nvn]` present
   rectangle and layout, resize/DPI/window fit, crop sampling, linear blit,
   pixel conversion, HDR tone mapping, readback failure and renderer claim.
+- `src/tests/nvn/depth_resample.cpp`: `[nvn][rescale][gpu]` depth resampling along the slope.
+- `src/tests/nvn/image_set_memo.cpp`: `[nvn]` reuse of the last texture sets.
+- `src/tests/nvn/compute_vulkan.cpp`: `[texture-tables]` large tables of texture handles in uniform memory;
+  `[.table-bench]` their replay cost.
 - `src/tests/nvn/rescale.cpp`: `[nvn][rescale]` and `[nvn]`, `[dlaa]`,
   nominal-scale tags; eligibility, pass scaling, copies, twin storage, shader
-  words and recompiler behavior.
+  words and recompiler behavior, plus CPU checks of `Fsr3Gpu` pyramid levels,
+  size support, pre-exposure clamping and idle history drops.
 - `src/tests/nvn/draw_debug.cpp`: `[nvn]` fallback reason names, TGA dump,
   float/packed decode and thumbnail statistics.
 - `src/tests/nvn/upscale.cpp`: `[nvn][upscale]` and `[nvn]`. Rectangle
@@ -84,10 +106,23 @@ feature. Pure state/planning/layout tests run on CPU.
   empty rectangle rejection, NDSR sRGB decode against a CPU linearization
   reference and the movie tensor network upscale. GPU cases use the shared
   fixture and skip without a Vulkan device.
+- `src/tests/nvn/camera_motion.cpp`: `[nvn][camera_motion]` jitter, history
+  and previous positions of the camera motion used by replaced upscalers.
+- `src/tests/nvn/condition_lookahead.cpp`: `[nvn]` look-ahead for render
+  conditions: waits, large writes, record limits and malformed records.
+- `src/tests/nvn/handle_storage_memo.cpp`: `[nvn]` per-draw memo of resolved
+  handle tables and draw plan entries.
+- `src/tests/nvn/pending_write_index.cpp`: `[nvn]` pending GPU write index,
+  written words and small pending writes, compared with a plain list.
 - `src/tests/nvn/frame_gen.cpp`: `[nvn][frame-gen]` and `[nvn]`. Frame
   generation support gate, type names, warning dedup, storage gating and the
   `PresentFrameGen` attach/process/submit/no-op generation contract. The GPU
   cases use the shared fixture and skip without a Vulkan device.
+- `src/tests/nvn/present_chain.cpp`: `[nvn][present-chain]`. Request and
+  sRGB rules, FXAA and SMAA passes over the crop, flipped and sRGB pictures,
+  resizes and anti-aliasing changes while presents are in flight, and the
+  `HAS_RESHADE` post-processing chain. GPU cases use the shared fixture and
+  skip `no Vulkan device`.
 - `src/tests/nvn/game_dlss.cpp`: `[nvn][game-dlss]` and `[nvn]`. Request
   defaults, DLSS fallback copy and FSR1 upscale through `EvaluateDlss` on both
   devices; the Streamline `Evaluate`/`FreeViewport` case skips on Linux where
@@ -102,6 +137,8 @@ feature. Pure state/planning/layout tests run on CPU.
 - `src/tests/nvn/compute_vulkan.cpp` contains draw/pass/present-adjacent cases
   tagged `[nvn]` such as attachment load, lookahead, base instance, no-target
   clip, depth target readability, dynamic state, async skip and bindless cases.
+  The bindless checks keep a dead transient alias idle and sample a rewritten
+  resident image twice through the same descriptor slot.
   It is indexed under the compute feature too.
 - `src/tests/nvn/vulkan.cpp` covers the context-level clear/copy, queue event
   ordering, timeout, CPU signal, device loss, context churn and write-back
@@ -113,11 +150,15 @@ feature. Pure state/planning/layout tests run on CPU.
 ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn][pass_state]"
 ./build/bin/tests "[nvn][present]"
+./build/bin/tests "[nvn][present-cache]"
 ./build/bin/tests "[nvn][screenshot]"
 ./build/bin/tests "[nvn][rescale]"
 ./build/bin/tests "[nvn][costsplit]"
 ./build/bin/tests "[nvn][timestamps]"
 ./build/bin/tests "[nvn][upscale]"
+./build/bin/tests "[nvn][clear-view]"
+./build/bin/tests "NVN bindless:*"
+./build/bin/tests "[nvn][clear-3d]"
 ./build/bin/tests "[nvn][frame-gen]"
 ./build/bin/tests "[nvn][game-dlss]"
 ./build/bin/tests "[nvn][gpu-conversion]"
@@ -192,10 +233,12 @@ with `[nvn]`.
 | `nvn_game_dlss.*` | `cpu-only` for the request defaults and `skipped` for Streamline `Evaluate`/`FreeViewport` on both devices; the DLSS fallback through `EvaluateDlss` is `verified` on both | `nvn_game_dlss.cpp` compiles only with `ENABLE_NVIDIA_DLSS` (Windows x86_64 with clang-cl or MSVC, `EGLANTINE_STREAMLINE`); Linux skips both Streamline calls with that reason | Run `[nvn][game-dlss]` on a Windows Streamline build and check mode/preset selection and fallback |
 | `nvn_mesh_indirect.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `MeshIndirectGpu::Convert` compares 1D and 3D commands, zero and maximum groups, offsets, strides and a seeded bulk table against a CPU reference | `-`; `Convert` returns early for `draws == 0` (#1071) |
 | `nvn_quad_indirect.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `QuadIndirectGpu` generated index buffer and `Convert` compare zero, partial and maximum-clamped counts and seeded bulk commands against a CPU reference | `-` |
+| `nvn_acceleration.*` | `gap` | `AccelerationStructures` builds a bottom and a top level structure, copies it and compares the guest layout with a CPU reference; `[nvn][gpu-conversion][acceleration]` | Run the test on both devices and trace rays through a recompiled shader |
 | `nvn_vertex_stage_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `VertexStageGpu::Copy` compares unaligned regions, non-zero source and task offsets, first task, zero count and a task table past 65,535 against the CPU staging reference | `-` |
 | `nvn_alias_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `AliasTransferGpu` scatter and gather compare block-linear, pitch-linear, clipped, slow-path bpp and tile-aligned pieces against a CPU reference and CPU `SwizzleTexture` | `-` |
 | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp` | `gap` | Diagnostic paths run only in live sessions | Parse/format units where they have pure logic; otherwise record as diagnostic-only |
 | Draws, clears, passes, indirect, present, screenshot, rescale | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO; `skipped` where the capability is missing | `draw.cpp` and `indirect.cpp` use the shared fixture and `EDEN_TEST_VK_DEVICE`; only `vulkan_fixture.cpp` enumerates devices | Run every device with `nvn-verify.py all-devices` after GPU test changes |
+| Present during cache reporting | `verified` on Windows, NVIDIA GeForce RTX 4070 (621.47). The callback timed out before the fix and completed while the mutex was held on 2026-12-30. | Other devices | Run `[nvn][present-cache]` with the remaining headless tests |
 
 ## Known gaps
 

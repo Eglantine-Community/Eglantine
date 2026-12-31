@@ -15,6 +15,7 @@
 #include "common/diag_request.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/buffer_cache/raw_coverage.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
@@ -577,7 +578,7 @@ TranslationState MakeTranslationState(const GraphicsFixedState& key_state,
     out.point_size_bits = key_state.point_size_bits;
     const auto alpha = ToAlphaTestFunction(VCN::ColorState::AlphaFunc(key_state.color));
     out.alpha_func = alpha ? static_cast<u32>(*alpha) + 1 : 0;
-    out.alpha_ref_bits = key_state.alpha_ref_bits;
+    out.alpha_ref_bits = 0;
     out.convert_depth_mode = key_state.depth_mode == 0 ? 1 : 0;
     out.dual_source_blend = UsesDualSourceBlend(key_state) ? 1 : 0;
     for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
@@ -591,6 +592,45 @@ TranslationState MakeTranslationState(const GraphicsFixedState& key_state,
     return out;
 }
 
+void FeedMissingInputs(std::array<u8, MAX_VERTEX_ATTRIBUTES>& types, u64 input_types) noexcept {
+    for (u32 location = 0; location < MAX_VERTEX_ATTRIBUTES; ++location) {
+        if (types[location] != static_cast<u8>(Shader::AttributeType::Disabled)) {
+            continue;
+        }
+        if (const auto type = FeedableInputType(input_types, location)) {
+            types[location] = static_cast<u8>(*type);
+        }
+    }
+}
+
+TranslationState VisibleState(const TranslationState& state,
+                              const TranslationReads& reads) noexcept {
+    TranslationState out = state;
+    const bool points =
+        state.input_topology == static_cast<u32>(Shader::InputTopology::Points);
+    if (!reads.topology && !points) {
+        out.input_topology = static_cast<u32>(Shader::InputTopology::Triangles);
+    }
+    if (!reads.point_size && !points) {
+        out.point_size_bits = 0;
+    }
+    if (state.alpha_func == 0) {
+        out.alpha_ref_bits = 0;
+    }
+    for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
+        if ((reads.color_outputs & (1U << slot)) == 0) {
+            out.color_output_types[slot] = 0;
+        }
+    }
+    FeedMissingInputs(out.vertex_types, reads.input_types);
+    for (u32 location = 0; location < MAX_VERTEX_ATTRIBUTES; ++location) {
+        if ((reads.vertex_types & (1U << location)) == 0) {
+            out.vertex_types[location] = 0;
+        }
+    }
+    return out;
+}
+
 bool ShadesEarlierDepth(const GraphicsFixedState& state) noexcept {
     const DynamicFixedState fixed = MakeDynamicFixedState(state);
     return state.channel_mask != 0 && VCN::ColorState::BlendEnableMask(state.color) == 0 &&
@@ -598,6 +638,14 @@ bool ShadesEarlierDepth(const GraphicsFixedState& state) noexcept {
            (fixed.depth_compare_op == VK_COMPARE_OP_EQUAL ||
             fixed.depth_compare_op == VK_COMPARE_OP_LESS_OR_EQUAL ||
             fixed.depth_compare_op == VK_COMPARE_OP_GREATER_OR_EQUAL);
+}
+
+bool LaysDownDepth(const GraphicsFixedState& state, bool has_color_target) noexcept {
+    if (has_color_target && state.channel_mask != 0) {
+        return false;
+    }
+    const DynamicFixedState fixed = MakeDynamicFixedState(state);
+    return fixed.depth_test_enable && fixed.depth_write_enable;
 }
 
 DynamicFixedState MakeDynamicFixedState(const GraphicsFixedState& state) {
@@ -850,10 +898,12 @@ Shader::AttributeType VertexAttributeType(const GraphicsFixedState& key_state, V
 }
 
 void BuildVertexInput(const Device& device, const GraphicsFixedState& layout, u32 attributes_read,
-                      VertexInput& out, std::vector<std::string>& issues) {
+                      u64 input_types, VertexInput& out, std::vector<std::string>& issues) {
     out.binding_count = 0;
     out.attribute_count = 0;
     out.used_streams = 0;
+    out.feeds_missing = false;
+    u32 supplied = 0;
     const u32 max_bindings = std::min<u32>(MAX_VERTEX_STREAMS, device.GetMaxVertexInputBindings());
     const u32 max_attributes =
         std::min<u32>(MAX_VERTEX_ATTRIBUTES, device.GetMaxVertexInputAttributes());
@@ -894,6 +944,34 @@ void BuildVertexInput(const Device& device, const GraphicsFixedState& layout, u3
             .offset = VCN::VertexAttribState::Offset(word),
         };
         out.used_streams |= 1u << stream;
+        supplied |= 1u << location;
+    }
+    for (u32 location = 0; location < max_attributes; ++location) {
+        const auto type = FeedableInputType(input_types, location);
+        if (!type || (attributes_read & ~supplied & (1u << location)) == 0) {
+            continue;
+        }
+        out.attributes[out.attribute_count++] = {
+            .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT,
+            .pNext = nullptr,
+            .location = location,
+            .binding = MISSING_INPUT_BINDING,
+            .format = *type == Shader::AttributeType::Float       ? VK_FORMAT_R32G32B32A32_SFLOAT
+                      : *type == Shader::AttributeType::SignedInt ? VK_FORMAT_R32G32B32A32_SINT
+                                                                  : VK_FORMAT_R32G32B32A32_UINT,
+            .offset = 0,
+        };
+        out.feeds_missing = true;
+    }
+    if (out.feeds_missing) {
+        out.bindings[out.binding_count++] = {
+            .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT,
+            .pNext = nullptr,
+            .binding = MISSING_INPUT_BINDING,
+            .stride = 0,
+            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+            .divisor = 1,
+        };
     }
     for (u32 stream = 0; stream < MAX_VERTEX_STREAMS; ++stream) {
         if ((out.used_streams & (1u << stream)) == 0) {
@@ -912,7 +990,7 @@ void BuildVertexInput(const Device& device, const GraphicsFixedState& layout, u3
 }
 
 static bool RawGlobalMemorySupported(const Device& device) {
-    static const bool disabled = std::getenv("EDEN_NX2_NVN_NO_RAW_GLOBAL") != nullptr;
+    static const bool disabled = Common::Switch::Get("EDEN_NX2_NVN_NO_RAW_GLOBAL") != nullptr;
     const bool supported = !disabled && device.IsBufferDeviceAddressSupported() &&
                            device.IsShaderInt64Supported() &&
                            device.IsDescriptorAliasingSupported();
@@ -927,6 +1005,10 @@ static bool RawGlobalMemorySupported(const Device& device) {
     }();
     static_cast<void>(logged);
     return supported;
+}
+
+bool SupportsRayQuery(const Device& device) {
+    return device.IsRayQuerySupported() && RawGlobalMemorySupported(device);
 }
 
 bool CooperativeMatrixLoweringEnabled(bool device_cooperative_matrix, const char* tensor_mode) {
@@ -958,6 +1040,7 @@ Shader::Profile MakeProfile(const Device& device) {
     return Shader::Profile{
         .supported_spirv = device.SupportedSpirvVersion(),
         .unified_descriptor_binding = true,
+        .nvn_bindless_table = device.IsBindlessTableSupported(),
         .support_descriptor_aliasing = device.IsDescriptorAliasingSupported(),
         .support_int8 = device.IsInt8Supported(),
         .support_uniform_and_storage_buffer_8bit =
@@ -1003,7 +1086,6 @@ Shader::Profile MakeProfile(const Device& device) {
             device.IsExtShaderDemoteToHelperInvocationSupported(),
         .support_int64_atomics = device.IsExtShaderAtomicInt64Supported(),
         .support_shared_int64_atomics = device.IsSharedInt64AtomicsSupported(),
-        .support_derivative_control = true,
         .support_geometry_shader_passthrough = device.IsNvGeometryShaderPassthroughSupported(),
         .support_native_ndc = device.IsExtDepthClipControlSupported(),
         .support_scaled_attributes = !device.MustEmulateScaledFormats(),
@@ -1031,7 +1113,6 @@ Shader::Profile MakeProfile(const Device& device) {
 
         .has_broken_spirv_clamp = driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS,
         .has_broken_spirv_position_input = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
-        .has_broken_unsigned_image_offsets = false,
         .has_broken_signed_operations = false,
         .has_broken_fp16_float_controls = driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY,
         .has_broken_fp32_denorm_flush = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
@@ -1045,8 +1126,9 @@ Shader::Profile MakeProfile(const Device& device) {
         .support_cooperative_hmma =
             VideoCommon::LowersNativeTensorPrograms(Settings::GetCurrentProgramID()) &&
             CooperativeMatrixLoweringEnabled(device.IsCooperativeHmmaSupported(),
-                                             std::getenv("EDEN_NX2_TENSOR")) &&
+                                             Common::Switch::Get("EDEN_NX2_TENSOR")) &&
             TestCooperativeHmma(device),
+        .support_ray_query = SupportsRayQuery(device),
         .has_broken_spirv_fragment_shuffle =
             (subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0 &&
             device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_BALLOT_BIT) &&
@@ -1054,6 +1136,7 @@ Shader::Profile MakeProfile(const Device& device) {
         .max_subgroup_size = device.GetMaxSubgroupSize(),
         .has_broken_robust =
             device.IsNvidia() && device.GetNvidiaArch() <= NvidiaArchitecture::Arch_Pascal,
+        .has_broken_mesh_user_sgprs = device.HasBrokenMeshUserSgprs(),
         .min_ssbo_alignment = device.GetStorageBufferAlignment(),
         .max_user_clip_distances = device.GetMaxUserClipDistances(),
         .support_raw_global_memory = RawGlobalMemorySupported(device)};
@@ -1087,17 +1170,15 @@ Shader::HostTranslateInfo MakeHostInfo(const Device& device, const Shader::Profi
         .support_geometry_shader_passthrough = device.IsNvGeometryShaderPassthroughSupported(),
         .support_conditional_barrier = device.SupportsConditionalBarriers(),
         .single_lane_geometry_subgroups = !profile.SupportsSubgroupStage(Shader::Stage::Geometry),
-        .nvn_bindless_table = device.IsBindlessTableSupported(),
+        .nvn_bindless_table = profile.nvn_bindless_table,
         .nvn_raw_global_memory = profile.support_raw_global_memory,
         .raw_coverage = profile.support_raw_global_memory && VideoCommon::RawCoverageEnabled(),
-        .raw_global_last_hit =
-            profile.support_raw_global_memory && VideoCommon::RawGlobalFastEnabled(),
         .raw_global_store_alias =
             profile.support_raw_global_memory &&
             (Common::DiagRequest::TrySwitchEnabled("TRY_RO_MIRROR_EXACT") ||
              Common::DiagRequest::TrySwitchEnabled("TRY_STORAGE_RAW_WRITE_THROUGH")),
-        .compute_storage64 = std::getenv("EDEN_NX2_TRY_COMPUTE_STORAGE64") != nullptr &&
-                             std::getenv("EDEN_NX2_TRY_COMPUTE_STORAGE64")[0] == '1',
+        .compute_storage64 = Common::Switch::Get("EDEN_NX2_TRY_COMPUTE_STORAGE64") != nullptr &&
+                             Common::Switch::Get("EDEN_NX2_TRY_COMPUTE_STORAGE64")[0] == '1',
         .skip_rescaling_pass = !Settings::values.resolution_info.active,
     };
     host_info.support_handle_table_arrays =
@@ -1124,11 +1205,12 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
     const bool dynamic_alpha_to_coverage =
         params.dynamic_alpha_to_coverage && device.SupportsDynamicState3AlphaToCoverageEnable();
 
+    const bool emulated_mesh = params.emulated_mesh_topology.has_value();
     const bool dynamic_vertex_input =
-        !params.mesh && params.vertex_input == VertexInputMode::Dynamic;
-    if (!dynamic_vertex_input && !params.mesh) {
+        !params.mesh && !emulated_mesh && params.vertex_input == VertexInputMode::Dynamic;
+    if (!dynamic_vertex_input && !params.mesh && !emulated_mesh) {
         VertexInput layout;
-        BuildVertexInput(device, state, params.attributes_read, layout, issues);
+        BuildVertexInput(device, state, params.attributes_read, 0, layout, issues);
         for (u32 i = 0; i < layout.attribute_count; ++i) {
             const VkVertexInputAttributeDescription2EXT& attribute = layout.attributes[i];
             out.vertex_attributes.push_back({
@@ -1169,7 +1251,8 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         out.vertex_input.pNext = &out.divisor;
     }
 
-    VkPrimitiveTopology topology = ToVkTopology(state.topology);
+    VkPrimitiveTopology topology =
+        emulated_mesh ? *params.emulated_mesh_topology : ToVkTopology(state.topology);
     if (topology == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM) {
         issues.push_back(fmt::format("topology: unknown NVNdrawPrimitive {}", state.topology));
         topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -1191,10 +1274,12 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         .flags = 0,
         .topology = topology,
         .primitiveRestartEnable =
-            (state.primitive_restart != 0 && restart_supported) || device.IsMoltenVK() ? VK_TRUE
-                                                                                       : VK_FALSE,
+            !emulated_mesh &&
+                    ((state.primitive_restart != 0 && restart_supported) || device.IsMoltenVK())
+                ? VK_TRUE
+                : VK_FALSE,
     };
-    if (state.primitive_restart != 0 && !restart_supported) {
+    if (!emulated_mesh && state.primitive_restart != 0 && !restart_supported) {
         issues.push_back("primitive restart: not supported for this topology on the device");
     }
     u32 patch_points = state.patch_vertices;
@@ -1460,8 +1545,8 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         .flags = 0,
         .stageCount = static_cast<u32>(params.stages.size()),
         .pStages = params.stages.data(),
-        .pVertexInputState = params.mesh ? nullptr : &out.vertex_input,
-        .pInputAssemblyState = params.mesh ? nullptr : &out.input_assembly,
+        .pVertexInputState = (params.mesh && !emulated_mesh) ? nullptr : &out.vertex_input,
+        .pInputAssemblyState = (params.mesh && !emulated_mesh) ? nullptr : &out.input_assembly,
         .pTessellationState = params.has_tessellation ? &out.tessellation : nullptr,
         .pViewportState = &out.viewport,
         .pRasterizationState = &out.rasterization,
@@ -1498,28 +1583,27 @@ TranslationSwitches CurrentTranslationSwitches() {
         switches.resolution_up_factor_bits = std::bit_cast<u32>(scaling.up_factor);
         switches.resolution_down_factor_bits = std::bit_cast<u32>(scaling.down_factor);
     }
-    if (const char* value = std::getenv("EDEN_NX2_FP32_DENORM_PRESERVE")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_FP32_DENORM_PRESERVE")) {
         switches.fp32_denorm_preserve = value[0] == '1';
     }
-    if (const char* value = std::getenv("EDEN_NAN_OUTPUTS")) {
+    if (const char* value = Common::Switch::Get("EDEN_NAN_OUTPUTS")) {
         const char mode = value[0];
         switches.nan_outputs = (mode == 'm' || mode == 'z' || mode == 'b') ? mode : '\0';
     }
-    if (const char* value = std::getenv("EDEN_NX2_UNDEF_ZERO")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_UNDEF_ZERO")) {
         switches.undef_is_zero = value[0] != '0';
     }
-    if (const char* value = std::getenv("EDEN_NX2_TENSOR")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_TENSOR")) {
         switches.tensor_mode_set = true;
         switches.tensor_mode = value;
     }
-    if (const char* value = std::getenv("EDEN_NX2_LEAN_SSBO")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_LEAN_SSBO")) {
         switches.lean_global_memory = value[0] != '0';
     }
-    if (const char* value = std::getenv("EDEN_NX2_STRONG_GLOBAL_FENCE")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_STRONG_GLOBAL_FENCE")) {
         switches.strong_global_fence = value[0] == '1';
     }
     switches.raw_coverage = VideoCommon::RawCoverageEnabled();
-    switches.raw_global_fast = VideoCommon::RawGlobalFastEnabled();
     switches.direct_unused_atomics =
         Common::DiagRequest::TrySwitchEnabled("TRY_DIRECT_UNUSED_ATOMICS");
     switches.native_f32_atomics = Common::DiagRequest::TrySwitchEnabled("TRY_NATIVE_F32_ATOMICS");
@@ -1531,8 +1615,7 @@ TranslationSwitches CurrentTranslationSwitches() {
     return switches;
 }
 u64 TrySwitchesHash() {
-    return u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_RAWGLOBAL_FAST")} |
-           (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_DIRECT_UNUSED_ATOMICS")}
+    return (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_DIRECT_UNUSED_ATOMICS")}
             << 1) |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_NATIVE_F32_ATOMICS")} << 2) |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_ATOMIC_RESERVE")} << 3) |
@@ -1545,17 +1628,16 @@ u64 TrySwitchesHash() {
 
 u64 HashTranslationSwitches(const TranslationSwitches& switches) {
     const std::string text = fmt::format(
-        "loop_off={} denorm_preserve={} nan={} undef_zero={} tensor={}/{}{}{}{}",
+        "loop_off={} denorm_preserve={} nan={} undef_zero={} tensor={}/{}{}{}",
         switches.loop_safety_checks_disabled, switches.fp32_denorm_preserve,
         static_cast<int>(switches.nan_outputs), switches.undef_is_zero, switches.tensor_mode_set,
         switches.tensor_mode_set ? switches.tensor_mode : std::string{},
         switches.raw_coverage ? " raw_coverage=1" : "",
-        switches.raw_global_fast ? " raw_global_fast=1" : "",
         switches.ro_mirror_exact ? " ro_mirror_exact=1" : "",
         switches.storage_raw_write_through ? " storage_raw_write_through=1" : "");
     std::string key = text;
-    if (!switches.lean_global_memory) {
-        key += " lean_global=0";
+    if (switches.lean_global_memory.has_value()) {
+        key += *switches.lean_global_memory ? " lean_global=1" : " lean_global=0";
     }
     if (switches.strong_global_fence) {
         key += " strong_fence=1";

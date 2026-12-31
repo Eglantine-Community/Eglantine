@@ -5,7 +5,7 @@
 
 #include "qt_common/config/uisettings.h"
 #include "core/core.h"
-#include "core/hle/service/acc/profile_manager.h"
+#include "core/hle/service/acc.h"
 
 void ApplyProfilePickerDefault(const Core::System& system) {
     if (UISettings::values.profile_picker_defaulted.GetValue()) {

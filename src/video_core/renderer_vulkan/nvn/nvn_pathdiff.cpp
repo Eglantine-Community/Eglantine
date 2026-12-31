@@ -189,6 +189,9 @@ std::optional<InFlight::PathDiff> DrawContext::PathDiffBegin(
                             {0, Shader::Profile::RAW_GLOBAL_TABLE_OFFSET, 4,
                              "HLE raw global table entry count"});
                         capture.path_specific.push_back(
+                            {0, Shader::Profile::RAW_GLOBAL_DIRECTORY_OFFSET, 4,
+                             "HLE raw global table directory"});
+                        capture.path_specific.push_back(
                             {0, Shader::Profile::RAW_GLOBAL_TABLE_ADDRESS_OFFSET, 8,
                              "HLE raw global table device address"});
                         capture.path_specific.push_back(
@@ -369,7 +372,7 @@ void DrawContext::PathDiffTextures(const PipelineBase& pipe, bool graphics, PD::
         const u32 stage = static_cast<u32>(binding.stage);
         for (u32 i = 0; i < binding.count; ++i) {
             const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
-            const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
+            const VC::HandleRef sampler_ref = VC::SeparateSamplerElement(binding, i);
             const u32 texture_word =
                 ReadBindingHandleWord(pipe.descriptors, binding, texture_ref,
                                       is_image ? VC::HandleWordKind::Image

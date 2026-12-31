@@ -24,6 +24,8 @@
 namespace Vulkan::Nvn {
 
 [[nodiscard]] Shader::Profile MakeProfile(const Device& device);
+[[nodiscard]] bool SupportsRayQuery(const Device& device);
+
 [[nodiscard]] Shader::HostTranslateInfo MakeHostInfo(const Device& device,
                                                      const Shader::Profile& profile);
 [[nodiscard]] bool CooperativeMatrixLoweringEnabled(bool device_cooperative_matrix,
@@ -44,8 +46,7 @@ struct TranslationSwitches {
     std::string tensor_mode;
     u8 tensor_lowering{};
     bool raw_coverage{};
-    bool lean_global_memory{false};
-    bool raw_global_fast{};
+    std::optional<bool> lean_global_memory;
     bool direct_unused_atomics{};
     bool native_f32_atomics{};
     bool atomic_reserve{};
@@ -79,12 +80,19 @@ void MakeKeyState(GraphicsFixedState& state, VertexInputMode mode,
                                                         u32 location);
 
 void BuildVertexInput(const Device& device, const GraphicsFixedState& layout,
-                      u32 attributes_read, VertexInput& out, std::vector<std::string>& issues);
+                      u32 attributes_read, u64 input_types, VertexInput& out,
+                      std::vector<std::string>& issues);
 
 [[nodiscard]] Shader::InputTopology ToInputTopology(u32 nvn_topology);
 [[nodiscard]] std::optional<Shader::CompareFunction> ToAlphaTestFunction(u32 nvn_alpha_func);
 [[nodiscard]] Shader::AttributeType ColorOutputType(VkFormat format);
 [[nodiscard]] bool UsesDualSourceBlend(const GraphicsFixedState& state);
+
+[[nodiscard]] constexpr bool ForceEarlyFragmentTests(u32 stage, std::span<const u8> control) {
+    constexpr size_t EARLY_FRAGMENT_TESTS = 0x5b;
+    return stage == STAGE_FRAGMENT && control.size() > EARLY_FRAGMENT_TESTS &&
+           control[EARLY_FRAGMENT_TESTS] != 0;
+}
 
 struct TranslationState {
     u32 input_topology;
@@ -99,6 +107,31 @@ struct TranslationState {
 };
 static_assert(sizeof(TranslationState) == 64, "TranslationState must have no padding");
 static_assert(std::is_trivially_copyable_v<TranslationState>);
+
+[[nodiscard]] constexpr u64 PackInputType(u32 location, Shader::AttributeType type) noexcept {
+    const u64 value = static_cast<u64>(type) + 1;
+    return value <= 3 ? value << (location * 2) : 0;
+}
+
+[[nodiscard]] constexpr std::optional<Shader::AttributeType> FeedableInputType(
+    u64 input_types, u32 location) noexcept {
+    const u64 value = (input_types >> (location * 2)) & 3;
+    return value != 0 ? std::optional{static_cast<Shader::AttributeType>(value - 1)}
+                      : std::nullopt;
+}
+
+void FeedMissingInputs(std::array<u8, MAX_VERTEX_ATTRIBUTES>& types, u64 input_types) noexcept;
+
+struct TranslationReads {
+    u64 input_types{};
+    u32 vertex_types{~0U};
+    u32 color_outputs{~0U};
+    bool topology{true};
+    bool point_size{true};
+};
+
+[[nodiscard]] TranslationState VisibleState(const TranslationState& state,
+                                            const TranslationReads& reads) noexcept;
 
 [[nodiscard]] TranslationState MakeTranslationState(const GraphicsFixedState& key_state,
                                                     const RenderPassKey& targets,
@@ -137,6 +170,7 @@ struct GraphicsPipelineParams {
     u32 color_outputs_written{};
     bool has_tessellation{};
     bool mesh{};
+    std::optional<VkPrimitiveTopology> emulated_mesh_topology{};
     VertexInputMode vertex_input{VertexInputMode::Static};
     bool dynamic_fixed{};
     bool dynamic_blend{};

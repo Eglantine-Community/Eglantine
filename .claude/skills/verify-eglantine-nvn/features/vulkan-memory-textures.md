@@ -3,22 +3,25 @@
 ## Source paths
 
 - Resources and storage: `src/video_core/renderer_vulkan/nvn/nvn_resources.cpp`,
-  `nvn_storage.cpp`, `nvn_storage_pressure.h`, `nvn_upload.cpp`,
+  `nvn_storage.cpp`, `nvn_storage_pressure.h`, `nvn_memory_policy.h`, `nvn_upload.cpp`,
   `nvn_upload.h`, `nvn_host_import.cpp`, `nvn_host_import.h`,
   `nvn_pool_mirror.cpp`, `nvn_pool_mirror.h`, `nvn_write_back.cpp`,
   `nvn_write_back.h`, `nvn_alias_gpu.cpp`, `nvn_gpu_writes.h`,
-  `nvn_backing_log.h`, `nvn_line_guard.cpp`, `nvn_line_guard.h`
+  `nvn_backing_log.h`, `nvn_fault_ranges.h`, `nvn_line_guard.cpp`, `nvn_line_guard.h`
 - Texture formats and layouts: `nvn_texture_layout.cpp`,
   `nvn_texture_layout.h`, `nvn_format.cpp`, `nvn_format.h`, `nvn_scaled_copy.cpp`,
   `nvn_scaled_copy.h`, `nvn_untile_gpu.cpp`, `nvn_untile_gpu.h`, `nvn_untile_staging.h`,
   `nvn_astc_gpu.cpp`, `nvn_astc_gpu.h`, `nvn_bc_encode.cpp`,
-  `nvn_bc_encode.h`, `nvn_sampler_aniso.h`
+  `nvn_bc_encode.h`, `nvn_standin_upgrade.cpp`, `nvn_standin_upgrade.h`, `nvn_sampler_aniso.h`
 - Sparse and virtual memory: `nvn_sparse.cpp`, `nvn_sparse.h`,
   `nvn_sparse_layout.cpp`, `nvn_sparse_layout.h`, `nvn_sparse_writes.h`
 - Uniform snapshot replay: `nvn_uniform_snapshot.cpp`,
   `nvn_uniform_snapshot.h`, `src/video_core/nvn/uniform_snapshot.*`
 - Shared guest memory and layouts: `src/video_core/nvn/guest_memory.h`,
   `guest_layouts.h`, `state_layouts.h`, `records` in `src/video_core/nvn/`
+- Save-state GPU contents: `src/video_core/renderer_vulkan/nvn/nvn_save_state.cpp`
+  captures and restores pools, textures and sparse tiles with the
+  `src/video_core/nvn/gpu_contents.*` encoding
 - Context integration: `nvn_context.cpp`, `nvn_exec.cpp`, `DESIGN.md`
   sections on memory pools, mirrors, textures, virtual pools and write-back
 
@@ -48,6 +51,9 @@ Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
   GPU write tracking, device loss, context churn, linear texture write-back and
   queue-finish progress. Tags include `[nvn][import]` and
   `[nvn][queue-finish-progress]`.
+- `src/tests/nvn/memory.cpp`: `[nvn][compressed-mip-write]`
+  compares the decoded mip chain before and after a complete guest mip write.
+  The case skips without Vulkan or when the device supports native ASTC.
 - `src/tests/nvn/memory.cpp`: mostly `[nvn]` with focused tags
   `[nvn][memory]`, `[nvn][mirror]`, `[nvn][mkw]`, `[nvn][alias]`,
   `[nvn][sparse]`, `[nvn][nvn-views]`, `[nvn][nvn-storage-pressure]`,
@@ -59,6 +65,13 @@ Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
   decode, CPU/GPU visibility, host writes, sparse residency, aliases, scaled
   same-format and cross-format texture copies, view-format overrides and mirror
   paths.
+- `[packed_depth_upload]` in `memory.cpp` and `compute_vulkan.cpp` checks the CPU
+  conversion, then samples both aspects of a partial D24S8 upload through
+  Vulkan views, including untouched texels outside the copied rectangle.
+- `[packed_depth_storage]` covers tiled D24S8 layers and X8D24 padding.
+  A Vulkan sample also checks the initial X8D24 texture contents.
+- `src/tests/nvn/memory_policy.cpp`: `[nvn][nvn-memory-policy]` low video memory rules.
+- `src/tests/nvn/standin_upgrade.cpp`: `[nvn][standin-upgrade]` BC7 upgrade pacing.
 - `src/tests/nvn/astc_bc.cpp`: `[nvn]` and `[nvn][nvn-bc-mips]` GPU ASTC
   stand-in, BC format rules, block edges, mip tails, encoding/decoding on GPU,
   smart BC classifier, BC4/BC5 swizzles and optional encoder base SPIR-V case.
@@ -95,6 +108,7 @@ Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
 
 ```sh
 ninja -C build -j"$(nproc)" tests
+./build/bin/tests "[nvn][compressed-mip-write]"
 ./build/bin/tests "[nvn][memory]"
 ./build/bin/tests "[nvn][mirror]"
 ./build/bin/tests "[nvn][sparse]"
@@ -162,7 +176,7 @@ per `docs/Build.mdx`.
 | `nvn_sampler_aniso.h` | `cpu-only` | `src/tests/nvn/sampler_aniso.cpp`, `[nvn][sampler-aniso]`: boost steps, power-of-two boost, acceptance rules, device-limit clamp, steps key, view formats | A replay test that a boosted sampler reaches `VkSamplerCreateInfo` |
 | `nvn_sparse_writes.h` | `cpu-only` | `src/tests/nvn/sparse_writes.cpp`, `[nvn][sparse-writes]`: partial overlaps, exclusive ends, overflow rejection, long-run index, re-index, brute-force reference | None needed beyond sparse replay tests |
 | Chunked pool imports (`vulkan.cpp:876`) | `verified` on RTX 4070 SUPER; `skipped` on RADV RAPHAEL_MENDOCINO (RADV imports only anonymous memory; guest memory is a memfd shared mapping, so the import fails with `VK_ERROR_INVALID_EXTERNAL_HANDLE` and pools fall back to device-local mirrors) | Pools in one 16 MiB window share a chunk; a pool that overlaps a chunk and runs past its end is imported on its own (`import_fallbacks=1`), as `ImportWindow` has done since `e90154a0de`. The old expectation (one chunk for all three) came from the 256 MiB centred windows (#1067) | None on Linux AMD: host import of guest memory needs anonymous mappings there |
-| `nvn memory: compressed textures upload and copy without unsupported ops` (`memory.cpp:2150`) | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | Stale expectation fixed: with an imported pool the GPU ASTC-to-BC stand-in upload path handles the texture (`stats.uploads == 0`, `decode_bytes == 0`); with the CPU fallback `decode_bytes == SIZE * SIZE * 4` (`EDEN_NX2_NVN_NO_ASTC_GPU=1` rechecks it). The test now asserts both branches | None |
+| `nvn memory: compressed textures upload and copy without unsupported ops` (`memory.cpp:2150`) | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | Stale expectation fixed: with an imported pool the GPU ASTC-to-BC stand-in upload path handles the texture (`stats.uploads == 0`, `decode_bytes == 0`); with the CPU fallback `decode_bytes == SIZE * SIZE * 4` (`--set EDEN_NX2_NVN_NO_ASTC_GPU=1` rechecks it). The test now asserts both branches | None |
 | `MKW BC3: large atlas residency fits a constrained device heap` (`memory.cpp:1906`) | hidden `[.vram-stress]` (#1069) | A stress test that reserves 4 GiB and needs a budget of at most 12 GiB; its result depends on free VRAM (fails on RADV's 4 GiB budget and on a busy RTX 4070 SUPER). It also carried `[nvn]`, so every `"[nvn]"` run included it | Run it explicitly on an idle device |
 | `NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk` | moved to hidden `[.bc-encode-bench]` (#1068) | Timing only, no output check. On RADV RAPHAEL_MENDOCINO BC7 q0 takes 1155 ms for 9 layers (RTX 4070 SUPER: 41 ms, BC3 is ~9 ms on both), and q1 runs past the amdgpu job timeout (ring reset, `VK_ERROR_DEVICE_LOST`) | Profile the BC7 encoder on RADV (#1072); BC7 is opt-in (`EDEN_NX2_NVN_ASTC_STANDIN`) |
 | `NVN smart BC: encode cost of a 1365x1365 terrain array chunk per format` | moved to hidden `[.bc-encode-bench]` (#1070) | Timing ratio tuned on one GPU; failed on RADV in one run of two | None; run it explicitly when changing the BC encoders |
@@ -177,6 +191,9 @@ per `docs/Build.mdx`.
 - ASTC/BC encoder tests can skip while CPU fallback tests pass; report both.
 - GPU mirror/write-back tests use headless single-device contexts and do not
   replace bounded game visual checks for every title.
+- `nvn_save_state.cpp` has no direct replay test for capture and restore of GPU
+  contents; its page encoding is covered by `src/tests/nvn/gpu_contents.cpp`,
+  listed in `recorder-queue-sync.md`.
 - Hidden stress/bench/filter tests are opt-in and not part of the public
   `[nvn]` filter result.
 

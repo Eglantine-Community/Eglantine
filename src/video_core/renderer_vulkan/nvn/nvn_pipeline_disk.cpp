@@ -17,6 +17,7 @@
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 
 namespace Vulkan::Nvn::Disk {
 namespace {
@@ -30,6 +31,7 @@ constexpr size_t KEY_TAG_DIGITS = 16;
 constexpr std::string_view FILE_STEM = "nvn_pipelines";
 constexpr u32 MAX_ISSUE_BYTES = 4096;
 constexpr u32 MAX_BINDINGS = 1u << 16;
+constexpr u32 MAX_RAW_POINTERS = 1u << 16;
 constexpr u32 MAX_QUERIES = 1u << 20;
 constexpr u32 MAX_WORDS = 1u << 24;
 constexpr u32 MAX_HANDLE_PROGRAM_WORDS = 1u << 16;
@@ -165,6 +167,8 @@ void WriteHandleRef(Writer& w, const VC::HandleRef& ref) {
     w.U32(ref.slot);
     w.U32(ref.bank);
     w.U32(ref.byte_offset);
+    w.U32(ref.element_stride);
+    w.U8(ref.per_element ? 1 : 0);
 }
 
 VC::HandleRef ReadHandleRef(Reader& r) {
@@ -173,6 +177,8 @@ VC::HandleRef ReadHandleRef(Reader& r) {
     ref.slot = r.U32();
     ref.bank = r.U32();
     ref.byte_offset = r.U32();
+    ref.element_stride = r.U32();
+    ref.per_element = r.U8() != 0;
     return ref;
 }
 
@@ -213,6 +219,13 @@ void WriteLayout(Writer& w, const VC::DescriptorLayout& layout) {
         w.U8(flags);
         w.Str(b.issue);
     }
+    w.U32(static_cast<u32>(layout.raw_pointers.size()));
+    for (const VC::RawPointerSource& source : layout.raw_pointers) {
+        w.U32(static_cast<u32>(source.stage));
+        w.U32(source.pointer.cbuf_index);
+        w.U32(source.pointer.cbuf_offset);
+        w.U32(static_cast<u32>(source.pointer.load_offset));
+    }
 }
 
 bool ReadLayout(Reader& r, VC::DescriptorLayout& out) {
@@ -234,7 +247,7 @@ bool ReadLayout(Reader& r, VC::DescriptorLayout& out) {
     }
     out.unsupported_count = r.U32();
     const u32 count = r.U32();
-    if (!r.Ok() || count > MAX_BINDINGS || size_t{count} * 78 > r.Remaining()) {
+    if (!r.Ok() || count > MAX_BINDINGS || size_t{count} * 88 > r.Remaining()) {
         return false;
     }
     out.bindings.reserve(count);
@@ -274,6 +287,19 @@ bool ReadLayout(Reader& r, VC::DescriptorLayout& out) {
         b.issue = r.Str(MAX_ISSUE_BYTES);
         out.bindings.push_back(std::move(b));
     }
+    const u32 raw_pointers = r.U32();
+    if (!r.Ok() || raw_pointers > MAX_RAW_POINTERS || size_t{raw_pointers} * 16 > r.Remaining()) {
+        return false;
+    }
+    out.raw_pointers.reserve(raw_pointers);
+    for (u32 i = 0; i < raw_pointers && r.Ok(); ++i) {
+        VC::RawPointerSource source;
+        source.stage = r.Enum<VC::ShaderStage>(static_cast<u32>(VC::ShaderStage::Mesh));
+        source.pointer.cbuf_index = r.U32();
+        source.pointer.cbuf_offset = r.U32();
+        source.pointer.load_offset = static_cast<s32>(r.U32());
+        out.raw_pointers.push_back(source);
+    }
     return r.Ok();
 }
 
@@ -286,7 +312,8 @@ void WriteQueries(Writer& w, std::span<const TextureQuery> queries) {
         w.U8(q.record.storage_image);
         w.U32(static_cast<u32>(q.info.type));
         w.U32(static_cast<u32>(q.info.format));
-        w.U8(q.info.is_integer ? 1 : 0);
+        const u32 reads = q.reads == VC::TextureRead::All ? 0 : q.reads;
+        w.U8(static_cast<u8>((q.info.is_integer ? 1 : 0) | (reads << 1)));
     }
 }
 
@@ -306,7 +333,14 @@ bool ReadQueries(Reader& r, std::vector<TextureQuery>& out, size_t limit = MAX_Q
             static_cast<u32>(Shader::TextureType::Color2DRect));
         q.info.format = r.Enum<Shader::TexturePixelFormat>(
             static_cast<u32>(Shader::TexturePixelFormat::D32_FLOAT_S8_UINT));
-        q.info.is_integer = r.U8() != 0;
+        const u8 packed = r.U8();
+        q.info.is_integer = (packed & 1) != 0;
+        if (const u8 reads = packed >> 1; reads != 0) {
+            if ((reads & ~VC::TextureRead::Mask) != 0) {
+                return false;
+            }
+            q.reads = reads;
+        }
         out.push_back(q);
     }
     return r.Ok();
@@ -366,6 +400,7 @@ bool DecodeShader(std::span<const u8> payload, ShaderRecord& out) {
     out.program_hash = r.U64();
     out.flags = r.U32();
     out.attributes_read = r.U32();
+    out.input_types = r.U64();
     out.outputs_written = r.U32();
     for (u32& v : out.workgroup_size) {
         v = r.U32();
@@ -405,7 +440,7 @@ bool DecodeShader(std::span<const u8> payload, ShaderRecord& out) {
     return r.AtEnd() && !out.id.IsZero();
 }
 
-bool DecodeGraphics(std::span<const u8> payload, GraphicsPipelineRecord& out) {
+bool DecodeGraphics(std::span<const u8> payload, GraphicsPipelineRecord& out, bool emulated_mesh) {
     Reader r{payload};
     out = {};
     for (ContentId& id : out.shaders) {
@@ -418,8 +453,41 @@ bool DecodeGraphics(std::span<const u8> payload, GraphicsPipelineRecord& out) {
     out.targets = ReadTargets(r);
     out.push_constant_size = r.U32();
     out.viewport_count = r.U32();
-    return r.Ok() && r.AtEnd() && out.viewport_count >= 1 && out.viewport_count <= MAX_VIEWPORTS &&
-           (!out.shaders[0].IsZero() || !out.shaders[STAGE_MESH].IsZero());
+    if (!r.Ok() || out.viewport_count < 1 || out.viewport_count > MAX_VIEWPORTS ||
+        (out.shaders[0].IsZero() && out.shaders[STAGE_MESH].IsZero())) {
+        return false;
+    }
+    if (emulated_mesh) {
+        for (const u32 stage : {0U, 2U, 3U, 4U, STAGE_COMPUTE}) {
+            if (!out.shaders[stage].IsZero()) {
+                return false;
+            }
+        }
+        auto& mesh = out.emulated_mesh.emplace();
+        mesh.has_task = !out.shaders[STAGE_TASK].IsZero();
+        mesh.output_binding = r.U32();
+        mesh.payload_stride = r.U32();
+        mesh.block_words = r.U32();
+        mesh.max_primitives = r.U32();
+        mesh.topology = r.U32();
+        if (!r.Ok() || mesh.output_binding > MAX_BINDINGS ||
+            (mesh.has_task ? mesh.payload_stride < 2 : mesh.payload_stride != 0) ||
+            (mesh.topology != 0 && mesh.topology != 1 && mesh.topology != 4)) {
+            return false;
+        }
+        if (mesh.has_task) {
+            mesh.payload_binding = mesh.output_binding + 1;
+            mesh.offsets_binding = mesh.output_binding + 2;
+            mesh.args_binding = mesh.output_binding + 3;
+        }
+        mesh.primitive_vertices = mesh.topology == 0 ? 1U : mesh.topology == 1 ? 2U : 3U;
+        if (u64{mesh.max_primitives} * mesh.primitive_vertices > mesh.block_words ||
+            !r.Words(mesh.vertex_spirv, MAX_WORDS) || mesh.vertex_spirv.size() < 5 ||
+            mesh.vertex_spirv[0] != SPIRV_MAGIC) {
+            return false;
+        }
+    }
+    return r.AtEnd();
 }
 
 void WriteComputeLayout(Writer& w, const VC::ComputeDriverLayout& c) {
@@ -427,7 +495,8 @@ void WriteComputeLayout(Writer& w, const VC::ComputeDriverLayout& c) {
                         c.uniform_count, c.storage_offset, c.storage_count, c.texture_offset,
                         c.texture_count, c.separate_texture_offset, c.separate_texture_count,
                         c.separate_sampler_offset, c.separate_sampler_count, c.image_offset,
-                        c.image_count, c.end_offset, c.declared_total}) {
+                        c.image_count, c.acceleration_offset, c.acceleration_count, c.end_offset,
+                        c.declared_total}) {
         w.U32(v);
     }
     w.U8(c.total_matches ? 1 : 0);
@@ -449,6 +518,8 @@ VC::ComputeDriverLayout ReadComputeLayout(Reader& r) {
     c.separate_sampler_count = r.U32();
     c.image_offset = r.U32();
     c.image_count = r.U32();
+    c.acceleration_offset = r.U32();
+    c.acceleration_count = r.U32();
     c.end_offset = r.U32();
     c.declared_total = r.U32();
     c.total_matches = r.U8() != 0;
@@ -550,9 +621,7 @@ void CanonicalizeState(GraphicsFixedState& s, VertexInputMode mode) {
     s.rasterizer_discard = s.rasterizer_discard != 0 ? 1 : 0;
     s.depth_mode = s.depth_mode != 0 ? 1 : 0;
     s.window_origin = s.window_origin == 1 ? 1 : 0;
-    if (N::ColorState::AlphaFunc(s.color) == N::STATE_ALPHA_FUNC_ALWAYS) {
-        s.alpha_ref_bits = 0;
-    }
+    s.alpha_ref_bits = 0;
 
     s.polygon &= static_cast<u32>(
         Mask(N::PolygonState::OffsetEnables_SHIFT + N::PolygonState::OffsetEnables_WIDTH));
@@ -641,6 +710,7 @@ std::vector<u8> EncodeShader(const ShaderRecord& record) {
     w.U64(record.program_hash);
     w.U32(record.flags);
     w.U32(record.attributes_read);
+    w.U64(record.input_types);
     w.U32(record.outputs_written);
     for (const u32 v : record.workgroup_size) {
         w.U32(v);
@@ -670,6 +740,16 @@ std::vector<u8> EncodeGraphicsPipeline(const GraphicsPipelineRecord& record) {
     WriteTargets(w, record.targets);
     w.U32(record.push_constant_size);
     w.U32(record.viewport_count);
+    if (record.emulated_mesh) {
+        const auto& mesh = *record.emulated_mesh;
+        w.U32(mesh.output_binding);
+        w.U32(mesh.payload_stride);
+        w.U32(mesh.block_words);
+        w.U32(mesh.max_primitives);
+        w.U32(mesh.topology);
+        w.Words(mesh.vertex_spirv);
+        return Frame(RecordType::EmulatedMeshPipeline, w.data);
+    }
     return Frame(RecordType::GraphicsPipeline, w.data);
 }
 
@@ -777,11 +857,13 @@ LoadResult Parse(std::span<const u8> bytes, const Header& expected, Contents& co
                 }
                 break;
             }
-            case RecordType::GraphicsPipeline: {
+            case RecordType::GraphicsPipeline:
+            case RecordType::EmulatedMeshPipeline: {
                 GraphicsPipelineRecord record;
-                decoded = DecodeGraphics(payload, record);
+                decoded = DecodeGraphics(payload, record,
+                                         type == static_cast<u32>(RecordType::EmulatedMeshPipeline));
                 if (decoded) {
-                    contents.graphics.push_back(record);
+                    contents.graphics.push_back(std::move(record));
                 }
                 break;
             }

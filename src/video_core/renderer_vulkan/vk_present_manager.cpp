@@ -11,6 +11,7 @@
 #include <chrono>
 #include <vector>
 
+#include "common/core_pinning.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -409,6 +410,7 @@ void PresentManager::PresentThread(std::stop_token token) {
     Common::SetCurrentThreadName("VulkanPresent");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     Common::SetCurrentThreadToPerformanceCores();
+    Common::PinCurrentThread(Common::PinnedRole::GpuWorker);
 
     using Clock = std::chrono::steady_clock;
     Clock::time_point light_start{};
@@ -643,6 +645,10 @@ void PresentManager::CheckPresentationResult(VkResult result, const char* operat
 }
 
 void PresentManager::CopyToSwapchain(Frame* frame) {
+    if (!surface) {
+        DiscardFrame(frame);
+        return;
+    }
     bool recreate = surface_needs_recreation || swapchain.NeedsRecreation() ||
                     swapchain.GetWidth() != frame->width || swapchain.GetHeight() != frame->height;
     VkResult retry_result = VK_SUCCESS;
@@ -857,8 +863,14 @@ void PresentManager::SubmitToSwapchain(Frame* frame) {
 
     VkResult submit_result;
     {
+        const auto start = std::chrono::steady_clock::now();
         std::scoped_lock submit_lock{scheduler.submit_mutex};
         submit_result = device.GetGraphicsQueue().Submit(submit_info, *frame->present_done);
+        if (const auto time = std::chrono::steady_clock::now() - start;
+            time >= std::chrono::milliseconds{50}) {
+            LOG_INFO(Render_Vulkan, "slow presentation call: copy submission took {} ms",
+                     std::chrono::duration_cast<std::chrono::milliseconds>(time).count());
+        }
     }
     CheckPresentationResult(submit_result, "submit swapchain copy", *frame);
 

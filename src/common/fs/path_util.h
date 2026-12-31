@@ -22,6 +22,7 @@ enum class EdenPath {
     CacheDir,
     ConfigDir,
     CrashDumpsDir,
+    CrashReportsDir,
     DumpDir,
     KeysDir,
     LoadDir,
@@ -64,8 +65,6 @@ enum EmuPath {
     LichiiDir,
     LichiiConfigDir,
     LichiiCacheDir,
-
-    RyujinxDir,
 };
 
 [[nodiscard]] bool ValidatePath(const std::filesystem::path& path);

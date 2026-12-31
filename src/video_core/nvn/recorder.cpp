@@ -17,6 +17,7 @@
 
 #include "common/frame_stats.h"
 #include "common/scope_exit.h"
+#include "common/switches.h"
 #include "video_core/nvn/recorder_impl.h"
 #include "video_core/nvn/submit_hashes.h"
 #include "video_core/nvn_draw_probe.h"
@@ -169,7 +170,7 @@ IdSnapshot DescriptorTable::Snapshot() {
 
 Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_)
     : memory{memory_}, sink{sink_}, recorded_word_pool{[] {
-          const char* value = std::getenv("EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS");
+          const char* value = Common::Switch::Get("EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS");
           return value == nullptr || std::string_view{value} != "0"
                      ? std::make_shared<RecordedWordPool>()
                      : nullptr;
@@ -819,7 +820,7 @@ void Recorder::Impl::ResolveDeferred(u64* record) {
 }
 
 u32 Recorder::Impl::DefaultExpandHelpers() {
-    if (const char* const value = std::getenv("EDEN_NX2_NVN_EXPAND_HELPERS")) {
+    if (const char* const value = Common::Switch::Get("EDEN_NX2_NVN_EXPAND_HELPERS")) {
         return static_cast<u32>(std::clamp(std::atoi(value), 0, 8));
     }
     return (std::min)(std::thread::hardware_concurrency() / 4, 3U);
@@ -1171,6 +1172,7 @@ u64 Recorder::Impl::FinishSubmitLocked(QueueObject& queue, Submission&& submissi
     submission.sampler_pool_snapshot = sampler_table.Snapshot();
     const u64 seq = ++next_seq;
     submission.seq = seq;
+    submission.completed_seq = completed_seq.load(std::memory_order_acquire);
     submission.queue = queue.index;
 
     Pending completion{seq, {}};
@@ -1863,7 +1865,6 @@ void Recorder::NotifyHostWrite(u64 address, u64 size) {
 }
 
 u64 Recorder::GpuWriteMarker() {
-    std::lock_guard lock{impl->sink_mutex};
     return impl->sink.GpuWriteMarker();
 }
 
@@ -1871,24 +1872,24 @@ GpuWriteState Recorder::PollGpuWrites(u64 marker, u64 address, u64 size, u64 max
     return impl->sink.PollGpuWrites(marker, address, size, max_seq);
 }
 
-void Recorder::NotifyTextureWritten(u64 texture_va) {
+void Recorder::NotifyTextureWritten(u64 texture_va, u32 replacement_mask) {
     const TextureObject* texture =
         impl->Lookup(impl->textures, ObjectKind::Texture, texture_va, __func__);
     if (!texture) {
         return;
     }
     std::lock_guard lock{impl->sink_mutex};
-    impl->sink.NotifyTextureWritten(texture->serial);
+    impl->sink.NotifyTextureWritten(texture->serial, replacement_mask);
 }
 
-bool Recorder::FlushTextureToGuest(u64 texture_va) {
+bool Recorder::FlushTextureToGuest(u64 texture_va, u32 replacement_mask) {
     const TextureObject* texture =
         impl->Lookup(impl->textures, ObjectKind::Texture, texture_va, __func__);
     if (!texture) {
         return false;
     }
     const u64 serial = texture->serial;
-    return impl->sink.FlushTextureToGuest(serial);
+    return impl->sink.FlushTextureToGuest(serial, replacement_mask);
 }
 
 void Recorder::MemoryPoolFinalize(u64 pool_va) {
@@ -2341,14 +2342,23 @@ void Recorder::Impl::AddBufferSpan(u64 begin, u64 end, u64 serial) {
     if (end <= begin) {
         return;
     }
-    const std::unique_lock lock{buffer_spans_mutex};
+    BufferSpanShard& shard = SpanShardOf(serial);
+    const std::unique_lock lock{shard.mutex};
     if (end - begin > BUFFER_SPAN_LARGE_LIMIT) {
-        buffer_spans_large.emplace(serial, BufferSpan{begin, end, serial});
+        shard.large.emplace(serial, BufferSpan{begin, end, serial});
     } else {
         const u64 first_chunk = begin >> BUFFER_SPAN_CHUNK_SHIFT;
         const u64 last_chunk = (end - 1) >> BUFFER_SPAN_CHUNK_SHIFT;
         for (u64 chunk = first_chunk; chunk <= last_chunk; ++chunk) {
-            buffer_span_chunks[chunk].emplace(serial, BufferSpan{begin, end, serial});
+            auto& spans = shard.chunks[chunk];
+            if (chunk == first_chunk) {
+                const size_t slot = SpanSlot(serial);
+                if (slot >= shard.first_positions.size()) {
+                    shard.first_positions.resize(slot + 1);
+                }
+                shard.first_positions[slot] = spans.size();
+            }
+            spans.push_back(BufferSpan{begin, end, serial});
         }
     }
 }
@@ -2357,21 +2367,35 @@ void Recorder::Impl::RemoveBufferSpan(u64 begin, u64 end, u64 serial) {
     if (end <= begin) {
         return;
     }
-    const std::unique_lock lock{buffer_spans_mutex};
+    BufferSpanShard& shard = SpanShardOf(serial);
+    const std::unique_lock lock{shard.mutex};
     if (end - begin > BUFFER_SPAN_LARGE_LIMIT) {
-        buffer_spans_large.erase(serial);
+        shard.large.erase(serial);
     } else {
         const u64 first_chunk = begin >> BUFFER_SPAN_CHUNK_SHIFT;
         const u64 last_chunk = (end - 1) >> BUFFER_SPAN_CHUNK_SHIFT;
         for (u64 chunk = first_chunk; chunk <= last_chunk; ++chunk) {
-            const auto it = buffer_span_chunks.find(chunk);
-            if (it == buffer_span_chunks.end()) {
+            const auto it = shard.chunks.find(chunk);
+            if (it == shard.chunks.end()) {
                 continue;
             }
-            it->second.erase(serial);
-            if (it->second.empty()) {
-                buffer_span_chunks.erase(it);
+            std::vector<BufferSpan>& spans = it->second;
+            const size_t slot = SpanSlot(serial);
+            size_t position = slot < shard.first_positions.size() ? shard.first_positions[slot]
+                                                                 : spans.size();
+            if (position >= spans.size() || spans[position].serial != serial) {
+                const auto found = std::ranges::find(spans.rbegin(), spans.rend(), serial,
+                                                     &BufferSpan::serial);
+                if (found == spans.rend()) {
+                    continue;
+                }
+                position = static_cast<size_t>(std::prev(found.base()) - spans.begin());
             }
+            spans[position] = spans.back();
+            if ((spans[position].begin >> BUFFER_SPAN_CHUNK_SHIFT) == chunk) {
+                shard.first_positions[SpanSlot(spans[position].serial)] = position;
+            }
+            spans.pop_back();
         }
     }
 }
@@ -2386,21 +2410,22 @@ void Recorder::BufferFinalize(u64 buffer_va) {
 }
 
 u32 Recorder::Impl::BufferBytesFrom(u64 address) {
-    const std::shared_lock lock{buffer_spans_mutex};
     u64 end = 0;
-    if (const auto it = buffer_span_chunks.find(address >> BUFFER_SPAN_CHUNK_SHIFT);
-        it != buffer_span_chunks.end()) {
-        for (const auto& entry : it->second) {
-            const BufferSpan& span = entry.second;
-            if (span.begin <= address && address < span.end) {
-                end = (std::max)(end, span.end);
-            }
-        }
-    }
-    for (const auto& entry : buffer_spans_large) {
-        const BufferSpan& span = entry.second;
+    const auto consider = [&](const BufferSpan& span) {
         if (span.begin <= address && address < span.end) {
             end = (std::max)(end, span.end);
+        }
+    };
+    for (BufferSpanShard& shard : buffer_span_shards) {
+        const std::shared_lock lock{shard.mutex};
+        if (const auto it = shard.chunks.find(address >> BUFFER_SPAN_CHUNK_SHIFT);
+            it != shard.chunks.end()) {
+            for (const BufferSpan& span : it->second) {
+                consider(span);
+            }
+        }
+        for (const auto& entry : shard.large) {
+            consider(entry.second);
         }
     }
     return static_cast<u32>((std::min<u64>)(end != 0 ? end - address : 0, 0xFFFF'FFFFu));
@@ -2687,8 +2712,37 @@ void Recorder::EventSignal(u64 event_va, u32 mode, u32 value) {
     if (!event) {
         return;
     }
+    static const bool timeline = [] {
+        const char* const setting = Common::Switch::Get("EDEN_NX2_NVN_TIMELINE");
+        return setting != nullptr && setting[0] != '\0' && setting[0] != '0';
+    }();
+    using Clock = std::chrono::steady_clock;
+    std::array<Clock::time_point, 5> times{};
+    const auto mark = [&](size_t index) {
+        if (timeline) {
+            times[index] = Clock::now();
+        }
+    };
+    SCOPE_EXIT {
+        if (timeline) {
+            mark(4);
+            const auto us = [&](size_t index) {
+                return std::chrono::duration<double, std::micro>(times[index + 1] - times[index])
+                    .count();
+            };
+            LOG_INFO(HW_GPU,
+                     "[nvn] tl {} signal_cost 0 value={} event_lock={:.0f} write={:.0f} "
+                     "sink_lock={:.0f} notify={:.0f}",
+                     std::chrono::duration_cast<std::chrono::microseconds>(
+                         times[0].time_since_epoch())
+                         .count(),
+                     value, us(0), us(1), us(2), us(3));
+        }
+    };
+    mark(0);
     {
         std::lock_guard event_lock{impl->event_mutex};
+        mark(1);
         u32 written = value;
         if (mode == 1) {
             u32 current = 0;
@@ -2698,7 +2752,9 @@ void Recorder::EventSignal(u64 event_va, u32 mode, u32 value) {
         }
         impl->GuestWrite(event->address, &written, sizeof(written));
     }
+    mark(2);
     std::lock_guard lock{impl->sink_mutex};
+    mark(3);
     impl->sink.NotifyEventCpu(event->address,
                               mode == 1 ? EventCpuChange::Add : EventCpuChange::Write, value);
 }

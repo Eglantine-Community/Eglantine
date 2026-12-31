@@ -9,9 +9,13 @@ namespace Common {
 
 struct MemoryInfo {
     u64 TotalPhysicalMemory{};
+    u64 AvailablePhysicalMemory{};
     u64 TotalSwapMemory{};
+    u64 CommitUsedMemory{};
+    u64 CommitLimitMemory{};
 };
 
+[[nodiscard]] u64 GetAvailablePhysicalMemory();
 [[nodiscard]] const MemoryInfo& GetMemInfo();
 
 }

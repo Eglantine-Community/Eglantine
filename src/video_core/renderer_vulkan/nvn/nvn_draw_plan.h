@@ -4,9 +4,12 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -14,6 +17,44 @@
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 
 namespace Vulkan::Nvn {
+
+inline void AppendBufferInfo(std::vector<VkDescriptorBufferInfo>& infos, VkBuffer buffer,
+                             VkDeviceSize offset, VkDeviceSize range) {
+    VkDescriptorBufferInfo& info = infos.emplace_back();
+    info.buffer = buffer;
+    info.offset = offset;
+    info.range = range;
+}
+
+struct ShortPipelineKey {
+    static constexpr size_t FIXED_BYTES = offsetof(GraphicsFixedState, attributes);
+
+    std::array<u64, GRAPHICS_STAGE_COUNT> programs;
+    std::array<u8, FIXED_BYTES> fixed;
+    decltype(GraphicsFixedState::vertex_types) vertex_types;
+    std::array<u8, sizeof(RenderPassKey)> targets;
+
+    [[nodiscard]] static ShortPipelineKey Make(
+        const GraphicsFixedState& state, const std::array<u64, GRAPHICS_STAGE_COUNT>& programs,
+        const RenderPassKey& targets) noexcept {
+        ShortPipelineKey key;
+        std::memset(&key, 0, sizeof(key));
+        key.programs = programs;
+        std::memcpy(key.fixed.data(), &state, FIXED_BYTES);
+        key.vertex_types = state.vertex_types;
+        std::memcpy(key.targets.data(), &targets, sizeof(targets));
+        return key;
+    }
+    [[nodiscard]] bool operator==(const ShortPipelineKey& other) const noexcept {
+        return std::memcmp(this, &other, sizeof(*this)) == 0;
+    }
+};
+static_assert(std::is_trivially_copyable_v<ShortPipelineKey>);
+static_assert(std::has_unique_object_representations_v<RenderPassKey>);
+
+[[nodiscard]] constexpr bool RangeContains(u64 begin, u64 size, u64 at, u64 bytes) noexcept {
+    return at >= begin && bytes <= size && at - begin <= size - bytes;
+}
 
 struct DrawPlan {
     struct ImageUse {
@@ -68,6 +109,8 @@ struct DrawPlan {
         u32 slot{};
         u64 sampler_serial{};
         u32 texture_id{};
+        u32 shader_binding{};
+        u32 element{};
     };
     struct FeedbackCopy {
         std::shared_ptr<Storage> source;
@@ -121,13 +164,14 @@ struct DrawPlan {
     bool tracked_images{};
     bool flush_inline{false};
     bool images_resolved{};
+    bool image_heads_ready{};
     Rescale::Words rescale_words;
 
     void Clear() {
         flight = nullptr;
         retained.clear();
         images.clear();
-        image_heads.fill(0);
+        image_heads_ready = false;
         ranges.clear();
         first_write = write_end = 0;
         bindings.clear();
@@ -149,14 +193,40 @@ struct DrawPlan {
         images_resolved = false;
         rescale_words.Clear();
     }
+    void BindImage(u32 index, u32 use_index, Texture* texture, const ViewKey& key,
+                   VkImageViewType dummy_type, bool is_image, bool scratch) {
+        ImageBinding& binding = bindings.emplace_back();
+        binding.index = index;
+        binding.use_index = use_index;
+        binding.texture = texture;
+        binding.key = key;
+        binding.dummy_type = dummy_type;
+        binding.is_image = is_image;
+        binding.scratch = scratch;
+    }
+    void RestoreImages(std::span<const ImageUse> uses) {
+        images.assign(uses.begin(), uses.end());
+        image_heads_ready = false;
+    }
+    [[nodiscard]] u32& ImageHead(const Storage* storage) {
+        const auto address = reinterpret_cast<uintptr_t>(storage);
+        return image_heads[((address >> 6) ^ (address >> 13)) & 63];
+    }
     u32 UseImage(const std::shared_ptr<Storage>& storage, VkImageLayout layout,
                   bool sample_only = false, bool write = false, bool write_only_image = false,
                   bool is_storage_img = false, VkFormat view_fmt = VK_FORMAT_UNDEFINED,
                   bool layout_only = false, bool from_bindless_prime = false) {
         image_writes |= write;
         tracked_images |= is_storage_img || layout == VK_IMAGE_LAYOUT_GENERAL;
-        const auto address = reinterpret_cast<uintptr_t>(storage.get());
-        u32& head = image_heads[((address >> 6) ^ (address >> 13)) & 63];
+        if (!image_heads_ready) {
+            image_heads.fill(0);
+            u32 index = 0;
+            for (ImageUse& image : images) {
+                image.next_image = std::exchange(ImageHead(image.storage), ++index);
+            }
+            image_heads_ready = true;
+        }
+        u32& head = ImageHead(storage.get());
         for (u32 link = head; link != 0; link = images[link - 1].next_image) {
             const u32 i = link - 1;
             ImageUse& use = images[i];
@@ -188,18 +258,17 @@ struct DrawPlan {
         } else {
             retained.push_back(storage);
         }
-        images.push_back({
-            .storage = storage.get(),
-            .next_image = head,
-            .layout = layout,
-            .sample_only = sample_only,
-            .write = write,
-            .write_only = write_only_image,
-            .is_storage_image = is_storage_img,
-            .view_format = view_fmt,
-            .layout_only = layout_only,
-            .from_bindless_prime = from_bindless_prime,
-        });
+        ImageUse& use = images.emplace_back();
+        use.storage = storage.get();
+        use.next_image = head;
+        use.layout = layout;
+        use.sample_only = sample_only;
+        use.write = write;
+        use.write_only = write_only_image;
+        use.is_storage_image = is_storage_img;
+        use.view_format = view_fmt;
+        use.layout_only = layout_only;
+        use.from_bindless_prime = from_bindless_prime;
         head = static_cast<u32>(images.size());
         return head - 1;
     }
@@ -215,8 +284,15 @@ struct DrawPlan {
                 write_end = ranges.size() + 1;
             }
             mirror_ranges |= !direct_imported && pool->backing == Pool::Backing::Mirror;
-            ranges.push_back({pool, offset, size, info_index, write, shadowable, false,
-                              creates_mirror, direct_imported});
+            RangeUse& use = ranges.emplace_back();
+            use.pool = pool;
+            use.offset = offset;
+            use.size = size;
+            use.info_index = info_index;
+            use.write = write;
+            use.shadowable = shadowable;
+            use.creates_mirror = creates_mirror;
+            use.direct_imported = direct_imported;
         }
     }
 };

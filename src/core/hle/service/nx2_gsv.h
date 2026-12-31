@@ -31,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/frame_stats.h"
 #include "common/alignment.h"
 #include "common/div_ceil.h"
 #include "common/frame_capture_list.h"
@@ -38,6 +39,7 @@
 #include "common/game_presets.h"
 #include "common/nx2_sampler.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "core/core.h"
 #include "core/device_memory.h"
@@ -51,7 +53,6 @@
 #include "video_core/framebuffer_config.h"
 #include "core/core_timing.h"
 #include "core/debugger/det_log.h"
-#include "core/det_mode.h"
 #include "core/hle/kernel/k_client_session.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/kernel.h"
@@ -82,15 +83,13 @@
 #include "video_core/nx2_knobs.h"
 #include "video_core/textures/decoders.h"
 #include "core/hle/service/hle_ipc.h"
+#include "core/hle/service/nx2_display_rate.h"
 #include "core/hle/service/nx2_present.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/nx2_video_ready.h"
-#include "core/hle/service/nvdrv/core/container.h"
-#include "core/hle/service/nvdrv/core/syncpoint_manager.h"
-#include "core/hle/service/nvdrv/devices/nx2_stub_device.h"
-#include "core/hle/service/nvdrv/nvdrv.h"
-#include "core/hle/service/nvdrv/nvdrv_interface.h"
+#include "core/hle/service/nvdrv_types.h"
+#include "core/hle/service/nvdrv.h"
 #include "core/hle/service/nx2_stub_interface.h"
 #include "core/hle/service/nx2_movie_pacing.h"
 #include "core/hle/service/nx2_video_input_queue.h"
@@ -98,19 +97,16 @@
 #include "core/hle/service/nx2_native_pool.h"
 #include "core/hle/service/nx2_frame_interval_driver.h"
 #include "core/hle/service/nx2_oot_time.h"
-#include "core/hle/service/sm/sm.h"
+#include "core/hle/service/sm.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/savestate/service_state_blobs.h"
+#include "core/hle/service/xspe/gsv.h"
+#include "core/hle/service/xspe/vi2.h"
 
 namespace Service {
 
-inline std::chrono::steady_clock::time_point MkwMovieNow(Core::System& system) {
-    if (Core::Det::ModeActive()) {
-        return std::chrono::steady_clock::time_point{
-            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                system.CoreTiming().GetGlobalTimeNs())};
-    }
+inline std::chrono::steady_clock::time_point MkwMovieNow() {
     return std::chrono::steady_clock::now();
 }
 
@@ -186,14 +182,14 @@ class INx2SyncptSession final : public ServiceFramework<INx2SyncptSession> {
 public:
     explicit INx2SyncptSession(Core::System& system_)
         : ServiceFramework{system_, "nx2:syncpt"}, m_context{system_, "nx2:syncpt"} {
-        RegisterHandlersTipc({
-            {0, &INx2SyncptSession::Handshake, "Ping"},
-            {1, &INx2SyncptSession::GetCount, "GetCount (guessed)"},
-            {22, &INx2SyncptSession::GetSlotEvent, "GetSlotEvent (guessed)"},
-            {103, &INx2SyncptSession::QueryCounter, "QueryCounter"},
-            {201, &INx2SyncptSession::RequestSlotEvent, "RequestSlotEvent (guessed)"},
-            {202, &INx2SyncptSession::CancelSlotEvent, "CancelSlotEvent (guessed)"},
-            {21, &INx2SyncptSession::StubReplyZeroed, "Unknown21"},
+        RegisterHandlersTipc(Xspe::nn::gsv::SyncptSession, {
+            {0, &INx2SyncptSession::Handshake},
+            {1, &INx2SyncptSession::GetCount},
+            {22, &INx2SyncptSession::GetSlotEvent},
+            {103, &INx2SyncptSession::QueryCounter},
+            {201, &INx2SyncptSession::RequestSlotEvent},
+            {202, &INx2SyncptSession::CancelSlotEvent},
+            {21, &INx2SyncptSession::StubReplyZeroed},
         });
     }
 
@@ -407,35 +403,35 @@ class INx2GpuSession final : public ServiceFramework<INx2GpuSession> {
 public:
     explicit INx2GpuSession(Core::System& system_)
         : ServiceFramework{system_, "nx2:gpu"}, m_context{system_, "nx2:gpu"} {
-        RegisterHandlersTipc({
-            {0, &INx2GpuSession::Handshake, "Handshake"},
-            {11, &INx2GpuSession::GetIdRange, "GetEventIdRange"},
-            {12, &INx2GpuSession::GetIdEvent, "CreateEvent"},
-            {21, &INx2GpuSession::Start, "RequestKUserWorkerSession"},
-            {22, &INx2GpuSession::OpenSubSession, "GetKUserWorkerSession"},
-            {33, &INx2GpuSession::GetCount33, "CreateGpuAddressSpace"},
-            {41, &INx2GpuSession::CreateGraphicsDevice, "CreateGraphicsDevice"},
-            {42, &INx2GpuSession::DestroyGraphicsDevice, "DestroyGraphicsDevice"},
-            {201, &INx2GpuSession::GetUserPartition, "GetUserPartitionGpuAddress"},
-            {202, &INx2GpuSession::GetGsvPartition, "GetGsvPartitionGpuAddress"},
-            {203, &INx2GpuSession::GetVaRange, "GetVaRange (guessed)"},
-            {101, &INx2GpuSession::SubRegisterMemory, "CreateGpuMemory"},
-            {102, &INx2GpuSession::SubDestroyMemory, "DestroyGpuMemory"},
-            {211, &INx2GpuSession::SubSubmitJob, "NormalMapGpuMemory4K"},
-            {212, &INx2GpuSession::SubModifyKind, "NormalModifyMemoryKind4K"},
-            {213, &INx2GpuSession::SubUnmapJob, "NormalUnmapGpuMemory4K"},
-            {214, &INx2GpuSession::SubCreateGpuOnlyRegion, "CreateSparseRegion"},
-            {215, &INx2GpuSession::SubDestroySparseRegion, "DestroySparseRegion"},
-            {216, &INx2GpuSession::SubSparseMap, "ExecuteSparseMapRequests"},
-            {23, &INx2GpuSession::StubReplyZeroed, "Unknown23"},
-            {24, &INx2GpuSession::StubReplyZeroed, "Unknown24"},
-            {25, &INx2GpuSession::StubReplyZeroed, "Unknown25"},
-            {34, &INx2GpuSession::StubReplyZeroed, "Unknown34"},
-            {51, &INx2GpuSession::StubReplyZeroed, "Unknown51"},
-            {8001, &INx2GpuSession::StubReplyZeroed, "Unknown8001"},
-            {8002, &INx2GpuSession::StubReplyZeroed, "Unknown8002"},
-            {8003, &INx2GpuSession::StubReplyZeroed, "Unknown8003"},
-            {8004, &INx2GpuSession::StubReplyZeroed, "Unknown8004"},
+        RegisterHandlersTipc(Xspe::nn::gsv::GpuSession, {
+            {0, &INx2GpuSession::Handshake},
+            {11, &INx2GpuSession::GetIdRange},
+            {12, &INx2GpuSession::GetIdEvent},
+            {21, &INx2GpuSession::Start},
+            {22, &INx2GpuSession::OpenSubSession},
+            {33, &INx2GpuSession::GetCount33},
+            {41, &INx2GpuSession::CreateGraphicsDevice},
+            {42, &INx2GpuSession::DestroyGraphicsDevice},
+            {201, &INx2GpuSession::GetUserPartition},
+            {202, &INx2GpuSession::GetGsvPartition},
+            {203, &INx2GpuSession::GetVaRange},
+            {101, &INx2GpuSession::SubRegisterMemory},
+            {102, &INx2GpuSession::SubDestroyMemory},
+            {211, &INx2GpuSession::SubSubmitJob},
+            {212, &INx2GpuSession::SubModifyKind},
+            {213, &INx2GpuSession::SubUnmapJob},
+            {214, &INx2GpuSession::SubCreateGpuOnlyRegion},
+            {215, &INx2GpuSession::SubDestroySparseRegion},
+            {216, &INx2GpuSession::SubSparseMap},
+            {23, &INx2GpuSession::StubReplyZeroed},
+            {24, &INx2GpuSession::StubReplyZeroed},
+            {25, &INx2GpuSession::StubReplyZeroed},
+            {34, &INx2GpuSession::StubReplyZeroed},
+            {51, &INx2GpuSession::StubReplyZeroed},
+            {8001, &INx2GpuSession::StubReplyZeroed},
+            {8002, &INx2GpuSession::StubReplyZeroed},
+            {8003, &INx2GpuSession::StubReplyZeroed},
+            {8004, &INx2GpuSession::StubReplyZeroed},
         });
         if (LazySparseRegions()) {
             Tegra::Nx2SetSparseBacking(
@@ -1357,7 +1353,7 @@ private:
 
     static bool LazySparseRegions() {
         static const bool lazy = [] {
-            const char* value = std::getenv("EDEN_NX2_SPARSE_LAZY");
+            const char* value = Common::Switch::Get("EDEN_NX2_SPARSE_LAZY");
             return value == nullptr || value[0] != '0';
         }();
         return lazy;
@@ -1365,7 +1361,7 @@ private:
 
     static bool LazyGpuOnlyRegions() {
         static const bool lazy = [] {
-            const char* value = std::getenv("EDEN_NX2_GPU_ONLY_LAZY");
+            const char* value = Common::Switch::Get("EDEN_NX2_GPU_ONLY_LAZY");
             return value == nullptr || value[0] != '0';
         }();
         return lazy;
@@ -1789,12 +1785,14 @@ struct Nx2NativeObjects {
         std::shared_ptr<std::mutex> decoder_mutex;
         u32 gpu_maps{};
         bool mapped_here{};
+        bool cpu_user_descriptor_diagnostic_logged{};
     };
     std::mutex mutex;
     std::map<u32, Memory> memories;
     std::map<u32, Image> images;
     u32 next_memory{1};
     u32 next_image{1};
+    u32 cpu_user_descriptor_diagnostics{};
 
     std::shared_ptr<std::mutex> DecoderMutex(u32 id) {
         std::scoped_lock lk{mutex};
@@ -1873,9 +1871,9 @@ class INx2ChatGsvSession final : public ServiceFramework<INx2ChatGsvSession> {
 public:
     explicit INx2ChatGsvSession(Core::System& system_)
         : ServiceFramework{system_, "nx2:chat:gsv"}, m_context{system_, "nx2:chat:gsv"} {
-        RegisterHandlersTipc({
-            {1, &INx2ChatGsvSession::GetEventId, "GetEventId (guessed)"},
-            {11, &INx2ChatGsvSession::GetEvent, "GetEvent (guessed)"},
+        RegisterHandlersTipc(Xspe::nn::gsv::ChatSession, {
+            {1, &INx2ChatGsvSession::GetEventId},
+            {11, &INx2ChatGsvSession::GetEvent},
         });
     }
 
@@ -1909,34 +1907,64 @@ private:
 
 class INx2CameraSession final : public ServiceFramework<INx2CameraSession> {
 public:
-    explicit INx2CameraSession(Core::System& system_) : ServiceFramework{system_, "nx2:camera"} {
-        RegisterHandlersTipc({
-            {3, &INx2CameraSession::Stub, "Unknown3 (camera name \"Default\")"},
-            {21, &INx2CameraSession::Stub, "Unknown21 (camera name \"Default\")"},
-            {29, &INx2CameraSession::Stub, "Unknown29 (u32 0x180, polled every frame)"},
+    explicit INx2CameraSession(Core::System& system_)
+        : ServiceFramework{system_, "nx2:camera"}, m_context{system_, "nx2:camera"} {
+        RegisterHandlersTipc(Xspe::nn::gsv::CameraSession, {
+            {3, &INx2CameraSession::OpenCamera},
+            {21, &INx2CameraSession::GetEvent},
+            {29, &INx2CameraSession::Accept},
         });
     }
 
-private:
-    void Stub(HLERequestContext& ctx) {
-        const u32 command = ctx.GetCommand();
-        if (m_logged.insert(command).second) {
-            LOG_WARNING(Service, "(STUBBED) nx2:camera TIPC {} [2]={:#x} [3]={:#x}, returning success",
-                        command, ctx.CommandBuffer()[2], ctx.CommandBuffer()[3]);
+    ~INx2CameraSession() override {
+        for (const auto& [command, event] : m_events) {
+            m_context.CloseEvent(event);
         }
+    }
+
+private:
+    void LogOnce(u32 command, std::string_view reply) {
+        if (m_logged.insert(command).second) {
+            LOG_WARNING(Service, "(STUBBED) nx2:camera {}, returning {}", command, reply);
+        }
+    }
+
+    void OpenCamera(HLERequestContext& ctx) {
+        LogOnce(ctx.GetCommand(), "id 0");
+        IPC::ResponseBuilder rb{ctx, 4};
+        rb.Push(ResultSuccess);
+        rb.Push<u64>(0);
+    }
+
+    void Accept(HLERequestContext& ctx) {
+        LogOnce(ctx.GetCommand(), "success");
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
     }
 
+    void GetEvent(HLERequestContext& ctx) {
+        const u32 command = ctx.GetCommand();
+        LogOnce(command, "an event");
+        auto*& event = m_events[command];
+        if (event == nullptr) {
+            event = m_context.CreateEvent(fmt::format("nx2:camera:Event{}", command));
+        }
+        IPC::ResponseBuilder rb{ctx, 2, 1};
+        rb.Push(ResultSuccess);
+        rb.PushCopyObjects(ctx, event->GetReadableEvent());
+    }
+
+    KernelHelpers::ServiceContext m_context;
+    std::map<u32, Kernel::KEvent*> m_events;
     std::set<u32> m_logged;
 };
 
 class INx2GpuTimeSession final : public ServiceFramework<INx2GpuTimeSession> {
 public:
     explicit INx2GpuTimeSession(Core::System& system_) : ServiceFramework{system_, "nx2:gputime"} {
-        RegisterHandlersTipc({
-            {0, &INx2GpuTimeSession::Echo, "Check"},
-            {11, &INx2GpuTimeSession::QueryApplicationGpuTimeSpan, "QueryApplicationGpuTimeSpan"},
+        RegisterHandlersTipc(Xspe::nn::gsv::GraphicsFrameSession, {
+            {0, &INx2GpuTimeSession::Echo},
+            {11, &INx2GpuTimeSession::QueryApplicationGpuTimeSpan},
         });
     }
 
@@ -2024,71 +2052,60 @@ public:
     explicit INx2Vi2Session(Core::System& system_, std::shared_ptr<Nx2NativeObjects> objects_)
         : ServiceFramework{system_, "nx2:vi2"}, m_context{system_, "nx2:vi2"},
           m_objects{std::move(objects_)} {
-        RegisterHandlersTipc({
-            {0, &INx2Vi2Session::Handshake, "Handshake"},
-            {1, &INx2Vi2Session::ReturnOne, "Unknown1"},
-            {3, &INx2Vi2Session::ReturnOne, "GetDisplayCount (guessed)"},
-            {5, &INx2Vi2Session::GetTimestampRecorderCount, "GetTimestampRecorderCount (guessed)"},
-            {11, &INx2Vi2Session::ReturnEvent, "Unknown11"},
-            {31, &INx2Vi2Session::AcquireNativeEvent, "AcquireNativeEvent"},
-            {32, &INx2Vi2Session::DuplicateNativeEvent, "DuplicateNativeEvent"},
-            {261, &INx2Vi2Session::BindVsync, "BindDisplayVsyncEvent"},
-            {262, &INx2Vi2Session::UnbindNativeEvent, "UnbindDisplayVsyncEvent"},
-            {263, &INx2Vi2Session::BindChange, "BindDisplayRefreshRateEvent"},
-            {264, &INx2Vi2Session::UnbindNativeEvent, "UnbindDisplayRefreshRateEvent"},
-            {265, &INx2Vi2Session::BindChange, "BindDisplayHdrStatusEvent"},
-            {266, &INx2Vi2Session::UnbindNativeEvent, "UnbindDisplayHdrStatusEvent"},
-            {267, &INx2Vi2Session::BindChange, "BindDisplayHdrPaperWhiteEvent"},
-            {268, &INx2Vi2Session::UnbindNativeEvent, "UnbindDisplayHdrPaperWhiteEvent"},
-            {269, &INx2Vi2Session::BindChange, "BindDisplayBufferMaxResolutionEvent"},
-            {270, &INx2Vi2Session::UnbindNativeEvent, "UnbindDisplayBufferMaxResolutionEvent"},
-            {271, &INx2Vi2Session::BindChange, "BindDisplayModeCapabilityEvent"},
-            {272, &INx2Vi2Session::UnbindNativeEvent, "UnbindDisplayModeCapabilityEvent"},
-            {103, &INx2Vi2Session::QueryDisplayRefreshRate, "QueryDisplayRefreshRate"},
-            {104, &INx2Vi2Session::QueryDisplayHdrStatus, "QueryDisplayHdrStatus"},
-            {105, &INx2Vi2Session::QueryDisplayHdrPaperWhite, "QueryDisplayHdrPaperWhite"},
-            {212, &INx2Vi2Session::GetLayerBufferBits, "GetLayerBufferBits"},
-            {106, &INx2Vi2Session::GetBufferMaxResolution, "GetBufferMaxResolution"},
-            {228, &INx2Vi2Session::CancelClientBuffer, "CancelClientBuffer"},
-            {229, &INx2Vi2Session::PresentClientBuffer, "PresentClientBuffer"},
-            {13, &INx2Vi2Session::StubReplyZeroed, "Unknown13"},
-            {51, &INx2Vi2Session::StubReplyZeroed, "Unknown51"},
-            {101, &INx2Vi2Session::StubReplyZeroed, "Unknown101"},
-            {102, &INx2Vi2Session::StubReplyZeroed, "Unknown102"},
-            {107, &INx2Vi2Session::StubReplyZeroed, "Unknown107"},
-            {108, &INx2Vi2Session::StubReplyZeroed, "Unknown108"},
-            {111, &INx2Vi2Session::StubReplyZeroed, "Unknown111"},
-            {112, &INx2Vi2Session::StubReplyZeroed, "Unknown112"},
-            {113, &INx2Vi2Session::StubReplyZeroed, "Unknown113"},
-            {201, &INx2Vi2Session::StubReplyZeroed, "Unknown201"},
-            {202, &INx2Vi2Session::StubReplyZeroed, "Unknown202"},
-            {230, &INx2Vi2Session::StubReplyZeroed, "Unknown230"},
-            {231, &INx2Vi2Session::StubReplyZeroed, "Unknown231"},
-            {232, &INx2Vi2Session::StubReplyZeroed, "Unknown232"},
-            {251, &INx2Vi2Session::StubReplyZeroed, "Unknown251"},
-            {252, &INx2Vi2Session::StubReplyZeroed, "Unknown252"},
-            {261, &INx2Vi2Session::StubReplyZeroed, "Unknown261"},
-            {262, &INx2Vi2Session::StubReplyZeroed, "Unknown262"},
-            {263, &INx2Vi2Session::StubReplyZeroed, "Unknown263"},
-            {264, &INx2Vi2Session::StubReplyZeroed, "Unknown264"},
-            {265, &INx2Vi2Session::StubReplyZeroed, "Unknown265"},
-            {266, &INx2Vi2Session::StubReplyZeroed, "Unknown266"},
-            {267, &INx2Vi2Session::StubReplyZeroed, "Unknown267"},
-            {268, &INx2Vi2Session::StubReplyZeroed, "Unknown268"},
-            {269, &INx2Vi2Session::StubReplyZeroed, "Unknown269"},
-            {270, &INx2Vi2Session::StubReplyZeroed, "Unknown270"},
-            {271, &INx2Vi2Session::StubReplyZeroed, "Unknown271"},
-            {272, &INx2Vi2Session::StubReplyZeroed, "Unknown272"},
-            {301, &INx2Vi2Session::StubReplyZeroed, "Unknown301"},
-            {302, &INx2Vi2Session::StubReplyZeroed, "Unknown302"},
-            {351, &INx2Vi2Session::StubReplyZeroed, "Unknown351"},
-            {352, &INx2Vi2Session::StubReplyZeroed, "Unknown352"},
-            {353, &INx2Vi2Session::StubReplyZeroed, "Unknown353"},
-            {354, &INx2Vi2Session::StubReplyZeroed, "Unknown354"},
-            {355, &INx2Vi2Session::StubReplyZeroed, "Unknown355"},
-            {356, &INx2Vi2Session::StubReplyZeroed, "Unknown356"},
-            {358, &INx2Vi2Session::StubReplyZeroed, "Unknown358"},
-            {359, &INx2Vi2Session::StubReplyZeroed, "Unknown359"},
+        Nx2DisplayRate::g_state.Reset();
+        RegisterHandlersTipc(Xspe::nn::vi2::IVi2Session, {
+            {0, &INx2Vi2Session::Handshake},
+            {1, &INx2Vi2Session::ReturnOne},
+            {3, &INx2Vi2Session::ReturnOne},
+            {5, &INx2Vi2Session::GetTimestampRecorderCount},
+            {11, &INx2Vi2Session::ReturnEvent},
+            {31, &INx2Vi2Session::AcquireNativeEvent},
+            {32, &INx2Vi2Session::DuplicateNativeEvent},
+            {261, &INx2Vi2Session::BindVsync},
+            {262, &INx2Vi2Session::UnbindNativeEvent},
+            {263, &INx2Vi2Session::BindChange},
+            {264, &INx2Vi2Session::UnbindNativeEvent},
+            {265, &INx2Vi2Session::BindChange},
+            {266, &INx2Vi2Session::UnbindNativeEvent},
+            {267, &INx2Vi2Session::BindChange},
+            {268, &INx2Vi2Session::UnbindNativeEvent},
+            {269, &INx2Vi2Session::BindChange},
+            {270, &INx2Vi2Session::UnbindNativeEvent},
+            {271, &INx2Vi2Session::BindChange},
+            {272, &INx2Vi2Session::UnbindNativeEvent},
+            {103, &INx2Vi2Session::QueryDisplayRefreshRate},
+            {104, &INx2Vi2Session::QueryDisplayHdrStatus},
+            {105, &INx2Vi2Session::QueryDisplayHdrPaperWhite},
+            {212, &INx2Vi2Session::GetLayerBufferBits},
+            {106, &INx2Vi2Session::GetBufferMaxResolution},
+            {228, &INx2Vi2Session::CancelClientBuffer},
+            {229, &INx2Vi2Session::PresentClientBuffer},
+            {13, &INx2Vi2Session::StubReplyZeroed},
+            {51, &INx2Vi2Session::StubReplyZeroed},
+            {101, &INx2Vi2Session::StubReplyZeroed},
+            {102, &INx2Vi2Session::StubReplyZeroed},
+            {107, &INx2Vi2Session::QueryDisplayModeCapability},
+            {108, &INx2Vi2Session::StubReplyZeroed},
+            {111, &INx2Vi2Session::StubReplyZeroed},
+            {112, &INx2Vi2Session::StubReplyZeroed},
+            {113, &INx2Vi2Session::StubReplyZeroed},
+            {201, &INx2Vi2Session::StubReplyZeroed},
+            {202, &INx2Vi2Session::StubReplyZeroed},
+            {230, &INx2Vi2Session::StubReplyZeroed},
+            {231, &INx2Vi2Session::StubReplyZeroed},
+            {232, &INx2Vi2Session::StubReplyZeroed},
+            {251, &INx2Vi2Session::StubReplyZeroed},
+            {252, &INx2Vi2Session::StubReplyZeroed},
+            {301, &INx2Vi2Session::SetDisplayRefreshRateCapability},
+            {302, &INx2Vi2Session::StubReplyZeroed},
+            {351, &INx2Vi2Session::StubReplyZeroed},
+            {352, &INx2Vi2Session::StubReplyZeroed},
+            {353, &INx2Vi2Session::StubReplyZeroed},
+            {354, &INx2Vi2Session::StubReplyZeroed},
+            {355, &INx2Vi2Session::StubReplyZeroed},
+            {356, &INx2Vi2Session::StubReplyZeroed},
+            {358, &INx2Vi2Session::StubReplyZeroed},
+            {359, &INx2Vi2Session::StubReplyZeroed},
         });
     }
 
@@ -2130,6 +2147,9 @@ public:
         state.previous_fence_id = m_previous_fence_id;
         state.previous_fence_value = m_previous_fence_value;
         state.next_core_vblank_ns = m_next_core_vblank.count();
+        state.display_rates = Nx2DisplayRate::g_state.rates.load(std::memory_order_relaxed);
+        state.layer_swap_word =
+            Nx2DisplayRate::g_state.layer_swap_word.load(std::memory_order_relaxed);
         auto ar = Common::SaveState::Archive::ForWrite();
         if (!state.Serialize(ar)) {
             return false;
@@ -2170,6 +2190,7 @@ public:
         m_release_time = std::chrono::nanoseconds{state.release_time_ns};
         m_next_core_vblank = std::chrono::nanoseconds{state.next_core_vblank_ns};
         m_rebase_vblank.store(true);
+        RestoreDisplayRate(state);
         LOG_INFO(Service,
                  "nx2:vi2 same-boot load: present #{} -> #{}, release value {}; release time "
                  "{} -> {} ms, next vblank {} -> {} ms (clock {} ms)",
@@ -2206,6 +2227,7 @@ public:
         m_previous_fence_id = state.previous_fence_id;
         m_previous_fence_value = state.previous_fence_value;
         m_next_core_vblank = std::chrono::nanoseconds{state.next_core_vblank_ns};
+        RestoreDisplayRate(state);
         LOG_INFO(Service,
                  "nx2:vi2 save state: release syncpoint {} value {}, present #{}, swap word {:#x}",
                  m_release_syncpoint, m_release_value, m_presents, m_swap_word);
@@ -2215,6 +2237,13 @@ public:
 private:
     void Handshake(HLERequestContext& ctx) {
         TipcHandshake(ctx, "nx2:vi2");
+    }
+
+    void RestoreDisplayRate(const Core::SaveState::ServiceBlobs::Nx2Vi2State& state) {
+        auto& display = Nx2DisplayRate::g_state;
+        display.rates.store(state.display_rates, std::memory_order_relaxed);
+        display.layer_swap_word.store(state.layer_swap_word, std::memory_order_relaxed);
+        UpdateVblankPeriod();
     }
 
     void PresentClientBuffer(HLERequestContext& ctx) {
@@ -2230,7 +2259,7 @@ private:
                      u64{w[2]} | (u64{w[3]} << 32), w[4], w[5]);
         }
         static const int frames_ahead_setting = [] {
-            const char* value = std::getenv("EDEN_NX2_FRAMES_AHEAD");
+            const char* value = Common::Switch::Get("EDEN_NX2_FRAMES_AHEAD");
             return value == nullptr ? -1 : value[0] == '1' ? 1 : 0;
         }();
         const u64 app_program_id = system.GetApplicationProcessProgramID();
@@ -2263,7 +2292,7 @@ private:
             }
         } else if (frames_ahead == 0) {
             static const bool back_wait_start = [] {
-                const char* value = std::getenv("EDEN_NX2_BACK_WAIT");
+                const char* value = Common::Switch::Get("EDEN_NX2_BACK_WAIT");
                 return value != nullptr && value[0] == '1';
             }();
             if (VideoCommon::Nx2Knob::Live(back_wait_start, VideoCommon::Nx2Knob::BackWait)) {
@@ -2307,15 +2336,15 @@ private:
         }
         const auto paced = std::chrono::steady_clock::now();
         VideoCommon::Nx2Spikes::OnPresent(entered, waited, composited, paced);
+        Common::FrameStats::NoteGuestPresent(paced);
         Nx2Sampler::NotePresent();
         if (const auto* const process = system.ApplicationProcess(); process != nullptr) {
             if (const u64 address = process->GetOotDeltaAddress(); address != 0) {
                 system.ApplicationMemory().Write32(
                     address,
-                    std::bit_cast<u32>(m_oot_frame_delta.Update(Core::Det::PacingNow(system))));
+                    std::bit_cast<u32>(m_oot_frame_delta.Update(entered)));
             }
-            m_frame_interval_driver.Update(system.ApplicationMemory(), *process,
-                                           Core::Det::PacingNow(system));
+            m_frame_interval_driver.Update(system.ApplicationMemory(), *process, entered);
         }
         {
             using us = std::chrono::microseconds;
@@ -2356,12 +2385,12 @@ private:
     }
 
     bool PresentQueue() const {
-        static const char* const forced = std::getenv("EDEN_NX2_PRESENT_QUEUE");
+        static const char* const forced = Common::Switch::Get("EDEN_NX2_PRESENT_QUEUE");
         const bool enabled =
             forced != nullptr ? forced[0] != '0'
                               : system.GetApplicationProcessProgramID() !=
                                     Common::GameIds::OcarinaOfTimeProgramId;
-        return enabled && Settings::values.use_multi_core.GetValue();
+        return enabled;
     }
 
     static constexpr u32 ReleaseBackstopDepth = 4;
@@ -2408,8 +2437,8 @@ private:
             LOG_INFO(Service, "nx2:vi2 display release syncpoint {}", m_release_syncpoint);
         }
         const u32 swap_interval = SwapInterval(timing);
-        const u32 hz = timing & 0xffff;
-        const u32 refresh_rate = hz >= 30 && hz <= 240 ? hz : 60;
+        const u32 refresh_rate =
+            Nx2DisplayRate::SwapOfWord(timing, Nx2DisplayRate::g_state.Hz()).hz;
         if (timing != std::exchange(m_swap_word, timing)) {
             LOG_INFO(Service, "nx2:vi2 present #{} queued swap interval {} at {} Hz",
                      m_presents, swap_interval, refresh_rate);
@@ -2453,7 +2482,6 @@ private:
     u32 m_previous_fence_id{~0U};
     u32 m_previous_fence_value{};
 
-    std::chrono::steady_clock::time_point m_next_vblank{};
     std::chrono::nanoseconds m_next_core_vblank{};
     std::atomic<bool> m_rebase_vblank{};
     u32 m_swap_word{};
@@ -2462,7 +2490,7 @@ private:
 
     u32 SwapInterval(u32 timing) {
         static const u32 forced_interval = [] {
-            const char* value = std::getenv("EDEN_NX2_SWAP_INTERVAL");
+            const char* value = Common::Switch::Get("EDEN_NX2_SWAP_INTERVAL");
             return value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : 0U;
         }();
         const auto* const process = system.ApplicationProcess();
@@ -2481,12 +2509,7 @@ private:
 
     u32 PresentationSpeed() const {
         const u32 speed = Settings::values.use_speed_limit.GetValue() ? Settings::SpeedLimit() : 0;
-        return m_objects->mkw_movie_activity.PresentationSpeed(MkwMovieNow(system), speed);
-    }
-
-    bool PresentCoreClock() const {
-        static constexpr bool enabled = true;
-        return enabled && (kernel.IsMulticore() || Core::Det::ModeActive());
+        return m_objects->mkw_movie_activity.PresentationSpeed(MkwMovieNow(), speed);
     }
 
     void PaceToVblank(u32 timing) {
@@ -2495,60 +2518,50 @@ private:
             return;
         }
         const u32 swap_interval = SwapInterval(timing);
-        const u32 refresh_rate = (timing & 0xffff) >= 30 && (timing & 0xffff) <= 240 ? timing & 0xffff : 60;
+        const u32 display_hz = Nx2DisplayRate::g_state.Hz();
+        const u32 refresh_rate = Nx2DisplayRate::SwapOfWord(timing, display_hz).hz;
         if (timing != std::exchange(m_swap_word, timing)) {
             LOG_INFO(Service, "nx2:vi2 present #{} swap interval {} at {} Hz (word 12 = {:#x})",
                      m_presents, swap_interval, refresh_rate, timing);
         }
         const auto interval = std::chrono::nanoseconds{
             100'000'000'000LL * swap_interval / refresh_rate / speed};
-        if (PresentCoreClock()) {
-            const auto now = system.CoreTiming().GetGlobalTimeNs();
-            auto core_interval = interval;
-            std::chrono::nanoseconds phase{}, period{};
-            {
-                std::scoped_lock lk{m_vsync->mutex};
-                if (m_rebase_vblank.exchange(false)) {
-                    if (m_vsync->period.count() > 0 && m_vsync->phase > now) {
-                        m_vsync->phase -=
-                            m_vsync->period * ((m_vsync->phase - now) / m_vsync->period + 1);
-                    }
-                }
-                if (!m_vsync->events.empty()) {
-                    phase = m_vsync->phase;
-                    period = m_vsync->period;
+        const auto now = system.CoreTiming().GetGlobalTimeNs();
+        auto core_interval = interval;
+        std::chrono::nanoseconds phase{}, period{};
+        {
+            std::scoped_lock lk{m_vsync->mutex};
+            if (m_rebase_vblank.exchange(false)) {
+                if (m_vsync->period.count() > 0 && m_vsync->phase > now) {
+                    m_vsync->phase -=
+                        m_vsync->period * ((m_vsync->phase - now) / m_vsync->period + 1);
                 }
             }
-            const bool shared_vsync = period.count() > 0 && speed == 100 &&
-                                      period.count() == 1'000'000'000LL / refresh_rate;
-            if (shared_vsync) {
-                core_interval = period * swap_interval;
-                if (m_next_core_vblank == std::chrono::nanoseconds{} ||
-                    (m_next_core_vblank - phase).count() % period.count() != 0 ||
-                    now > m_next_core_vblank + core_interval) {
-                    m_next_core_vblank = now < phase ? phase - period
-                                                    : phase + period * ((now - phase) / period);
-                }
-            } else if (m_next_core_vblank == std::chrono::nanoseconds{} ||
-                       now > m_next_core_vblank + core_interval) {
-                m_next_core_vblank = now;
+            if (!m_vsync->events.empty()) {
+                phase = m_vsync->phase;
+                period = m_vsync->period;
             }
-            if (now < m_next_core_vblank) {
-                static_cast<void>(Kernel::GetCurrentThread(kernel).Sleep(
-                    kernel, m_next_core_vblank.count() + 2));
-            }
-            m_next_core_vblank += core_interval;
-            return;
         }
-        const auto now = std::chrono::steady_clock::now();
-        if (now > m_next_vblank + interval) {
-            m_next_vblank = now;
-        } else if (now < m_next_vblank) {
-            const auto wait = std::chrono::duration_cast<std::chrono::nanoseconds>(m_next_vblank - now);
+        const bool shared_vsync = period.count() > 0 && speed == 100 &&
+                                  display_hz % refresh_rate == 0 &&
+                                  period.count() == 1'000'000'000LL / display_hz;
+        if (shared_vsync) {
+            core_interval = period * swap_interval * (display_hz / refresh_rate);
+            if (m_next_core_vblank == std::chrono::nanoseconds{} ||
+                (m_next_core_vblank - phase).count() % period.count() != 0 ||
+                now > m_next_core_vblank + core_interval) {
+                m_next_core_vblank = now < phase ? phase - period
+                                                : phase + period * ((now - phase) / period);
+            }
+        } else if (m_next_core_vblank == std::chrono::nanoseconds{} ||
+                   now > m_next_core_vblank + core_interval) {
+            m_next_core_vblank = now;
+        }
+        if (now < m_next_core_vblank) {
             static_cast<void>(Kernel::GetCurrentThread(kernel).Sleep(
-                kernel, kernel.HardwareTimer().GetTick() + wait.count() + 2));
+                kernel, m_next_core_vblank.count() + 2));
         }
-        m_next_vblank += interval;
+        m_next_core_vblank += core_interval;
     }
 
     void WaitForBackThread() {
@@ -2566,7 +2579,6 @@ private:
             }
             wake->cv.notify_all();
         });
-        Core::Det::GpuWaitPoint(system, "nx2-back-thread");
         std::unique_lock lk{wake->mutex};
         wake->cv.wait_for(lk, std::chrono::milliseconds{4000},
                           [&] { return wake->done || !system.IsPoweredOn(); });
@@ -2577,9 +2589,6 @@ private:
             return true;
         }
         auto& syncpoints = system.Host1x().GetSyncpointManager();
-        if (Core::Det::GpuGateArmed() && Core::Det::OnCpuThread()) {
-            return WaitForFrameDeterministic(fence_id, fence_value, unless_gpu_waits);
-        }
         const auto start = std::chrono::steady_clock::now();
         auto deadline = start + std::chrono::milliseconds{unless_gpu_waits ? 4000 : 15000};
         if (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
@@ -2663,30 +2672,9 @@ private:
         return syncpoints.IsReadyGuest(fence_id, fence_value);
     }
 
-    bool WaitForFrameDeterministic(u32 fence_id, u32 fence_value, bool unless_gpu_waits) {
-        auto& syncpoints = system.Host1x().GetSyncpointManager();
-        Core::Det::GpuWindow(system, "nx2-present");
-        if (syncpoints.IsReadyGuest(fence_id, fence_value)) {
-            return true;
-        }
-        if (unless_gpu_waits && system.GPU().HasSuspendedChannels()) {
-            return false;
-        }
-        constexpr u32 MaxSlices = 15000;
-        u32 slices = 0;
-        const auto abort = [&] {
-            return !system.IsPoweredOn() ||
-                   (unless_gpu_waits && system.GPU().HasSuspendedChannels()) ||
-                   ++slices > MaxSlices;
-        };
-        WaitForFrameInGuest(fence_id, fence_value, std::chrono::steady_clock::time_point::max(),
-                            abort, std::chrono::milliseconds{1}, unless_gpu_waits);
-        return syncpoints.IsReadyGuest(fence_id, fence_value);
-    }
-
     static bool GuestFenceWait() {
         static const bool guest = [] {
-            const char* value = std::getenv("EDEN_NX2_FENCE_WAIT");
+            const char* value = Common::Switch::Get("EDEN_NX2_FENCE_WAIT");
             return value == nullptr || std::string_view{value} != "host";
         }();
         return guest;
@@ -2705,7 +2693,7 @@ private:
     template <typename Abort>
     void WaitForFrameInGuest(u32 fence_id, u32 fence_value,
                              const std::chrono::steady_clock::time_point& deadline, Abort& abort,
-                             std::chrono::nanoseconds poll, bool exit_on_suspended = true) {
+                             std::chrono::nanoseconds poll) {
         auto& syncpoints = system.Host1x().GetSyncpointManager();
         auto& waiter = *m_frame_waiter;
         if (waiter.event == nullptr) {
@@ -2726,7 +2714,7 @@ private:
                                            });
         }
         while (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
-            if (abort() || (exit_on_suspended && m_host_while_suspended &&
+            if (abort() || (m_host_while_suspended &&
                             system.GPU().HasSuspendedChannels())) {
                 return;
             }
@@ -2791,11 +2779,11 @@ private:
             crop_height = 1440;
         }
         static const u32 env_crop_w = [] {
-            const char* v = std::getenv("EDEN_NX2_CROP_WIDTH");
+            const char* v = Common::Switch::Get("EDEN_NX2_CROP_WIDTH");
             return v ? static_cast<u32>(std::strtoul(v, nullptr, 10)) : 0U;
         }();
         static const u32 env_crop_h = [] {
-            const char* v = std::getenv("EDEN_NX2_CROP_HEIGHT");
+            const char* v = Common::Switch::Get("EDEN_NX2_CROP_HEIGHT");
             return v ? static_cast<u32>(std::strtoul(v, nullptr, 10)) : 0U;
         }();
         if (env_crop_w != 0 && env_crop_h != 0) {
@@ -2830,15 +2818,12 @@ private:
         system.GPU().RequestComposite(std::move(layers), std::move(fences));
         CaptureFrame();
         DumpRanges();
-        if (!PresentQueue()) {
-            system.SpeedLimiter().DoSpeedLimiting(system.CoreTiming().GetGlobalTimeUs());
-        }
         system.GetPerfStats().EndSystemFrame();
         system.GetPerfStats().BeginSystemFrame();
     }
 
     void CaptureFrame() {
-        static const char* const directory = std::getenv("EDEN_NX2_FRAME_CAPTURE");
+        static const char* const directory = Common::Switch::Get("EDEN_NX2_FRAME_CAPTURE");
         if (m_capture_pending->load()) {
             return;
         }
@@ -2868,7 +2853,7 @@ private:
                 m_burst_left--;
             }
         }
-        static const bool flash_watch = std::getenv("EDEN_NX2_FLASH_WATCH") != nullptr;
+        static const bool flash_watch = Common::Switch::Get("EDEN_NX2_FLASH_WATCH") != nullptr;
         std::string watch_dir;
         if (flash_watch && directory != nullptr && m_burst_left == 0) {
             watch_dir = directory;
@@ -2939,13 +2924,13 @@ private:
 
     void DumpRanges() {
         static const std::string spec = [] {
-            const char* text = std::getenv("EDEN_NX2_DUMP");
+            const char* text = Common::Switch::Get("EDEN_NX2_DUMP");
             return text ? std::string{text} : std::string{};
         }();
         if (spec.empty() || m_presents != std::strtoull(spec.c_str(), nullptr, 10)) {
             return;
         }
-        const char* const directory = std::getenv("EDEN_NX2_FRAME_CAPTURE");
+        const char* const directory = Common::Switch::Get("EDEN_NX2_FRAME_CAPTURE");
         size_t position = spec.find(':');
         while (position != std::string::npos) {
             char* end{};
@@ -2979,7 +2964,47 @@ private:
     }
 
     void QueryDisplayRefreshRate(HLERequestContext& ctx) {
-        TipcReplyWords(ctx, {60, 0});
+        const u64 rate = Nx2DisplayRate::RateBit(Nx2DisplayRate::g_state.Hz());
+        TipcReplyWords(ctx, {static_cast<u32>(rate), static_cast<u32>(rate >> 32)});
+    }
+
+    void QueryDisplayModeCapability(HLERequestContext& ctx) {
+        constexpr u64 rates = Nx2DisplayRate::SupportedRates;
+        TipcReplyWords(ctx, {static_cast<u32>(rates), static_cast<u32>(rates >> 32), 0, 0, 0, 0});
+    }
+
+    void SetDisplayRefreshRateCapability(HLERequestContext& ctx) {
+        const auto* w = ctx.CommandBuffer();
+        const u64 value = u64{w[4]} | (u64{w[5]} << 32);
+        const u64 mask = u64{w[6]} | (u64{w[7]} << 32);
+        auto& state = Nx2DisplayRate::g_state;
+        const u32 old_hz = state.Hz();
+        const u64 old_rates = state.rates.load(std::memory_order_relaxed);
+        const u64 rates = Nx2DisplayRate::ApplyCapability(old_rates, value, mask);
+        state.rates.store(rates, std::memory_order_relaxed);
+        if (rates != old_rates) {
+            LOG_INFO(Service, "nx2:vi2 the game allows display rates {:#x}: {} Hz -> {} Hz", rates,
+                     old_hz, state.Hz());
+        }
+        if (state.Hz() != old_hz) {
+            UpdateVblankPeriod();
+            if (m_refresh_rate_event < m_native_events.size() &&
+                m_native_events[m_refresh_rate_event]) {
+                m_native_events[m_refresh_rate_event]->Signal(system.Kernel());
+            }
+        }
+        TipcReplyWords(ctx, {});
+    }
+
+    static std::chrono::nanoseconds VblankPeriod() {
+        return std::chrono::nanoseconds{1'000'000'000LL / Nx2DisplayRate::g_state.Hz()};
+    }
+
+    void UpdateVblankPeriod() {
+        std::scoped_lock lk{m_vsync->mutex};
+        if (m_vsync->period.count() > 0) {
+            m_vsync->period = VblankPeriod();
+        }
     }
 
     void QueryDisplayHdrPaperWhite(HLERequestContext& ctx) {
@@ -3009,7 +3034,7 @@ private:
         if (packet[0] == 0x7a && packet[1] == 2) {
             result = Result{ErrorModule::VI, 7};
             if (name == DefaultDisplay) {
-                static const char* forced = std::getenv("EDEN_VI2_MAX_RESOLUTION_MODE");
+                static const char* forced = Common::Switch::Get("EDEN_VI2_MAX_RESOLUTION_MODE");
                 mode = forced ? std::strtoull(forced, nullptr, 0) : Settings::IsDockedMode() ? 4 : 2;
                 result = ResultSuccess;
             }
@@ -3078,6 +3103,9 @@ private:
         LOG_INFO(Service, "nx2:vi2 {} native event {} -> change notification", ctx.GetCommand(), index);
         if (index < m_native_events.size() && m_native_events[index]) {
             SetVsyncSlot(index, false);
+            if (ctx.GetCommand() == 263) {
+                m_refresh_rate_event = index;
+            }
             m_native_events[index]->Signal(system.Kernel());
         }
         TipcReplyWords(ctx, {});
@@ -3088,6 +3116,9 @@ private:
         LOG_INFO(Service, "nx2:vi2 {} native event {} unbound", ctx.GetCommand(), index);
         if (index < m_native_events.size() && m_native_events[index]) {
             SetVsyncSlot(index, false);
+        }
+        if (index == m_refresh_rate_event) {
+            m_refresh_rate_event = NoNativeEvent;
         }
         TipcReplyWords(ctx, {});
     }
@@ -3119,41 +3150,36 @@ private:
 
     void StartVsyncTimer() {
         if (!m_vsync_timer) {
-            static constexpr std::chrono::nanoseconds VblankInterval{1'000'000'000LL / 60};
-            const bool core_clock = PresentCoreClock();
-            std::chrono::nanoseconds first_vblank{};
-            if (core_clock) {
-                first_vblank = system.CoreTiming().GetGlobalTimeNs() + VblankInterval;
+            const std::chrono::nanoseconds vblank_interval = VblankPeriod();
+            const std::chrono::nanoseconds first_vblank =
+                system.CoreTiming().GetGlobalTimeNs() + vblank_interval;
+            {
                 std::scoped_lock lk{m_vsync->mutex};
                 m_vsync->phase = first_vblank;
-                m_vsync->period = VblankInterval;
+                m_vsync->period = vblank_interval;
             }
             m_vsync_timer = Core::Timing::CreateEvent(
                 "nx2:vi2 vsync",
-                [vsync_state = m_vsync, &kernel = system.Kernel(), core_clock](
+                [vsync_state = m_vsync, &kernel = system.Kernel()](
                     s64 scheduled, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
                     std::scoped_lock lk{vsync_state->mutex};
-                    if (core_clock) {
-                        vsync_state->phase = std::chrono::nanoseconds{scheduled};
-                    }
+                    vsync_state->phase = std::chrono::nanoseconds{scheduled};
                     for (auto* vsync : vsync_state->events) {
                         vsync->Signal(kernel);
                     }
-                    return std::nullopt;
+                    return VblankPeriod();
                 });
-            if (core_clock) {
-                system.CoreTiming().ScheduleLoopingEvent(first_vblank, VblankInterval, m_vsync_timer,
-                                                        true);
-            } else {
-                system.CoreTiming().ScheduleLoopingEvent(VblankInterval, VblankInterval, m_vsync_timer);
-            }
+            system.CoreTiming().ScheduleLoopingEvent(first_vblank, vblank_interval, m_vsync_timer,
+                                                    true);
         }
     }
 
     KernelHelpers::ServiceContext m_context;
     std::shared_ptr<Nx2NativeObjects> m_objects;
     std::vector<Kernel::KEvent*> m_events;
+    static constexpr u32 NoNativeEvent = ~0U;
     std::array<Kernel::KEvent*, 8> m_native_events{};
+    u32 m_refresh_rate_event{NoNativeEvent};
     struct VsyncState {
         std::mutex mutex;
         std::vector<Kernel::KEvent*> events;
@@ -3196,25 +3222,24 @@ public:
                               const char* name)
         : ServiceFramework{system_, name}, m_context{system_, name},
           m_objects{std::move(objects_)} {
-        m_release_wake->owner = this;
-        RegisterHandlersTipc({
-            {1, &INx2VideoSession::CreateDecoderService, "CreateVideoDecoderSession"},
-            {3, &INx2VideoSession::GetEvent, "GetInputEvent"},
-            {6, &INx2VideoSession::Start, "Start"},
-            {8, &INx2VideoSession::Flush, "Flush"},
-            {101, &INx2VideoSession::Configure, "Configure"},
-            {109, &INx2VideoSession::SubmitInput, "Decode"},
-            {115, &INx2VideoSession::Finalize, "FinalizeVideoDecoder"},
-            {200, &INx2VideoSession::Succeed, "InitializeVideoDecoderWithTransferMemory"},
-            {201, &INx2VideoSession::Succeed, "InitializeWithFlag"},
-            {202, &INx2VideoSession::Succeed, "InitializeWithFlagAndValue"},
-            {207, &INx2VideoSession::Flush, "Stop"},
-            {210, &INx2VideoSession::Succeed, "InitializeVideoDecoderWithRemoteMemory"},
-            {212, &INx2VideoSession::UnregisterBuffer, "UnbindFrame"},
-            {213, &INx2VideoSession::GetOutputInfo, "GetFrame"},
-            {311, &INx2VideoSession::RegisterBuffer, "BindFrame"},
-            {314, &INx2VideoSession::ReleaseBuffer, "DestroyFrame"},
-            {400, &INx2VideoSession::SubmitInput, "Decode2"},
+        RegisterHandlersTipc(Xspe::nn::gsv::INativeVideoCodec, {
+            {1, &INx2VideoSession::CreateDecoderService},
+            {3, &INx2VideoSession::GetEvent},
+            {6, &INx2VideoSession::Start},
+            {8, &INx2VideoSession::Flush},
+            {101, &INx2VideoSession::Configure},
+            {109, &INx2VideoSession::SubmitInput},
+            {115, &INx2VideoSession::Finalize},
+            {200, &INx2VideoSession::Succeed},
+            {201, &INx2VideoSession::Succeed},
+            {202, &INx2VideoSession::Succeed},
+            {207, &INx2VideoSession::Flush},
+            {210, &INx2VideoSession::Succeed},
+            {212, &INx2VideoSession::UnregisterBuffer},
+            {213, &INx2VideoSession::GetOutputInfo},
+            {311, &INx2VideoSession::RegisterBuffer},
+            {314, &INx2VideoSession::ReleaseBuffer},
+            {400, &INx2VideoSession::SubmitInput},
         });
     }
 
@@ -3428,6 +3453,7 @@ public:
             m_writing = false;
             m_writing_completed = false;
             m_parameter_sets = std::move(state.parameter_sets);
+            m_setup.Restore(m_parameter_sets);
             m_registered = std::set<u32>(state.registered.begin(), state.registered.end());
             m_release_fences.clear();
             for (const auto& f : state.release_fences) {
@@ -3487,14 +3513,6 @@ public:
 
     ~INx2VideoSession() override {
         m_ready->SetRunning(system.Kernel(), false);
-        {
-            std::unique_lock lk{m_release_wake->mutex};
-            m_release_wake->alive = false;
-            m_release_wake->owner = nullptr;
-            m_release_wake->drained_cv.wait(lk, [this] {
-                return m_release_wake->active_drains == 0;
-            });
-        }
         StopWorker();
         if (m_movie_program_id == Common::GameIds::MarioKartWorldProgramId && m_width >= 1920) {
             m_objects->mkw_movie_activity.Reset();
@@ -3535,6 +3553,7 @@ private:
 
     static constexpr u32 NoSyncpoint = ~0U;
     static constexpr size_t MaxDecodedAhead = 2;
+    static constexpr std::chrono::milliseconds FeedAheadWait{60};
     static constexpr u32 HostSyncpoints = 192;
     static constexpr u32 MaxDroppedInARow = 30;
     static constexpr size_t MaxHeldForPacing = 2;
@@ -3544,7 +3563,7 @@ private:
         if (Nx2FirstVideoCommand(GetServiceName(), ctx.GetCommand())) {
             LOG_INFO(Service, "{} TIPC {} {} (first use): words {:08x}", GetServiceName(),
                      ctx.GetCommand(), what, fmt::join(std::span<const u32>{w, 12}, " "));
-        } else if (static const bool trace = std::getenv("EDEN_NX2_VDEC_TRACE") != nullptr; trace) {
+        } else if (static const bool trace = Common::Switch::Get("EDEN_NX2_VDEC_TRACE") != nullptr; trace) {
             LOG_INFO(Service, "{} TIPC {} {}: [2]={:#x} [3]={:#x} [4]={:#x} [5]={:#x}",
                      GetServiceName(), ctx.GetCommand(), what, w[2], w[3], w[4], w[5]);
         } else {
@@ -3583,6 +3602,7 @@ private:
     void Configure(HLERequestContext& ctx) {
         const auto* w = ctx.CommandBuffer();
         std::string codec;
+        Tegra::Host1x::VideoSetupData setup;
         std::span<const u8> name_buf;
         if (!ctx.BufferDescriptorA().empty()) {
             name_buf = ctx.ReadBufferA(0);
@@ -3595,6 +3615,9 @@ private:
                          strnlen(reinterpret_cast<const char*>(name_buf.data()), name_buf.size()));
         }
         if (!name_buf.empty()) {
+            if (setup.Configure(name_buf)) {
+                codec = "video/avc";
+            }
             if (codec.empty()) {
                 const std::string_view sv{reinterpret_cast<const char*>(name_buf.data()), name_buf.size()};
                 for (const auto& candidate : {"video/avc", "video/vp9", "video/vp8", "video/hevc"}) {
@@ -3610,13 +3633,17 @@ private:
             }
         }
         Log(ctx, "configure");
-        LOG_INFO(Service, "{} configure codec \"{}\" {}x{} rate {}", GetServiceName(), codec, w[5],
-                 w[6], w[7]);
+        LOG_INFO(Service, "{} configure codec \"{}\" {}x{} rate {}, {} parameter sets",
+                 GetServiceName(), codec, w[5], w[6], w[7], setup.Count());
         {
             std::scoped_lock lk{m_mutex};
             if (!codec.empty() && codec != m_codec) {
                 m_parameter_sets.clear();
             }
+            if (setup.Count() != 0) {
+                m_parameter_sets = setup.Sets();
+            }
+            m_setup = std::move(setup);
             m_codec = std::move(codec);
             m_width = w[5];
             m_height = w[6];
@@ -3676,7 +3703,7 @@ private:
                 m_release_fences[image] = *release_fence;
             }
             static const bool release_now = [] {
-                const char* env_value = std::getenv("EDEN_NX2_VDEC_EOS_RELEASE_NOW");
+                const char* env_value = Common::Switch::Get("EDEN_NX2_VDEC_EOS_RELEASE_NOW");
                 return env_value != nullptr && env_value[0] != '0';
             }();
             if (release_now && release_fence && m_stream_ended && m_inputs.Empty() &&
@@ -3744,7 +3771,7 @@ private:
             const bool accepted = m_inputs.Submit(std::move(input));
             m_ready->room.store(m_inputs.HasRoom(), std::memory_order_relaxed);
             if (!accepted) {
-                constexpr Result busy{ErrorModule::HwOpus, 3603};
+#include "core/hle/results/nx2_gsv.inc"
                 IPC::ResponseBuilder rb{ctx, 2};
                 rb.PushRaw<u32>(busy.raw);
                 return;
@@ -3801,16 +3828,13 @@ private:
 
     static bool PacingEnabled() {
         static const bool enabled = [] {
-            const char* value = std::getenv("EDEN_NX2_VDEC_PACE");
+            const char* value = Common::Switch::Get("EDEN_NX2_VDEC_PACE");
             return value == nullptr || value[0] != '0';
         }();
         return enabled;
     }
 
     s64 HostTimeUs() const {
-        if (Core::Det::ModeActive()) {
-            return system.CoreTiming().GetGlobalTimeNs().count() / 1000;
-        }
         return std::chrono::duration_cast<std::chrono::microseconds>(
                    std::chrono::steady_clock::now().time_since_epoch())
             .count();
@@ -3867,9 +3891,6 @@ private:
 
     void GetOutputInfo(HLERequestContext& ctx) {
         Log(ctx, "output info");
-        if (Core::Det::ModeActive()) {
-            NotifyWorker();
-        }
         std::optional<Output> output;
         {
             std::scoped_lock lk{m_mutex};
@@ -3895,50 +3916,14 @@ private:
     }
 
     void NotifyWorker() {
-        if (Core::Det::ModeActive()) {
-            std::scoped_lock lk{m_mutex};
-            m_idle = false;
-        }
         m_cv.notify_one();
-        WaitDecodeIdle();
-    }
-
-    void WaitDecodeIdle() {
-        if (!Core::Det::ModeActive() || !m_worker.joinable()) {
-            return;
-        }
-        auto limit = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-        const auto boundary = Core::Det::BoundaryDeadline();
-        const bool bounded = boundary.has_value() && *boundary < limit;
-        if (bounded) {
-            limit = *boundary;
-        }
-        std::unique_lock lk{m_mutex};
-        if (!m_idle_cv.wait_until(lk, limit, [this] { return m_idle; })) {
-            if (bounded) {
-                Core::Det::NoteBoundaryStall();
-                LOG_WARNING(Service,
-                            "{} decode thread still busy at the held request deadline "
-                            "(deterministic mode)",
-                            GetServiceName());
-            } else {
-                LOG_ERROR(Service, "{} decode thread still busy after 5 s (deterministic mode)",
-                          GetServiceName());
-            }
-        }
     }
 
     bool FreeImageReady() const {
         if (m_free.empty()) {
             return false;
         }
-        if (!Core::Det::ModeActive()) {
-            return true;
-        }
-        const auto it = m_release_fences.find(m_free.front());
-        return it == m_release_fences.end() || it->second.syncpoint >= HostSyncpoints ||
-               system.Host1x().GetSyncpointManager().IsReadyGuest(it->second.syncpoint,
-                                                                  it->second.value);
+        return true;
     }
 
     void DecodeLoop() {
@@ -3947,8 +3932,6 @@ private:
         std::vector<Tegra::Host1x::Nx2Picture> pictures;
         std::vector<u8> bytes;
         std::unique_lock lk{m_mutex};
-        u32 armed_syncpoint{HostSyncpoints};
-        u32 armed_value{};
         while (true) {
             const auto has_work = [&] {
                 return m_quit ||
@@ -3957,59 +3940,24 @@ private:
                          (!m_inputs.Empty() && m_decoded.size() < MaxDecodedAhead)));
             };
             while (!has_work()) {
-                if (Core::Det::ModeActive() && !m_decoded.empty() && !m_free.empty()) {
-                    if (const auto it = m_release_fences.find(m_free.front());
-                        it != m_release_fences.end() && it->second.syncpoint < HostSyncpoints &&
-                        (armed_syncpoint != it->second.syncpoint ||
-                         armed_value != it->second.value)) {
-                        const Fence fence = it->second;
-                        armed_syncpoint = fence.syncpoint;
-                        armed_value = fence.value;
-                        lk.unlock();
-                        system.Host1x().GetSyncpointManager().RegisterGuestAction(
-                            fence.syncpoint, fence.value, [wake = m_release_wake] {
-                                bool scheduled = false;
-                                {
-                                    std::scoped_lock wake_lk{wake->mutex};
-                                    if (wake->alive && wake->owner != nullptr) {
-                                        {
-                                            std::scoped_lock owner_lk{wake->owner->m_mutex};
-                                            wake->owner->m_idle = false;
-                                        }
-                                        wake->owner->m_cv.notify_all();
-                                        scheduled = true;
-                                    }
-                                }
-                                if (scheduled && Core::Det::ModeActive()) {
-                                    Core::Det::DeferToBoundary([wake] {
-                                        INx2VideoSession* owner = nullptr;
-                                        {
-                                            std::scoped_lock wake_lk{wake->mutex};
-                                            if (!wake->alive || wake->owner == nullptr) {
-                                                return;
-                                            }
-                                            owner = wake->owner;
-                                            ++wake->active_drains;
-                                        }
-                                        owner->WaitDecodeIdle();
-                                        {
-                                            std::scoped_lock wake_lk{wake->mutex};
-                                            if (--wake->active_drains == 0) {
-                                                wake->drained_cv.notify_all();
-                                            }
-                                        }
-                                    });
-                                }
-                            });
-                        lk.lock();
-                        continue;
-                    }
-                }
                 m_idle = true;
-                if (Core::Det::ModeActive() || Core::SaveState::Enabled()) {
+                if (Core::SaveState::Enabled()) {
                     m_idle_cv.notify_all();
                 }
-                m_cv.wait(lk);
+                if (!decoder || !decoder->HoldsFirstPicture()) {
+                    m_cv.wait(lk);
+                } else if (!m_cv.wait_for(lk, FeedAheadWait, has_work) && !m_save_hold) {
+                    m_idle = false;
+                    lk.unlock();
+                    pictures.clear();
+                    decoder->ContinueOnOneThread(pictures);
+                    LOG_INFO(Service, "{} the game waits for the first picture: 1 CPU frame thread",
+                             GetServiceName());
+                    lk.lock();
+                    if (!m_flush) {
+                        KeepPictures(pictures);
+                    }
+                }
             }
             m_idle = false;
             if (m_quit) {
@@ -4019,6 +3967,7 @@ private:
             }
             if (m_flush) {
                 m_flush = false;
+                m_setup.Restart();
                 m_decoded.clear();
                 m_last_decoded_pts = 0;
                 m_frame_interval = 16'667;
@@ -4056,7 +4005,7 @@ private:
                 lk.lock();
                 if (!m_flush && frame.picture && frame.picture->frame &&
                     MkwMovieActivity::IsLargeMovie(m_movie_program_id, frame.picture->width)) {
-                    m_objects->mkw_movie_activity.RecordFrame(MkwMovieNow(system));
+                    m_objects->mkw_movie_activity.RecordFrame(MkwMovieNow());
                 }
                 m_outputs.push_back({image, width, height, frame.pts, frame.end});
                 if (frame.end && !m_flush) {
@@ -4107,6 +4056,7 @@ private:
                              GetServiceName(), input.pts, m_keyframe_drops);
                 }
             }
+            m_setup.Apply(m_codec, input.data);
             if (!input.end && Core::SaveState::Enabled()) {
                 Tegra::Host1x::CollectVideoParameterSets(m_codec, input.data, m_parameter_sets);
             }
@@ -4117,9 +4067,16 @@ private:
                 LOG_INFO(Service, "{} empty codec, detected H.264 stream: using \"{}\"",
                          GetServiceName(), codec);
             }
+            const bool open_decoder = !decoder || decoder->Name() != codec;
+            u32 frame_threads = 1;
+            if (open_decoder) {
+                frame_threads = Tegra::Host1x::Nx2VideoDecoder::CpuFrameThreads(codec);
+            }
             lk.unlock();
-            if (!decoder || decoder->Name() != codec) {
-                decoder = std::make_unique<Tegra::Host1x::Nx2VideoDecoder>(codec);
+            if (open_decoder) {
+                decoder = std::make_unique<Tegra::Host1x::Nx2VideoDecoder>(codec, frame_threads);
+                LOG_INFO(Service, "{} decodes \"{}\" with {} CPU frame threads", GetServiceName(),
+                         codec, frame_threads);
             }
             pictures.clear();
             decoder->Decode(input.data, input.pts, pictures);
@@ -4133,15 +4090,7 @@ private:
             if (m_flush) {
                 continue;
             }
-            for (auto& picture : pictures) {
-                const u64 pts = picture.pts;
-                if (pts > m_last_decoded_pts && pts - m_last_decoded_pts <= 100'000) {
-                    m_frame_interval = pts - m_last_decoded_pts;
-                    m_clock.SetInterval(m_last_decoded_pts, m_frame_interval);
-                }
-                m_last_decoded_pts = pts;
-                m_decoded.push_back({std::move(picture), pts, false});
-            }
+            KeepPictures(pictures);
             if (input.end) {
                 if (m_decoded.empty() || m_decoded.back().end) {
                     m_decoded.push_back({std::nullopt, input.pts, true});
@@ -4149,6 +4098,18 @@ private:
                     m_decoded.back().end = true;
                 }
             }
+        }
+    }
+
+    void KeepPictures(std::vector<Tegra::Host1x::Nx2Picture>& pictures) {
+        for (auto& picture : pictures) {
+            const u64 pts = picture.pts;
+            if (pts > m_last_decoded_pts && pts - m_last_decoded_pts <= 100'000) {
+                m_frame_interval = pts - m_last_decoded_pts;
+                m_clock.SetInterval(m_last_decoded_pts, m_frame_interval);
+            }
+            m_last_decoded_pts = pts;
+            m_decoded.push_back({std::move(picture), pts, false});
         }
     }
 
@@ -4216,7 +4177,6 @@ private:
         if (Settings::GetDebugKnobAt(VideoCommon::Nx2Knob::SkipMkwMovieUpload) &&
             width == 640 && height == 360 && layout.format == Tegra::Host1x::Nx2PictureFormat::Nv12 &&
             system.GetApplicationProcessProgramID() == Settings::MarioKartWorldProgramId &&
-            Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan &&
             !Core::NvnHle::HleRunning()) {
             return {width, height};
         }
@@ -4246,7 +4206,7 @@ private:
 
     void DumpFrame(const std::vector<u8>& bytes, const Nx2DecoderImageLayout& layout, u32 width,
                    u32 height) {
-        static const char* const directory = std::getenv("EDEN_NX2_VDEC_DUMP");
+        static const char* const directory = Common::Switch::Get("EDEN_NX2_VDEC_DUMP");
         if (directory == nullptr || (m_frames_out % 120) != 0) {
             return;
         }
@@ -4275,14 +4235,6 @@ private:
     u32 m_sync_base{};
     std::vector<u8> m_tiled;
 
-    struct ReleaseWake {
-        std::mutex mutex;
-        std::condition_variable drained_cv;
-        bool alive{true};
-        u32 active_drains{};
-        INx2VideoSession* owner{};
-    };
-    std::shared_ptr<ReleaseWake> m_release_wake = std::make_shared<ReleaseWake>();
     std::mutex m_syncpoint_mutex;
     std::mutex m_mutex;
     std::condition_variable m_cv;
@@ -4315,6 +4267,7 @@ private:
     bool m_wait_keyframe{};
     u64 m_keyframe_drops{};
     std::vector<std::vector<u8>> m_parameter_sets;
+    Tegra::Host1x::VideoSetupData m_setup;
     static_assert(Tegra::Host1x::MaxVideoParameterSets ==
                       Core::SaveState::ServiceBlobs::Nx2VideoState::MaxParameterSets &&
                   Tegra::Host1x::MaxVideoParameterSetSize ==
@@ -4327,127 +4280,124 @@ class INx2GraphicsSystemSession final : public ServiceFramework<INx2GraphicsSyst
 public:
     explicit INx2GraphicsSystemSession(Core::System& system_)
         : ServiceFramework{system_, "nx2:gsv"}, m_context{system_, "nx2:gsv"} {
-        RegisterHandlersTipc({
-            {4, &INx2GraphicsSystemSession::Stub, "BootWithRemoteMemory"},
-            {5, &INx2GraphicsSystemSession::Stub, "Unknown5"},
-            {101, &INx2GraphicsSystemSession::Stub, "CreateContext"},
-            {202, &INx2GraphicsSystemSession::OpenSyncptSession, "InitializeSyncptContext"},
-            {204, &INx2GraphicsSystemSession::AttachSyncptMemory, "AttachSyncptMemory (guessed)"},
-            {305, &INx2GraphicsSystemSession::OpenViSession, "InitializeDisplayContext"},
-            {497, &INx2GraphicsSystemSession::OpenGpuSession, "CreateGpuSessionWithRemoteMemory"},
-            {111, &INx2GraphicsSystemSession::CreateNativeMemory, "CreateNativeMemory"},
-            {112, &INx2GraphicsSystemSession::DestroyNativeMemory, "DestroyNativeMemory"},
-            {114, &INx2GraphicsSystemSession::BindNativeMemory, "CreateNativeMemoryBlock"},
-            {314, &INx2GraphicsSystemSession::ConfigureWindowImagePool, "DestroyNativeWindowAliasImagePool"},
-            {315, &INx2GraphicsSystemSession::ConfigureWindowImagePool, "CreateNativeWindowAliasImagePool"},
-            {423, &INx2GraphicsSystemSession::BindNativeGpuMemory, "BindNativeGpuMemory"},
-            {429, &INx2GraphicsSystemSession::CreateNativeImage, "CreateNativeImage"},
-            {430, &INx2GraphicsSystemSession::DestroyNativeImage, "DestroyNativeImage"},
-            {426, &INx2GraphicsSystemSession::QueryNativeImage, "MapNativeImage"},
-            {427, &INx2GraphicsSystemSession::UnmapNativeImage, "UnmapNativeImage"},
-            {428, &INx2GraphicsSystemSession::QueryNativeImage, "QueryNativeImage"},
-            {435, &INx2GraphicsSystemSession::CalculateNativeImageSize, "CalculateNativeImageSize"},
-            {1402, &INx2GraphicsSystemSession::OpenNvsrvSession, "CreateNvDrv2UserSessionWithRemoteMemory"},
-            {1510, &INx2GraphicsSystemSession::CalculateRequirements, "CalculateRequirements"},
-            {991, &INx2GraphicsSystemSession::CalculateDecoderImagePoolBuffer,
-             "CalculateDecoderImagePoolBuffer"},
-            {901, &INx2GraphicsSystemSession::Stub, "CreateVideoDecoderContext"},
-            {902, &INx2GraphicsSystemSession::OpenVideoSession, "InitializeVideoDecoderContext"},
-            {903, &INx2GraphicsSystemSession::Stub, "DestroyVideoDecoderContext"},
-            {905, &INx2GraphicsSystemSession::OpenVideoSession, "InitializeVideoDecoderContext2"},
-            {906, &INx2GraphicsSystemSession::OpenVideoSession, "OpenVideoDecoderSessionWithVersion"},
-            {1001, &INx2GraphicsSystemSession::Stub, "CreateVideoEncoderContext"},
-            {1002, &INx2GraphicsSystemSession::OpenVideoSession, "InitializeVideoEncoderContext"},
-            {601, &INx2GraphicsSystemSession::Stub, "CreateCameraContext"},
-            {602, &INx2GraphicsSystemSession::OpenCameraSession, "InitializeCameraContext"},
-            {1201, &INx2GraphicsSystemSession::Stub, "CreateChatContext"},
-            {1202, &INx2GraphicsSystemSession::OpenChatSession, "InitializeChatContext"},
-            {1211, &INx2GraphicsSystemSession::CreateNativeImage, "CreateImagePool"},
-            {1291, &INx2GraphicsSystemSession::CalculateChatImagePoolSize,
-             "CalculateRequiredBufferMemory"},
-            {911, &INx2GraphicsSystemSession::CreateDecoderImage, "InitializeDecoderImagePool"},
-            {912, &INx2GraphicsSystemSession::DestroyNativeImage, "FinalizeDecoderImagePool"},
-            {961, &INx2GraphicsSystemSession::GetCpuImageDescriptor, "GetCpuUserImageDescriptor"},
-            {11, &INx2GraphicsSystemSession::RegisterClientHandle, "SetCurrentProcessHandle"},
-            {113, &INx2GraphicsSystemSession::StubReplyZeroed, "CreateNativeMemoryBlockByTransferMemory"},
-            {115, &INx2GraphicsSystemSession::QueryGrantedFeatures, "BootNativeMemoryManagement"},
-            {120, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown120"},
-            {121, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown121"},
-            {122, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown122"},
-            {123, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown123"},
-            {124, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown124"},
-            {125, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown125"},
-            {126, &INx2GraphicsSystemSession::GetSessionFlag, "GetSessionFlag"},
-            {131, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown131"},
-            {133, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown133"},
-            {187, &INx2GraphicsSystemSession::StubReplyZeroed, "QueryNativeMemoryNvsNvRmMemIdForDebug"},
-            {201, &INx2GraphicsSystemSession::CheckPermission, "CreateSyncptContext"},
-            {211, &INx2GraphicsSystemSession::StubReplyZeroed, "CreateDebugSyncDevice"},
-            {212, &INx2GraphicsSystemSession::StubReplyZeroed, "DestroyDebugSyncDevice"},
-            {213, &INx2GraphicsSystemSession::StubReplyZeroed, "CreateDebugSyncCounter"},
-            {214, &INx2GraphicsSystemSession::StubReplyZeroed, "DestroyDebugSyncCounter"},
-            {215, &INx2GraphicsSystemSession::StubReplyZeroed, "ReportDebugSyncCounterValue"},
-            {301, &INx2GraphicsSystemSession::CheckPermission, "CreateDisplayContext"},
-            {303, &INx2GraphicsSystemSession::StubReplyZeroed, "DestroyDisplayContext"},
-            {311, &INx2GraphicsSystemSession::CreateNativeImage, "CreateFeatureImagePool311"},
-            {312, &INx2GraphicsSystemSession::DestroyNativeImage, "DestroyFeatureImagePool312"},
-            {321, &INx2GraphicsSystemSession::CreateNativeImage, "CreateFeatureImagePool321"},
-            {361, &INx2GraphicsSystemSession::GetCpuImageDescriptor, "GetFeatureCpuImageDescriptor361"},
-            {391, &INx2GraphicsSystemSession::CalculateChatImagePoolSize, "CalculateRequiredBufferMemory"},
-            {401, &INx2GraphicsSystemSession::CheckPermission, "CreateGpuContext"},
-            {402, &INx2GraphicsSystemSession::CheckPermission, "InitializeGpuContext"},
-            {403, &INx2GraphicsSystemSession::CheckPermission, "DestroyGpuContext"},
-            {424, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown424"},
-            {425, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown425"},
-            {427, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown427"},
-            {434, &INx2GraphicsSystemSession::AttachGpuAddressSpace, "ExistsAddressSpace"},
-            {436, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown436"},
-            {461, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown461"},
-            {462, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown462"},
-            {463, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown463"},
-            {464, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown464"},
-            {465, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown465"},
-            {466, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown466"},
-            {467, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown467"},
-            {468, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown468"},
-            {493, &INx2GraphicsSystemSession::StubReplyZeroed, "CreateUserlandDebuggerSession"},
-            {494, &INx2GraphicsSystemSession::CheckPermission, "CheckPermission494"},
-            {603, &INx2GraphicsSystemSession::StubReplyZeroed, "DestroyCameraContext"},
-            {612, &INx2GraphicsSystemSession::DestroyNativeImage, "DestroyOutputBufferPool"},
-            {613, &INx2GraphicsSystemSession::StubReplyZeroed, "CreateAliasOutputBufferPool"},
-            {614, &INx2GraphicsSystemSession::StubReplyZeroed, "DestroyAliasOutputBufferPool"},
-            {615, &INx2GraphicsSystemSession::CreateNativeImage, "CreateOutputBufferPool"},
-            {691, &INx2GraphicsSystemSession::CalculateChatImagePoolSize, "CalculateImageArraySize"},
-            {801, &INx2GraphicsSystemSession::CheckPermission, "CheckPermission801"},
-            {802, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown802"},
-            {803, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown803"},
-            {811, &INx2GraphicsSystemSession::CreateNativeImage, "CreateFeatureImagePool811"},
-            {812, &INx2GraphicsSystemSession::DestroyNativeImage, "DestroyFeatureImagePool812"},
-            {813, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown813"},
-            {814, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown814"},
-            {861, &INx2GraphicsSystemSession::GetCpuImageDescriptor, "GetFeatureCpuImageDescriptor861"},
-            {891, &INx2GraphicsSystemSession::CalculateChatImagePoolSize, "CalculateFeatureImagePoolSize891"},
-            {1003, &INx2GraphicsSystemSession::StubReplyZeroed, "DestroyVideoEncoderContext"},
-            {1011, &INx2GraphicsSystemSession::StubReplyZeroed, "InitializeEncoderImagePool"},
-            {1012, &INx2GraphicsSystemSession::StubReplyZeroed, "FinalizeEncoderImagePool"},
-            {1091, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown1091"},
-            {1101, &INx2GraphicsSystemSession::CheckPermission, "CreateGraphicsFrameContext"},
-            {1102, &INx2GraphicsSystemSession::CheckPermission, "InitializeGraphicsFrameContext"},
-            {1111, &INx2GraphicsSystemSession::SetFeatureVersion, "SetGraphicsFrameLengthMode"},
-            {1112, &INx2GraphicsSystemSession::StubReplyZeroed, "SetGraphicsFrameRestartMode"},
-            {1113, &INx2GraphicsSystemSession::StubReplyZeroed, "SetGraphicsFrameGpuTimesliceMode"},
-            {1121, &INx2GraphicsSystemSession::OpenGpuTimeSession, "OpenGpuTimeSession"},
-            {1203, &INx2GraphicsSystemSession::StubReplyZeroed, "DestroyChatContext"},
-            {1212, &INx2GraphicsSystemSession::DestroyNativeImage, "DestroyImagePool"},
-            {1501, &INx2GraphicsSystemSession::CheckPermission, "CreateInterModuleImageContext"},
-            {1502, &INx2GraphicsSystemSession::CheckPermission, "InitializeInterModuleImageContext"},
-            {1503, &INx2GraphicsSystemSession::CheckPermission, "CheckPermission1503"},
-            {1601, &INx2GraphicsSystemSession::CheckPermission, "CheckPermission1601"},
-            {1602, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown1602"},
-            {1603, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown1603"},
-            {1611, &INx2GraphicsSystemSession::CreateNativeImage, "CreateFeatureImagePool1611"},
-            {1612, &INx2GraphicsSystemSession::DestroyNativeImage, "DestroyFeatureImagePool1612"},
-            {1691, &INx2GraphicsSystemSession::CalculateChatImagePoolSize, "CalculateFeatureImagePoolSize1691"},
+        RegisterHandlersTipc(Xspe::nn::gsv::UserSession, {
+            {4, &INx2GraphicsSystemSession::Stub},
+            {5, &INx2GraphicsSystemSession::Stub},
+            {101, &INx2GraphicsSystemSession::Stub},
+            {202, &INx2GraphicsSystemSession::OpenSyncptSession},
+            {204, &INx2GraphicsSystemSession::AttachSyncptMemory},
+            {305, &INx2GraphicsSystemSession::OpenViSession},
+            {497, &INx2GraphicsSystemSession::OpenGpuSession},
+            {111, &INx2GraphicsSystemSession::CreateNativeMemory},
+            {112, &INx2GraphicsSystemSession::DestroyNativeMemory},
+            {114, &INx2GraphicsSystemSession::BindNativeMemory},
+            {314, &INx2GraphicsSystemSession::ConfigureWindowImagePool},
+            {315, &INx2GraphicsSystemSession::ConfigureWindowImagePool},
+            {423, &INx2GraphicsSystemSession::BindNativeGpuMemory},
+            {429, &INx2GraphicsSystemSession::CreateNativeImage},
+            {430, &INx2GraphicsSystemSession::DestroyNativeImage},
+            {426, &INx2GraphicsSystemSession::QueryNativeImage},
+            {427, &INx2GraphicsSystemSession::UnmapNativeImage},
+            {428, &INx2GraphicsSystemSession::QueryNativeImage},
+            {435, &INx2GraphicsSystemSession::CalculateNativeImageSize},
+            {1402, &INx2GraphicsSystemSession::OpenNvsrvSession},
+            {1510, &INx2GraphicsSystemSession::CalculateRequirements},
+            {991, &INx2GraphicsSystemSession::CalculateDecoderImagePoolBuffer},
+            {901, &INx2GraphicsSystemSession::Stub},
+            {902, &INx2GraphicsSystemSession::OpenVideoSession},
+            {903, &INx2GraphicsSystemSession::Stub},
+            {905, &INx2GraphicsSystemSession::OpenVideoSession},
+            {906, &INx2GraphicsSystemSession::OpenVideoSession},
+            {1001, &INx2GraphicsSystemSession::Stub},
+            {1002, &INx2GraphicsSystemSession::OpenVideoSession},
+            {601, &INx2GraphicsSystemSession::Stub},
+            {602, &INx2GraphicsSystemSession::OpenCameraSession},
+            {1201, &INx2GraphicsSystemSession::Stub},
+            {1202, &INx2GraphicsSystemSession::OpenChatSession},
+            {1211, &INx2GraphicsSystemSession::CreateNativeImage},
+            {1291, &INx2GraphicsSystemSession::CalculateChatImagePoolSize},
+            {911, &INx2GraphicsSystemSession::CreateDecoderImage},
+            {912, &INx2GraphicsSystemSession::DestroyNativeImage},
+            {961, &INx2GraphicsSystemSession::GetCpuImageDescriptor},
+            {11, &INx2GraphicsSystemSession::RegisterClientHandle},
+            {113, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {115, &INx2GraphicsSystemSession::QueryGrantedFeatures},
+            {120, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {121, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {122, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {123, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {124, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {125, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {126, &INx2GraphicsSystemSession::GetSessionFlag},
+            {131, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {133, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {187, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {201, &INx2GraphicsSystemSession::CheckPermission},
+            {211, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {212, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {213, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {214, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {215, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {301, &INx2GraphicsSystemSession::CheckPermission},
+            {303, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {311, &INx2GraphicsSystemSession::CreateNativeImage},
+            {312, &INx2GraphicsSystemSession::DestroyNativeImage},
+            {321, &INx2GraphicsSystemSession::CreateNativeImage},
+            {361, &INx2GraphicsSystemSession::GetCpuImageDescriptor},
+            {391, &INx2GraphicsSystemSession::CalculateChatImagePoolSize},
+            {401, &INx2GraphicsSystemSession::CheckPermission},
+            {402, &INx2GraphicsSystemSession::CheckPermission},
+            {403, &INx2GraphicsSystemSession::CheckPermission},
+            {424, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {425, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {434, &INx2GraphicsSystemSession::AttachGpuAddressSpace},
+            {436, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {461, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {462, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {463, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {464, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {465, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {466, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {467, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {468, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {493, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {494, &INx2GraphicsSystemSession::CheckPermission},
+            {603, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {612, &INx2GraphicsSystemSession::DestroyNativeImage},
+            {613, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {614, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {615, &INx2GraphicsSystemSession::CreateNativeImage},
+            {691, &INx2GraphicsSystemSession::CalculateChatImagePoolSize},
+            {801, &INx2GraphicsSystemSession::CheckPermission},
+            {802, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {803, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {811, &INx2GraphicsSystemSession::CreateNativeImage},
+            {812, &INx2GraphicsSystemSession::DestroyNativeImage},
+            {813, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {814, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {861, &INx2GraphicsSystemSession::GetCpuImageDescriptor},
+            {891, &INx2GraphicsSystemSession::CalculateChatImagePoolSize},
+            {1003, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {1011, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {1012, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {1091, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {1101, &INx2GraphicsSystemSession::CheckPermission},
+            {1102, &INx2GraphicsSystemSession::CheckPermission},
+            {1111, &INx2GraphicsSystemSession::SetFeatureVersion},
+            {1112, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {1113, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {1121, &INx2GraphicsSystemSession::OpenGpuTimeSession},
+            {1203, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {1212, &INx2GraphicsSystemSession::DestroyNativeImage},
+            {1501, &INx2GraphicsSystemSession::CheckPermission},
+            {1502, &INx2GraphicsSystemSession::CheckPermission},
+            {1503, &INx2GraphicsSystemSession::CheckPermission},
+            {1601, &INx2GraphicsSystemSession::CheckPermission},
+            {1602, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {1603, &INx2GraphicsSystemSession::StubReplyZeroed},
+            {1611, &INx2GraphicsSystemSession::CreateNativeImage},
+            {1612, &INx2GraphicsSystemSession::DestroyNativeImage},
+            {1691, &INx2GraphicsSystemSession::CalculateChatImagePoolSize},
         });
         Nx2NativeImageDirectory::Get().Add(
             this, [objects = std::weak_ptr<Nx2NativeObjects>{m_objects}](u32 handle) {
@@ -4641,9 +4591,6 @@ private:
     void PollSyncpts() {
         if (m_syncpt_memory == nullptr) {
             return;
-        }
-        if (Core::Det::GpuGateArmed() && !Core::Det::HostRequestsUnresolved()) {
-            Core::Det::GpuWindow(system, "nx2-syncpt-poll");
         }
         UpdateSyncptValues();
         bool acked = false;
@@ -4963,6 +4910,13 @@ private:
     void GetCpuImageDescriptor(HLERequestContext& ctx) {
         using Tegra::Host1x::Nx2PictureFormat;
         const u32 id = ctx.CommandBuffer()[2];
+        struct UserImageDiagnostic {
+            u32 index, count, pref_word1, pref_format, pref_block_height_log2, pref_pitch_gobs;
+            Nx2ImageLayout layout;
+            u64 image_size, memory_size;
+            bool bound;
+        };
+        std::optional<UserImageDiagnostic> diagnostic;
         std::array<u32, 32> words{};
         {
             std::scoped_lock lk{m_objects->mutex};
@@ -4979,7 +4933,50 @@ private:
                     words[6] = static_cast<u32>(offset + layout.chroma_offset);
                     words[8] = static_cast<u32>(layout.pitch);
                 }
+            } else if (auto pool = m_objects->images.upper_bound(id);
+                       pool != m_objects->images.begin()) {
+                --pool;
+                auto& native = pool->second;
+                const u32 index = id - pool->first;
+                static constexpr u32 DiagnosticLimit = 32;
+                if (!native.decoder && index < native.count &&
+                    !native.cpu_user_descriptor_diagnostic_logged &&
+                    m_objects->cpu_user_descriptor_diagnostics < DiagnosticLimit) {
+                    native.cpu_user_descriptor_diagnostic_logged = true;
+                    ++m_objects->cpu_user_descriptor_diagnostics;
+                    const auto layout = Nx2CalculateImageLayout(native.preference.data());
+                    const auto memory = m_objects->memories.find(native.memory);
+                    const bool bound =
+                        memory != m_objects->memories.end() && memory->second.address != 0;
+                    const u64 memory_size =
+                        memory != m_objects->memories.end() ? memory->second.size : 0;
+                    diagnostic = UserImageDiagnostic{
+                        .index = index,
+                        .count = native.count,
+                        .pref_word1 = native.preference[1],
+                        .pref_format = native.preference[6],
+                        .pref_block_height_log2 = native.preference[4],
+                        .pref_pitch_gobs = native.preference[5],
+                        .layout = layout,
+                        .image_size = native.size,
+                        .memory_size = memory_size,
+                        .bound = bound,
+                    };
+                }
             }
+        }
+        if (diagnostic) {
+            const auto& d = *diagnostic;
+            LOG_WARNING(Service,
+                        "nx2:gsv {} CPU user image descriptor unimplemented: "
+                        "pool_index={}/{} pref_word1={:#x} pref_format={:#x} "
+                        "extent={}x{} pref_block_height_log2={} pref_pitch_gobs={} "
+                        "layout_block_height_log2={} layout_pitch={:#x} "
+                        "image_size={:#x} pool_memory_size={:#x} bound={}; returning kind 0",
+                        ctx.GetCommand(), d.index, d.count, d.pref_word1, d.pref_format,
+                        d.layout.width, d.layout.height, d.pref_block_height_log2,
+                        d.pref_pitch_gobs, d.layout.block_height_log2, d.layout.pitch,
+                        d.image_size, d.memory_size, d.bound);
         }
         if (Nx2FirstVideoCommand("nx2:gsv", 961) || words[0] == 0) {
             LOG_INFO(Service, "nx2:gsv 961 image {} -> kind {:#x} offset {:#x} pitch {:#x}", id,

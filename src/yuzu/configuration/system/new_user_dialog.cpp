@@ -5,39 +5,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <filesystem>
 #include "common/common_types.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/uuid.h"
-#include "configuration/system/profile_avatar_dialog.h"
+#include "yuzu/configuration/system/profile_avatar_dialog.h"
 #include "core/cloud/avatar.h"
 #include "core/cloud/host_factory.h"
-#include "yuzu/configuration/cloud_provider_form.h"
 #include "core/cloud/manager.h"
 #include "core/constants.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/romfs.h"
-#include "core/hle/service/acc/profile_manager.h"
-#include "core/hle/service/filesystem/filesystem.h"
-#include "new_user_dialog.h"
-#include "qt_common/icons.h"
+#include "core/hle/service/acc.h"
+#include "core/hle/service/filesystem_types.h"
 #include "qt_common/qt_common.h"
-#include "ui_new_user_dialog.h"
-
-#include <QFileDialog>
-#include <QMessageBox>
-#include <cstring>
+#include "yuzu/configuration/cloud_provider_form.h"
+#include "yuzu/configuration/system/new_user_dialog.h"
+#include "yuzu/util/image_store_provider.h"
+#include "yuzu/util/qml_message_box.h"
 
 #include <QBuffer>
+#include <QDialogButtonBox>
+#include <QFileDialog>
 #include <QImage>
-#include <QSignalBlocker>
-#include <QTabBar>
-#include <QStyle>
+#include <QPushButton>
+#include <QQmlEngine>
+#include <QQuickWidget>
+#include <QRegularExpression>
+#include <QTimer>
+#include <QUrl>
+#include <QVBoxLayout>
 #include <fmt/format.h>
-#include <qnamespace.h>
-#include <qregularexpression.h>
-#include <qvalidator.h>
 
 namespace fs = std::filesystem;
 
@@ -70,95 +70,61 @@ QPixmap NewUserDialog::GetIcon(const Common::UUID& uuid) {
 
 NewUserDialog::NewUserDialog(Common::UUID uuid, const std::string& username, const QString& title,
                              QWidget* parent)
-    : QDialog(parent) {
+    : QmlDialog(parent), images{new ImageStoreProvider} {
     m_editing = true;
     setup(uuid, username, title);
 }
 
-NewUserDialog::NewUserDialog(QWidget* parent) : QDialog(parent) {
+NewUserDialog::NewUserDialog(QWidget* parent) : QmlDialog(parent), images{new ImageStoreProvider} {
     setup(Common::UUID::MakeRandom(), "Eglantine", tr("New User"));
 }
 
 NewUserDialog::NewUserDialog(Core::Cloud::Manager& cloud_, QWidget* parent)
-    : QDialog(parent), cloud{&cloud_} {
+    : QmlDialog(parent), images{new ImageStoreProvider}, cloud{&cloud_} {
     setup(Common::UUID::MakeRandom(), "Eglantine", tr("New User"));
 }
 
 void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const QString& title) {
-    ui = new Ui::NewUserDialog;
-    ui->setupUi(this);
-
+    setObjectName(QStringLiteral("newUserDialog"));
     setWindowTitle(title);
-
-    ui->modeTabs->addTab(tr("Local profile"));
-    ui->modeTabs->addTab(tr("Cloud shared profile"));
-    ui->modeTabs->setExpanding(false);
-
-
-    if (m_editing) {
-        ui->modeTabs->hide();
-        ui->cloudSection->hide();
-    }
-
-    m_scene = new QGraphicsScene;
-    ui->image->setScene(m_scene);
-
+    View()->engine()->addImageProvider(QStringLiteral("newuser"), images);
 
     if (!m_editing) {
-        ui->uuid->setText(QString::fromStdString(uuid.RawString()).toUpper());
+        uuid_text = QString::fromStdString(uuid.RawString()).toUpper();
     } else {
         QByteArray bytes = QByteArray::fromHex(QString::fromStdString(uuid.RawString()).toLatin1());
         std::reverse(bytes.begin(), bytes.end());
-        QString txt = QString::fromLatin1(bytes.toHex().toUpper());
-
-        ui->uuid->setText(txt);
-        ui->uuid->setReadOnly(true);
+        uuid_text = QString::fromLatin1(bytes.toHex().toUpper());
     }
-
-    ui->generate->setDisabled(m_editing);
-
-    ui->username->setText(QString::fromStdString(username));
+    username_text = QString::fromStdString(username);
+    uuid_hint_ = tr("UUID must be 32 hex characters (0-9, A-F)");
 
     setImage(GetIcon(uuid));
-    updateRevertButton();
 
-    QRegularExpressionValidator* username_validator =
-        new QRegularExpressionValidator(QRegularExpression(QStringLiteral(".{1,20}")), this);
-    ui->username->setValidator(username_validator);
-
-    QRegularExpressionValidator* uuid_validator = new QRegularExpressionValidator(
-        QRegularExpression(QStringLiteral("[0-9a-fA-F]{32}")), this);
-    ui->uuid->setValidator(uuid_validator);
-
-    verifyUser();
-
-    connect(ui->uuid, &QLineEdit::textEdited, this, &::NewUserDialog::verifyUser);
-    connect(ui->username, &QLineEdit::textEdited, this, &::NewUserDialog::verifyUser);
-
-    connect(ui->revert, &QAbstractButton::clicked, this, &NewUserDialog::revertImage);
-    connect(ui->selectImage, &QAbstractButton::clicked, this, &NewUserDialog::selectImage);
-    connect(ui->setAvatar, &QAbstractButton::clicked, this, &NewUserDialog::setAvatar);
-    connect(ui->generate, &QAbstractButton::clicked, this, &NewUserDialog::generateUUID);
-
-    connect(this, &NewUserDialog::isDefaultAvatarChanged, this, &NewUserDialog::updateRevertButton);
     connect(this, &QDialog::accepted, this, &NewUserDialog::dispatchUser);
 
-    provider = new CloudProviderForm(this);
-    ui->cloudLayout->addWidget(provider);
-    connect(provider, &CloudProviderForm::Changed, this, [this] { UpdateCloudState(); });
-    connect(ui->username, &QLineEdit::textEdited, this, [this] { UpdateCloudState(); });
-    connect(ui->modeTabs, &QTabBar::currentChanged, this, [this] {
-        UpdateCloudState();
-        ScheduleAdjustSize();
-    });
-    UpdateCloudState();
-    ScheduleAdjustSize();
     avatar_dialog = new ProfileAvatarDialog(this);
+
+    if (cloud != nullptr) {
+        provider = new CloudProviderForm(this);
+        provider->hide();
+        QString reason;
+        const bool provider_ready = provider->IsReady(&reason);
+        cloud_status_ = provider_ready ? QString{} : reason;
+        connect(provider, &CloudProviderForm::Changed, this, [this] {
+            if (cloud_mode_) {
+                UpdateCloudState();
+            } else {
+                emit cloudChanged();
+            }
+        });
+    }
+
+    Expose(QStringLiteral("newUser"), this);
+    LoadQml(QUrl{QStringLiteral("qrc:/qml/NewUser.qml")});
 }
 
-NewUserDialog::~NewUserDialog() {
-    delete ui;
-}
+NewUserDialog::~NewUserDialog() = default;
 
 bool NewUserDialog::isDefaultAvatar() const {
     return m_isDefaultAvatar;
@@ -179,11 +145,14 @@ void NewUserDialog::selectImage() {
     }
 
     QPixmap image(file);
+    if (image.isNull()) {
+        return;
+    }
     if (image.width() != 256 || image.height() != 256) {
         image = image.scaled(256, 256, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
     }
 
-    setImage(image.scaled(256, 256, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
+    setImage(image);
     setIsDefaultAvatar(false);
 }
 
@@ -194,8 +163,11 @@ void NewUserDialog::setAvatar() {
         }
     }
     if (avatar_dialog->exec() == QDialog::Accepted) {
-        setImage(avatar_dialog->GetSelectedAvatar());
-        setIsDefaultAvatar(false);
+        const QPixmap selected = avatar_dialog->GetSelectedAvatar();
+        if (!selected.isNull()) {
+            setImage(selected);
+            setIsDefaultAvatar(false);
+        }
     }
 }
 
@@ -204,38 +176,38 @@ bool NewUserDialog::LoadAvatarData() {
 
     auto* bis_system = QtCommon::system->GetFileSystemController().GetSystemNANDContents();
     if (!bis_system) {
-        QMessageBox::warning(this, tr("No firmware available"),
-                             tr("Please install the firmware to use firmware avatars."));
+        QmlMessageBox::Warning(this, tr("No firmware available"),
+                               tr("Please install the firmware to use firmware avatars."));
         return false;
     }
     const auto nca = bis_system->GetEntry(AvatarImageDataId, FileSys::ContentRecordType::Data);
     if (!nca) {
-        QMessageBox::warning(this, tr("Error loading archive"),
-                             tr("Archive is not available. Please install/reinstall firmware."));
+        QmlMessageBox::Warning(this, tr("Error loading archive"),
+                               tr("Archive is not available. Please install/reinstall firmware."));
         return false;
     }
     const auto romfs = nca->GetRomFS();
     if (!romfs) {
-        QMessageBox::warning(
+        QmlMessageBox::Warning(
             this, tr("Error loading archive"),
             tr("Could not locate RomFS. Your file or decryption keys may be corrupted."));
         return false;
     }
     const auto extracted = FileSys::ExtractRomFS(romfs);
     if (!extracted) {
-        QMessageBox::warning(
+        QmlMessageBox::Warning(
             this, tr("Error extracting archive"),
             tr("Could not extract RomFS. Your file or decryption keys may be corrupted."));
         return false;
     }
     const auto chara_dir = extracted->GetSubdirectory("chara");
     if (!chara_dir) {
-        QMessageBox::warning(this, tr("Error finding image directory"),
-                             tr("Failed to find image directory in the archive."));
+        QmlMessageBox::Warning(this, tr("Error finding image directory"),
+                               tr("Failed to find image directory in the archive."));
         return false;
     }
 
-    QVector<QPixmap> images;
+    QVector<QPixmap> avatars;
     for (const auto& item : chara_dir->GetFiles()) {
         if (item->GetExtension() != "szs") {
             continue;
@@ -247,16 +219,16 @@ bool NewUserDialog::LoadAvatarData() {
         }
         QImage image(reinterpret_cast<const uchar*>(image_data.data()), 256, 256,
                      QImage::Format_RGBA8888);
-        images.append(QPixmap::fromImage(image));
+        avatars.append(QPixmap::fromImage(image));
     }
 
-    if (images.isEmpty()) {
-        QMessageBox::warning(this, tr("No images found"),
-                             tr("No avatar images were found in the archive."));
+    if (avatars.isEmpty()) {
+        QmlMessageBox::Warning(this, tr("No avatars found"),
+                               tr("No avatar avatars were found in the archive."));
         return false;
     }
 
-    avatar_dialog->LoadImages(images);
+    avatar_dialog->LoadImages(avatars);
     return true;
 }
 
@@ -333,10 +305,14 @@ std::vector<uint8_t> NewUserDialog::DecompressYaz0(const FileSys::VirtualFile& f
 }
 
 void NewUserDialog::setImage(const QPixmap& pixmap) {
-
     m_pixmap = pixmap;
-    m_scene->clear();
-    m_scene->addPixmap(pixmap.scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    images->Set(QStringLiteral("avatar"), m_pixmap.toImage());
+    ++image_revision;
+    emit imageChanged();
+}
+
+QString NewUserDialog::imageSource() const {
+    return QStringLiteral("image://newuser/avatar?r=%1").arg(image_revision);
 }
 
 void NewUserDialog::revertImage() {
@@ -344,74 +320,85 @@ void NewUserDialog::revertImage() {
     setIsDefaultAvatar(true);
 }
 
-void NewUserDialog::updateRevertButton() {
-    if (isDefaultAvatar()) {
-        ui->revert->setIcon(QIcon{});
-    } else {
-        QStyle* style = parentWidget()->style();
-        QIcon icon(style->standardIcon(QStyle::SP_LineEditClearButton));
-        ui->revert->setIcon(icon);
-    }
-}
-
 void NewUserDialog::generateUUID() {
-    Common::UUID uuid = Common::UUID::MakeRandom();
-    ui->uuid->setText(QString::fromStdString(uuid.RawString()).toUpper());
-}
-
-void NewUserDialog::verifyUser() {
-    auto* ok_button = ui->buttonBox->button(QDialogButtonBox::Ok);
-    if (IsCloudMode()) {
-        ok_button->setEnabled(cloud_ready);
-
-        ui->uuidVerified->clear();
-        ui->usernameVerified->clear();
+    if (m_editing) {
         return;
     }
+    Common::UUID uuid = Common::UUID::MakeRandom();
+    setUuid(QString::fromStdString(uuid.RawString()).toUpper());
+}
 
-    const QPixmap checked = QtCommon::Icons::Pixmap(QStringLiteral("checked"), 16);
-    const QPixmap failed = QtCommon::Icons::Pixmap(QStringLiteral("failed"), 16);
-
-    const bool uuid_good = ui->uuid->hasAcceptableInput();
-    const bool username_shape_good = ui->username->hasAcceptableInput();
-    const bool username_fits = static_cast<std::size_t>(ui->username->text().toUtf8().size()) <=
-                               Service::Account::profile_username_size;
-    const bool username_good = username_shape_good && username_fits;
-
-    ok_button->setEnabled(username_good && uuid_good);
-
-    if (uuid_good) {
-        ui->uuidVerified->setPixmap(checked);
-        ui->uuidVerified->setToolTip(tr("All Good", "Tooltip"));
-    } else {
-        ui->uuidVerified->setPixmap(failed);
-        ui->uuidVerified->setToolTip(tr("Must be 32 hex characters (0-9, a-f)", "Tooltip"));
+void NewUserDialog::setUuid(const QString& text) {
+    if (m_editing || uuid_text == text) {
+        return;
     }
+    uuid_text = text;
+    emit userChanged();
+}
 
-    if (username_good) {
-        ui->usernameVerified->setPixmap(checked);
-        ui->usernameVerified->setToolTip(tr("All Good", "Tooltip"));
-    } else {
-        ui->usernameVerified->setPixmap(failed);
-        ui->usernameVerified->setToolTip(
-            username_shape_good
-                ? tr("Too long: the profile field holds 32 bytes, use fewer or shorter characters",
-                     "Tooltip")
-                : tr("Must be between 1 and 20 characters", "Tooltip"));
+void NewUserDialog::setUsername(const QString& text) {
+    if (username_text == text) {
+        return;
     }
+    username_text = text;
+    emit userChanged();
+    if (!updating_cloud_ && IsCloudMode()) {
+        UpdateCloudState();
+    }
+}
+
+bool NewUserDialog::uuidValid() const {
+    static const QRegularExpression pattern{
+        QRegularExpression::anchoredPattern(QStringLiteral("[0-9a-fA-F]{32}"))};
+    return pattern.match(uuid_text).hasMatch();
+}
+
+bool NewUserDialog::UsernameShapeValid() const {
+    static const QRegularExpression pattern{
+        QRegularExpression::anchoredPattern(QStringLiteral(".{1,20}"))};
+    return pattern.match(username_text).hasMatch();
+}
+
+bool NewUserDialog::usernameValid() const {
+    return UsernameShapeValid() && static_cast<std::size_t>(username_text.toUtf8().size()) <=
+                                       Service::Account::profile_username_size;
+}
+
+bool NewUserDialog::canAccept() const {
+    if (IsCloudMode()) {
+        return cloud_ready_ && usernameValid();
+    }
+    return uuidValid() && usernameValid();
+}
+
+QString NewUserDialog::uuidToolTip() const {
+    return uuidValid() ? tr("All Good", "Tooltip")
+                       : tr("Must be 32 hex characters (0-9, a-f)", "Tooltip");
+}
+
+QString NewUserDialog::usernameToolTip() const {
+    if (usernameValid()) {
+        return tr("All Good", "Tooltip");
+    }
+    return UsernameShapeValid()
+               ? tr("Too long: the profile field holds 32 bytes, use fewer or shorter characters",
+                    "Tooltip")
+               : tr("Must be between 1 and 20 characters", "Tooltip");
 }
 
 void NewUserDialog::dispatchUser() {
-    User user{};
     if (forced_uuid) {
+        User user{};
         user.username = forced_name;
         user.uuid = *forced_uuid;
         user.pixmap = m_pixmap;
         emit userAdded(user);
         return;
     }
-
-    QByteArray bytes = QByteArray::fromHex(ui->uuid->text().toLatin1());
+    if (!uuidValid() || !usernameValid()) {
+        return;
+    }
+    QByteArray bytes = QByteArray::fromHex(uuid_text.toLatin1());
 
     std::array<u8, 16> uuid_arr;
     std::copy_n(reinterpret_cast<const u8*>(bytes.constData()), 16, uuid_arr.begin());
@@ -420,9 +407,13 @@ void NewUserDialog::dispatchUser() {
         std::ranges::reverse(uuid_arr);
     }
 
-    user.username = ui->username->text();
-    user.uuid = Common::UUID(uuid_arr);
-    user.pixmap = m_pixmap;
+    Common::UUID uuid(uuid_arr);
+
+    User user{
+        .username = username_text,
+        .uuid = uuid,
+        .pixmap = m_pixmap,
+    };
 
     emit userAdded(user);
 }
@@ -434,121 +425,133 @@ QString ReversedUuidText(std::string_view raw) {
     std::reverse(bytes.begin(), bytes.end());
     return QString::fromLatin1(bytes.toHex().toUpper());
 }
+
 }
 
 bool NewUserDialog::IsCloudMode() const {
-    return !m_editing && cloud != nullptr && ui->modeTabs->currentIndex() == 1;
+    return !m_editing && cloud != nullptr && cloud_mode_;
 }
 
+void NewUserDialog::setCloudMode(bool enabled) {
+    if (m_editing || cloud == nullptr || cloud_mode_ == enabled) {
+        return;
+    }
+    cloud_mode_ = enabled;
+    UpdateCloudState();
+    QTimer::singleShot(0, this, [this] { FitToContents(); });
+}
+
+QString NewUserDialog::cloudLocation() const {
+    if (provider == nullptr) {
+        return {};
+    }
+    const Core::Cloud::ProviderConfig config = provider->Config();
+    QString where = QString::fromStdString(config.path.empty() ? config.url : config.path);
+    QString text = QString::fromUtf8(Core::Cloud::ProviderDisplayName(config.kind));
+    if (!where.isEmpty()) {
+        text += QStringLiteral(": ") + where;
+    }
+    return text;
+}
 
 void NewUserDialog::UpdateCloudState() {
-    if (m_editing || cloud == nullptr) {
-        verifyUser();
+    if (m_editing || cloud == nullptr || provider == nullptr) {
         return;
     }
 
-    ui->cloudSection->setVisible(IsCloudMode());
+    updating_cloud_ = true;
 
-    if (provider != nullptr && static_cast<int>(provider->Kind()) != last_provider) {
-        last_provider = static_cast<int>(provider->Kind());
-        ScheduleAdjustSize();
-    }
+    auto finish = [this] {
+        updating_cloud_ = false;
+        emit cloudChanged();
+        emit userChanged();
+    };
 
     if (!IsCloudMode()) {
-
-        SetImageControlsEnabled(true);
-        pending_account_uuid.reset();
-        forced_uuid.reset();
-        cloud_ready = true;
-        ui->username->setReadOnly(false);
-
-        if (ui->uuid->isReadOnly()) {
+        if (cloud_state_active_) {
+            cloud_state_active_ = false;
+            forced_uuid.reset();
+            pending_account_uuid.reset();
+            username_locked_ = false;
+            image_controls_enabled_ = true;
+            cloud_status_.clear();
+            cloud_ready_ = true;
+            uuid_hint_ = tr("UUID must be 32 hex characters (0-9, A-F)");
             generateUUID();
+        } else {
+            image_controls_enabled_ = true;
+            username_locked_ = false;
+            cloud_ready_ = true;
         }
-        ui->uuid->setReadOnly(false);
-        ui->generate->setEnabled(true);
-        ui->label_3->setText(tr("UUID must be 32 hex characters (0-9, A-F)"));
-        verifyUser();
+        finish();
         return;
     }
+
+    cloud_state_active_ = true;
 
     QString reason;
     const QString folder = provider->FolderPath();
     if (!provider->IsReady(&reason)) {
         pending_account_uuid.reset();
         forced_uuid.reset();
-        cloud_ready = false;
+        cloud_ready_ = false;
+        username_locked_ = false;
         SetImageControlsEnabled(true);
-        ui->uuid->setReadOnly(true);
-        ui->generate->setEnabled(false);
-        {
-            const QSignalBlocker blocker{ui->uuid};
-            ui->uuid->clear();
-        }
-        ui->label_3->setText(tr("Shared profile: the ID belongs to the profile, not to this device."));
-        provider->SetStatus(reason);
-        verifyUser();
+        setUuid(QString{});
+        uuid_hint_ = tr("Shared profile: the ID belongs to the profile, not to this device.");
+        cloud_status_ = reason;
+        finish();
         return;
     }
 
     if (!provider->IsLocalFolder()) {
         forced_uuid.reset();
-        ui->uuid->setReadOnly(true);
-        ui->generate->setEnabled(false);
-        ui->label_3->setText(tr("Shared profile: this ID belongs to the profile in the provider."));
+        uuid_hint_ = tr("Shared profile: this ID belongs to the profile in the provider.");
+        username_locked_ = false;
         SetImageControlsEnabled(true);
 
         if (!pending_account_uuid) {
             pending_account_uuid = Core::Cloud::NewId();
         }
-        {
-            const QSignalBlocker blocker{ui->uuid};
-            ui->uuid->setText(ReversedUuidText(*pending_account_uuid));
-        }
+        setUuid(ReversedUuidText(*pending_account_uuid));
 
-        const QString name = ui->username->text().trimmed();
-        cloud_ready = !name.isEmpty() && name.toUtf8().size() <= 32;
+        const QString name = username_text.trimmed();
+        cloud_ready_ = !name.isEmpty() && name.toUtf8().size() <= 32;
         if (!Core::Cloud::ProviderIsAvailable(provider->Kind())) {
-            provider->SetStatus(
-                tr("%1 is not wired to the sync engine yet. Pressing OK keeps the connection "
-                   "details, but the profile cannot sync.")
-                    .arg(QString::fromUtf8(Core::Cloud::ProviderDisplayName(provider->Kind()))));
+            cloud_status_ = tr("%1 is not wired to the sync engine yet. Pressing OK keeps the "
+                               "connection details, but the profile cannot sync.")
+                                .arg(QString::fromUtf8(
+                                    Core::Cloud::ProviderDisplayName(provider->Kind())));
         } else {
-            provider->SetStatus(
-                tr("OK connects to %1 and creates the profile there, or joins it if the folder "
-                   "already holds one.")
-                    .arg(QString::fromStdString(provider->Config().url)));
+            cloud_status_ = tr("OK connects to %1 and creates the profile there, or joins it if "
+                               "the folder already holds one.")
+                                .arg(QString::fromStdString(provider->Config().url));
         }
-        verifyUser();
+        finish();
         return;
     }
 
     const fs::path root = Core::Cloud::PathFromUtf8(folder.toStdString());
     std::error_code ec;
     if (!fs::is_directory(root, ec)) {
-        provider->SetStatus(tr("That folder does not exist."));
-        ui->username->setReadOnly(false);
-        cloud_ready = false;
-        verifyUser();
+        cloud_status_ = tr("That folder does not exist.");
+        username_locked_ = false;
+        cloud_ready_ = false;
+        finish();
         return;
     }
 
     Core::Cloud::Profile profile{};
     const Core::Cloud::Status status = cloud->ReadProfileAt(root, profile);
 
-
-    ui->uuid->setReadOnly(true);
-    ui->generate->setEnabled(false);
-
     if (status) {
-        ui->username->setText(QString::fromStdString(profile.name));
-        ui->username->setReadOnly(true);
-        ui->uuid->setText(ReversedUuidText(profile.account_uuid));
-        ui->label_3->setText(
-            tr("Shared profile: the ID comes from the folder so every PC uses the same saves."));
-        provider->SetStatus(
-            tr("This folder already holds the shared profile \"%1\". You will join it.")
-                .arg(QString::fromStdString(profile.name)));
+        username_text = QString::fromStdString(profile.name);
+        username_locked_ = true;
+        setUuid(ReversedUuidText(profile.account_uuid));
+        uuid_hint_ =
+            tr("Shared profile: the ID comes from the folder so every PC uses the same saves.");
+        cloud_status_ = tr("This folder already holds the shared profile \"%1\". You will join it.")
+                            .arg(QString::fromStdString(profile.name));
 
         if (const auto avatar = Core::Cloud::LoadProfileAvatar(root); avatar) {
             const QImage image = QImage::fromData(avatar->data(), static_cast<int>(avatar->size()));
@@ -558,49 +561,64 @@ void NewUserDialog::UpdateCloudState() {
             }
         }
         pending_account_uuid.reset();
-        cloud_ready = true;
-
+        cloud_ready_ = true;
         SetImageControlsEnabled(false);
     } else if (status.error == Core::Cloud::Error::NotFound) {
         SetImageControlsEnabled(true);
+        username_locked_ = false;
         if (!pending_account_uuid) {
             pending_account_uuid = Core::Cloud::NewId();
         }
-        ui->username->setReadOnly(false);
-        ui->uuid->setText(ReversedUuidText(*pending_account_uuid));
-        ui->label_3->setText(
-            tr("Shared profile: this ID will be stored in the folder for every PC to use."));
-        provider->SetStatus(tr("A new shared profile will be created in this folder. Friends join "
-                               "it by picking the same folder."));
-        const QString name = ui->username->text().trimmed();
-        cloud_ready = !name.isEmpty() && name.toUtf8().size() <= 32;
+        setUuid(ReversedUuidText(*pending_account_uuid));
+        uuid_hint_ = tr("Shared profile: this ID will be stored in the folder for every PC to use.");
+        cloud_status_ =
+            tr("A new shared profile will be created in this folder. Friends join it by picking "
+               "the same folder.");
+        const QString name = username_text.trimmed();
+        cloud_ready_ = !name.isEmpty() && name.toUtf8().size() <= 32;
     } else {
-        provider->SetStatus(QString::fromStdString(status.message));
-        cloud_ready = false;
+        cloud_status_ = QString::fromStdString(status.message);
+        cloud_ready_ = false;
+        username_locked_ = false;
         SetImageControlsEnabled(true);
     }
 
-    verifyUser();
-}
-
-void NewUserDialog::ScheduleAdjustSize() {
-
-
-    QMetaObject::invokeMethod(
-        this,
-        [this] {
-            setMinimumSize(QSize{0, 0});
-            layout()->activate();
-            setMinimumSize(layout()->minimumSize());
-            adjustSize();
-        },
-        Qt::QueuedConnection);
+    finish();
 }
 
 void NewUserDialog::SetImageControlsEnabled(bool enabled) {
-    ui->selectImage->setEnabled(enabled);
-    ui->setAvatar->setEnabled(enabled);
-    ui->revert->setEnabled(enabled);
+    image_controls_enabled_ = enabled;
+}
+
+void NewUserDialog::configureCloudLocation() {
+    if (cloud == nullptr || provider == nullptr) {
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Cloud location"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* form = new CloudProviderForm(&dialog);
+    form->SetConfig(provider->Config());
+    layout->addWidget(form);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    auto* ok = buttons->button(QDialogButtonBox::Ok);
+    auto refresh = [form, ok] {
+        QString reason;
+        ok->setEnabled(form->IsReady(&reason));
+    };
+    connect(form, &CloudProviderForm::Changed, &dialog, refresh);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    refresh();
+
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    provider->SetConfig(form->Config());
+    UpdateCloudState();
+    QTimer::singleShot(0, this, [this] { FitToContents(); });
 }
 
 bool NewUserDialog::ApplyRemoteProfile(const Core::Cloud::ProviderConfig& config) {
@@ -614,10 +632,10 @@ bool NewUserDialog::ApplyRemoteProfile(const Core::Cloud::ProviderConfig& config
     const Core::Cloud::Status connected =
         Core::Cloud::OpenHost(config, known_hosts, opened, error);
     if (!connected) {
-        QMessageBox::warning(this, tr("Cloud shared profile"),
-                             tr("Cannot connect to %1.\n\n%2")
-                                 .arg(QString::fromStdString(config.url))
-                                 .arg(QString::fromStdString(connected.message)));
+        QmlMessageBox::Warning(this, tr("Cloud shared profile"),
+                               tr("Cannot connect to %1.\n\n%2")
+                                   .arg(QString::fromStdString(config.url))
+                                   .arg(QString::fromStdString(connected.message)));
         return false;
     }
 
@@ -627,25 +645,24 @@ bool NewUserDialog::ApplyRemoteProfile(const Core::Cloud::ProviderConfig& config
     bool create = false;
     std::string name;
     if (read) {
-        const auto answer = QMessageBox::question(
-            this, tr("Join shared profile"),
-            tr("This place already holds the shared profile \"%1\". Join it?")
-                .arg(QString::fromStdString(profile.name)));
-        if (answer != QMessageBox::Yes) {
+        if (!QmlMessageBox::Question(
+                this, tr("Join shared profile"),
+                tr("This place already holds the shared profile \"%1\". Join it?")
+                    .arg(QString::fromStdString(profile.name)))) {
             return false;
         }
         name = profile.name;
     } else if (read.error == Core::Cloud::Error::NotFound) {
         create = true;
-        name = ui->username->text().trimmed().toStdString();
+        name = username_text.trimmed().toStdString();
         if (name.empty()) {
-            QMessageBox::warning(this, tr("Cloud shared profile"),
-                                 tr("Give the profile a name first."));
+            QmlMessageBox::Warning(this, tr("Cloud shared profile"),
+                                   tr("Give the profile a name first."));
             return false;
         }
     } else {
-        QMessageBox::warning(this, tr("Cloud shared profile"),
-                             QString::fromStdString(read.message));
+        QmlMessageBox::Warning(this, tr("Cloud shared profile"),
+                               QString::fromStdString(read.message));
         return false;
     }
 
@@ -654,11 +671,10 @@ bool NewUserDialog::ApplyRemoteProfile(const Core::Cloud::ProviderConfig& config
         *opened.host, opened.base, create, name, link,
         pending_account_uuid ? *pending_account_uuid : std::string{}, config);
     if (!added) {
-        QMessageBox::warning(this, tr("Cloud shared profile"),
-                             QString::fromStdString(added.message));
+        QmlMessageBox::Warning(this, tr("Cloud shared profile"),
+                               QString::fromStdString(added.message));
         return false;
     }
-
 
     if (create && !isDefaultAvatar()) {
         QByteArray encoded;
@@ -693,26 +709,25 @@ bool NewUserDialog::ApplyRemoteProfile(const Core::Cloud::ProviderConfig& config
 }
 
 bool NewUserDialog::ApplyCloudProfile() {
-    if (cloud == nullptr) {
+    if (cloud == nullptr || provider == nullptr) {
         return false;
     }
 
     const Core::Cloud::ProviderConfig config = provider->Config();
 
     if (!Core::Cloud::ProviderIsAvailable(config.kind)) {
-        const QString name = ui->username->text().trimmed();
+        const QString name = username_text.trimmed();
         if (name.isEmpty()) {
-            QMessageBox::warning(this, tr("Cloud shared profile"),
-                                 tr("Give the profile a name first."));
+            QmlMessageBox::Warning(this, tr("Cloud shared profile"),
+                                   tr("Give the profile a name first."));
             return false;
         }
 
-        const auto answer = QMessageBox::question(
-            this, tr("Cloud shared profile"),
-            tr("%1 is not wired to the sync engine yet, so this profile's saves stay on this device "
-               "for now. Create it anyway?")
-                .arg(QString::fromUtf8(Core::Cloud::ProviderDisplayName(config.kind))));
-        if (answer != QMessageBox::Yes) {
+        if (!QmlMessageBox::Question(
+                this, tr("Cloud shared profile"),
+                tr("%1 is not wired to the sync engine yet, so this profile's saves stay on this "
+                   "device for now. Create it anyway?")
+                    .arg(QString::fromUtf8(Core::Cloud::ProviderDisplayName(config.kind))))) {
             return false;
         }
 
@@ -721,8 +736,8 @@ bool NewUserDialog::ApplyCloudProfile() {
             config, name.toStdString(), link,
             pending_account_uuid ? *pending_account_uuid : std::string{});
         if (!added) {
-            QMessageBox::warning(this, tr("Cloud shared profile"),
-                                 QString::fromStdString(added.message));
+            QmlMessageBox::Warning(this, tr("Cloud shared profile"),
+                                   QString::fromStdString(added.message));
             return false;
         }
 
@@ -746,33 +761,31 @@ bool NewUserDialog::ApplyCloudProfile() {
         name = profile.name;
     } else if (existing.error == Core::Cloud::Error::NotFound) {
         create = true;
-        name = ui->username->text().trimmed().toStdString();
+        name = username_text.trimmed().toStdString();
     } else {
-        QMessageBox::warning(this, tr("Cloud shared profile"),
-                             QString::fromStdString(existing.message));
+        QmlMessageBox::Warning(this, tr("Cloud shared profile"),
+                               QString::fromStdString(existing.message));
         return false;
     }
 
     Core::Cloud::CloudProfileLink link{};
     const Core::Cloud::Status added = cloud->AddProfile(
-        root, create, name, link, create && pending_account_uuid ? *pending_account_uuid
-                                                                : std::string{},
-        config);
+        root, create, name, link,
+        create && pending_account_uuid ? *pending_account_uuid : std::string{}, config);
     if (!added) {
-        QMessageBox::warning(this, tr("Cloud shared profile"),
-                             QString::fromStdString(added.message));
+        QmlMessageBox::Warning(this, tr("Cloud shared profile"),
+                               QString::fromStdString(added.message));
         return false;
     }
-
 
     if (create && !isDefaultAvatar()) {
         QByteArray encoded;
         QBuffer buffer{&encoded};
         buffer.open(QIODevice::WriteOnly);
         if (m_pixmap.save(&buffer, "JPEG", 100)) {
-            std::vector<u8> bytes(static_cast<size_t>(encoded.size()));
-            std::memcpy(bytes.data(), encoded.constData(), bytes.size());
-            if (!Core::Cloud::SaveProfileAvatar(root, bytes)) {
+            const auto* bytes = reinterpret_cast<const u8*>(encoded.constData());
+            const std::span<const u8> avatar_bytes{bytes, static_cast<size_t>(encoded.size())};
+            if (!Core::Cloud::SaveProfileAvatar(root, avatar_bytes)) {
                 LOG_WARNING(Frontend, "cloud: cannot write the profile picture to {}",
                             Core::Cloud::PathToUtf8(root));
             }
@@ -780,15 +793,15 @@ bool NewUserDialog::ApplyCloudProfile() {
     }
 
     if (link.account_uuid.size() != 32) {
-        QMessageBox::warning(this, tr("Cloud shared profile"),
-                             tr("The profile has no usable account id."));
+        QmlMessageBox::Warning(this, tr("Cloud shared profile"),
+                               tr("The profile has no usable account id."));
         return false;
     }
 
     const Common::UUID uuid{link.account_uuid};
     if (uuid.IsInvalid()) {
-        QMessageBox::warning(this, tr("Cloud shared profile"),
-                             tr("The profile has no usable account id."));
+        QmlMessageBox::Warning(this, tr("Cloud shared profile"),
+                               tr("The profile has no usable account id."));
         return false;
     }
 

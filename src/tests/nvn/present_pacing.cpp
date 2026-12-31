@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 
+#include <array>
 #include <chrono>
 
 #include <catch2/catch_test_macros.hpp>
@@ -20,9 +21,9 @@ constexpr s64 FRAME_60 = 16'666'666;
 
 }
 
-TEST_CASE("NVN present pacing: Auto cap leaves the pacing to the speed limiter", "[nvn][present]") {
+TEST_CASE("NVN present pacing: Auto cap does not pace the present", "[nvn][present]") {
     const auto plan = PlanPresentPacing({.present_interval = 1, .frame_rate_cap = 0});
-    REQUIRE(plan.mode == PaceMode::SpeedLimiter);
+    REQUIRE(plan.mode == PaceMode::None);
 }
 
 TEST_CASE("NVN present pacing: a fixed cap holds the present at the cap's period",
@@ -78,6 +79,14 @@ TEST_CASE("NVN present pacing: a cap above 60 raises the emulated display rate",
         REQUIRE(EmulatedDisplayHz(30, 1, false, false) == 60);
         REQUIRE(EmulatedDisplayHz(60, 1, false, false) == 60);
     }
+    SECTION("a game's own 120 Hz mode holds without a cap, and its slower rates are kept") {
+        REQUIRE(EmulatedDisplayHz(0, 1, false, false, 120) == 120);
+        REQUIRE(EmulatedDisplayHz(60, 1, false, false, 120) == 120);
+        REQUIRE(EmulatedDisplayHz(0, 1, false, true, 120) == 120);
+        REQUIRE(EmulatedDisplayHz(120, 1, false, false, 20) == 20);
+        REQUIRE(PlanPresentPacing({.display_hz = 120, .frame_rate_cap = 60}).interval ==
+                nanoseconds{FRAME_60});
+    }
     SECTION("the slot period and the present interval follow it") {
         REQUIRE(DisplayPeriodNs(60) == 16'666'667);
         REQUIRE(DisplayPeriodNs(120) == 8'333'333);
@@ -101,7 +110,7 @@ TEST_CASE("NVN present pacing: video playback runs at its intended rate", "[nvn]
                                               .use_speed_limit = true,
                                               .speed_limit_percent = 300,
                                               .video_framerate = false});
-        REQUIRE(other.mode == PaceMode::SpeedLimiter);
+        REQUIRE(other.mode == PaceMode::None);
     }
     SECTION("under a slow-motion limit the video keeps 100%") {
         const auto video = PlanPresentPacing({.present_interval = 1,
@@ -151,6 +160,46 @@ TEST_CASE("NVN present pacing: the speed limit scales the display's slot period"
     SECTION("a video with Sync to framerate of video playback runs at 100%") {
         REQUIRE(ScaledDisplayPeriodNs(PERIOD, {.speed_limit_percent = 300,
                                                .video_framerate = true}) == PERIOD);
+    }
+}
+
+TEST_CASE("NVN present pacing: Immediate vsync with no speed limit unlocks the window slots",
+          "[nvn][present]") {
+    using Core::NvnHle::WindowSlotPeriodNs;
+    constexpr u64 PERIOD = 16'666'667;
+    SECTION("FIFO and Mailbox keep the display period when the speed limit is off") {
+        REQUIRE(WindowSlotPeriodNs({.present_interval = 1,
+                                    .use_speed_limit = false,
+                                    .immediate_vsync = false}) == PERIOD);
+        REQUIRE(WindowSlotPeriodNs({.present_interval = 1,
+                                    .use_speed_limit = false}) == PERIOD);
+    }
+    SECTION("Immediate with the speed limit off releases slots on GPU completion") {
+        REQUIRE(WindowSlotPeriodNs({.present_interval = 1,
+                                    .use_speed_limit = false,
+                                    .immediate_vsync = true}) == 0);
+        REQUIRE(WindowSlotPeriodNs({.present_interval = 2,
+                                    .use_speed_limit = false,
+                                    .immediate_vsync = true}) == 0);
+    }
+    SECTION("a speed limit, cap or video keeps pacing Immediate presents") {
+        REQUIRE(WindowSlotPeriodNs({.present_interval = 1,
+                                    .use_speed_limit = true,
+                                    .immediate_vsync = true}) == PERIOD);
+        REQUIRE(WindowSlotPeriodNs({.present_interval = 1,
+                                    .frame_rate_cap = 60,
+                                    .use_speed_limit = false,
+                                    .immediate_vsync = true}) == PERIOD);
+        REQUIRE(WindowSlotPeriodNs({.present_interval = 1,
+                                    .use_speed_limit = false,
+                                    .video_framerate = true,
+                                    .immediate_vsync = true}) == PERIOD);
+    }
+    SECTION("a turbo limit still scales the Immediate slot period") {
+        REQUIRE(WindowSlotPeriodNs({.present_interval = 1,
+                                    .use_speed_limit = true,
+                                    .speed_limit_percent = 200,
+                                    .immediate_vsync = true}) == PERIOD / 2);
     }
 }
 
@@ -267,4 +316,66 @@ TEST_CASE("NVN present depth limit: EDEN_NX2_MAX_FRAMES_IN_FLIGHT parsing", "[nv
     REQUIRE(ParseMaxFramesInFlight("99") == Core::NvnHle::PresentDepthLimit::MaxDepth);
     REQUIRE(ParseMaxFramesInFlight("self") == 0u);
     REQUIRE_FALSE(ParseMaxFramesInFlight("Self").has_value());
+}
+
+TEST_CASE("NVN window slots: a sync takes the oldest texture before the display frees it",
+          "[nvn][present]") {
+    using namespace Core::NvnHle;
+    const std::array slots{
+        WindowSlotRelease{.seq = 7, .release_ns = SlotOnDisplay},
+        WindowSlotRelease{.seq = 5, .release_ns = 2000},
+        WindowSlotRelease{.acquired = true, .seq = 3, .release_ns = 0},
+    };
+    const auto with_sync = ChooseWindowSlot(slots, 7, 500, true);
+    CHECK(with_sync.slot == 1);
+    CHECK_FALSE(WindowSlotReleased(slots[1], 7, 500));
+    CHECK_FALSE(WindowSlotReleased(slots[1], 4, 2000));
+    CHECK(WindowSlotReleased(slots[1], 5, 2000));
+
+    const auto without_sync = ChooseWindowSlot(slots, 7, 500, false);
+    CHECK(without_sync.slot == -1);
+    CHECK(without_sync.wait_ns == 1500);
+    CHECK(ChooseWindowSlot(slots, 7, 2000, false).slot == 1);
+    CHECK(ChooseWindowSlot(slots, 4, 2000, false).slot == -1);
+}
+
+TEST_CASE("NVN window slots: a removed lead over the display shrinks to nothing",
+          "[nvn][present]") {
+    using namespace Core::NvnHle;
+    CHECK(ReleaseWithExtraLead(1000, 1000, 160, 2, 0) == 1000);
+    CHECK(ReleaseWithExtraLead(1000, 1000, 160, 2, 160) == 840);
+    CHECK(ReleaseWithExtraLead(1000, 1000, 160, 2, 40) == 960);
+    CHECK(ReleaseWithExtraLead(700, 1000, 160, 2, 40) == 700);
+    CHECK(ReleaseWithExtraLead(1160, 1000, 160, 1, 160) == 1000);
+    CHECK(ReleaseWithExtraLead(50, 50, 160, 2, 160) == 0);
+    u64 extra = 160;
+    for (u32 i = 0; i < WindowLeadSteps; ++i) {
+        CHECK(extra > 0);
+        extra = WindowLeadAfterPresent(extra, 160);
+    }
+    CHECK(extra == 0);
+    CHECK(WindowLeadAfterPresent(5, 0) == 4);
+    CHECK(ExtraLeadAfterSwitch(320, 160, 3, 2) == 160);
+    CHECK(ExtraLeadAfterSwitch(200, 160, 3, 2) == 40);
+    CHECK(ExtraLeadAfterSwitch(160, 160, 3, 2) == 0);
+    CHECK(ExtraLeadAfterSwitch(0, 160, 3, 2) == 0);
+    CHECK(ExtraLeadAfterSwitch(480, 160, 4, 2) == 320);
+    CHECK(ExtraLeadAfterSwitch(900, 160, 3, 2) == 160);
+    CHECK(ExtraLeadAfterSwitch(320, 160, 2, 3) == 0);
+    CHECK(ReleaseWithinLead(0, 1000, 160, 3) == 840);
+    CHECK(ReleaseWithinLead(840, 1000, 160, 3) == 840);
+    CHECK(ReleaseWithinLead(900, 1000, 160, 3) == 900);
+    CHECK(ReleaseWithinLead(0, 1000, 160, 1) == 1160);
+    CHECK(ReleaseWithinLead(0, 50, 160, 4) == 0);
+}
+
+TEST_CASE("NVN window slots: the texture on display has no known release", "[nvn][present]") {
+    using namespace Core::NvnHle;
+    const std::array slots{
+        WindowSlotRelease{.seq = 7, .release_ns = SlotOnDisplay},
+        WindowSlotRelease{.acquired = true, .seq = 6, .release_ns = 0},
+    };
+    const auto choice = ChooseWindowSlot(slots, 7, 500, true);
+    CHECK(choice.slot == -1);
+    CHECK(choice.wait_ns == ~u64{0});
 }

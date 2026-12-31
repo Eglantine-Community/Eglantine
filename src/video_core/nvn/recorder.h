@@ -379,8 +379,8 @@ public:
     void NotifyHostWrite(u64 address, u64 size);
     [[nodiscard]] u64 GpuWriteMarker();
     [[nodiscard]] GpuWriteState PollGpuWrites(u64 marker, u64 address, u64 size, u64 max_seq);
-    void NotifyTextureWritten(u64 texture_va);
-    bool FlushTextureToGuest(u64 texture_va);
+    void NotifyTextureWritten(u64 texture_va, u32 replacement_mask = 0);
+    bool FlushTextureToGuest(u64 texture_va, u32 replacement_mask = 0);
 
     bool TexturePoolInitialize(u64 pool_va_of_tp, u64 memory_pool_va, s64 offset, s32 count);
     void TexturePoolFinalize(u64 texture_pool_va);
@@ -455,6 +455,9 @@ public:
                       u32 mask, bool is_integer);
     void ClearBuffer(u64 cmd_va, u64 address, u64 size, u32 value);
     void CopyBufferToBuffer(u64 cmd_va, u64 src, u64 dst, u64 size, u32 flags);
+    void BuildAccelerationStructures(u64 cmd_va, u32 count, u64 builds_va, u32 counter_count,
+                                     u64 counters_va);
+    void CopyAccelerationStructure(u64 cmd_va, u64 src, u64 dst);
     void CopyBufferToTexture(u64 cmd_va, u64 src_address, u64 texture_va, u64 view_va,
                              u64 region_va, u32 flags);
     void CopyTextureToBuffer(u64 cmd_va, u64 texture_va, u64 view_va, u64 region_va,
@@ -467,6 +470,7 @@ public:
     [[nodiscard]] s64 GetCopyRowStride(u64 cmd_va);
     [[nodiscard]] s64 GetCopyImageStride(u64 cmd_va);
     void UpdateUniformBuffer(u64 cmd_va, u64 buffer_address, u64 offset, u64 size, u64 data_va);
+    void WriteBuffer(u64 cmd_va, u64 address, std::span<const u8> data);
     void FenceSync(u64 cmd_va, u64 sync_va, u32 condition, u32 flags);
     void WaitSync(u64 cmd_va, u64 sync_va);
     void SignalEvent(u64 cmd_va, u64 event_va, u32 mode, u32 location, u32 flags, u32 value);
@@ -502,6 +506,9 @@ public:
     void BindHandles(u64 cmd_va, Op kind, u32 stage, s32 first, s32 count, u64 handles_va,
                      bool deferred);
     void BindHandle(u64 cmd_va, Op kind, u32 stage, s32 index, u64 handle);
+    void BindAccelerationStructure(u64 cmd_va, u32 stage, s32 index, u64 address);
+    void BindAccelerationStructures(u64 cmd_va, u32 stage, s32 first, s32 count,
+                                    u64 addresses_va);
     void SetTexturePool(u64 cmd_va, u64 texture_pool_va);
     void SetSamplerPool(u64 cmd_va, u64 sampler_pool_va);
     void SetStencil(u64 cmd_va, s32 face, u32 which, s32 value);

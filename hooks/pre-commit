@@ -29,8 +29,13 @@ EOF
     exit 1
 fi
 
+. "$(git rev-parse --show-toplevel)/hooks/find-python.sh"
+if [ -z "$PYTHON" ]; then
+    exit 0
+fi
+
 # Enforce the comment ban and keep the ratchet baseline in sync.
-if ! python3 -I tools/comment-lint.py --check; then
+if ! "$PYTHON" -I tools/comment-lint.py --check; then
     cat<<EOF
 Error: comments changed outside the ratchet baseline (see docs/adr/0001-code-comments-are-banned.mdx).
 Delete the comment or record a decision in docs/adr, then run
@@ -39,12 +44,54 @@ EOF
     exit 1
 fi
 
-if ! python3 -I tools/stack-lint.py; then
+if ! "$PYTHON" -I tools/stack-lint.py; then
     echo "Error: see docs/adr/0024-prove-fixes-with-project-tools.mdx for the allowed languages."
     exit 1
 fi
 
-if ! python3 -I tools/formal-coverage.py check; then
+if ! "$PYTHON" -I tools/formal-coverage.py check; then
     echo "Error: a formal model no longer describes the code. Update it, then run its tests and sync it."
     exit 1
+fi
+
+if ! "$PYTHON" -I tools/ui_map.py check --staged; then
+    echo "Error: staged desktop UI routing or controls differ from the UI map. See docs/developer/ui-map.mdx."
+    exit 1
+fi
+
+if ! "$PYTHON" -I tools/knowledge.py check --skip-ui-map; then
+    echo "Error: a document names something that no longer exists. See docs/developer/knowledge-check.mdx."
+    exit 1
+fi
+
+top="$(git rev-parse --show-toplevel)"
+catalogue="$top/tools/nx2/catalog.py"
+if [ -z "${CI:-}" ] && [ -f "$catalogue" ]; then
+    status=0
+    output=$("$PYTHON" -I "$catalogue" status 2>&1) || status=$?
+    if [ "$status" -ne 0 ]; then
+        case "$output" in
+            *"Traceback (most recent call last):"*) crash=1 ;;
+            *) crash=0 ;;
+        esac
+        if [ "$status" -eq 1 ] && [ "$crash" -eq 0 ]; then
+            if [ -n "$output" ]; then
+                printf '%s\n' "$output"
+            fi
+            cat<<'EOF'
+Error: the local shader catalogue has entries the repo copy lacks.
+Run 'python3 -I tools/nx2/catalog.py merge', then commit tools/nx2/catalog/*.json as its own commit.
+EOF
+            exit 1
+        fi
+        if [ -n "$output" ]; then
+            printf '%s\n' "$output" >&2
+        fi
+        echo "Warning: NOT checked, the shader catalogue status could not run (exit $status)." >&2
+    fi
+fi
+
+guard="$top/tools/todo-guard.py"
+if [ -f "$guard" ]; then
+    "$PYTHON" -I "$guard" staged || true
 fi

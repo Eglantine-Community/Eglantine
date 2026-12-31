@@ -7,7 +7,10 @@ The dependency is GPL-3.0-or-later and pinned in `CMakeModules/ScarletNX.cmake`.
 Enable it at configure time with `-DENABLE_SCARLETNX=ON`. Native build targets
 are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, Windows (MSVC) and FreeBSD on x86-64
 and macOS on ARM64. Use Clang and GNU `patch` (`gpatch` on BSD or macOS).
-Only native, single-architecture builds are configured. Look for
+Android ARM64 is cross-compiled with the NDK toolchain, and needs a C23 compiler
+(`clang` or `cc`) for the build machine, which builds the recompiler's code
+generators (`SNX_HOST_CC`). Every other target is a native, single-architecture
+build. Look for
 `Using ScarletNX for process ? (native Sail)` in the log.
 
 The library selects its native code generator through `SNX_RECOMPILER_FLAG_NATIVE`.
@@ -43,6 +46,13 @@ and `EDEN_NX2_READ_TRAPS` unset.
 address space and lets Eglantine provide the guest timer frequency. It also
 matches Dynarmic's identity semantics for PAuth hints, register PAC/AUT/XPAC,
 and authenticated returns, as well as its deterministic masked XOR for `PACGA`.
+`sail-fastmem-regs.patch` keeps the fastmem mask, limit and zero in `CPU` state so generated
+switches read them as x86-64 memory operands, and stores the dispatch table span to shorten
+indirect branch lookups. Both change `SNX_ABI`.
+`sail-fastmem-guard.patch` adds `snx_recompiler_set_guarded_fastmem`. With it, generated code
+confines an address with `CPU.fastmem_mask` alone. The caller must own the whole masked range
+plus a page, with nothing accessible outside guest memory. The option is part of the module and
+unit cache keys. The module's own JIT always emits the full check.
 The register and return forms still require PAuth support in the guest profile.
 Instructions Sail cannot lower raise an undefined-instruction exception.
 
@@ -58,11 +68,12 @@ share the runtime helpers in a process-local code arena and keep their own
 symbols private. The cache stores packed objects (`.coff.objs`). No per-module
 DLL is needed. The loader and RX backing switches below apply only to Linux x86-64.
 
-On Unix hosts, incremental JIT modules are loaded from uniquely named files in private
-temporary directories. The loader unlinks each file after loading it, so
-retaining compiled code doesn't retain a file descriptor. This adds temporary
-filesystem work on JIT misses. `TMPDIR` (default `/tmp`) must allow executable
-mappings.
+On Unix hosts, the `dlopen` loader maps each incremental JIT module from a
+uniquely named file in a private temporary directory and unlinks the file after
+loading, so retaining compiled code doesn't retain a file descriptor. This adds
+temporary filesystem work on JIT misses. `TMPDIR` (default `/tmp`) must allow
+executable mappings. Linux x86-64 uses the in-process loader below instead when
+the host personality allows it.
 
 ## Boot profiling
 
@@ -80,37 +91,41 @@ starts the next queued function within the existing code snapshot. The last
 function can take the module beyond the threshold. The profile logs the
 effective budget.
 
-For the separate loader A/B, leave the budget unset in both runs. Set
-`EDEN_SCARLETNX_INPROCESS_LOADER=1` only for the treatment. On Linux x86-64,
-newly linked incremental modules can bypass `dlopen`. The loader accepts only
-internal linker metadata, and it uses anonymous mappings finalized as R, RX
-and RW without an executable/writable alias. It does not load cached files.
-Opted-in incremental loads require a verified host personality without
-`READ_IMPLIES_EXEC`, even on a cache hit. With that policy verified, cache
-hits still use `dlopen`. A fresh rejection fails compilation without
-retrying the image or writing it to the cache. Both loader paths accept the
-descriptor before saving a linked module.
+For the separate loader A/B, leave the budget unset in both runs. On Linux
+x86-64 the in-process loader is used by default when the host personality is
+safe; set `EDEN_SCARLETNX_INPROCESS_LOADER=0` to force `dlopen` and `=1` to
+require the in-process path. Newly linked incremental modules can then bypass
+`dlopen`. The loader accepts only internal linker metadata, and it uses
+anonymous mappings finalized as R, RX and RW without an executable/writable
+alias. It does not load cached files, and without disk-backed RX fresh modules it
+links are not written to the persistent module cache. Incremental loads require a verified host
+personality without `READ_IMPLIES_EXEC`, even on a cache hit. With that policy
+verified, cache hits still use `dlopen`. A fresh rejection fails compilation
+without retrying the image or writing it to the cache. Both loader paths accept
+the descriptor before saving a linked module.
 Anonymous executable pages are not registered with the dynamic loader and
 may change RSS and swap behavior; measure both alongside boot time.
-When this loader is enabled, fresh native modules link only the runtime
-helpers and data they reference, including dependencies between helpers.
+On Linux x86-64, fresh incremental native modules link only the runtime
+helpers and data they reference, including dependencies between helpers, with either loader.
 Set `EDEN_SCARLETNX_PRUNE_HELPERS=0` to compare against full helper copies.
 The in-memory native object cache is disabled: published modules already hold
-executable copies, and linked modules can still be looked up on disk. Set
-`EDEN_SCARLETNX_UNIT_CACHE=1` to restore ScarletNX's upstream object cache
-for comparison. `EDEN_SCARLETNX_PROFILE=1` reports its retained bytes and hits.
+executable copies, and the `dlopen` loader or disk-backed RX can still look
+linked modules up on disk. Set `EDEN_SCARLETNX_UNIT_CACHE=1` to restore
+ScarletNX's upstream object cache for comparison. `EDEN_SCARLETNX_PROFILE=1`
+reports its retained bytes and hits.
 
-Before the first NVN HLE call, each core can remember 256 positive module lookups.
-This cache starts enabled on Windows and disabled on Linux. The existing
+Each core can remember 256 positive module lookups in its local cache.
+This cache starts enabled on Linux and Windows. The existing
 `EDEN_SCARLETNX_DISPATCH_CACHE` override controls that initial state.
 
-On the first NVN HLE call, each core automatically expands its local cache and
-uses the process-wide table for calls between application code and SDK thunks.
-The table covers the range from the process entry point through the thunk code,
-up to 128 MiB of guest addresses. Code outside that range continues through
-the library's module tables. Invalidation clears the affected lookup windows
-before retiring modules. Per-core hits reload the module slot and check the
-generation to detect concurrent invalidation.
+Every 64-bit process gets a process-wide dispatch table over its code image
+when that image is at most 128 MiB. The slots are zeroed lazily. Code outside
+the covered range continues through the library's module tables. If the code
+image is too large or the table cannot be allocated, NVN HLE games can still
+use a table over the entry point through the NVN thunk code once NVN HLE starts.
+Invalidation clears the affected lookup windows before retiring modules.
+Per-core hits reload the module slot and check the generation to detect
+concurrent invalidation.
 
 For the RX backing A/B, enable in-process loading and
 leave the budget unset in both runs. Set `EDEN_SCARLETNX_FILE_RX=1` only for
@@ -134,7 +149,8 @@ compile rather than retrying or caching the image.
   includes acquiring the module-table lock. `library` covers the full library
   call. `resolve_other` accounts for the rest, including cleanup. The totals
   sum host wall time across calls and cores, **not** elapsed boot time. In
-  particular, `compile_lock_wait` on one core can overlap `library` on another.
+  particular, `compile_lock_wait` (waiting for a code-window compile lock or a free
+  recompiler instance) on one core can overlap `library` on another.
 - A `cache_lookup` success means a linked module was accepted, not just that
   its file existed. Lookup includes hashing, `cache_read`, and any
   `cache_image_load`. Both `cache_image_load` and `image_load` (new modules)

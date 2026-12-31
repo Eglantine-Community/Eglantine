@@ -14,9 +14,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "video_core/renderer_vulkan/nvn/nvn_draw_plan.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse_layout.h"
+#include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/surface.h"
 #include "video_core/textures/decoders.h"
 
@@ -30,6 +32,7 @@ constexpr s32 NVN_FORMAT_RGBA8 = 0x25;
 constexpr s32 NVN_FORMAT_BC1 = 0x42;
 constexpr s32 NVN_FORMAT_ASTC_8X8 = 0x80;
 constexpr s32 TARGET_2D = 1;
+constexpr s32 TARGET_3D = 2;
 constexpr s32 TARGET_2D_ARRAY = 4;
 constexpr s32 FLAG_SPARSE = 0x20;
 
@@ -183,6 +186,22 @@ TEST_CASE("nvn sparse: row batching keeps incompatible binds separate", "[nvn][s
     std::vector<VkSparseImageMemoryBind> binds{first, second};
     Nvn::CompactSparseImageBinds(binds, 256, 256);
     CHECK(binds.size() == 2);
+}
+
+TEST_CASE("nvn sparse: page keys of aligned tiles spread over power-of-two buckets",
+          "[nvn][sparse]") {
+    constexpr size_t BUCKETS = 32768;
+    constexpr u64 TILES = 7168;
+    constexpr u64 SLOTS = 4;
+    std::vector<u32> load(BUCKETS);
+    for (u64 tile = 0; tile < TILES; ++tile) {
+        for (u64 slot = 0; slot < SLOTS; ++slot) {
+            const Nvn::SparseAliasKey key{0x32'0000'0000ULL + tile * Nvn::SPARSE_TILE_BYTES,
+                                     (slot << 32) | (u64{512} << 16) | 512};
+            ++load[Nvn::SparseAliasKeyHash{}(key) & (BUCKETS - 1)];
+        }
+    }
+    CHECK(*std::ranges::max_element(load) <= 16);
 }
 
 TEST_CASE("nvn sparse: a tile is 64 KiB of one block row of GOB columns", "[nvn][sparse]") {
@@ -371,6 +390,45 @@ TEST_CASE("nvn sparse: a tile decodes like the same texels of a whole block-line
     }
 }
 
+TEST_CASE("nvn sparse: an upload steps over the padding at the end of each row", "[nvn][sparse]") {
+    Nvn::Storage s = MakeSparse(NVN_FORMAT_RGBA8, 48, 64, 1, 1, false, PixelFormat::A8B8G8R8_UNORM);
+    s.desc.target = TARGET_3D;
+    s.desc.depth = 16;
+    s.layout = Nvn::ComputeTextureLayout(s.desc);
+    s.type = VK_IMAGE_TYPE_3D;
+    s.extent.depth = 16;
+    REQUIRE(Nvn::TextureLevelGobs(s.desc, 0) == 4);
+    CHECK(Nvn::TextureLevelStrideAlignment(s.desc, 0) == 5);
+
+    const std::vector<u8> texels = Noise(64 * 64 * 16 * 4, 11);
+    std::vector<u8> guest(static_cast<size_t>(s.layout.size));
+    u32 tile_h = 0;
+    u32 tile_d = 0;
+    Nvn::TextureLevelTiles(s.desc, 0, tile_h, tile_d);
+    Tegra::Texture::SwizzleTexture(guest, texels, 4, 64, 64, 16, tile_h, tile_d, 0, true);
+
+    const Nvn::UploadPlan plan = Nvn::PlanStorageUpload(s, guest.size());
+    REQUIRE(plan.unsupported == nullptr);
+    REQUIRE(plan.staging_size == 48 * 64 * 16 * 4);
+    std::vector<u8> staging(static_cast<size_t>(plan.staging_size));
+    Nvn::FillStorageUpload(s, plan, guest.data(), guest.size(), staging.data());
+    for (u32 row = 0; row < 64 * 16; ++row) {
+        REQUIRE(std::memcmp(staging.data() + row * 48 * 4, texels.data() + row * 64 * 4, 48 * 4) ==
+                0);
+    }
+
+    s.desc.flags = 0;
+    CHECK(Nvn::TextureLevelStrideAlignment(s.desc, 0) == 0);
+}
+
+TEST_CASE("nvn range checks do not wrap at the end of the address space", "[nvn]") {
+    CHECK(Nvn::RangeContains(0x1000, 8, 0x1004, 4));
+    CHECK_FALSE(Nvn::RangeContains(0x1000, 8, 0x1005, 4));
+    CHECK_FALSE(Nvn::RangeContains(0x1000, 8, 0xfff, 4));
+    CHECK_FALSE(Nvn::RangeContains(0x1000, 2, 0x1000, 4));
+    CHECK_FALSE(Nvn::RangeContains(0x1000, 8, ~u64{0} - 1, 4));
+}
+
 TEST_CASE("nvn sparse: transcoded formats stage decoded texels", "[nvn][sparse]") {
     Nvn::Storage s = MakeSparse(NVN_FORMAT_ASTC_8X8, 4096, 4096, 1, 1, true,
                                 PixelFormat::ASTC_2D_8X8_UNORM);
@@ -413,6 +471,28 @@ TEST_CASE("nvn sparse: a remap marks the tiles of its range, not the storage", "
     CHECK(backing->MappedTiles() == 2);
 
     CHECK(backing->NextVerifyTile() == ~0u);
+}
+
+TEST_CASE("nvn sparse: a mapped tile without memory is reported", "[nvn][sparse]") {
+    using Backing = Nvn::SparseBacking;
+    constexpr u8 bound = Backing::Mapped | Backing::Bound;
+    constexpr u8 starved = Backing::Mapped | Backing::Dirty | Backing::Queued;
+    constexpr u8 retired = Backing::Bound | Backing::Queued;
+    const std::array<u8, 3> complete{bound, 0, retired};
+    const std::array<u8, 3> incomplete{bound, starved, 0};
+    CHECK(Backing::MappedTilesBound(complete));
+    CHECK_FALSE(Backing::MappedTilesBound(incomplete));
+}
+
+TEST_CASE("nvn sparse: a few lost tiles leave a map usable", "[nvn][sparse]") {
+    using Holdings = Nvn::SparseBacking::GpuHoldings;
+    CHECK_FALSE(Holdings{}.Usable());
+    CHECK_FALSE(Holdings{}.All());
+    CHECK(Holdings{.mapped = 208, .held = 208}.All());
+    CHECK(Holdings{.mapped = 208, .held = 200}.Usable());
+    CHECK_FALSE(Holdings{.mapped = 208, .held = 200}.All());
+    CHECK_FALSE(Holdings{.mapped = 208, .held = 181}.Usable());
+    CHECK_FALSE(Holdings{.mapped = 208, .held = 0}.Usable());
 }
 
 TEST_CASE("nvn sparse: CPU writes mark only the mapped tiles they touch", "[nvn][sparse]") {

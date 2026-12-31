@@ -11,6 +11,7 @@
 
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_streamline_dlss.h"
 #include "video_core/vulkan_common/streamline.h"
@@ -27,7 +28,7 @@ constexpr VkImageUsageFlags OUTPUT_USAGE = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE
                                            VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
 int EnvInt(const char* name, int fallback) {
-    const char* const value = std::getenv(name);
+    const char* const value = Common::Switch::Find(name);
     return value ? std::atoi(value) : fallback;
 }
 
@@ -64,7 +65,7 @@ sl::DLSSMode ConfiguredMode(VkExtent2D render, VkExtent2D upscale) {
 }
 
 sl::DLSSPreset Preset() {
-    const char* const value = std::getenv("EDEN_NX2_DLSS_PRESET");
+    const char* const value = Common::Switch::Get("EDEN_NX2_DLSS_PRESET");
     if (value && value[0] >= 'J' && value[0] <= 'M') {
         return static_cast<sl::DLSSPreset>(static_cast<u32>(sl::DLSSPreset::ePresetJ) +
                                            static_cast<u32>(value[0] - 'J'));
@@ -326,7 +327,8 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         };
         if (options_changed) {
             const auto set = reinterpret_cast<PFun_slDLSSSetOptions*>(set_options);
-            if (const sl::Result result = set(viewport, options); result != sl::Result::eOk) {
+            if (const sl::Result result = set(viewport, options);
+                result != sl::Result::eOk && result != sl::Result::eWarnOutOfVRAM) {
                 if (!failed.exchange(true)) {
                     LOG_ERROR(Render_Vulkan,
                               "Streamline rejected the DLSS options (result {}); using FSR 3.1",
@@ -414,7 +416,8 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         const sl::Result result =
             api.evaluate_feature(sl::kFeatureDLSS, *frame, inputs, std::size(inputs),
                                  reinterpret_cast<sl::CommandBuffer*>(*cmdbuf));
-        if (result != sl::Result::eOk && !failed.exchange(true)) {
+        if (result != sl::Result::eOk && result != sl::Result::eWarnOutOfVRAM &&
+            !failed.exchange(true)) {
             LOG_ERROR(Render_Vulkan, "NVIDIA DLSS evaluation failed (Streamline result {}); "
                                      "using FSR 3.1 from now on",
                       static_cast<int>(result));
@@ -437,7 +440,7 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, output_written, {},
                                to_general);
-        if (result != sl::Result::eOk) {
+        if (result != sl::Result::eOk && result != sl::Result::eWarnOutOfVRAM) {
             clear_output();
         }
     });

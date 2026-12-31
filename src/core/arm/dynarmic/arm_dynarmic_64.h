@@ -10,6 +10,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include "common/container/unordered_map.h"
 
@@ -68,6 +69,8 @@ public:
 
     Dynarmic::CodePage cached_code_page;
     u64 last_code_addr = u64(-1);
+    u64 cached_code_generation{};
+    std::atomic<u64> code_generation{};
     ArmDynarmic64& m_parent;
     Core::Memory::Memory& m_memory;
     u64 m_tpidrro_el0{};
@@ -84,7 +87,7 @@ class ArmDynarmic64 final : public ArmInterface {
 public:
     ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProcess* process,
                   DynarmicExclusiveMonitor& exclusive_monitor, std::size_t core_index,
-                  std::shared_ptr<JitBlockJournal> journal = {});
+                  std::shared_ptr<JitBlockJournal> journal);
     ~ArmDynarmic64() override;
 
     [[nodiscard]] bool IsInitialized() const { return m_jit.has_value(); }
@@ -110,6 +113,7 @@ public:
     void InvalidateCacheRange(u64 addr, std::size_t size) override;
     void RequestStallHalt() override;
     bool CompileAhead() override;
+    void HelpWhileStalled();
 
 protected:
     const Kernel::DebugWatchpoint* HaltedWatchpoint() const override;
@@ -126,6 +130,7 @@ private:
     std::optional<DynarmicCallbacks64> m_cb{};
     std::size_t m_core_index{};
     StallGate* m_gate{};
+    std::chrono::steady_clock::time_point m_compile_start{};
     std::shared_ptr<JitBlockJournal> m_journal;
     std::size_t m_journal_cursor{};
 
@@ -136,6 +141,7 @@ private:
 #if defined(ARCHITECTURE_x86_64)
     [[nodiscard]] bool TryScalarSvc(u32 svc);
     Kernel::KThread* m_scalar_thread{};
+    u32 m_host_mxcsr{};
 #endif
 
     const Kernel::DebugWatchpoint* m_halted_watchpoint{};

@@ -10,10 +10,12 @@
 #include <bitset>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <memory>
 #include <set>
+#include <unordered_set>
 #include <span>
 #include <string_view>
 #include <string>
@@ -23,13 +25,21 @@
 
 #include "common/container/unordered_map.h"
 #include "shader_recompiler/bindless_table.h"
+#include "video_core/renderer_vulkan/nvn/nvn_absent_shapes.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_backlog.h"
+#include "video_core/renderer_vulkan/nvn/nvn_camera_motion.h"
 #include "video_core/renderer_vulkan/nvn/nvn_barrier_track.h"
+#include "video_core/renderer_vulkan/nvn/nvn_binding_repeats.h"
+#include "video_core/renderer_vulkan/nvn/nvn_image_check_repeats.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
+#include "video_core/nvn/shader/nvn_handle_program.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_plan.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_diag_textures.h"
+#include "video_core/renderer_vulkan/nvn/nvn_handle_storage_memo.h"
+#include "video_core/renderer_vulkan/nvn/nvn_image_set_memo.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pass_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
@@ -61,7 +71,29 @@ struct StageBindings {
     std::array<u64, 128> separate_texture{};
     std::array<u64, 128> separate_sampler{};
     std::array<u64, 32> image{};
+    std::array<u64, 32> acceleration{};
     u64 program_serial{};
+};
+
+struct TextureSlot {
+    u32 id{~0u};
+    TextureInfo info{};
+    u64 snapshot{};
+    std::shared_ptr<Texture> texture;
+
+    [[nodiscard]] bool Serves(u32 requested, u64 generation, const VC::IdSnapshot& ids,
+                              u64& missing_serial, bool slots_known_live = false) {
+        const bool live = requested == id && texture && (slots_known_live || texture->live);
+        if (live && snapshot == generation) {
+            return true;
+        }
+        missing_serial = requested < ids.size() ? ids[requested] : 0;
+        if (live && missing_serial != 0 && texture->serial == missing_serial) {
+            snapshot = generation;
+            return true;
+        }
+        return false;
+    }
 };
 
 struct TargetBinding {
@@ -70,6 +102,48 @@ struct TargetBinding {
     std::shared_ptr<Texture> texture;
     bool alias{false};
     std::shared_ptr<Texture> native;
+};
+
+class TargetStorages {
+public:
+    void Reset(const std::array<TargetBinding, MAX_COLOR_TARGETS>& colors, u32 color_count,
+               const TargetBinding& depth) noexcept {
+        candidates = 0;
+        count = 0;
+        for (const TargetBinding& color : std::span{colors}.first(color_count)) {
+            Add(color);
+        }
+        Add(depth);
+    }
+
+    [[nodiscard]] bool Contains(const Storage* storage) const noexcept {
+        return (candidates & Bit(storage)) != 0 &&
+               std::ranges::contains(std::span{entries}.first(count), storage);
+    }
+
+private:
+    [[nodiscard]] static u64 Bit(const Storage* storage) noexcept {
+        const auto address = reinterpret_cast<std::uintptr_t>(storage);
+        return u64{1} << (((address >> 6) ^ (address >> 13)) & 63);
+    }
+
+    void Add(const TargetBinding& target) noexcept {
+        if (target.texture) {
+            const Storage* const storage = target.texture->storage.get();
+            entries[count++] = storage;
+            candidates |= Bit(storage);
+        }
+    }
+
+    std::array<const Storage*, MAX_COLOR_TARGETS + 1> entries{};
+    u64 candidates{};
+    size_t count{};
+};
+
+enum class SplitMirror : u8 {
+    Current,
+    Stale,
+    Unfit,
 };
 
 struct MirrorUploadSpan {
@@ -84,6 +158,8 @@ struct DebugBufferCopy {
     u64 size{};
     size_t index{};
 };
+
+struct BufferRef;
 
 class DrawHost {
 public:
@@ -131,7 +207,7 @@ public:
     virtual bool HostPrepareScaledTarget(Storage& native) = 0;
     virtual void HostMakeNativeCurrent(Storage& storage) = 0;
     virtual bool HostResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
-                                      std::string_view op) = 0;
+                                      std::string_view op, BufferRef* input = nullptr) = 0;
     [[nodiscard]] virtual bool HostHasLinearWritebacks() const {
         return true;
     }
@@ -140,6 +216,15 @@ public:
         for (const MirrorUploadSpan& range : ranges) {
             HostUploadRange(*range.pool, range.offset, range.size);
         }
+    }
+    virtual SplitMirror HostSplitMirror(Pool& pool, u64 offset, u64 size) {
+        static_cast<void>(pool);
+        static_cast<void>(offset);
+        static_cast<void>(size);
+        return SplitMirror::Unfit;
+    }
+    virtual void HostKeepSplitMirrors(std::span<const MirrorUploadSpan> ranges) {
+        static_cast<void>(ranges);
     }
     virtual bool HostMirrorNeedsUpload(Pool& pool, u64 offset, u64 size) = 0;
     virtual bool HostMirrorHasPendingGpuWrites(Pool& pool, u64 offset, u64 size) {
@@ -187,6 +272,9 @@ public:
     virtual void HostMarkReportsOrdered() {}
     virtual void HostResolveCounterBatch() {}
     [[nodiscard]] virtual std::span<const u64> HostRecordsAhead() {
+        return {};
+    }
+    [[nodiscard]] virtual PassSegmentCursor HostPassSegments() {
         return {};
     }
     [[nodiscard]] virtual std::span<const std::vector<u64>> HostFollowingLists() {
@@ -240,8 +328,37 @@ struct BufferRef {
     bool direct_imported{};
 };
 
+[[nodiscard]] inline bool RebaseInPool(const BufferRef& known, u64 address, u64 size,
+                                       BufferRef& out) {
+    Pool* const pool = known.pool;
+    if (pool == nullptr || known.direct_imported || size == 0 ||
+        pool->backing != Pool::Backing::Imported || pool->upload_pending ||
+        pool->pending.load(std::memory_order_acquire) || address < pool->address) {
+        return false;
+    }
+    const u64 offset = address - pool->address;
+    if (offset >= pool->size || size > pool->size - offset || pool->Handle() != known.buffer) {
+        return false;
+    }
+    out = {.buffer = known.buffer,
+           .offset = offset,
+           .range = size,
+           .pool = pool,
+           .pool_offset = offset};
+    return true;
+}
+
+struct MeshDraw {
+    u32 groups{};
+    BufferRef arguments;
+    BufferRef count;
+    u32 draw_index{};
+};
+
 struct PreparedDraw {
     GraphicsPipeline* pipeline{};
+    BufferRef mesh_draw_args;
+    u32 mesh_vertex_count{};
     u32 host_topology{};
     bool quad_list{};
     bool quad_strip{};
@@ -266,7 +383,8 @@ public:
     DrawContext(Context::Impl& impl, u32 queue);
     ~DrawContext();
 
-    void BeginSubmission(DrawHost& host, const VC::Submission& submission);
+    void BeginSubmission(DrawHost& host, const VC::Submission& submission,
+                         const PassSegments* scan = nullptr);
     void EndSubmission();
 
     void OnSegmentBegin(bool keep_shadows = false);
@@ -286,6 +404,12 @@ public:
         return pass_open;
     }
     void DebugEndFrame();
+    [[nodiscard]] static constexpr bool IsDraw(VC::Op op) noexcept {
+        return IsDrawRecord(op);
+    }
+    void NoteRecord(VC::Op op) noexcept {
+        replayed_draws += IsDraw(op) ? 1 : 0;
+    }
     [[nodiscard]] static constexpr bool OpKeepsPass(VC::Op op) noexcept {
         using VC::Op;
         switch (op) {
@@ -309,11 +433,11 @@ public:
         }
         const u16 value = static_cast<u16>(op);
         return value >= static_cast<u16>(Op::SetRenderTargets) &&
-               value <= static_cast<u16>(Op::SetPatchSize);
+               value <= static_cast<u16>(Op::BindAccelerationStructures);
     }
 
     bool PrepareDraw(u32 mode, u32 element_count, const IndexRange* index, PreparedDraw& out,
-                     HostIndex& host_index);
+                     HostIndex& host_index, const MeshDraw* mesh_draw = nullptr);
 
     bool BindDescriptors(PipelineBase& pipeline, VkPipelineBindPoint bind_point);
 
@@ -337,11 +461,12 @@ public:
     [[nodiscard]] std::unique_ptr<TextureOracle> FreezeOracle(
         u32 stage_mask, const VC::ComputeHandleTables* compute, TextureSource source) const;
 
+    bool AllocGatheredInput(u64 address, u64 size, BufferRef& result);
     [[nodiscard]] BufferRef AllocArena(u64 size, u64 alignment, u8** pointer);
     [[nodiscard]] BufferRef TryCopyMirrorRangeToArena(Pool& pool, u64 pool_offset, u64 address,
                                                       u64 size, u64 alignment);
 
-    enum class ShadowPolicy { Flush, Defer, Ignore };
+    enum class ShadowPolicy { Flush, Defer, Ignore, DrawInput };
     bool ResolveBuffer(u64 address, u64 size, bool write, BufferRef& out,
                        ShadowPolicy policy = ShadowPolicy::Flush);
 
@@ -372,6 +497,18 @@ public:
     [[nodiscard]] bool HasOverlappingShadow(const Pool& pool, u64 begin, u64 end) const noexcept;
 
     [[nodiscard]] std::optional<u32> ReadUniformWord(u32 stage, u32 slot, u32 byte_offset) const;
+    struct UniformBlock {
+        u32 stage{~u32{0}};
+        u32 slot{~u32{0}};
+        const u8* bytes{};
+    };
+    [[nodiscard]] const u8* UniformBlockBytes(u32 stage, u32 slot) const;
+    [[nodiscard]] std::optional<u32> ReadBlockWord(UniformBlock& block, u32 stage,
+                                                   const VC::HandleRef& ref) const;
+    [[nodiscard]] bool UsesPushConstantBank(u32 stage, u32 slot) const;
+    [[nodiscard]] std::optional<u32> ReadGuestWord(u64 address) const;
+    [[nodiscard]] u64 ReadRawPointer(const PipelineBase& pipe,
+                                     const VC::RawPointerSource& source) const;
 
     [[nodiscard]] Context::Impl& GetImpl() {
         return impl;
@@ -389,12 +526,18 @@ public:
     u64 peek_chase_address{0};
 
 private:
+    friend struct DrawContextTest;
+
     struct InlineUpdate {
         u64 address{};
         u64 size{};
         const u8* data{};
         VkBuffer buffer{};
         u64 buffer_offset{};
+
+        [[nodiscard]] const u8* Find(u64 at, u64 bytes) const noexcept {
+            return RangeContains(address, size, at, bytes) ? data + (at - address) : nullptr;
+        }
     };
     struct InlineUniformCopy {
         u64 address{};
@@ -422,6 +565,8 @@ private:
     void BindVertexBuffers(const VC::RecordHeader* header);
     void BindBuffers(const VC::RecordHeader* header, bool uniform);
     void BindHandles(const VC::RecordHeader* header, VC::Op op);
+    void BindAccelerationStructures(const VC::RecordHeader* header);
+    [[nodiscard]] u64 AccelerationGeneration() const noexcept;
     void PushConstantsOp(const VC::RecordHeader* header);
     void UpdateUniformBuffer(const VC::RecordHeader* header);
     void Draw(const VC::DrawPayload& p);
@@ -434,6 +579,11 @@ private:
     void DrawIndexed(const VC::DrawIndexedPayload& p);
     void DrawMeshTasks(const VC::DrawMeshTasksPayload& p);
     void DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p);
+    void DrawEmulatedMesh(const PreparedDraw& prepared);
+    bool PrepareEmulatedMesh(GraphicsPipeline& graphics, DrawPlan& plan, const MeshDraw& draw,
+                             PreparedDraw& prepared);
+    std::shared_ptr<ShadowChunk> mesh_scratch;
+    const ShadowChunk* mesh_scratch_kept{};
     void SetProgram(const VC::BindProgramPayload& p);
 
     struct Shadow {
@@ -446,6 +596,8 @@ private:
         VkBuffer snapshot{};
         u64 snapshot_offset{};
         bool snapshot_pending{false};
+        VkBuffer home{};
+        u64 home_offset{};
     };
     static constexpr size_t MAX_LIVE_SHADOWS = 128;
     struct ShadowDecision {
@@ -461,7 +613,7 @@ private:
                                        const DrawPlan::RangeUse& candidate) const;
     bool AllocShadow(u64 size, u64 begin, VkBuffer& buffer, u64& offset);
     bool CreateShadow(DrawPlan& plan, const DrawPlan::RangeUse& use);
-    void FlushShadow(size_t index, std::atomic<u64> DrawCounters::*cause);
+    void FlushShadow(size_t index, ReplayCounter DrawCounters::*cause);
     struct ShadowCopyBatch {
         explicit ShadowCopyBatch(DrawContext& context_) : context{context_} {
             ++context.shadow_batch_depth;
@@ -484,7 +636,9 @@ private:
     void ApplyMirrors(DrawPlan& plan, bool allow_create);
     void RecordMirrorCopies(bool before_vertex_input = false);
     void PrefetchMirrors();
-    void WriteBackMirrorEntries(std::span<const Shadow> entries, std::atomic<u64> DrawCounters::*cause);
+    void RecordShadowSnapshots();
+    [[nodiscard]] bool MirrorSnapshot(u64 begin, u64 size, Shadow& entry);
+    void WriteBackMirrorEntries(std::span<const Shadow> entries, ReplayCounter DrawCounters::*cause);
     std::vector<Shadow> shadows;
     static constexpr u8 NO_SHADOW = MAX_LIVE_SHADOWS;
     struct ShadowBucket {
@@ -521,6 +675,10 @@ private:
 
     void Dispatch(const VC::DispatchPayload& p);
     void PrefetchBoundCompute(u64 skip_hash);
+    [[nodiscard]] bool PrefetchMovieProgram(u64 hash, const VC::ProgramDesc& program,
+                                            const VC::NvnControl& control);
+    void PrepareDeferredMemory();
+    void TimeMovieNetwork(bool end);
 
     struct UpscaleImage {
         Texture* texture{};
@@ -537,6 +695,7 @@ private:
         VideoCore::Upscaler::Rect output_rect;
         UpscaleImage depth;
         UpscaleImage motion_vectors;
+        std::shared_ptr<CameraMotionPass::Target> camera_motion;
         UpscaleImage bias;
         UpscaleImage exposure;
         bool host_inputs{};
@@ -551,7 +710,6 @@ private:
         u32 motion_width{};
         u32 motion_height{};
         bool game_dlss{};
-        bool prefer_dlss{};
         bool prefer_bilinear{};
         u32 viewport{};
         u32 game_method{};
@@ -561,11 +719,13 @@ private:
     bool UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
                         const VideoCore::Upscaler::Rect& output_rect, u32 output_id,
                         bool decodes_srgb);
+    [[nodiscard]] bool WantsCameraMotion() const;
+    bool PrepareCameraMotion(UpscaleJob& job, bool scaled, std::shared_ptr<Texture>& depth);
     bool UpscaleMovieNetwork(Texture& input, Texture& output);
     [[nodiscard]] VideoCore::Upscaler::Backend SelectedUpscaleBackend(
         Settings::Upscaler requested) const;
     [[nodiscard]] bool NetworkReplacementWanted() const;
-    void NoteComputeChain();
+    void NoteComputeChain(const VC::DescriptorLayout& layout);
     [[nodiscard]] bool ComputeProgramUsesTensorMath(u64 hash, const std::vector<u8>& code,
                                                     u32 instruction_bytes);
     [[nodiscard]] bool ComputeProgramDecodesSrgb(u64 hash, const std::vector<u8>& code,
@@ -579,7 +739,8 @@ private:
     bool EvaluateFsr3(const UpscaleJob& job,
                       const VideoCore::Upscaler::Rect* input_rect_override = nullptr);
     bool UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr);
-    bool UpscaleDecodeSrgb(const UpscaleJob& job, VkImageView source_view,
+    bool WriteTemporalOutput(const UpscaleJob& job, VkImage image, VkImageView view);
+    bool UpscaleColourPass(const UpscaleJob& job, VkImageView source_view,
                            const VideoCore::Upscaler::Rect& source_rect,
                            VkExtent2D source_extent);
     void FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out) const;
@@ -592,10 +753,13 @@ private:
         VkFormat format;
     };
     bool ShapeOf(const TargetBinding& target, bool is_depth, AttachmentShape& out);
-    [[nodiscard]] bool IsBoundTarget(const Storage* storage) const;
+    [[nodiscard]] bool IsBoundTarget(const Storage* storage) const noexcept {
+        return target_storages.Contains(storage);
+    }
     [[nodiscard]] bool TargetOverlapsView(const Storage& storage, const ViewKey& key) const;
     void RecordFeedbackCopies(DrawPlan& plan);
     void PruneFreshFeedback(DrawPlan& plan);
+    void PruneUnchangedFeedback(DrawPlan& plan);
     void FlushInlineUpdates();
 
     [[nodiscard]] std::optional<VkDescriptorBufferInfo> SnapshotUniform(size_t index, u64 address,
@@ -612,6 +776,7 @@ private:
     [[nodiscard]] RenderPassKey MakePassKey() const;
     [[nodiscard]] std::optional<RenderPassKey> LookaheadPassKey(
         const VC::RecordHeader* header) const;
+    [[nodiscard]] std::pair<u32, u32> LookaheadDepthExtent(const VC::RecordHeader* header) const;
     [[nodiscard]] bool TargetsUsable() const;
     [[nodiscard]] bool NamesNoTarget() const;
     [[nodiscard]] std::string DescribeUnusableTargets() const;
@@ -619,16 +784,71 @@ private:
     struct PipelineLookahead {
         u64 skip_key;
         RenderPassKey targets;
+        bool finds_shapes{};
+        bool draw_waits{};
+        PipelineBatch* batch{};
+        u64 urgency{1};
     };
     std::shared_ptr<GraphicsPipeline> ResolvePipeline(u32 mode, u32 element_count,
                                                       bool& awaiting_async,
-                                                      const PipelineLookahead* lookahead = nullptr);
+                                                      PipelineLookahead* lookahead = nullptr);
+    [[nodiscard]] TargetUse CurrentTargetUse() const;
+    [[nodiscard]] bool DrawsKnownView() const;
+    [[nodiscard]] u64 CurrentShapeKey() const;
+    [[nodiscard]] bool BoundProgramsStoreGlobalMemory() const;
+    [[nodiscard]] bool LeavesOutDepthPass();
+    [[nodiscard]] u64 ShadedDrawId(const RenderPassKey& targets, u32 mode) const;
+    void FindAbsentShapes();
+    [[nodiscard]] u32 CountDraws() const;
+    [[nodiscard]] u32 MostDraws() const;
+    void HoldSceneStart(u64 frame, const PassSegments* scan);
+    void ReportBacklog(u64 frame);
+    void NoteShapeScan(std::chrono::nanoseconds elapsed);
+    void NoteSkippedTarget(u64 frame);
+    void CheckSkippedTargets(u64 frame);
     void PrefetchUpcomingGraphics(u32 current_mode, u64 current_key, u64 skip_compute_hash = 0,
                                   size_t new_programs = 0);
+    [[nodiscard]] VkViewport HostViewport(u32 index) const;
+    [[nodiscard]] u32 DepthMode() const;
+    void NoteCameraMotion(u32 mode);
     void ApplyDynamicState(const GraphicsPipeline& pipeline);
 
-    bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics);
+    bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics,
+                          size_t mesh_buffers = 0);
     bool PrepareOutsidePass(DrawPlan& plan);
+    struct DescriptorStamp {
+        const GraphicsPipeline* pipeline{};
+        u64 submission_seq{};
+        u64 flight_seq{};
+        u64 uniform_gen{};
+        std::array<u64, BIND_STAGES> storage_gen{};
+        std::array<u64, BIND_STAGES> handle_gen{};
+        u64 push_gen{};
+        u32 texture_pool_base{};
+        u32 sampler_pool_base{};
+        u32 alpha_ref_bits{};
+        u64 textures{};
+        u64 samplers{};
+        u64 pool_gen{};
+        u64 mapping_gen{};
+        u64 alias_gen{};
+        u64 snapshot_epoch{};
+        size_t snapshot_ranges{};
+        u64 shadow_revision{};
+        size_t inline_updates{};
+        bool operator==(const DescriptorStamp&) const = default;
+    };
+    [[nodiscard]] DescriptorStamp CurrentDescriptorStamp(const GraphicsPipeline& pipeline) const;
+    [[nodiscard]] bool MayRepeatDescriptors(const GraphicsPipeline& pipeline) const;
+    [[nodiscard]] bool RepeatsDescriptors(const GraphicsPipeline& pipeline, const DrawPlan& plan);
+    void KeepDescriptors(const GraphicsPipeline& pipeline, const DrawPlan& plan,
+                         size_t descriptor_ranges);
+    [[nodiscard]] bool RepeatedDrawStaysInPass(DrawPlan& plan);
+    [[nodiscard]] static u64 ViewEpochsOf(const DrawPlan& plan);
+    DescriptorStamp kept_descriptors;
+    u64 kept_view_epochs{};
+    size_t kept_ranges{};
+    bool descriptors_kept{false};
     struct BindlessState {
         bool failed{false};
         vk::DescriptorSetLayout layout;
@@ -752,12 +972,8 @@ private:
                                                            u32 element = 0) const;
     [[nodiscard]] BufferBinding ResolveStorageBinding(const VC::DescriptorBinding& binding,
                                                       u32 element) const;
-    struct TextureSlot {
-        u32 id{~0u};
-        TextureInfo info{};
-        u64 serial{};
-        std::shared_ptr<Texture> texture;
-    };
+    mutable HandleStorageMemo<VC::HandleProgramBuffer> handle_storage_memo;
+    u64 texture_snapshot_generation{};
     [[nodiscard]] const TextureSlot& LookupTexture(u32 id) const;
     [[nodiscard]] const std::shared_ptr<Texture>& TextureOfId(u32 id) const;
     mutable std::array<TextureSlot, 4096> texture_slots{};
@@ -781,11 +997,14 @@ private:
 
     std::array<TargetBinding, MAX_COLOR_TARGETS> color_targets{};
     TargetBinding depth_target{};
+    TargetStorages target_storages;
     u32 color_target_count{};
     std::array<VC::ViewportRect, MAX_VIEWPORTS> viewports{};
     std::array<VC::ScissorRect, MAX_VIEWPORTS> scissors{};
     std::array<VC::DepthRange, MAX_VIEWPORTS> depth_ranges{};
+    std::array<f32, 2> viewport_jitter{};
     u32 viewports_set{};
+    u32 viewports_y_negated{};
     u32 scissors_set{};
     std::array<StageBindings, BIND_STAGES> stages{};
     struct CachedBuffer {
@@ -796,7 +1015,10 @@ private:
         u64 address{};
         u64 binding_size{};
         size_t snapshot_index{UniformSnapshotView::npos};
+        u64 snapshot_miss{};
     };
+    [[nodiscard]] bool RebaseSlot(const CachedBuffer& cached, u64 address, u64 size,
+                                  BufferRef& out) const;
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> uniform_cache{};
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> storage_cache{};
     std::array<CachedBuffer, 128> indirect_storage_cache{};
@@ -843,6 +1065,9 @@ private:
     std::array<u32, 3> compute_thread_group{};
     std::shared_ptr<Texture> movie_network_input;
     u32 movie_network_skip{};
+    u32 movie_network_other{};
+    u64 movie_network_unfinished{};
+    u64 memory_prepared_frame{};
 
     struct {
         VkRenderPass pass{};
@@ -904,14 +1129,48 @@ private:
     bool pass_shader_writes{false};
     bool pass_buffer_writes{false};
     PassReadTracker pass_reads;
-    [[nodiscard]] bool WritesOrderedPassReads(const DrawPlan& plan) const;
-    void NotePassReads(const DrawPlan& plan);
+    [[nodiscard]] bool WritesOrderedPassReads(const DrawPlan& plan);
+    void NotePassReads(const DrawPlan& plan, size_t first_range = 0);
+    BindingRepeats binding_repeats;
+    ImageCheckRepeats image_check_repeats;
+    [[nodiscard]] u64 ImageCheckState(const Storage& storage) const;
+    void CompareImageChecks(const DrawPlan& plan);
+    void KeepImageChecks(const DrawPlan& plan);
     void NoteIndirectReads(const BufferRef* args, u64 args_size, const BufferRef* count);
     bool targets_dirty{true};
     bool pipeline_dirty{true};
+    bool submission_scanned{false};
+    DrawShape draw_shape;
+    AbsentShapes absent_shapes;
+    std::unordered_set<u64> shaded_ready;
+    bool finding_shapes{false};
+    PipelineBatch* gathered{};
+    u32 gathered_unknown{};
+    SceneStart scene_start;
+    PipelineBacklog backlog;
+    bool hold_scene_start{false};
+    u32 replayed_draws{};
+    std::optional<u64> uncounted_frame;
+    std::optional<std::chrono::steady_clock::time_point> last_loading;
+    std::chrono::nanoseconds scan_limit{};
+    std::chrono::nanoseconds shape_time{};
+    u64 shape_time_frame{};
+    bool absent_shapes_enabled{false};
+    KeptPictures kept_pictures;
+    struct SkippedTarget {
+        std::weak_ptr<Texture> texture;
+        u64 frame{};
+        u32 draws{};
+    };
+    std::vector<SkippedTarget> skipped_targets;
+    u64 skipped_targets_checked{};
+    std::vector<u32> shape_scan_times;
+    u64 shape_scans_capped{};
+    u64 shape_scans_logged{};
     bool vertex_dirty{true};
     VertexInput vertex_input;
     u32 vertex_input_read{};
+    u64 vertex_input_types{};
     bool vertex_layout_dirty{true};
     bool vertex_input_set{false};
     std::vector<std::string> vertex_issues;
@@ -982,15 +1241,25 @@ private:
     std::vector<StageRun> stage_runs;
     std::vector<VertexStageTask> stage_tasks;
     std::vector<VkBufferCopy> stage_regions;
+    [[nodiscard]] bool VertexMirrorServes(Pool& pool, u64 offset, u64 size, bool collect_writes);
     [[nodiscard]] bool StagedMirrorCurrent(const StagedRange& staged, Pool& pool, u64 offset,
                                            u64 size);
     void StageVertexRanges();
+    struct WantedRange {
+        u64 pool_serial;
+        u64 offset;
+        u64 size;
+    };
+    std::vector<WantedRange> split_wanted;
+    std::vector<MirrorUploadSpan> split_uploads;
+    void KeepSplitVertexRanges();
+    bool SplitVertexServes(BufferRef& ref, u64 size, VtxCov& found);
+    ServedVertexRanges served_vertex;
     void VtxCovNoteScan(std::span<const u64> ahead);
     VtxCov VtxCovServeOrMiss(BufferRef& ref, u64 address, u64 size, bool indirect_index,
                              const DrawPlan& plan, VtxCov found);
     std::vector<PassBoundState::WriteSig> scratch_write_sigs;
     u32 feedback_logged{0};
-    std::vector<PassBoundState::ImageSig> scratch_image_sigs;
     std::shared_ptr<GraphicsPipeline> pipeline;
     [[nodiscard]] const DescriptorView& ViewOf(Texture& texture, const Storage& s,
                                                 Shader::TextureType type, bool is_image);
@@ -1004,6 +1273,7 @@ private:
     std::array<SamplerSlot, 256> sampler_slots{};
     [[nodiscard]] VkSampler SamplerOf(u32 id, u64 serial, bool boosted);
     struct PipelineMemo {
+        ShortPipelineKey key{};
         std::array<u64, GRAPHICS_STAGE_COUNT> programs{};
         GraphicsFixedState state{};
         RenderPassKey targets{};
@@ -1040,6 +1310,7 @@ private:
     std::array<ComputeMemo, 16> compute_memo;
     u64 bank_clock{0};
     u64 compute_uniform_gen{0};
+    u64 graphics_uniform_gen{0};
     std::array<u64, BIND_STAGES> storage_gen{};
     std::array<u64, BIND_STAGES> handle_gen{};
     std::array<u64, 2> push_gen{};
@@ -1059,6 +1330,7 @@ private:
         u64 f{};
         u64 g{};
         u64 h{};
+        u32 i{};
         BufferRef ref;
     };
     std::array<BankCache, BIND_STAGES> driver_banks;
@@ -1074,6 +1346,7 @@ private:
         const void* raw_device{};
         u64 coverage_ring{};
         u64 alias_gen{};
+        u64 acceleration_gen{};
         std::array<u32, 3> groups{};
         VC::ComputeDriverLayout layout{};
         BufferRef ref;
@@ -1094,16 +1367,7 @@ private:
                                                             bool is_image, bool written);
     std::shared_ptr<vk::DescriptorPool> set_pool;
     u32 set_pool_used{};
-    struct DescSetSlot {
-        u64 seq{~u64{0}};
-        u64 hash{};
-        VkDescriptorSetLayout set_layout{VK_NULL_HANDLE};
-        VkDescriptorSet set{VK_NULL_HANDLE};
-        std::vector<PassBoundState::WriteSig> writes;
-        std::vector<VkDescriptorBufferInfo> buffers;
-        std::vector<PassBoundState::ImageSig> images;
-    };
-    std::vector<DescSetSlot> desc_set_cache;
+    DescriptorSetCache desc_set_cache;
     const GraphicsPipeline* last_kept{nullptr};
     const ComputePipeline* last_compute_kept{nullptr};
     u64 raw_noted_seq{~u64{0}};
@@ -1114,6 +1378,13 @@ private:
     std::vector<VkWriteDescriptorSet> scratch_writes;
     std::vector<VkDescriptorBufferInfo> scratch_buffers;
     std::vector<VkDescriptorImageInfo> scratch_images;
+    std::vector<ImageSetWord> image_words;
+    ImageSetMemo image_sets;
+    HandleTableMemo handle_tables;
+    [[nodiscard]] std::optional<std::span<const HandleTableMemo::Entry>> FilledTableEntries(
+        const VC::DescriptorBinding& binding);
+    [[nodiscard]] ImageSetStamp CurrentImageSetStamp() const;
+    [[nodiscard]] bool ReadImageSet(const VC::DescriptorLayout& layout);
     std::vector<VkBufferView> scratch_views;
     std::vector<std::byte> scratch_template_data;
     std::vector<MirrorUploadSpan> mirror_upload_scratch;
@@ -1148,6 +1419,9 @@ private:
     std::vector<std::pair<BufferRef, u64>> uniform_texel_reads;
     std::vector<std::pair<u64, u64>> storage_texel_written;
     std::map<u64, u64> gpu_write_ranges;
+    static constexpr size_t RECENT_GPU_WRITES = 4096;
+    std::array<std::pair<u64, u64>, RECENT_GPU_WRITES> recent_gpu_writes{};
+    WrittenWords written_words;
     u64 storage_texel_views_seq{~u64{0}};
     [[nodiscard]] VkBufferView PoolTexelBufferView(const Texture* texture, BufferRef& ref,
                                                    u64& bytes, u64& guest,
@@ -1159,6 +1433,7 @@ private:
     [[nodiscard]] bool GpuWrittenRuns(const Texture& texture, u64 guest,
                                                u64 bytes) const;
     void NoteGpuWrite(u64 guest, u64 bytes);
+    [[nodiscard]] VkBufferView EmptyStorageTexelView(VkFormat format);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};
 

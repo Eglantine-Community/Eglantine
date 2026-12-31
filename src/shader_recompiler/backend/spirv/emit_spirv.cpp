@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "common/settings.h"
+#include "common/switches.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
@@ -517,7 +518,7 @@ void SetupCapabilities(const Profile& profile, const Info& info, EmitContext& ct
         }
     }
     if (info.loads[IR::Attribute::BaseInstance] || info.loads[IR::Attribute::BaseVertex] ||
-        info.loads[IR::Attribute::DrawID] ||
+        (info.loads[IR::Attribute::DrawID] && !ctx.runtime_info.mesh_as_compute) ||
         (!profile.support_vertex_instance_id &&
          (info.loads[IR::Attribute::InstanceId] || info.loads[IR::Attribute::VertexId]))) {
         ctx.AddExtension("SPV_KHR_shader_draw_parameters");
@@ -676,9 +677,11 @@ std::optional<EmitError> EmitSPIRVImpl(const Profile& profile, const RuntimeInfo
     Bindings next_bindings = bindings;
     EmitContext ctx{profile, runtime_info, program, next_bindings};
     DefineSoftwareMatrixFunctions(ctx, program);
+    DefineRayTraversal(ctx, program);
     if (ctx.error) {
         return std::move(ctx.error);
     }
+    DefineIsbeStoreU16(ctx, program);
     const Id main{DefineMain(ctx, program)};
     if (ctx.error) {
         return std::move(ctx.error);
@@ -697,6 +700,9 @@ std::optional<EmitError> EmitSPIRVImpl(const Profile& profile, const RuntimeInfo
     if (!PatchMeshInstructions(next_code, ctx)) {
         return EmitError{EmitError::Kind::Logic, "Mesh instruction markers not found"};
     }
+    if (ctx.ray_traversal) {
+        PatchRayTraversal(next_code, *ctx.ray_traversal);
+    }
     if (ctx.cooperative_hmma) {
         PatchCooperativeHmma(next_code, *ctx.cooperative_hmma);
     }
@@ -708,7 +714,7 @@ std::optional<EmitError> EmitSPIRVImpl(const Profile& profile, const RuntimeInfo
 }
 
 bool MeshGlobalLoadOutputParametersEnabled() {
-    static const char* const value = std::getenv("EDEN_NX2_GLOBAL_LOAD_OUT_PARAM");
+    static const char* const value = Common::Switch::Get("EDEN_NX2_GLOBAL_LOAD_OUT_PARAM");
     return value && std::string_view{value} == "1";
 }
 

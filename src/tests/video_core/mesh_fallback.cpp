@@ -134,7 +134,7 @@ Profile MakeProfile() {
 
 std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
                              Profile profile = MakeProfile(), bool lane_id = false,
-                             bool ballot = false) {
+                             bool ballot = false, bool half_word = false, bool draw_id = false) {
     ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     IR::Program program;
@@ -151,6 +151,11 @@ std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
     program.info.uses_local_invocation_id = true;
     IR::IREmitter ir{block};
     ir.Prologue();
+    if (draw_id) {
+        program.info.loads.Set(IR::Attribute::DrawID);
+        ir.Reference(ir.GetAttributeU32(IR::Attribute::DrawID));
+        ir.Reference(ir.GetAttribute(IR::Attribute::DrawID));
+    }
     if (stage == Stage::Mesh) {
         const IR::U32 index{ballot    ? ir.SubgroupBallot(ir.Imm1(true))
                             : lane_id ? ir.LaneId()
@@ -162,6 +167,13 @@ std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
         ir.IsbeWriteMapU32(ir.Imm32(3), ir.Imm32(1));
     } else {
         ir.IsbeWriteAttribute(ir.Imm32(4), ir.Imm32(1));
+    }
+    if (half_word) {
+        const IR::U32 lane{ir.LocalInvocationIdX()};
+        const IR::U32 address{ir.IAdd(ir.Imm32(8), ir.ShiftLeftLogical(lane, ir.Imm32(1)))};
+        ir.IsbeWriteAttribute(address, ir.BitwiseOr(lane, ir.Imm32(0xffff0000U)), true);
+        ir.Barrier();
+        ir.Reference(ir.IsbeReadOutput(address));
     }
     ir.Epilogue();
 
@@ -332,6 +344,42 @@ TEST_CASE("Mesh fallback leaves native task and mesh programs as mesh shaders",
     REQUIRE(UsesStorageClass(task, spv::StorageClass::TaskPayloadWorkgroupEXT));
 }
 
+TEST_CASE("Stage buffer half words update the packed attribute atomically",
+          "[video_core][spirv][mesh_fallback][isbe]") {
+    for (const Stage stage : {Stage::Task, Stage::Mesh}) {
+        for (const bool as_compute : {false, true}) {
+            const bool task{stage == Stage::Task};
+            const auto plain = EmitProgram(stage, as_compute, task && as_compute);
+            CHECK(std::ranges::none_of(Instructions(plain), [](const Instruction& inst) {
+                return inst.op == spv::Op::OpAtomicCompareExchange;
+            }));
+            const auto code = EmitProgram(stage, as_compute, task && as_compute, MakeProfile(),
+                                          false, false, true);
+            Dump(code, task ? (as_compute ? "fallback-task-u16" : "native-task-u16")
+                            : (as_compute ? "fallback-mesh-u16" : "native-mesh-u16"));
+            const auto ops = Instructions(code);
+            const auto cas =
+                std::ranges::find(ops, spv::Op::OpAtomicCompareExchange, &Instruction::op);
+            REQUIRE(cas != ops.end());
+            CHECK(std::ranges::count(ops, spv::Op::OpAtomicLoad, &Instruction::op) == 2);
+            CHECK(std::ranges::count(ops, spv::Op::OpBitFieldInsert, &Instruction::op) == 1);
+            CHECK(std::ranges::count(ops, spv::Op::OpLoopMerge, &Instruction::op) == 1);
+            const auto pointer = std::ranges::find_if(ops, [&](const Instruction& inst) {
+                return inst.op == spv::Op::OpAccessChain && inst.operands[1] == cas->operands[2];
+            });
+            REQUIRE(pointer != ops.end());
+            const auto type = std::ranges::find_if(ops, [&](const Instruction& inst) {
+                return inst.op == spv::Op::OpTypePointer &&
+                       inst.operands[0] == pointer->operands[0];
+            });
+            REQUIRE(type != ops.end());
+            const auto storage = task && !as_compute ? spv::StorageClass::TaskPayloadWorkgroupEXT
+                                                     : spv::StorageClass::Workgroup;
+            CHECK(type->operands[1] == static_cast<u32>(storage));
+        }
+    }
+}
+
 TEST_CASE("Mesh fallback emits mesh programs as compute shaders writing storage buffers",
           "[video_core][spirv][mesh_fallback]") {
     const std::vector<u32> alone{EmitProgram(Stage::Mesh, true, false)};
@@ -418,6 +466,25 @@ TEST_CASE("Native mesh ballots use host subgroup lanes and export primitive cull
     CHECK(HasBuiltIn(code, spv::BuiltIn::CullPrimitiveEXT));
 }
 
+TEST_CASE("Mesh compute dispatches use one draw per driver bank",
+          "[video_core][spirv][mesh_fallback]") {
+    for (const auto stage : {Stage::Mesh, Stage::Task}) {
+        const auto emit = [stage](bool compute) {
+            return EmitProgram(stage, compute, false, MakeProfile(), false, false, false, true);
+        };
+        const auto native = emit(false);
+        const auto fallback = emit(true);
+        Dump(native, stage == Stage::Mesh ? "native-mesh-draw-id" : "native-task-draw-id");
+        Dump(fallback, stage == Stage::Mesh ? "fallback-mesh-draw-id" : "fallback-task-draw-id");
+        CHECK(HasBuiltIn(native, spv::BuiltIn::DrawIndex));
+        CHECK_FALSE(HasBuiltIn(fallback, spv::BuiltIn::DrawIndex));
+    }
+    const auto clamp = SPIRV::EmitMeshEmulationIndirectClamp(MakeProfile());
+    Dump(clamp, "fallback-indirect-clamp");
+    CHECK(Model(clamp) == spv::ExecutionModel::GLCompute);
+    CHECK(Bindings(clamp) == std::vector<u32>{0, 1, 2, 3});
+}
+
 TEST_CASE("Mesh fallback blocks hold one index per point and two per line",
           "[video_core][spirv][mesh_fallback]") {
     MeshInfo mesh{TriangleMesh()};
@@ -475,6 +542,23 @@ TEST_CASE("Mesh fallback distribution pass binds its buffers and constants",
                inst.operands.size() == 1 + sizeof(SPIRV::MeshEmulationDistributionConstants) / 4;
     })};
     REQUIRE(has_constants);
+}
+
+TEST_CASE("Mesh fallback distributes tasks into a dedicated output without an arena counter",
+          "[video_core][spirv][mesh_fallback]") {
+    const auto direct =
+        SPIRV::EmitMeshEmulationDistribution(MakeProfile(), SPIRV::MeshDistribution::DedicatedOutput);
+    const auto indirect = SPIRV::EmitMeshEmulationDistribution(
+        MakeProfile(), SPIRV::MeshDistribution::DedicatedOutputIndirect);
+    Dump(direct, "fallback-dedicated-distribution");
+    Dump(indirect, "fallback-dedicated-indirect-distribution");
+    REQUIRE(Bindings(direct) == std::vector<u32>{0, 1, 2});
+    REQUIRE(Bindings(indirect) == std::vector<u32>{0, 1, 2, 3});
+    for (const auto* code : {&direct, &indirect}) {
+        REQUIRE_FALSE(std::ranges::any_of(Instructions(*code), [](const Instruction& inst) {
+            return inst.op == spv::Op::OpAtomicIAdd;
+        }));
+    }
 }
 
 TEST_CASE("Mesh fallback fragment shader omits PerPrimitiveEXT for emulated mesh draws",

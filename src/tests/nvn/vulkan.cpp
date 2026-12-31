@@ -37,11 +37,13 @@
 #include "video_core/renderer_vulkan/nvn/nvn_host_import.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/textures/decoders.h"
+#include "video_core/vulkan_common/vulkan_address_log.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/vulkan_common/vma.h"
 #include "tests/nvn/vulkan_fixture.h"
+#include "tests/require_fastmem.h"
 
 #ifdef _WIN32
 #include <psapi.h>
@@ -823,7 +825,7 @@ TEST_CASE("NVN Vulkan: host pointer import probe on Common::HostMemory", "[nvn]"
     constexpr size_t OFFSET = 0x1000'0000;
     constexpr size_t LENGTH = 2_MiB;
     Common::HostMemory memory(BACKING, VIRTUAL);
-    REQUIRE(memory.BackingBasePointer() != nullptr);
+    Tests::RequireFastmem(memory);
     memory.Map(OFFSET, 0, LENGTH, Common::MemoryPermission::ReadWrite, false);
     u8* const pointer = memory.VirtualBasePointer() + OFFSET;
     std::memset(pointer, 0, LENGTH);
@@ -876,6 +878,166 @@ TEST_CASE("NVN Vulkan: host pointer import probe on Common::HostMemory", "[nvn]"
     REQUIRE(stats.pools_imported + stats.pools_mirrored == 1);
 }
 
+namespace {
+
+class SharedBackingGuest final : public VC::GuestMemory {
+public:
+    explicit SharedBackingGuest(Common::HostMemory& memory_, u64 base_, size_t size_,
+                                size_t offset_ = 0)
+        : memory{memory_}, base{base_}, size{size_}, offset{offset_} {}
+
+    bool Read(u64 va, void* dst, size_t count) override {
+        const u8* const source = Locate(va, count);
+        if (source == nullptr) {
+            return false;
+        }
+        std::memcpy(dst, source, count);
+        return true;
+    }
+
+    bool Write(u64 va, const void* src, size_t count) override {
+        u8* const target = Locate(va, count);
+        if (target == nullptr) {
+            return false;
+        }
+        std::memcpy(target, src, count);
+        return true;
+    }
+
+    u8* Pointer(u64 va) override {
+        return Locate(va, 1);
+    }
+
+    Common::HostMemory* HostMemoryBacking() override {
+        return &memory;
+    }
+
+private:
+    u8* Locate(u64 va, size_t count) {
+        if (va < base || va - base > size || count > size - (va - base)) {
+            return nullptr;
+        }
+        return memory.BackingBasePointer() + offset + (va - base);
+    }
+
+    Common::HostMemory& memory;
+    u64 base;
+    size_t size;
+    size_t offset;
+};
+
+}
+
+TEST_CASE("HostMemory: a backing pointer maps to its file range", "[nvn][import]") {
+    constexpr size_t BACKING = 16_MiB;
+    const Common::HostMemory memory(BACKING, size_t{1} << 34);
+    const u8* const base = memory.BackingBasePointer();
+    const auto range = memory.FindBackingFileRange(base + 2_MiB, 1_MiB);
+    if (!range) {
+        SKIP("guest memory has no backing file on this platform");
+    }
+    CHECK(range->fd >= 0);
+    CHECK(range->offset == 2_MiB);
+    CHECK(memory.FindBackingFileRange(base, BACKING));
+    CHECK_FALSE(memory.FindBackingFileRange(base + 1, BACKING));
+    CHECK_FALSE(memory.FindBackingFileRange(base + BACKING, 1));
+    CHECK_FALSE(memory.FindBackingFileRange(base, 0));
+    CHECK_FALSE(memory.FindBackingFileRange(nullptr, 1));
+}
+
+TEST_CASE("NVN Vulkan: GPU writes reach shared guest memory without a copy", "[nvn][import]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr size_t BACKING = 64_MiB;
+    constexpr u64 BASE = 0x1000'0000;
+    constexpr size_t LENGTH = 32_MiB;
+    const size_t window_offset = GENERATE(size_t{0}, 20_MiB + 64_KiB);
+    const bool title_before_memory = GENERATE(false, true);
+    CAPTURE(window_offset, title_before_memory);
+    Common::HostMemory memory(BACKING, size_t{1} << 34);
+    u8* const pointer = memory.BackingBasePointer() + window_offset;
+    std::memset(memory.BackingBasePointer(), 0x11, BACKING);
+
+    bool importable = false;
+    VmaAllocator allocator = vulkan->device->CreateThreadSafeAllocator();
+    {
+        Vulkan::Nvn::HostImporter importer(*vulkan->device, allocator);
+        importer.SetGuestBacking(&memory, true);
+        std::string error;
+        VkResult result = VK_SUCCESS;
+        importable = importer.ProbeSharedMapping(Vulkan::Nvn::POOL_BUFFER_USAGE, error, result);
+        if (importable && importer.ImportsDmaBufs()) {
+            const auto import = [&](size_t offset, Vulkan::Nvn::ImportedBuffer& out) {
+                return importer.Import(pointer + offset, 4_MiB, Vulkan::Nvn::POOL_BUFFER_USAGE, out,
+                                       error);
+            };
+            {
+                Vulkan::Nvn::ImportedBuffer first;
+                Vulkan::Nvn::ImportedBuffer second;
+                REQUIRE(import(0, first) == VK_SUCCESS);
+                REQUIRE(import(8_MiB, second) == VK_SUCCESS);
+                CHECK(first.window == second.window);
+                CHECK(importer.GuestWindowsImported() == (first.window ? 1 : 0));
+            }
+            const u64 windows = importer.GuestWindowsImported();
+            {
+                Vulkan::Nvn::ImportedBuffer again;
+                REQUIRE(import(0, again) == VK_SUCCESS);
+                CHECK(importer.GuestWindowsImported() == windows * 2);
+            }
+            importer.SetGuestBacking(&memory, false);
+            Vulkan::Nvn::ImportedBuffer alone;
+            REQUIRE(import(0, alone) == VK_SUCCESS);
+            CHECK(alone.window == nullptr);
+        }
+        WARN("[nvn] shared guest memory import: "
+             << (importable ? (importer.ImportsDmaBufs() ? "dma-buf" : "host pointer") : error));
+    }
+    vmaDestroyAllocator(allocator);
+    if (!importable) {
+        SKIP("the device cannot import shared guest memory");
+    }
+
+    SharedBackingGuest guest(memory, BASE, LENGTH, window_offset);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr);
+    if (title_before_memory) {
+        context.SetTitleId(0, {});
+        std::vector<u64> empty;
+        PushEnd(empty);
+        context.Submit(MakeSubmission(1, 0, std::move(empty)));
+        REQUIRE(context.Wait(1, 20s));
+        context.SetGuestMemory(&guest);
+    } else {
+        context.SetGuestMemory(&guest);
+        context.SetTitleId(0, {});
+    }
+    context.CreatePool({.serial = 1, .guest_address = BASE, .size = LENGTH,
+                        .flags = POOL_CPU_CACHED});
+    std::vector<u64> list;
+    Push(list, VC::Op::ClearBuffer,
+         VC::ClearBufferPayload{.address = BASE + 4_MiB, .size = 8_MiB, .value = 0xA5A5A5A5});
+    PushEnd(list);
+    context.Submit(MakeSubmission(2, 0, std::move(list)));
+    REQUIRE(context.Wait(2, 20s));
+    const auto all = [&](size_t begin, size_t end, u8 value) {
+        return std::all_of(pointer + begin, pointer + end, [value](u8 b) { return b == value; });
+    };
+    CHECK(all(0, 4_MiB, 0x11));
+    CHECK(all(4_MiB, 12_MiB, 0xA5));
+    CHECK(all(12_MiB, LENGTH, 0x11));
+    const u8* const whole = memory.BackingBasePointer();
+    const auto untouched = [whole](size_t begin, size_t end) {
+        return std::all_of(whole + begin, whole + end, [](u8 b) { return b == 0x11; });
+    };
+    CHECK(untouched(0, window_offset));
+    CHECK(untouched(window_offset + LENGTH, BACKING));
+    const Vulkan::Nvn::ContextStats stats = context.Stats();
+    CHECK(stats.pools_imported == 1);
+    CHECK(stats.pools_mirrored == 0);
+}
+
 TEST_CASE("NVN Vulkan: pools in one 16 MiB window share a chunk; a pool across its end imports alone",
           "[nvn]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
@@ -887,7 +1049,7 @@ TEST_CASE("NVN Vulkan: pools in one 16 MiB window share a chunk; a pool across i
     constexpr size_t OFFSET = 0x0FF0'0000;
     constexpr size_t LENGTH = 2_MiB;
     Common::HostMemory memory(BACKING, VIRTUAL);
-    REQUIRE(memory.BackingBasePointer() != nullptr);
+    Tests::RequireFastmem(memory);
     memory.Map(OFFSET, 0, LENGTH, Common::MemoryPermission::ReadWrite, false);
     u8* const pointer = memory.VirtualBasePointer() + OFFSET;
     std::memset(pointer, 0, LENGTH);
@@ -929,6 +1091,85 @@ TEST_CASE("NVN Vulkan: pools in one 16 MiB window share a chunk; a pool across i
     REQUIRE(state.find("imports(n/ms/MB)=2/") != std::string::npos);
     REQUIRE(state.find("pools_in_chunks=2") != std::string::npos);
     REQUIRE(state.find("import_fallbacks=1") != std::string::npos);
+}
+
+TEST_CASE("NVN Vulkan: freeing a second import of guest memory leaves GPU writes to the first alone",
+          "[.import-free-stress]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr size_t LENGTH = 448_MiB;
+    constexpr size_t VIRTUAL = size_t{1} << 34;
+    constexpr size_t OFFSET = 0x1000'0000;
+    constexpr u64 SLICE = 32_MiB;
+    Common::HostMemory memory(512_MiB, VIRTUAL);
+    Tests::RequireFastmem(memory);
+    memory.Map(OFFSET, 0, LENGTH, Common::MemoryPermission::ReadWrite, false);
+    u8* const pointer = memory.VirtualBasePointer() + OFFSET;
+    std::memset(pointer, 0, LENGTH);
+
+    HostMemoryGuest guest(memory, OFFSET, LENGTH);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr);
+    context.SetGuestMemory(&guest);
+    context.CreatePool({.serial = 1, .guest_address = OFFSET, .size = LENGTH,
+                        .flags = POOL_CPU_CACHED});
+    const auto fill = [&](u64 seq) {
+        std::vector<u64> list;
+        for (u64 at = 0; at < LENGTH; at += SLICE) {
+            Push(list, VC::Op::ClearBuffer,
+                 VC::ClearBufferPayload{.address = OFFSET + at, .size = SLICE,
+                                        .value = static_cast<u32>(seq)});
+        }
+        PushEnd(list);
+        context.Submit(MakeSubmission(seq, 0, std::move(list)));
+    };
+    fill(1);
+    REQUIRE(context.Wait(1, 20s));
+    if (context.Stats().pools_imported != 1) {
+        SKIP("the device could not import the guest pool");
+    }
+
+    VmaAllocator allocator = vulkan->device->CreateThreadSafeAllocator();
+    std::atomic<bool> stop{false};
+    std::atomic<u64> freed{0};
+    std::thread churn([&] {
+        const Vulkan::Nvn::HostImporter importer(*vulkan->device, allocator);
+        while (!stop.load()) {
+            std::vector<Vulkan::Nvn::ImportedBuffer> runs;
+            for (u64 at = 0; at < LENGTH && !stop.load(); at += SLICE) {
+                std::string error;
+                Vulkan::Nvn::ImportedBuffer run;
+                if (importer.Import(pointer + at, SLICE, Vulkan::Nvn::POOL_BUFFER_USAGE_ADDRESSABLE,
+                                    run, error) == VK_SUCCESS) {
+                    runs.push_back(std::move(run));
+                }
+            }
+            while (!runs.empty()) {
+                runs.pop_back();
+                freed.fetch_add(1);
+            }
+        }
+    });
+    u64 seq = 1;
+    const auto end = std::chrono::steady_clock::now() + 20s;
+    while (std::chrono::steady_clock::now() < end && context.Stats().device_lost == 0) {
+        fill(++seq);
+        if (seq > 4 && !context.Wait(seq - 3, 20s)) {
+            break;
+        }
+    }
+    const bool finished = context.Wait(seq, 20s);
+    stop.store(true);
+    churn.join();
+    vmaDestroyAllocator(allocator);
+    WARN("[nvn] " << seq << " submissions, " << freed.load() << " overlapping imports freed");
+    CHECK(finished);
+    CHECK(freed.load() != 0);
+    CHECK(context.Stats().device_lost == 0);
+    u32 last{};
+    std::memcpy(&last, pointer + LENGTH - sizeof(last), sizeof(last));
+    CHECK(last == static_cast<u32>(seq));
 }
 
 TEST_CASE("NVN Vulkan: a buffer read from a GPU-only pool sees the guest bytes", "[nvn]") {
@@ -1172,9 +1413,11 @@ struct DeferredSubmitRig {
     static constexpr u64 POOL = 0x7800'0000;
     static constexpr u32 CLEARS = 6000;
 
-    DeferredSubmitRig(HeadlessVulkan& vulkan, std::function<void()> hook)
+    DeferredSubmitRig(HeadlessVulkan& vulkan, std::function<void()> hook, bool early_submit = true)
         : context{*vulkan.device, vulkan.submit_mutex, nullptr,
-                  {.report_device_loss = false, .on_queue_submit = std::move(hook)}} {
+                  {.early_submit = early_submit,
+                   .report_device_loss = false,
+                   .on_queue_submit = std::move(hook)}} {
         data = memory.Add(POOL, 64_KiB);
         std::memset(data, 0, 64_KiB);
         context.SetCompletionCallback([this](u64 seq) {
@@ -1245,6 +1488,61 @@ TEST_CASE("NVN Vulkan: deferred early submits complete in order and never before
     CHECK(word == 0x66666666u);
     const Vulkan::Nvn::ContextStats stats = rig.context.Stats();
     CHECK(stats.ops_failed == 0);
+}
+
+TEST_CASE("NVN Vulkan: fenced work is submitted before the work behind it",
+          "[nvn][nvn-encode]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    std::atomic<bool> entered{false};
+    std::atomic<bool> release{false};
+    std::atomic<u32> submits{0};
+    DeferredSubmitRig rig{*vulkan,
+                          [&] {
+                              if (++submits != 1) {
+                                  return;
+                              }
+                              entered = true;
+                              const auto deadline = std::chrono::steady_clock::now() + 20s;
+                              while (!release.load() &&
+                                     std::chrono::steady_clock::now() < deadline) {
+                                  std::this_thread::sleep_for(1ms);
+                              }
+                          },
+                          false};
+    const auto submit = [&rig](u64 seq, bool fence) {
+        std::vector<u64> list;
+        if (fence) {
+            Push(list, VC::Op::FenceSync, VC::FenceSyncPayload{.sync_serial = 77});
+        } else {
+            Push(list, VC::Op::ClearBuffer,
+                 VC::ClearBufferPayload{.address = DeferredSubmitRig::POOL, .size = 256,
+                                        .value = static_cast<u32>(seq)});
+        }
+        PushEnd(list);
+        rig.context.Submit(MakeSubmission(seq, 0, std::move(list)));
+    };
+    const bool fenced = GENERATE(false, true);
+    INFO("fenced " << fenced);
+    submit(1, false);
+    const auto deadline = std::chrono::steady_clock::now() + 20s;
+    while (!entered.load() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    REQUIRE(entered.load());
+    submit(2, false);
+    submit(3, fenced);
+    submit(4, false);
+    release = true;
+    REQUIRE(rig.context.Wait(4, 60s));
+    CHECK(submits.load() == (fenced ? 3u : 2u));
+    CHECK(rig.Completed() == std::vector<u64>{1, 2, 3, 4});
+    u32 word{};
+    std::memcpy(&word, rig.data, sizeof(word));
+    CHECK(word == 4u);
+    CHECK(rig.context.Stats().ops_failed == 0);
 }
 
 TEST_CASE("NVN Vulkan: a failed deferred submit fails its submission and the next one still runs",
@@ -1326,8 +1624,14 @@ TEST_CASE("NVN Vulkan: a lost device completes the work without running it and t
         std::scoped_lock lock{log.mutex};
         REQUIRE(log.seqs == std::vector<u64>{1, 2, 3, 4, 5});
     }
+    const auto lookup_deadline = std::chrono::steady_clock::now() + 10s;
+    while (context.Stats().device_fault_lookups == 0 &&
+           std::chrono::steady_clock::now() < lookup_deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
     const Vulkan::Nvn::ContextStats stats = context.Stats();
     CHECK(stats.device_lost == 1);
+    CHECK(stats.device_fault_lookups == 1);
     CHECK(stats.dropped_after_device_loss == 2);
     CHECK(data[0] != 0x44);
     CHECK(data[0] != 0x55);
@@ -1777,4 +2081,43 @@ TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked even
         REQUIRE(recorder.WaitForSeq(producer, 5s));
         CHECK(recorder.EventGetValue(PUBLISHED) == 5u);
     }
+}
+
+TEST_CASE("the driver reports the addresses of buffers and images to the address log",
+          "[nvn][vulkan]") {
+    if (!Vulkan::AddressLog::Enabled()) {
+        SKIP("EDEN_NX2_ADDRESS_LOG is not 1");
+    }
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const auto messenger = Vulkan::AddressLog::CreateMessenger(vulkan->instance);
+    const VmaAllocator vma = vulkan->device->CreateThreadSafeAllocator();
+    SCOPE_EXIT {
+        vmaDestroyAllocator(vma);
+    };
+    Vulkan::MemoryAllocator allocator{*vulkan->device, vma};
+    const VkBufferCreateInfo info{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .size = 0x123000,
+        .usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount = 0,
+        .pQueueFamilyIndices = nullptr,
+    };
+    auto buffer = allocator.CreateBuffer(info, Vulkan::MemoryUsage::DeviceLocal);
+    const u64 address = vulkan->device->GetLogical().GetBufferDeviceAddress(*buffer);
+    REQUIRE(address != 0);
+    const auto live = Vulkan::AddressLog::Get().Find(address + 0x122000, 0x1000);
+    REQUIRE_FALSE(live.empty());
+    CHECK_FALSE(live.front().released);
+    for (const std::string& line : Vulkan::AddressLog::Get().Describe(address, 0x1000)) {
+        UNSCOPED_INFO(line);
+    }
+    buffer = {};
+    CHECK(std::ranges::any_of(Vulkan::AddressLog::Get().Find(address, 0x1000),
+                              &Vulkan::AddressLog::Object::released));
 }

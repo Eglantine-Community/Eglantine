@@ -7,7 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "audio_core/common/feature_support.h"
+#include "audio_core/common.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
 
 namespace AudioCore::Renderer {
@@ -115,6 +115,10 @@ bool BehaviorInfo::IsCommandProcessingTimeEstimatorVersion4Supported() const {
 bool BehaviorInfo::IsCommandProcessingTimeEstimatorVersion5Supported() const {
     return CheckFeatureSupported(SupportTags::CommandProcessingTimeEstimatorVersion4,
                                  user_revision);
+}
+
+bool BehaviorInfo::IsProcessingTimeEstimateKnown() const {
+    return !native_platform;
 }
 
 bool BehaviorInfo::IsAudioRendererProcessingTimeLimit70PercentSupported() const {

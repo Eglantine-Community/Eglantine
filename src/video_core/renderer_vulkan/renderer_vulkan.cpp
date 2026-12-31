@@ -43,6 +43,7 @@
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 #include "video_core/textures/decoders.h"
+#include "video_core/vulkan_common/vulkan_address_log.h"
 #include "video_core/vulkan_common/vulkan_debug_callback.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
@@ -119,6 +120,14 @@ std::string BuildCommaSeparatedExtensions(
 
 }
 
+namespace {
+
+bool PresentsToWindow() {
+    return Settings::values.renderer_backend.GetValue() != Settings::RendererBackend::Null;
+}
+
+}
+
 Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dld, VkSurfaceKHR surface) {
     const std::vector<VkPhysicalDevice> devices = instance.EnumeratePhysicalDevices();
     const u32 device_index = Settings::values.vulkan_device.GetValue();
@@ -133,7 +142,8 @@ Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dl
 RendererVulkan::RendererVulkan(Core::Frontend::EmuWindow& emu_window,
                                Tegra::MaxwellDeviceMemoryManager& device_memory_,
                                Tegra::GPU& gpu_,
-                               std::unique_ptr<Core::Frontend::GraphicsContext> context_)
+                               std::unique_ptr<Core::Frontend::GraphicsContext> context_,
+                               VideoCommon::ShaderWarm::LibraryProgramSource library_programs)
 try
     : RendererBase(emu_window, std::move(context_))
     , device_memory(device_memory_)
@@ -146,11 +156,14 @@ try
     , instance(CreateInstance(*library,
                             dld,
                             VK_API_VERSION_1_1,
-                            render_window.GetWindowInfo().type,
+                            PresentsToWindow() ? render_window.GetWindowInfo().type
+                                               : Core::Frontend::WindowSystemType::Headless,
                             Settings::values.renderer_debug.GetValue()))
     , debug_messenger(Settings::values.renderer_debug ? CreateDebugUtilsCallback(instance)
                                                     : vk::DebugUtilsMessenger{})
-    , surface(CreateSurface(instance, render_window.GetWindowInfo()))
+    , address_messenger(AddressLog::CreateMessenger(instance))
+    , surface(PresentsToWindow() ? CreateSurface(instance, render_window.GetWindowInfo())
+                                 : vk::SurfaceKHR{})
     , device(CreateDevice(instance, dld, *surface))
     , memory_allocator(device)
     , state_tracker()
@@ -213,7 +226,8 @@ try
                     device, scheduler, present_manager, render_window, gpu.ShaderNotify(),
                     gpu.LoadProgress(),
                     turbo_mode ? std::function<void()>{[this] { turbo_mode->QueueSubmitted(); }}
-                               : std::function<void()>{});
+                               : std::function<void()>{},
+                    std::move(library_programs));
                 nvn_context->SetScreenshotRequests(renderer_settings);
                 LOG_INFO(Render_Vulkan, "[nvn] Vulkan replay context created");
                 VideoCommon::ShaderLog::Start();
@@ -254,6 +268,10 @@ RendererVulkan::~RendererVulkan() {
     void(device.GetLogical().WaitIdle());
 }
 
+std::string RendererVulkan::GetDeviceDriverVersion() const {
+    return GetDriverVersion(device);
+}
+
 void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers) {
     const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::Present);
     SCOPE_EXIT {
@@ -262,6 +280,13 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
 
     RenderAppletCaptureLayer(framebuffers);
     RenderScreenshot(framebuffers);
+
+    if (!surface) {
+        scheduler.Flush();
+        gpu.RendererFrameEndNotify();
+        rasterizer.TickFrame();
+        return;
+    }
 
     if (!render_window.IsShown()) {
         rasterizer.ServiceNx2DebugRequests();

@@ -12,9 +12,9 @@
 #include <array>
 #include <span>
 
-#include "audio_core/common/common.h"
+#include "audio_core/common.h"
 #include "common/common_types.h"
-#include "core/hle/service/audio/errors.h"
+#include "core/hle/service/audio_types.h"
 
 namespace AudioCore::Renderer {
 class BehaviorInfo {
@@ -88,6 +88,8 @@ public:
     bool IsCommandProcessingTimeEstimatorVersion4Supported() const;
 
     bool IsCommandProcessingTimeEstimatorVersion5Supported() const;
+
+    bool IsProcessingTimeEstimateKnown() const;
 
     bool IsAudioRendererProcessingTimeLimit70PercentSupported() const;
 

@@ -169,6 +169,16 @@ struct GenericElementInfo {
     u32 num_components{};
 };
 
+struct RayTraversal {
+    Id words{};
+    Id lookup{};
+    Id query_type{};
+    Id structure_type{};
+    std::vector<Id> queries;
+    std::vector<std::pair<u32, Id>> functions;
+    std::vector<std::pair<u32, spv::Op>> results;
+};
+
 struct CooperativeHmmaTypes {
     Id float16{};
     Id float16x2{};
@@ -453,6 +463,7 @@ public:
 
     std::array<Id, 2> software_matrix_functions{};
     std::optional<CooperativeHmmaTypes> cooperative_hmma;
+    std::optional<RayTraversal> ray_traversal;
     std::vector<Id> interfaces;
     std::vector<std::pair<u32, spv::Op>> opcode_rewrites;
 
@@ -463,9 +474,11 @@ public:
     };
     Id mesh_payload{};
     Id mesh_payload_u32{};
+    Id isbe_store_u16_func{};
     Id mesh_attributes{};
     Id mesh_map{};
     Id mesh_primitive_count{};
+    Id mesh_num_workgroups{};
     Id mesh_shared_u32{};
     Id mesh_primitive_indices{};
     Id mesh_cull_primitive{};

@@ -21,11 +21,13 @@
 #include <vector>
 
 #include "common/adpf.h"
+#include "common/core_pinning.h"
 #include "common/error.h"
 #include "common/event_wait.h"
 #include "common/logging.h"
 #include "common/assert.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #ifdef __APPLE__
 #include <mach/mach.h>
@@ -472,7 +474,7 @@ struct WindowsCpuSets {
 const WindowsCpuSets& CpuSets() {
     static const WindowsCpuSets sets = [] {
         WindowsCpuSets result;
-        if (const char* text = std::getenv("EDEN_HYBRID_CORES");
+        if (const char* text = Common::Switch::Get("EDEN_HYBRID_CORES");
             text != nullptr && std::strtol(text, nullptr, 10) == 0) {
             LOG_INFO(Common, "Hybrid core placement off (EDEN_HYBRID_CORES=0)");
             return result;
@@ -556,6 +558,32 @@ void SelectThreadCpuSets(HANDLE thread, const std::vector<ULONG>& ids) {
              static_cast<ULONG>(ids.size()))) {
         LOG_WARNING(Common, "SetThreadSelectedCpuSets failed: {}", Common::GetLastErrorMsg());
     }
+}
+
+void KeepOtherThreadsOffReplayCore(bool reserve) {
+    static bool applied = false;
+    if (!reserve && !applied) {
+        return;
+    }
+    using PFN_SetProcessDefaultCpuSets = BOOL(WINAPI*)(HANDLE, const ULONG*, ULONG);
+    static const auto set = reinterpret_cast<PFN_SetProcessDefaultCpuSets>(reinterpret_cast<void*>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessDefaultCpuSets")));
+    if (set == nullptr) {
+        return;
+    }
+    std::vector<ULONG> ids;
+    if (reserve) {
+        ids = CpuSets().shared;
+        ids.insert(ids.end(), CpuSets().efficiency.begin(), CpuSets().efficiency.end());
+    }
+    if (!set(GetCurrentProcess(), ids.empty() ? nullptr : ids.data(),
+             static_cast<ULONG>(ids.size()))) {
+        LOG_WARNING(Common, "SetProcessDefaultCpuSets failed: {}", Common::GetLastErrorMsg());
+        return;
+    }
+    applied = reserve;
+    LOG_INFO(Common, "Threads without a placement {} the replay core",
+             reserve ? "stay off" : "may use");
 }
 
 struct PerformanceThreads {
@@ -693,7 +721,7 @@ const Win32CacheTopology& GetWin32CacheTopology() {
 
 bool IsVCachePinningEnabled() {
     static const int env_override = [] {
-        if (const char* env = std::getenv("EDEN_NX2_VCACHE")) {
+        if (const char* env = Common::Switch::Get("EDEN_NX2_VCACHE")) {
             return env[0] == '0' ? 0 : 1;
         }
         return -1;
@@ -862,7 +890,7 @@ const LinuxCacheTopology& GetLinuxCacheTopology() {
 
 bool IsVCachePinningEnabled() {
     static const int env_override = [] {
-        if (const char* env = std::getenv("EDEN_NX2_VCACHE")) {
+        if (const char* env = Common::Switch::Get("EDEN_NX2_VCACHE")) {
             return env[0] == '0' ? 0 : 1;
         }
         return -1;
@@ -933,6 +961,38 @@ void SetCurrentThreadLinuxGroup(LinuxCoreGroup group) {
 }
 #endif
 
+#ifdef _WIN32
+RaisableThread::RaisableThread()
+    : handle{OpenThread(THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION, FALSE,
+                        GetCurrentThreadId())},
+      previous{GetThreadPriority(GetCurrentThread())} {}
+
+RaisableThread::~RaisableThread() {
+    if (handle != nullptr) {
+        CloseHandle(handle);
+    }
+}
+
+void RaisableThread::Raise(ThreadPriority priority) {
+    const int wanted = priority == ThreadPriority::High ? THREAD_PRIORITY_ABOVE_NORMAL
+                                                        : THREAD_PRIORITY_NORMAL;
+    if (handle != nullptr && previous < wanted) {
+        SetThreadPriority(handle, wanted);
+    }
+}
+
+void RaisableThread::Restore() {
+    if (handle != nullptr) {
+        SetThreadPriority(handle, previous);
+    }
+}
+#else
+RaisableThread::RaisableThread() = default;
+RaisableThread::~RaisableThread() = default;
+void RaisableThread::Raise(ThreadPriority) {}
+void RaisableThread::Restore() {}
+#endif
+
 void SetCurrentThreadPriority(ThreadPriority new_priority) {
 #ifdef _WIN32
     int windows_priority = [&]() {
@@ -987,6 +1047,7 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
 }
 
 void SetCurrentThreadName(const char* name) {
+    ClearInheritedPin();
 #ifdef _WIN32
     using SetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
     if (const auto set_description = reinterpret_cast<SetThreadDescriptionFn>(
@@ -1050,6 +1111,7 @@ bool ReserveReplayCore(bool reserve) {
         for (const auto& [tid, handle] : state.threads) {
             SelectThreadCpuSets(handle, reserve ? sets.shared : sets.performance);
         }
+        KeepOtherThreadsOffReplayCore(reserve);
     }
     return true;
 #else

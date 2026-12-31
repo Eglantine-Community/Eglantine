@@ -9,10 +9,9 @@
 #include <array>
 #include <bitset>
 
-#include "audio_core/common/common.h"
-#include "audio_core/common/wave_buffer.h"
+#include "audio_core/common.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
-#include "audio_core/renderer/memory/address_info.h"
+#include "audio_core/renderer/memory.h"
 #include "common/common_types.h"
 
 namespace AudioCore::Renderer {
@@ -261,6 +260,7 @@ public:
     bool in_use{};
     bool is_new{};
     bool was_playing{};
+    bool start_noted{};
     SampleFormat sample_format{};
     u32 sample_rate{};
     s8 channel_count{};

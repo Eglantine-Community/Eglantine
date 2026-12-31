@@ -7,10 +7,12 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -118,6 +120,9 @@ public:
     }
     void Present(const VideoCommon::Nvn::PresentRequest& request) override {
         presents.push_back(request);
+        if (on_present) {
+            on_present(request.seq);
+        }
     }
     bool Wait(u64, std::chrono::nanoseconds) override {
         return true;
@@ -142,10 +147,12 @@ public:
     void NotifyHostWrite(u64 address, u64 size) override {
         host_writes.emplace_back(address, size);
     }
-    void NotifyTextureWritten(u64 texture_serial) override {
+    void NotifyTextureWritten(u64 texture_serial, u32 replacement_mask = 0) override {
+        written_masks.push_back(replacement_mask);
         texture_writes.push_back(texture_serial);
     }
-    bool FlushTextureToGuest(u64 texture_serial) override {
+    bool FlushTextureToGuest(u64 texture_serial, u32 replacement_mask = 0) override {
+        flush_masks.push_back(replacement_mask);
         flushed.push_back(texture_serial);
         return true;
     }
@@ -161,6 +168,7 @@ public:
         return poll ? poll(marker, address, size, max_seq) : VideoCommon::Nvn::GpuWriteState{};
     }
     u64 write_marker = 0;
+    std::function<void(u64)> on_present;
     std::function<VideoCommon::Nvn::GpuWriteState(u64, u64, u64, u64)> poll;
 
     void Complete(u64 seq) {
@@ -186,6 +194,8 @@ public:
     std::vector<std::pair<u64, u64>> host_writes;
     std::vector<u64> texture_writes;
     std::vector<u64> flushed;
+    std::vector<u32> written_masks;
+    std::vector<u32> flush_masks;
     std::vector<EventCpuNote> event_cpu;
 };
 
@@ -269,6 +279,53 @@ public:
     VideoCommon::Nvn::Recorder recorder{memory, sink};
     Core::NvnHle::Hle::Runtime runtime;
     Core::NvnHle::Hle::Registry registry{nullptr};
+};
+
+struct SleepingWaiters {
+    std::mutex mutex;
+    std::condition_variable changed;
+    u64 wakes = 0;
+    u64 sleeps = 0;
+
+    void Install(Rig& rig) {
+        rig.runtime.SetWakeHook([this] {
+            std::scoped_lock lock{mutex};
+            ++wakes;
+            changed.notify_all();
+        });
+        rig.recorder.SetCompletionObserver([&rig](u64 seq) { rig.runtime.WakeWaiters(seq); });
+        rig.runtime.SetWaitHook(
+            [this](const std::function<bool()>& ready, std::chrono::nanoseconds timeout) {
+                const auto deadline = std::chrono::steady_clock::now() +
+                                      (timeout.count() < 0 ? std::chrono::seconds{5} : timeout);
+                while (true) {
+                    u64 seen = 0;
+                    {
+                        std::scoped_lock lock{mutex};
+                        seen = wakes;
+                    }
+                    if (ready()) {
+                        return true;
+                    }
+                    std::unique_lock lock{mutex};
+                    ++sleeps;
+                    changed.notify_all();
+                    if (!changed.wait_until(lock, deadline, [&] { return wakes != seen; })) {
+                        return false;
+                    }
+                }
+            });
+    }
+
+    u64 Sleeps() {
+        std::scoped_lock lock{mutex};
+        return sleeps;
+    }
+
+    bool AwaitSleepAfter(u64 count) {
+        std::unique_lock lock{mutex};
+        return changed.wait_for(lock, std::chrono::seconds{5}, [&] { return sleeps > count; });
+    }
 };
 
 struct WaitProbe {

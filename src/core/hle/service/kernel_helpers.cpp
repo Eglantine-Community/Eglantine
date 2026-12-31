@@ -11,7 +11,6 @@
 #include <unordered_map>
 
 #include "core/core.h"
-#include "core/core_timing.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_memory_manager.h"
 #include "core/hle/kernel/k_process.h"
@@ -25,6 +24,28 @@ namespace Service::KernelHelpers {
 namespace {
 std::mutex event_names_mutex;
 std::unordered_map<const Kernel::KEvent*, std::string> event_names;
+}
+
+Kernel::KEvent* CreateOwnedEvent(Kernel::KernelCore& kernel, Kernel::KProcess& owner) {
+    Kernel::KScopedResourceReservation event_reservation(kernel, std::addressof(owner),
+                                                         Kernel::LimitableResource::EventCountMax);
+    if (!event_reservation.Succeeded()) {
+        LOG_CRITICAL(Service, "Resource limit reached!");
+        return {};
+    }
+
+    auto* event = Kernel::KEvent::Create(kernel);
+    if (!event) {
+        LOG_CRITICAL(Service, "Unable to create event!");
+        return {};
+    }
+
+    event->Initialize(kernel, owner);
+
+    event_reservation.Commit();
+
+    Kernel::KEvent::Register(kernel, event);
+    return event;
 }
 
 ServiceContext::ServiceContext(Core::System& system_, std::string name_)
@@ -60,24 +81,10 @@ std::string DebugEventName(const Kernel::KReadableEvent* event) {
 }
 
 Kernel::KEvent* ServiceContext::CreateEvent(std::string&& name) {
-    Kernel::KScopedResourceReservation event_reservation(kernel, process,
-                                                         Kernel::LimitableResource::EventCountMax);
-    if (!event_reservation.Succeeded()) {
-        LOG_CRITICAL(Service, "Resource limit reached!");
-        return {};
-    }
-
-    auto* event = Kernel::KEvent::Create(kernel);
+    auto* event = CreateOwnedEvent(kernel, *process);
     if (!event) {
-        LOG_CRITICAL(Service, "Unable to create event!");
         return {};
     }
-
-    event->Initialize(kernel, process);
-
-    event_reservation.Commit();
-
-    Kernel::KEvent::Register(kernel, event);
 
     {
         std::scoped_lock lk{debug_names_mutex};

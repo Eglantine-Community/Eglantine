@@ -22,7 +22,6 @@
 
 #include "common/logging.h"
 #include "common/scope_exit.h"
-#include "common/settings.h"
 #include "common/env_gate.h"
 #include "shader_recompiler/bindless_table.h"
 #include "shader_recompiler/environment.h"
@@ -30,6 +29,7 @@
 #include "shader_recompiler/frontend/ir/breadth_first_search.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/host_translate_info.h"
+#include "shader_recompiler/ir_opt/conditional_guards.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/shader_info.h"
 
@@ -43,50 +43,83 @@ struct TextureInst {
 
 using TextureInstVector = boost::container::small_vector<TextureInst, 24>;
 
-const IR::Block* ConditionalHeader(const IR::Block* body) {
-    const auto predecessors{body->ImmPredecessors()};
-    const auto successors{body->ImmSuccessors()};
-    if (predecessors.size() != 1 || successors.size() != 1) return nullptr;
-    const IR::Block* const header{predecessors[0]};
-    const auto targets{header->ImmSuccessors()};
-    if (targets.size() != 2 || targets[0] != body || targets[1] != successors[0] ||
-        targets[1]->ImmPredecessors().size() != 2 || header->empty() ||
-        header->back().GetOpcode() != IR::Opcode::ConditionRef) {
+thread_local bool g_handle_global_allowed{};
+
+const IR::Block* RejoinedBranch(const IR::Block* merge) {
+    const auto predecessors = merge->ImmPredecessors();
+    if (predecessors.size() != 2) {
         return nullptr;
     }
-    return header;
+    for (const IR::Block* header : predecessors) {
+        const auto edges = header->ImmSuccessors();
+        if (edges.size() != 2 || edges[1] != merge || edges[0] == merge) {
+            continue;
+        }
+        const IR::Block* next = edges[0];
+        for (int depth = 0; depth < 3; ++depth) {
+            if (next->ImmPredecessors().size() != 1 || next->ImmSuccessors().size() != 1) {
+                break;
+            }
+            next = next->ImmSuccessors()[0];
+            if (next == merge) {
+                return header;
+            }
+        }
+    }
+    return nullptr;
 }
 
-std::pair<IR::Value, bool> Condition(IR::Value value) {
-    bool negated{};
-    while (const IR::Inst* inst = value.TryInstRecursive()) {
-        if (inst->GetOpcode() == IR::Opcode::LogicalNot) negated = !negated;
-        else if (inst->GetOpcode() != IR::Opcode::ConditionRef) break;
-        value = inst->Arg(0);
+IR::Value ResolveGuardedGlobal(IR::Value value, const IR::Block* block) {
+    const auto* phi = value.TryInstRecursive();
+    if (!phi || phi->GetOpcode() != IR::Opcode::Phi || phi->NumArgs() != 2) {
+        return value;
     }
-    return {value.Resolve(), negated};
-}
-
-std::optional<bool> KnownPredicate(IR::Value guard, IR::Value predicate) {
-    const auto [condition, negated] = Condition(predicate);
-    const auto match = [&](IR::Value term) -> std::optional<bool> {
-        const auto [other, inverted] = Condition(term);
-        if (condition == other) {
-            return negated == inverted;
+    for (size_t i = 0; i < 2; ++i) {
+        const auto* load = phi->Arg(i).TryInstRecursive();
+        if (!load || load->GetOpcode() != IR::Opcode::LoadGlobal32) {
+            continue;
         }
-        return std::nullopt;
-    };
-    if (const auto result = match(guard)) {
-        return result;
-    }
-    const auto* inst = guard.TryInstRecursive();
-    if (inst && inst->GetOpcode() == IR::Opcode::LogicalAnd) {
-        if (const auto result = match(inst->Arg(0))) {
-            return result;
+        const IR::Block* const header = phi->PhiBlock(1 - i);
+        const auto edges = header->ImmSuccessors();
+        if (edges.size() != 2 || edges[0] == edges[1] || header->empty() ||
+            header->back().GetOpcode() != IR::Opcode::ConditionRef) {
+            continue;
         }
-        return match(inst->Arg(1));
+        const IR::Block* const merge = edges[1];
+        const auto inputs = merge->ImmPredecessors();
+        if (inputs.size() != 2 || phi->PhiBlock(i) == header ||
+            std::ranges::find(inputs, phi->PhiBlock(i)) == inputs.end()) {
+            continue;
+        }
+        const IR::Block* current = block;
+        bool taken = false;
+        for (int depth = 0; depth < 8 && current != merge; ++depth) {
+            const auto predecessors = current->ImmPredecessors();
+            if (predecessors.size() != 1) {
+                if (const IR::Block* const before = RejoinedBranch(current)) {
+                    current = before;
+                    continue;
+                }
+                break;
+            }
+            const IR::Block* const parent = predecessors[0];
+            const auto targets = parent->ImmSuccessors();
+            if (targets.size() == 2 && targets[0] == current && targets[1] != current &&
+                !parent->empty() && parent->back().GetOpcode() == IR::Opcode::ConditionRef &&
+                KnownPredicate(parent->back().Arg(0), header->back().Arg(0)).value_or(false)) {
+                taken = true;
+            }
+            current = parent;
+        }
+        if (current == merge && taken) {
+            for (const IR::Inst& inst : *merge) {
+                if (&inst == phi) {
+                    return phi->Arg(i);
+                }
+            }
+        }
     }
-    return std::nullopt;
+    return value;
 }
 
 IR::Value ResolveConditionalPhi(IR::Value value, const IR::Block* block) {
@@ -120,6 +153,9 @@ IR::Value ResolveConditionalPhi(IR::Value value, const IR::Block* block) {
 }
 
 IR::Value ResolveConditionalHandle(IR::Value value, const IR::Block* block) {
+    if (g_handle_global_allowed && block) {
+        value = ResolveGuardedGlobal(value, block);
+    }
     value = ResolveConditionalPhi(value, block);
     const auto* inst = value.TryInstRecursive();
     if (!inst || inst->GetOpcode() != IR::Opcode::SelectU32) {
@@ -295,10 +331,28 @@ template <typename T>
     });
 }
 
+u32 SampledDescriptorLimit(const HostTranslateInfo& host_info) {
+    return (std::max)(1U, std::min(host_info.max_per_stage_descriptor_sampled_images,
+                                   host_info.max_descriptor_set_sampled_images));
+}
+
+u32 ResourceLimit(const HostTranslateInfo& host_info) {
+    return (std::max)(1U, host_info.max_per_stage_resources);
+}
+
+bool FitsDescriptorLimits(const Info& info, const HostTranslateInfo& host_info) {
+    const u32 sampled{NumDescriptors(info.texture_buffer_descriptors) +
+                      NumDescriptors(info.texture_descriptors)};
+    const u32 resources{sampled + NumDescriptors(info.constant_buffer_descriptors) +
+                        NumDescriptors(info.storage_buffers_descriptors) +
+                        NumDescriptors(info.image_buffer_descriptors) +
+                        NumDescriptors(info.image_descriptors)};
+    return sampled <= SampledDescriptorLimit(host_info) && resources <= ResourceLimit(host_info);
+}
+
 u32 DynamicSampledTextureCap(const Info& info, const HostTranslateInfo& host_info, u32 dynamic_arrays) {
-    auto const sampled_limit = (std::max)(1U, std::min(host_info.max_per_stage_descriptor_sampled_images,
-                                                       host_info.max_descriptor_set_sampled_images));
-    auto const resource_limit = (std::max)(1U, host_info.max_per_stage_resources);
+    auto const sampled_limit = SampledDescriptorLimit(host_info);
+    auto const resource_limit = ResourceLimit(host_info);
     if (dynamic_arrays > 0) {
         auto const sampled_static_count = StaticDescriptorCount(info.texture_buffer_descriptors) + StaticDescriptorCount(info.texture_descriptors);
         auto const resource_static_count =
@@ -424,6 +478,44 @@ u32 DynamicSampledTextureArrayCount(const TextureInstVector& to_replace) {
     return count;
 }
 
+bool IsComputed1DFetch(const TextureInst& inst) {
+    return inst.cbuf.handle_program != ~0U &&
+           IndexedInstruction(*inst.inst) == IR::Opcode::ImageFetch &&
+           inst.inst->Flags<IR::TextureInstInfo>().type == TextureType::Color1D;
+}
+
+bool OnlyImagesSupport(const IR::Inst& inst) {
+    const IR::Opcode opcode{IndexedInstruction(inst)};
+    if (opcode == IR::Opcode::ImageQueryDimensions || IsStorageImageOpcode(opcode)) {
+        return false;
+    }
+    if (opcode != IR::Opcode::ImageFetch) {
+        return true;
+    }
+    const IR::Value offset{inst.Arg(2)};
+    const IR::Value lod{inst.Arg(3)};
+    return !offset.IsEmpty() || (!lod.IsEmpty() && (!lod.IsImmediate() || lod.U32() != 0));
+}
+
+std::unordered_set<u32> TexelBufferHandlePrograms(const Environment& env,
+                                                  const TextureInstVector& to_replace) {
+    std::unordered_set<u32> programs;
+    if (!env.IsNvnHleProgram()) {
+        return programs;
+    }
+    for (const TextureInst& inst : to_replace) {
+        if (IsComputed1DFetch(inst)) {
+            programs.insert(inst.cbuf.handle_program);
+        }
+    }
+    for (const TextureInst& inst : to_replace) {
+        if (inst.cbuf.handle_program != ~0U && OnlyImagesSupport(*inst.inst)) {
+            programs.erase(inst.cbuf.handle_program);
+        }
+    }
+    return programs;
+}
+
 bool IsBindless(const IR::Inst& inst) {
     switch (inst.GetOpcode()) {
     case IR::Opcode::BindlessImageSampleImplicitLod:
@@ -500,7 +592,7 @@ static inline u32 GetTextureHandleCached(Environment& env, const ConstBufferAddr
     const u32 sec_off = cbuf.has_secondary ? cbuf.secondary_offset : cbuf.offset;
     const u32 lhs = ReadCbufCached(env, cbuf.index, cbuf.offset) << cbuf.shift_left;
     const u32 rhs = ReadCbufCached(env, sec_idx, sec_off) << cbuf.secondary_shift_left;
-    const u32 handle = lhs | rhs;
+    const u32 handle = env.CombineHandleWords(lhs, rhs);
     env.handle_cache.emplace(hk, handle);
     return handle;
 }
@@ -508,6 +600,11 @@ static inline u32 GetTextureHandleCached(Environment& env, const ConstBufferAddr
 static inline TextureType ReadTextureTypeCached(Environment& env, const ConstBufferAddr& cbuf) {
     if (cbuf.handle_program != ~0U) return TextureType::Color2D;
     return env.ReadTextureType(GetTextureHandleCached(env, cbuf));
+}
+static inline bool IsTextureTypeCached(Environment& env, const ConstBufferAddr& cbuf,
+                                       TextureType type) {
+    if (cbuf.handle_program != ~0U) return type == TextureType::Color2D;
+    return env.IsTextureType(GetTextureHandleCached(env, cbuf), type);
 }
 static inline TexturePixelFormat ReadTexturePixelFormatCached(Environment& env,
                                                                 const ConstBufferAddr& cbuf) {
@@ -520,12 +617,30 @@ static inline bool IsTexturePixelFormatIntegerCached(Environment& env,
     return env.IsTexturePixelFormatInteger(GetTextureHandleCached(env, cbuf));
 }
 
+constexpr size_t MAX_HANDLE_RECURSION_DEPTH = 128;
+thread_local bool g_handle_depth_limited{};
+
 std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
 static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
     if (const IR::Inst* key = v.TryInstRecursive()) {
         if (auto it = env.track_cache.find(key); it != env.track_cache.end()) return it->second;
+        if (env.track_searching.size() >= MAX_HANDLE_RECURSION_DEPTH) {
+            g_handle_depth_limited = true;
+            return std::nullopt;
+        }
+        if (env.track_failed.contains(key) || !env.track_searching.insert(key).second) {
+            return std::nullopt;
+        }
         auto found = Track(v, env, host_info, block);
-        if (found) env.track_cache.emplace(key, *found);
+        env.track_searching.erase(key);
+        if (found) {
+            env.track_cache.emplace(key, *found);
+        } else {
+            env.track_failed.insert(key);
+        }
+        if (env.track_searching.empty()) {
+            env.track_failed.clear();
+        }
         return found;
     }
     return Track(v, env, host_info, block);
@@ -557,6 +672,29 @@ bool IsFloatValue(const IR::Inst& inst) {
     return (inst.Type() & floats) != IR::Type::Void;
 }
 
+bool ReadsGlobalWord(const IR::Value& value, const IR::Block* block) {
+    const IR::Value resolved{ResolveConditionalHandle(value, block).Resolve()};
+    if (resolved.IsImmediate()) {
+        return false;
+    }
+    const IR::Inst* inst{resolved.InstRecursive()};
+    if (inst->GetOpcode() == IR::Opcode::ShuffleIndex) {
+        inst = inst->Arg(0).TryInstRecursive();
+        if (!inst) {
+            return false;
+        }
+    }
+    if (inst->GetOpcode() == IR::Opcode::LoadGlobal32) {
+        return true;
+    }
+    if ((inst->GetOpcode() != IR::Opcode::CompositeExtractU32x2 &&
+         inst->GetOpcode() != IR::Opcode::CompositeExtractU32x4) || inst->Arg(0).IsImmediate()) {
+        return false;
+    }
+    const IR::Opcode source{inst->Arg(0).InstRecursive()->GetOpcode()};
+    return source == IR::Opcode::LoadGlobal64 || source == IR::Opcode::LoadGlobal128;
+}
+
 bool ReadsCbufAtDynamicOffset(const IR::Value& value) {
     const IR::Value resolved{value.Resolve()};
     if (resolved.IsImmediate()) {
@@ -578,11 +716,14 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
     while (!queue.empty()) {
         const IR::Inst* const inst{queue.front()};
         queue.pop();
-        if (const std::optional result = TryGetConstBuffer(inst, env, host_info, block)) {
-            return result;
+        const auto result = TryGetConstBuffer(inst, env, host_info, block);
+        if (g_handle_depth_limited || result) {
+            return g_handle_depth_limited ? std::nullopt : result;
         }
         if (inst->GetOpcode() == IR::Opcode::BitwiseOr32 &&
-            (ReadsCbufAtDynamicOffset(inst->Arg(0)) || ReadsCbufAtDynamicOffset(inst->Arg(1)))) {
+            (ReadsCbufAtDynamicOffset(inst->Arg(0)) || ReadsCbufAtDynamicOffset(inst->Arg(1)) ||
+             (env.IsNvnHleProgram() &&
+              (ReadsGlobalWord(inst->Arg(0), block) || ReadsGlobalWord(inst->Arg(1), block))))) {
             return std::nullopt;
         }
         if (IsMemoryLoad(inst->GetOpcode())) {
@@ -620,6 +761,9 @@ thread_local int g_handle_depth{};
 thread_local bool g_handle_index_allowed{};
 thread_local IR::Value g_handle_index{};
 thread_local int g_handle_load_depth{};
+thread_local bool g_handle_selects_allowed{};
+thread_local std::vector<IR::Value> g_handle_selects;
+constexpr size_t MAX_HANDLE_SELECTS = 4;
 thread_local int g_handle_scaled{};
 
 class Dominance {
@@ -808,6 +952,11 @@ bool BuildHandleProgram(const IR::Value& value, std::vector<u32>& code, int& bud
     if (value.IsImmediate()) {
         return BuildHandleNode(value, code, budget, block);
     }
+    if (static_cast<size_t>(g_handle_depth) >= MAX_HANDLE_RECURSION_DEPTH) {
+        g_handle_failure = value.InstRecursive()->GetOpcode();
+        g_handle_depth_limited = true;
+        return false;
+    }
     const bool outermost = g_handle_depth++ == 0;
     if (outermost) {
         g_handle_slots.clear();
@@ -836,10 +985,12 @@ bool BuildHandleProgram(const IR::Value& value, std::vector<u32>& code, int& bud
         const size_t start = code.size();
         const u32 first_slot = g_handle_slot_count;
         const IR::Value index_before{g_handle_index};
+        const size_t selects_before{g_handle_selects.size()};
         result = BuildHandleNode(value, code, budget, block);
         g_handle_slots.erase(inst);
         if (!result) {
             g_handle_index = index_before;
+            g_handle_selects.resize(selects_before);
             code.resize(start);
             std::erase_if(g_handle_slots, [first_slot](const auto& entry) {
                 return entry.second != ~0U && entry.second >= first_slot;
@@ -855,6 +1006,45 @@ bool BuildHandleProgram(const IR::Value& value, std::vector<u32>& code, int& bud
     }
     return result;
 }
+
+struct ShiftedUniformWord {
+    const IR::Inst* word;
+    u32 amount;
+};
+
+std::optional<ShiftedUniformWord> MatchShiftedUniformWord(const IR::Inst& unpack) {
+    const auto* shift = unpack.Arg(0).TryInstRecursive();
+    if (!shift || shift->GetOpcode() != IR::Opcode::ShiftLeftLogical64) {
+        return std::nullopt;
+    }
+    const auto* packed = shift->Arg(0).TryInstRecursive();
+    if (!packed || packed->GetOpcode() != IR::Opcode::PackUint2x32) {
+        return std::nullopt;
+    }
+    const auto* pair = packed->Arg(0).TryInstRecursive();
+    if (!pair || pair->GetOpcode() != IR::Opcode::CompositeConstructU32x2 ||
+        !pair->Arg(0).IsImmediate() || pair->Arg(0).U32() != 0) {
+        return std::nullopt;
+    }
+    const auto* word = pair->Arg(1).TryInstRecursive();
+    if (!word || word->GetOpcode() != IR::Opcode::GetCbufU32 ||
+        !word->Arg(0).IsImmediate() || !word->Arg(1).IsImmediate()) {
+        return std::nullopt;
+    }
+    IR::Value amount{shift->Arg(1)};
+    if (const auto* clamp = amount.TryInstRecursive()) {
+        if (clamp->GetOpcode() != IR::Opcode::UMin32 ||
+            !clamp->Arg(1).IsImmediate() || clamp->Arg(1).U32() != 32) {
+            return std::nullopt;
+        }
+        amount = clamp->Arg(0);
+    }
+    if (!amount.IsImmediate() || amount.U32() >= 32) {
+        return std::nullopt;
+    }
+    return ShiftedUniformWord{word, amount.U32()};
+}
+
 bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget,
                      const IR::Block* block) {
     if (--budget < 0) {
@@ -926,6 +1116,46 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
             code.push_back(index.U32());
             return true;
         }
+        case IR::Opcode::LoadGlobal32:
+        case IR::Opcode::LoadGlobal64:
+        case IR::Opcode::LoadGlobal128: {
+            if (!g_handle_global_allowed) {
+                return false;
+            }
+            IR::Value base{source->Arg(0)};
+            u64 offset{extra};
+            if (!base.IsImmediate() && base.InstRecursive()->GetOpcode() == IR::Opcode::IAdd64 &&
+                base.InstRecursive()->Arg(1).IsImmediate()) {
+                offset += base.InstRecursive()->Arg(1).U64();
+                base = base.InstRecursive()->Arg(0);
+            }
+            if (base.IsImmediate() || base.InstRecursive()->GetOpcode() != IR::Opcode::PackUint2x32) {
+                return false;
+            }
+            const IR::Value pair{base.InstRecursive()->Arg(0)};
+            if (pair.IsImmediate()) {
+                return false;
+            }
+            const IR::Inst* const words{pair.InstRecursive()};
+            if (words->GetOpcode() == IR::Opcode::CompositeConstructU32x2) {
+                if (!address(words->Arg(0)) || !address(words->Arg(1))) {
+                    return false;
+                }
+            } else if (words->GetOpcode() == IR::Opcode::GetCbufU32x2 &&
+                       words->Arg(0).IsImmediate() && words->Arg(1).IsImmediate()) {
+                for (const u32 delta : {0U, 4U}) {
+                    emit(Op::Cbuf);
+                    code.push_back(words->Arg(0).U32());
+                    code.push_back(words->Arg(1).U32() + delta);
+                }
+            } else {
+                return false;
+            }
+            emit(Op::Global);
+            code.push_back(static_cast<u32>(offset));
+            code.push_back(static_cast<u32>(offset >> 32));
+            return true;
+        }
         case IR::Opcode::LoadStorage32:
         case IR::Opcode::LoadStorage64:
         case IR::Opcode::LoadStorage128: {
@@ -949,6 +1179,7 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
     case IR::Opcode::VoteAll:
         return build(0);
     case IR::Opcode::GetCbufU32:
+    case IR::Opcode::LoadGlobal32:
     case IR::Opcode::LoadStorage32:
         return load_word(inst, 0);
     case IR::Opcode::CompositeExtractU32x2:
@@ -959,7 +1190,19 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
             g_handle_failure = inst->GetOpcode();
             return false;
         }
-        return load_word(inst->Arg(0).InstRecursive(), element.U32() * 4);
+        const auto* source = inst->Arg(0).InstRecursive();
+        if (g_handle_global_allowed && g_handle_load_depth > 0 && element.U32() == 1 &&
+            source->GetOpcode() == IR::Opcode::UnpackUint2x32) {
+            const auto shifted = MatchShiftedUniformWord(*source);
+            if (!shifted || !load_word(shifted->word, 0)) {
+                return false;
+            }
+            emit(Op::Immediate);
+            code.push_back(shifted->amount);
+            emit(Op::Shl);
+            return true;
+        }
+        return load_word(source, element.U32() * 4);
     }
     case IR::Opcode::Phi: {
         const IR::Value resolved{ResolveConditionalHandle(value, block)};
@@ -1137,10 +1380,39 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
         return true;
     }
     case IR::Opcode::SelectU1:
-    case IR::Opcode::SelectU32:
-        if (!build(0) || !build(1) || !build(2)) return false;
+    case IR::Opcode::SelectU32: {
+        if (g_handle_global_allowed) {
+            const IR::Value selected{ResolveConditionalHandle(value, block)};
+            if (selected.TryInstRecursive() != inst && ReadsGlobalWord(selected, block)) {
+                return BuildHandleProgram(selected, code, budget, block);
+            }
+        }
+        const auto shader_condition = [&] {
+            const IR::Value condition{inst->Arg(0)};
+            if (!g_handle_selects_allowed || condition.IsImmediate()) {
+                return false;
+            }
+            const IR::Inst* const wanted{condition.InstRecursive()};
+            auto it{std::ranges::find_if(g_handle_selects, [wanted](const IR::Value& select) {
+                return select.InstRecursive() == wanted;
+            })};
+            if (it == g_handle_selects.end()) {
+                if (g_handle_selects.size() >= MAX_HANDLE_SELECTS) {
+                    return false;
+                }
+                g_handle_selects.push_back(condition);
+                it = g_handle_selects.end() - 1;
+            }
+            emit(Op::Index);
+            emit(Op::Immediate);
+            code.push_back(1U << (it - g_handle_selects.begin()));
+            emit(Op::And);
+            return true;
+        };
+        if ((!build(0) && !shader_condition()) || !build(1) || !build(2)) return false;
         emit(Op::Select);
         return true;
+    }
     case IR::Opcode::LoadSharedU32:
         if (g_handle_load_depth > 0) {
             if (const std::optional word{SpilledWord(*inst)}) {
@@ -1161,6 +1433,7 @@ thread_local std::vector<std::vector<u32>>* g_handle_programs{};
 size_t HandleOperands(HandleOp op) {
     switch (op) {
     case HandleOp::Cbuf:
+    case HandleOp::Global:
         return 2;
     case HandleOp::Immediate:
     case HandleOp::CbufDynamic:
@@ -1436,18 +1709,154 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
     };
 }
 
+struct RepeatedSampler {
+    const IR::Inst* phi;
+    size_t combined;
+};
+
+std::optional<RepeatedSampler> MatchRepeatedSampler(const IR::Inst* combine) {
+    if (!combine || combine->GetOpcode() != IR::Opcode::BitwiseOr32) {
+        return std::nullopt;
+    }
+    for (size_t side = 0; side < 2; ++side) {
+        const auto* phi = combine->Arg(side).TryInstRecursive();
+        const auto* sampler = combine->Arg(1 - side).TryInstRecursive();
+        if (!phi || phi->GetOpcode() != IR::Opcode::Phi || phi->NumArgs() != 2 || !sampler ||
+            sampler->GetOpcode() != IR::Opcode::GetCbufU32 ||
+            !sampler->Arg(0).IsImmediate() || !sampler->Arg(1).IsImmediate()) {
+            continue;
+        }
+        for (size_t arm = 0; arm < 2; ++arm) {
+            const auto* first = phi->Arg(arm).TryInstRecursive();
+            const auto* texture = phi->Arg(1 - arm).TryInstRecursive();
+            if (!first || first->GetOpcode() != IR::Opcode::BitwiseOr32 || !texture ||
+                texture->GetOpcode() != IR::Opcode::ShuffleIndex) {
+                continue;
+            }
+            const auto* load = texture->Arg(0).TryInstRecursive();
+            if (!load || load->GetOpcode() != IR::Opcode::LoadGlobal32) {
+                continue;
+            }
+            const size_t index = first->Arg(0).TryInstRecursive() == texture ? 0 : 1;
+            const auto* word = first->Arg(1 - index).TryInstRecursive();
+            if (first->Arg(index).TryInstRecursive() == texture && word &&
+                word->GetOpcode() == IR::Opcode::GetCbufU32 &&
+                word->Arg(0) == sampler->Arg(0) && word->Arg(1) == sampler->Arg(1)) {
+                return RepeatedSampler{phi, arm};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+IR::Value ResolveRepeatedSampler(IR::Value value) {
+    const auto* outer = value.TryInstRecursive();
+    if (const auto repeated = MatchRepeatedSampler(outer)) {
+        return repeated->phi->Arg(repeated->combined);
+    }
+    if (!outer || outer->GetOpcode() != IR::Opcode::Phi || outer->NumArgs() != 2) {
+        return value;
+    }
+    for (size_t arm = 0; arm < 2; ++arm) {
+        const auto repeated = MatchRepeatedSampler(outer->Arg(arm).TryInstRecursive());
+        if (!repeated || outer->Arg(1 - arm).TryInstRecursive() != repeated->phi) {
+            continue;
+        }
+        const auto* first = repeated->phi->PhiBlock(1 - repeated->combined);
+        const auto* body = repeated->phi->PhiBlock(repeated->combined);
+        const auto* second = outer->PhiBlock(1 - arm);
+        const auto targets = second->ImmSuccessors();
+        const auto exits = outer->PhiBlock(arm)->ImmSuccessors();
+        if (ConditionalHeader(body) != first || first->ImmSuccessors()[1] != second ||
+            targets.size() != 2 || exits.size() != 1 || targets[1] != exits[0] ||
+            targets[1]->ImmPredecessors().size() != 2 || second->empty() ||
+            second->back().GetOpcode() != IR::Opcode::ConditionRef) {
+            continue;
+        }
+        const auto [a, a_negated] = Condition(first->back().Arg(0));
+        const auto [b, b_negated] = Condition(second->back().Arg(0));
+        if (a == b && a_negated != b_negated) {
+            return repeated->phi->Arg(repeated->combined);
+        }
+    }
+    return value;
+}
+
+bool HasGuardedMemoryWord(const IR::Value& handle) {
+    const auto guarded = [](const IR::Value& value) {
+        const auto* const join = value.TryInstRecursive();
+        if (!join || (join->GetOpcode() != IR::Opcode::SelectU32 &&
+                      join->GetOpcode() != IR::Opcode::Phi)) {
+            return false;
+        }
+        const size_t first = join->GetOpcode() == IR::Opcode::SelectU32 ? 1 : 0;
+        for (size_t i = first; i < join->NumArgs(); ++i) {
+            const auto* const word = join->Arg(i).TryInstRecursive();
+            if (word && (word->GetOpcode() == IR::Opcode::LoadGlobal32 ||
+                         word->GetOpcode() == IR::Opcode::LoadStorage32)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto* const combine = handle.TryInstRecursive();
+    if (combine && combine->GetOpcode() == IR::Opcode::BitwiseOr32) {
+        return guarded(combine->Arg(0)) || guarded(combine->Arg(1));
+    }
+    return guarded(handle);
+}
+
+bool TracksOnlySampler(Environment& env, const ConstBufferAddr& addr, const IR::Value& handle) {
+    if (addr.has_secondary || addr.index != 2 || addr.count != 1) {
+        return false;
+    }
+    const auto* source = handle.TryInstRecursive();
+    if (!source || (source->GetOpcode() != IR::Opcode::BitwiseOr32 &&
+                    source->GetOpcode() != IR::Opcode::SelectU32 &&
+                    source->GetOpcode() != IR::Opcode::Phi)) {
+        return false;
+    }
+    const u32 word = ReadCbufCached(env, addr.index, addr.offset);
+    return word != 0 && (word & 0xFFFFFU) == 0;
+}
+
+TextureInst BindlessSample(IR::Block* block, IR::Inst& inst) {
+    ConstBufferAddr addr{};
+    addr.count = 1;
+    addr.bindless = true;
+    addr.handle = IR::U32{inst.Arg(0)};
+    return TextureInst{.cbuf = addr, .inst = &inst, .block = block};
+}
+
 TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const HostTranslateInfo& host_info) {
     ConstBufferAddr addr;
     if (IsBindless(inst)) {
-        const std::optional<ConstBufferAddr> track_addr{TrackCached(inst.Arg(0), env, host_info, block)};
+        g_handle_depth_limited = false;
+        const IR::Value handle{env.IsNvnHleProgram() ? ResolveRepeatedSampler(inst.Arg(0))
+                                                       : inst.Arg(0)};
+        const std::optional<ConstBufferAddr> track_addr{TrackCached(handle, env, host_info, block)};
+        if (g_handle_depth_limited) {
+            throw NotImplementedException("Texture handle expression exceeds supported recursion depth");
+        }
 
         if (track_addr) {
             addr = *track_addr;
+            if (host_info.nvn_bindless_table && g_bindless_allowed && env.IsNvnHleProgram() &&
+                !IsStorageImageOpcode(IndexedInstruction(inst)) &&
+                BindlessSupportsType(inst.Flags<IR::TextureInstInfo>().type.Value()) &&
+                (((addr.index == 0 || (addr.has_secondary && addr.secondary_index == 0)) &&
+                  HasGuardedMemoryWord(handle)) ||
+                 TracksOnlySampler(env, addr, handle))) {
+                return BindlessSample(block, inst);
+            }
         } else {
             std::vector<u32> code;
             int budget = 4096;
             g_handle_failure = IR::Opcode::Void;
-            bool built{g_handle_programs && BuildHandleProgram(inst.Arg(0), code, budget, block)};
+            bool built{g_handle_programs && BuildHandleProgram(handle, code, budget, block)};
+            if (g_handle_depth_limited) {
+                throw NotImplementedException("Texture handle expression exceeds supported recursion depth");
+            }
             IR::Value index{};
             const bool sampled{!IsStorageImageOpcode(IndexedInstruction(inst)) &&
                                inst.Flags<IR::TextureInstInfo>().type != TextureType::Buffer};
@@ -1463,32 +1872,53 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                 g_handle_index_allowed = false;
                 index = built ? g_handle_index : IR::Value{};
                 g_handle_index = IR::Value{};
+                if (g_handle_depth_limited) {
+                    throw NotImplementedException("Texture handle expression exceeds supported recursion depth");
+                }
+            }
+            u32 select_count{};
+            if (!built && g_handle_programs && sampled && handle_arrays_allowed &&
+                g_program != nullptr) {
+                code.clear();
+                budget = 4096;
+                g_handle_selects.clear();
+                g_handle_selects_allowed = true;
+                built = BuildHandleProgram(inst.Arg(0), code, budget, block);
+                g_handle_selects_allowed = false;
+                if (built && !g_dominance) {
+                    g_dominance.emplace(*g_program);
+                }
+                built = built && std::ranges::all_of(g_handle_selects, [&](const IR::Value& select) {
+                            return g_dominance->Dominates(select.InstRecursive(), &inst);
+                        });
+                if (built && !g_handle_selects.empty()) {
+                    IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(inst)};
+                    IR::U32 element{ir.Imm32(0)};
+                    for (size_t bit = 0; bit < g_handle_selects.size(); ++bit) {
+                        element = ir.BitwiseOr(element,
+                                               IR::U32{ir.Select(IR::U1{g_handle_selects[bit]},
+                                                                 ir.Imm32(1U << bit), ir.Imm32(0))});
+                    }
+                    index = element;
+                    select_count = 1U << g_handle_selects.size();
+                }
+                g_handle_selects.clear();
+            }
+            if (g_handle_depth_limited) {
+                throw NotImplementedException("Texture handle expression exceeds supported recursion depth");
             }
             if (!built) {
                 if (g_bindless_allowed && !IsStorageImageOpcode(IndexedInstruction(inst)) &&
                     (!g_bindless_emulated || EmulatedTableSamples(inst))) {
-                    return TextureInst{
-                        .cbuf = ConstBufferAddr{
-                            .index = 0,
-                            .offset = 0,
-                            .shift_left = 0,
-                            .secondary_index = 0,
-                            .secondary_offset = 0,
-                            .secondary_shift_left = 0,
-                            .dynamic_offset = {},
-                            .count = 1,
-                            .has_secondary = false,
-                            .bindless = true,
-                            .handle = IR::U32{inst.Arg(0)},
-                        },
-                        .inst = &inst,
-                        .block = block,
-                    };
+                    return BindlessSample(block, inst);
                 }
                 const std::optional<ConstBufferAddr> legacy{IR::BreadthFirstSearch(inst.Arg(0),
                     [&env, &host_info, block](const IR::Inst* candidate) {
                         return TryGetConstBuffer(candidate, env, host_info, block);
                     }, [&](IR::Value operand) { return ResolveConditionalHandle(operand, block); })};
+                if (g_handle_depth_limited) {
+                    throw NotImplementedException("Texture handle expression exceeds supported recursion depth");
+                }
                 if (!legacy) {
                     throw NotImplementedException("Failed to track bindless texture constant buffer (stopped at {}, budget {})",
                                                   g_handle_failure, budget);
@@ -1498,6 +1928,11 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                             g_handle_failure, budget, legacy->index, legacy->offset);
                 return TextureInst{.cbuf = *legacy, .inst = &inst, .block = block};
             }
+            std::vector<u32> folded;
+            FoldHandleProgram(code, folded, [&env](u32 bank, u32 offset) {
+                return env.ProgramConstant(bank, offset);
+            });
+            code = std::move(folded);
             TrimTrailingTees(code);
             auto& programs{*g_handle_programs};
             auto it{std::ranges::find(programs, code)};
@@ -1506,7 +1941,9 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                 it = programs.end() - 1;
             }
             u32 count{1};
-            if (!index.IsEmpty() && g_program != nullptr) {
+            if (select_count != 0) {
+                count = select_count;
+            } else if (!index.IsEmpty() && g_program != nullptr) {
                 if (!g_dominance) {
                     g_dominance.emplace(*g_program);
                 }
@@ -1526,6 +1963,7 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                 .count = count,
                 .has_secondary = false,
                 .handle_program = static_cast<u32>(it - programs.begin()),
+                .needs_every_element = select_count != 0,
             };
         }
     } else {
@@ -1554,7 +1992,7 @@ u32 GetTextureHandle(Environment& env, const ConstBufferAddr& cbuf) {
     const u32 lhs_raw{env.ReadCbufValue(cbuf.index, cbuf.offset) << cbuf.shift_left};
     const u32 rhs_raw{env.ReadCbufValue(secondary_index, secondary_offset)
                       << cbuf.secondary_shift_left};
-    return lhs_raw | rhs_raw;
+    return env.CombineHandleWords(lhs_raw, rhs_raw);
 }
 
 [[maybe_unused]] TextureType ReadTextureType(Environment& env, const ConstBufferAddr& cbuf) {
@@ -1725,8 +2163,11 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
     env.cbuf_word_cache.clear();
     env.handle_cache.clear();
     env.track_cache.clear();
+    env.track_searching.clear();
+    env.track_failed.clear();
     TextureInstVector to_replace;
     g_handle_programs = &program.info.handle_programs;
+    g_handle_global_allowed = env.IsNvnHleProgram();
     g_program = &program;
     g_dominance.reset();
     SCOPE_EXIT {
@@ -1757,6 +2198,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         program.info.image_descriptors,
     };
     const u32 sampled_dynamic_cap = DynamicSampledTextureCap(program.info, host_info, DynamicSampledTextureArrayCount(to_replace));
+    const std::unordered_set<u32> texel_buffer_programs{TexelBufferHandlePrograms(env, to_replace)};
     bool has_last_is_integer{false};
     u32 last_cbuf_index{};
     u32 last_cbuf_offset{};
@@ -1776,6 +2218,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         return last_is_integer;
     }};
     std::unordered_map<u32, TextureType> handle_program_types;
+    std::unordered_map<u32, TextureType> image_handle_types;
     std::unordered_map<const IR::Inst*, TextureType> bindless_types;
     for (const TextureInst& texture_inst : to_replace) {
         const IR::Opcode opcode{IndexedInstruction(*texture_inst.inst)};
@@ -1785,11 +2228,17 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                 texture_inst.cbuf.handle.InstRecursive(),
                 texture_inst.inst->Flags<IR::TextureInstInfo>().type.Value());
         }
-        if (texture_inst.cbuf.handle_program != ~0U && opcode != IR::Opcode::ImageQueryDimensions &&
-            !IsStorageImageOpcode(opcode)) {
+        if (texture_inst.cbuf.handle_program != ~0U && opcode != IR::Opcode::ImageQueryDimensions) {
+            const TextureType type{texture_inst.inst->Flags<IR::TextureInstInfo>().type.Value()};
+            if (IsStorageImageOpcode(opcode)) {
+                image_handle_types.try_emplace(texture_inst.cbuf.handle_program, type);
+                continue;
+            }
             handle_program_types.try_emplace(
                 texture_inst.cbuf.handle_program,
-                texture_inst.inst->Flags<IR::TextureInstInfo>().type.Value());
+                texel_buffer_programs.contains(texture_inst.cbuf.handle_program)
+                    ? TextureType::Buffer
+                    : type);
         }
     }
     using CbufHandle = std::tuple<u32, u32, bool, u32, u32, u32>;
@@ -1825,6 +2274,9 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             } else if (const auto it{handle_program_types.find(cbuf.handle_program)};
                 it != handle_program_types.end()) {
                 flags.type.Assign(it->second);
+            } else if (const auto image{image_handle_types.find(cbuf.handle_program)};
+                       image != image_handle_types.end()) {
+                flags.type.Assign(image->second);
             } else if (const auto cbuf_it{cbuf_handle_types.find(cbuf_handle(cbuf))};
                        cbuf_it != cbuf_handle_types.end()) {
                 flags.type.Assign(cbuf_it->second);
@@ -1840,7 +2292,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             }
             is_rect_sample =
                 (!host_info.runtime_rectangle_sampling || program.stage == Stage::Compute) &&
-                !cbuf.bindless && ReadTextureTypeCached(env, cbuf) == TextureType::Color2DRect;
+                !cbuf.bindless && IsTextureTypeCached(env, cbuf, TextureType::Color2DRect);
             break;
         case IR::Opcode::ImageFetch:
             if (flags.type == TextureType::Color2D || flags.type == TextureType::Color2DRect ||
@@ -1852,7 +2304,8 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             if (flags.type != TextureType::Color1D) {
                 break;
             }
-            if (!cbuf.bindless && ReadTextureTypeCached(env, cbuf) == TextureType::Buffer) {
+            if (!cbuf.bindless && (IsTextureTypeCached(env, cbuf, TextureType::Buffer) ||
+                                   texel_buffer_programs.contains(cbuf.handle_program))) {
                 flags.type.Assign(TextureType::Buffer);
             }
             break;
@@ -1885,8 +2338,10 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             }
             const bool is_written{inst->GetOpcode() != IR::Opcode::ImageRead};
             const bool is_read{inst->GetOpcode() != IR::Opcode::ImageWrite};
-            const bool is_integer{cbuf.handle_program == ~0U &&
-                                  env.IsStorageImageFormatInteger(GetTextureHandleCached(env, cbuf))};
+            const bool is_integer{
+                flags.image_format == ImageFormat::R32_UINT ||
+                (cbuf.handle_program == ~0U &&
+                 env.IsStorageImageFormatInteger(GetTextureHandleCached(env, cbuf)))};
             if (flags.type == TextureType::Buffer) {
                 index = descriptors.Add(ImageBufferDescriptor{
                     .format = flags.image_format,
@@ -1935,7 +2390,9 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                     set_bit_form = true;
                     count = 32;
                 }
-                count = std::min(count, sampled_dynamic_cap);
+                if (!cbuf.needs_every_element) {
+                    count = std::min(count, sampled_dynamic_cap);
+                }
                 static const bool depth_float_fix{Common::EnvGate("EGLANTINE_DEPTH_FLOAT_FIX")};
                 const bool is_integer{!cbuf.bindless && (!depth_float_fix || flags.is_depth == 0) &&
                                       is_texture_pixel_format_integer(cbuf)};
@@ -2007,6 +2464,12 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                 PatchTexelFetch(*texture_inst.block, *texture_inst.inst, pixel_format);
             }
         }
+    }
+    const bool has_selected_table{std::ranges::any_of(
+        to_replace, [](const TextureInst& inst) { return inst.cbuf.needs_every_element; })};
+    if (has_selected_table && !FitsDescriptorLimits(program.info, host_info)) {
+        throw NotImplementedException(
+            "A table of selected texture handles does not fit the descriptor limits");
     }
 }
 
