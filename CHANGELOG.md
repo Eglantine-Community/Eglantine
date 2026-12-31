@@ -138,6 +138,7 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   states written single-core are refused.
 - 32-bit games run on Android again, with the ScarletNX CPU backend. 64-bit games still use NCE.
 - 32-bit games start on AArch64 Linux, where they needed a 39-bit fastmem arena that is not reserved.
+- Windows, macOS and ARM64 builds compile again after the Apex NR changes.
 - Tears of the Kingdom no longer stays on its loading screen with ScarletNX and the emulated GPU.
   A game thread stopped when it used an atomic instruction on memory the graphics cache tracks.
 - ScarletNX checks guest memory addresses with one instruction instead of three on 64-bit x86 Linux,

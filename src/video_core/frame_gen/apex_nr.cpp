@@ -3605,8 +3605,7 @@ bool Provider::Evaluate(VkCommandBuffer, Feature&, const ImageResource&, const I
     return false;
 }
 
-void Provider::DestroyFeature(Feature* feature) {
-    delete feature;
+void Provider::DestroyFeature(Feature*) {
 }
 
 #endif
