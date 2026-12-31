@@ -98,11 +98,11 @@ namespace Service::AM {
 void LoopProcess(Core::System& system) {
     WindowSystem window_system(system);
     const bool save_states = Core::SaveState::Enabled();
-    std::optional<ButtonPoller> button_poller;
     std::optional<EventObserver> event_observer;
+    std::optional<ButtonPoller> button_poller;
     if (!save_states) {
-        button_poller.emplace(system, window_system);
         event_observer.emplace(system, window_system);
+        button_poller.emplace(system, window_system);
     }
     auto server_manager = std::make_unique<ServerManager>(system);
 
@@ -112,8 +112,8 @@ void LoopProcess(Core::System& system) {
         "appletOE", std::make_shared<IApplicationProxyService>(system, window_system));
 
     if (save_states) {
-        button_poller.emplace(system, window_system);
         event_observer.emplace(system, window_system);
+        button_poller.emplace(system, window_system);
     }
     ServerManager::RunServer(std::move(server_manager));
 }
@@ -604,8 +604,8 @@ ButtonPoller::ButtonPoller(Core::System& system, WindowSystem& window_system) {
     };
 
     m_handheld = system.HIDCore().GetEmulatedController(Core::HID::NpadIdType::Handheld);
-    m_handheld_key = m_handheld->SetCallback(engine_callback);
     m_player1 = system.HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
+    m_handheld_key = m_handheld->SetCallback(engine_callback);
     m_player1_key = m_player1->SetCallback(engine_callback);
 }
 
