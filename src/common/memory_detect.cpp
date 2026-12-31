@@ -78,8 +78,10 @@ static MemoryInfo Detect() {
     mem_info.AvailablePhysicalMemory =
         static_cast<u64>(free_count + inactive_count) * static_cast<u64>(page_size);
 #elif defined(__linux__)
-    struct sysinfo meminfo;
-    sysinfo(&meminfo);
+    struct sysinfo meminfo{};
+    if (sysinfo(&meminfo) != 0) {
+        return {};
+    }
     const u64 unit = meminfo.mem_unit != 0 ? meminfo.mem_unit : 1;
     mem_info.TotalPhysicalMemory = static_cast<u64>(meminfo.totalram) * unit;
     mem_info.TotalSwapMemory = static_cast<u64>(meminfo.totalswap) * unit;
@@ -108,6 +110,10 @@ static MemoryInfo Detect() {
 #endif
 
     return mem_info;
+}
+
+u64 GetAvailablePhysicalMemory() {
+    return Detect().AvailablePhysicalMemory;
 }
 
 const MemoryInfo& GetMemInfo() {

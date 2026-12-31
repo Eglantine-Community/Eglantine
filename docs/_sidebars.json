@@ -72,6 +72,7 @@
           "items": [
             "user/Storage",
             "user/SaveStates",
+            "user/CloudSaves",
             "user/HowToAccessLogs",
             "user/SyncthingGuide"
           ]
@@ -139,7 +140,11 @@
             "HosKernel",
             "CPMUtil",
             "Debug",
-            "Settings"
+            "Settings",
+            "developer/CloudSaves",
+            "developer/ipc-services",
+            "developer/scarletnx",
+            "developer/shared-fonts"
           ]
         },
         {
@@ -150,9 +155,12 @@
             "developer/knowledge-check",
             "developer/portability-check",
             "developer/agent-guard",
+            "developer/swarm",
             "developer/commit-guard",
             "developer/opencode-hooks",
             "developer/map-hook",
+            "developer/ui-map",
+            "developer/ui-file-index",
             "developer/todo-files",
             "developer/todo-guard"
           ]
@@ -192,6 +200,7 @@
             "nx2/flame-graph",
             "nx2/bindless-table",
             "nx2/separate-texture-arrays",
+            "nx2/gpu-thread-split",
             "nx2/perf-optimization-plan",
             "nx2/terrain-resource-trace"
           ]

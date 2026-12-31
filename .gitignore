@@ -35,6 +35,7 @@ todo.txt
 /.claude/settings.json
 /.opencode/
 /*.sh
+aqtinstall.log
 
 # kdevelop
 .kdev4/

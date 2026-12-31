@@ -6,6 +6,36 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+- Emulation is always multicore. The **Multicore CPU Emulation** and **Custom CPU Ticks** settings,
+  the `-s`/`--singlecore` option and deterministic mode (`EDEN_NX2_DETERMINISTIC`) are gone.
+- 32-bit games run on Android again, with the ScarletNX CPU backend. 64-bit games still use NCE.
+- 32-bit games start on AArch64 Linux, where they needed a 39-bit fastmem arena that is not reserved.
+- The free stand-ins for the console's shared fonts are now Noto Sans JP, SC, TC and KR, so
+  Japanese, Chinese and Korean text has glyphs without firmware. The full Noto Sans fills in
+  Latin, Greek and Cyrillic letters in the standard font.
+  Delete the `fonts` folder in the cache directory to re-extract fonts extracted earlier.
+- NVN (VTX-HLE) reads and writes game memory directly on AMD cards with the RADV driver, instead of
+  keeping copies in video memory. This needs access to `/dev/udmabuf`.
+- NVN draws task and mesh shaders on AMD cards through the compute fallback, so grass, leaves and
+  flowers appear in Ocarina of Time without `VK_EXT_mesh_shader`.
+- On AMD cards, NVN task and mesh shaders that run through the compute fallback compile faster.
+- Switch 2 shaders that use a compare-and-swap on global memory are no longer rejected.
+- **Pin GPU threads** also covers NVN on Linux: each game core, the replay thread and the encode
+  thread get their own CPU core. It stays off by default and needs eight fast cores that share a
+  cache. On a Linux CPU with two six-core halves, such as a Ryzen 9 5900X, it keeps game cores and
+  emulated GPU threads on separate halves.
+- NVN scaled texture copies without filtering pick the right pixel when a destination pixel falls on
+  the edge between two source pixels. Some AMD cards picked its neighbour.
+- Tears of the Kingdom no longer stays on its loading screen with ScarletNX and the emulated GPU.
+  A game thread stopped when it used an atomic instruction on memory the graphics cache tracks.
+- The glow around bright areas in Tears of the Kingdom no longer switches off and on with the
+  emulated GPU. A draw could sample a texture before the newest render was copied to it.
+- With ScarletNX and the system overlay on, Linux no longer writes an "Unhandled SIGSEGV" line for
+  every tracked memory write.
+- ScarletNX checks guest memory addresses with one instruction instead of three on 64-bit x86 Linux,
+  which makes games limited by the CPU faster. Tools such as `top` show about 64 TB of virtual memory
+  for Eglantine as a result. This is reserved address space, not used memory.
+
 ## [1.2.1] - 2026-12-28
 
 ### Fixes and improvements

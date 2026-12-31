@@ -3,7 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "core/hle/service/nvdrv/core/nvmap.h"
+#include "core/hle/service/nvdrv.h"
 
 TEST_CASE("NvMap late unpin cannot poison a later mapping", "[core][nvmap]") {
     using Handle = Service::Nvidia::NvCore::NvMap::Handle;

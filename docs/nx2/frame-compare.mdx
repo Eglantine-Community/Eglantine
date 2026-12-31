@@ -69,4 +69,4 @@ Options: `--pass N`, `--key K` and `--draw N` restrict comparison output; `--lim
 - The comparison reads manifests into memory and lazily decompresses only the differing buffers it inspects; a large capture pair can still take seconds to write a `--json` report.
 
 The unit tests use small synthetic captures covering slot/stage normalisation, repeat disambiguation, inserted draws, zero-vs-filled detection after many unrelated differences, skipped and truncated data, self-compare, swapped argument order, malformed manifest lines, conditions, and the CLI:
-`python3 -I tools/nx2/test_frame_compare.py`.
+`python3 -I tools/tests/test_frame_compare.py`.

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <span>
+#include <utility>
 
 #include "common/crash_diagnostics.h"
 #include "common/crash_record.h"
@@ -16,6 +17,7 @@ u64 ipc_total{};
 std::mutex gpu_mutex;
 std::array<GpuBreadcrumb, MaxGpuBreadcrumbs> gpu_ring{};
 u64 gpu_total{};
+std::optional<std::pair<u64, GpuBreadcrumb>> failed_submit{};
 ApiFailure last_api_failure{};
 bool has_api_failure{};
 
@@ -107,6 +109,7 @@ void Reset() {
     std::scoped_lock gpu_lock{gpu_mutex};
     gpu_ring = {};
     gpu_total = 0;
+    failed_submit.reset();
     last_api_failure = {};
     has_api_failure = false;
 }
@@ -151,6 +154,27 @@ void RecordGpuSubmit(u64 tick, std::string_view result) {
     CopyGpuToken(breadcrumb.api, "vkQueueSubmit");
     CopyGpuToken(breadcrumb.result, result);
     PushGpuBreadcrumb(breadcrumb);
+}
+
+void RecordGpuSubmitFailure(u64 tick, std::string_view result) {
+    if (!CrashRecord::IsEnabled()) {
+        return;
+    }
+    std::unique_lock lock{gpu_mutex, std::try_to_lock};
+    if (!lock.owns_lock()) {
+        return;
+    }
+    GpuBreadcrumb breadcrumb;
+    breadcrumb.kind = GpuBreadcrumbKind::Submit;
+    breadcrumb.at_s = CrashRecord::ElapsedSeconds();
+    breadcrumb.tick = tick;
+    CopyGpuToken(breadcrumb.api, "vkQueueSubmit");
+    CopyGpuToken(breadcrumb.result, result);
+    if (!failed_submit) {
+        failed_submit.emplace(gpu_total, breadcrumb);
+    }
+    gpu_ring[gpu_total % MaxGpuBreadcrumbs] = breadcrumb;
+    ++gpu_total;
 }
 
 void RecordGpuFence(std::string_view api, u64 tick, std::string_view result) {
@@ -198,7 +222,12 @@ std::vector<GpuBreadcrumb> RecentGpuBreadcrumbs() {
     const u64 count = std::min<u64>(gpu_total, MaxGpuBreadcrumbs);
     std::vector<GpuBreadcrumb> breadcrumbs;
     breadcrumbs.reserve(static_cast<size_t>(count));
-    for (u64 i = gpu_total - count; i < gpu_total; ++i) {
+    u64 begin = gpu_total - count;
+    if (failed_submit && failed_submit->first < begin) {
+        breadcrumbs.push_back(failed_submit->second);
+        ++begin;
+    }
+    for (u64 i = begin; i < gpu_total; ++i) {
         breadcrumbs.push_back(gpu_ring[i % MaxGpuBreadcrumbs]);
     }
     return breadcrumbs;
@@ -221,7 +250,13 @@ void RecordApiFailure(std::string_view api, std::string_view result, u64 allocat
 
 std::optional<ApiFailure> LastApiFailure() {
     std::unique_lock lock{gpu_mutex, std::try_to_lock};
-    if (!lock.owns_lock() || !has_api_failure) {
+    if (!lock.owns_lock()) {
+        return std::nullopt;
+    }
+    if (failed_submit) {
+        return ApiFailure{.api = failed_submit->second.api, .result = failed_submit->second.result};
+    }
+    if (!has_api_failure) {
         return std::nullopt;
     }
     return last_api_failure;

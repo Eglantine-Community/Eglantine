@@ -68,6 +68,7 @@ VirtualDir SaveDataFactory::Create(SaveDataSpaceId space, const SaveDataAttribut
     const auto save_directory = GetFullPath(program_id, dir, space, meta.type, meta.program_id,
                                             meta.user_id, meta.system_save_data_id);
 
+    RememberOpenedSave(meta);
     return dir->CreateDirectoryRelative(save_directory);
 }
 
@@ -82,7 +83,18 @@ VirtualDir SaveDataFactory::Open(SaveDataSpaceId space, const SaveDataAttribute&
         return Create(space, meta);
     }
 
+    if (out != nullptr) {
+        RememberOpenedSave(meta);
+    }
     return out;
+}
+
+void SaveDataFactory::RememberOpenedSave(const SaveDataAttribute& meta) const {
+    if (meta.type != SaveDataType::Account && meta.type != SaveDataType::Device) {
+        return;
+    }
+    const u64 title_id = meta.program_id == 0 ? program_id : meta.program_id;
+    system.NoteOpenedSave(title_id, meta.user_id);
 }
 
 bool SaveDataFactory::Exists(SaveDataSpaceId space, const SaveDataAttribute& meta) const {

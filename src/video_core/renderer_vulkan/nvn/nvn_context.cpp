@@ -16,16 +16,19 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include "common/core_pinning.h"
 #include "common/crash_diagnostics.h"
+#include "common/crash_record.h"
 #include "common/diag_request.h"
 #include "common/frame_stats.h"
 #include "common/game_presets.h"
 #include "common/assert.h"
 #include "common/logging.h"
+#include "common/memory_detect.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/thread.h"
-#include "core/det_mode.h"
 #include "video_core/game_frame_size.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
@@ -38,6 +41,7 @@
 #include "video_core/renderer_vulkan/present/sgsr.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
@@ -209,27 +213,27 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     : device{device_}, dld{device_.GetDispatchLoader()}, logical{*device_.GetLogical()},
       submit_mutex{submit_mutex_}, present_target{std::move(present)}, options{options_},
       present_frame_gen{std::move(present_frame_gen_)} {
-    if (const char* directory = std::getenv("EDEN_NX2_FRAME_CAPTURE"); directory != nullptr) {
+    if (const char* directory = Common::Switch::Get("EDEN_NX2_FRAME_CAPTURE"); directory != nullptr) {
         capture_directory = directory;
     }
     Debug::ResetRequests();
     RegisterDiagRequests();
     VideoCore::GameFrameSize::Reset();
-    if (const char* cpu = std::getenv("EDEN_NX2_NVN_CPU_CONDITIONS");
+    if (const char* cpu = Common::Switch::Get("EDEN_NX2_NVN_CPU_CONDITIONS");
         cpu != nullptr && cpu[0] != '0') {
         options.allow_conditional_rendering = false;
     }
-    if (const char* no_import = std::getenv("EDEN_NX2_NVN_NO_HOST_IMPORT");
+    if (const char* no_import = Common::Switch::Get("EDEN_NX2_NVN_NO_HOST_IMPORT");
         no_import != nullptr && no_import[0] != '0') {
         options.allow_host_import = false;
     }
-    if (const char* value = std::getenv("EDEN_NX2_NVN_ASYNC_SUBMIT")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_NVN_ASYNC_SUBMIT")) {
         async_submit = value[0] != '0';
     }
-    if (const char* value = std::getenv("EDEN_NX2_NVN_ASYNC_RELEASE")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_NVN_ASYNC_RELEASE")) {
         async_release = value[0] != '0';
     }
-    if (const char* value = std::getenv("EDEN_NX2_NVN_EARLY_IDLE_US")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_NVN_EARLY_IDLE_US")) {
         early_idle_us = std::strtoull(value, nullptr, 10);
     }
     vma = device.CreateThreadSafeAllocator();
@@ -239,6 +243,13 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     if (vma_device_strict) {
         LOG_INFO(Render_Vulkan, "[nvn] device-local allocations: strict (EDEN_NX2_TRY_VMA_DEVICE_STRICT), "
                                 "over the budget they stay device-local, host memory last");
+    }
+    if (options.host_import_limit == 0) {
+        options.allow_host_import = false;
+    } else if (options.host_import_limit) {
+        const auto& limits = device.GetPhysical().GetProperties().limits;
+        import_budget = std::make_shared<HostImportBudget>(*options.host_import_limit,
+                                                           limits.maxMemoryAllocationCount);
     }
     importer.emplace(device, vma);
     if (device.IsBufferDeviceAddressSupported() && device.IsShaderInt64Supported()) {
@@ -322,22 +333,22 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     }
     if (!device.IsOptimalAstcSupported()) {
         const AstcStandin chosen = ChooseAstcStandin(
-            std::getenv("EDEN_NX2_NVN_ASTC_STANDIN"),
+            Common::Switch::Get("EDEN_NX2_NVN_ASTC_STANDIN"),
             Settings::values.astc_recompression.GetValue());
         const bool encodable = BcGpuEncoder::Supported(device);
         astc_standin = !encodable ? AstcStandin::Rgba8
                        : chosen == AstcStandin::Bc7 && !BcGpuEncoder::SupportsBc7(device)
                            ? AstcStandin::Bc3
                            : chosen;
-        bc7_quality = ParseBc7Quality(std::getenv("EDEN_NX2_NVN_BC7_QUALITY"));
+        bc7_quality = ParseBc7Quality(Common::Switch::Get("EDEN_NX2_NVN_BC7_QUALITY"));
         smart_bc = ParseSmartBc(astc_standin, Settings::values.nvn_smart_bc.GetValue(),
-                                std::getenv("EDEN_NX2_NVN_SMART_BC"),
-                                std::getenv("EDEN_NX2_NVN_SMART_BC1"),
-                                std::getenv("EDEN_NX2_NVN_SMART_BC45"),
-                                std::getenv("EDEN_NX2_NVN_BC_REFINE"));
+                                Common::Switch::Get("EDEN_NX2_NVN_SMART_BC"),
+                                Common::Switch::Get("EDEN_NX2_NVN_SMART_BC1"),
+                                Common::Switch::Get("EDEN_NX2_NVN_SMART_BC45"),
+                                Common::Switch::Get("EDEN_NX2_NVN_BC_REFINE"));
         const bool bc45_unsupported = smart_bc.bc45 && !BcGpuEncoder::SupportsBc45(device);
         smart_bc.bc45 = smart_bc.bc45 && !bc45_unsupported;
-        const char* const smart_bc7 = std::getenv("EDEN_NX2_NVN_SMART_BC7");
+        const char* const smart_bc7 = Common::Switch::Get("EDEN_NX2_NVN_SMART_BC7");
         smart_bc.bc7 = smart_bc.enabled && BcGpuEncoder::SupportsBc7(device) &&
                        (smart_bc7 == nullptr || std::string_view{smart_bc7} != "0");
         standin_upgrades.enabled = smart_bc.bc7 && astc_gpu_enabled;
@@ -436,6 +447,7 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     segment_worker = std::make_unique<Common::ThreadWorker>(1, "NvnPassScan");
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
+        const Common::NvnPinnedThread pinned_thread{Common::NvnPinnedThread::Replay};
         RaiseReplayPriority();
         CommandStream stream{dld};
         ReplayMain();
@@ -849,10 +861,6 @@ Context::Impl::~Impl() {
     for (const auto& [serial, pool] : pools) {
         static_cast<void>(serial);
         if (pool) {
-            UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
-            for (Pool::SplitRun& run : pool->split_runs) {
-                UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
-            }
             FreeWarmRuns(pool->warm_runs);
         }
     }
@@ -861,11 +869,6 @@ Context::Impl::~Impl() {
     if (sparse_pages) {
         ASSERT_MSG(sparse_pages.use_count() == 1, "a sparse backing outlives the context");
         sparse_pages.reset();
-    }
-    for (const auto& chunk : import_chunks) {
-        if (chunk) {
-            UnpinImportedHost(chunk->pin_memory, chunk->pin_host, chunk->pin_size);
-        }
     }
     import_chunks.clear();
     import_chunk_index.Clear();
@@ -900,7 +903,10 @@ Context::Impl::~Impl() {
     staging_cache = {};
     large_staging_cache.Clear();
     download_cache = {};
+    large_download_cache.Clear();
     quad_indirect.reset();
+    acceleration.reset();
+    acceleration_failed = false;
     camera_motion_pass.reset();
     game_fsr3.clear();
     fsr3_gpu.reset();
@@ -1011,6 +1017,11 @@ void Context::Impl::UpdateMemoryPolicy(const Device::DeviceMemoryPressure& memor
                  "[nvn] low video memory policy {}: heap {} MiB, budget {} MiB, in use {} MiB",
                  limited ? "on" : "off", heap >> 20, memory.budget >> 20, memory.occupied >> 20);
     }
+    if (draw_resources) {
+        const auto pressure = MemoryPolicy::Pressure(memory.budget, memory.occupied,
+                                                     memory.replay_allocator_slack, limited);
+        draw_resources->SetShadowPressure(!limited && pressure.excess != 0);
+    }
     pool_mirror_budget.store(MemoryPolicy::PoolMirrors(memory.budget, ~u64{0}, limited),
                              std::memory_order_relaxed);
     if (!storage_cache_budget_auto || memory.budget == 0) {
@@ -1035,7 +1046,7 @@ void Context::Impl::UpdateMemoryPolicy(const Device::DeviceMemoryPressure& memor
 }
 
 void Context::Impl::PlaceReplayThreads(bool reserve) {
-    if (const char* value = std::getenv("EDEN_NX2_REPLAY_CORE")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_REPLAY_CORE")) {
         reserve = reserve && std::strtol(value, nullptr, 10) != 0;
     }
     if (reserve == replay_core_reserved || !Common::ReserveReplayCore(reserve)) {
@@ -1180,9 +1191,9 @@ void Context::Impl::Dispatch(Command& command) {
             }
             impl.PlaceReplayThreads(c.title_id != 0);
             impl.coalesce_early_submit =
-                c.title_id != 0 && std::getenv("EDEN_NX2_NVN_EARLY_SUBMIT_US") == nullptr &&
-                std::getenv("EDEN_NX2_NVN_EARLY_FIRST_US") == nullptr &&
-                std::getenv("EDEN_NX2_NVN_EARLY_PASS_US") == nullptr;
+                c.title_id != 0 && Common::Switch::Get("EDEN_NX2_NVN_EARLY_SUBMIT_US") == nullptr &&
+                Common::Switch::Get("EDEN_NX2_NVN_EARLY_FIRST_US") == nullptr &&
+                Common::Switch::Get("EDEN_NX2_NVN_EARLY_PASS_US") == nullptr;
             if (impl.coalesce_early_submit && impl.options.early_submit) {
                 LOG_INFO(Render_Vulkan, "[nvn] title {:#018x}: early submit coalesced; live "
                                         "passes, shadows, and queued GPU work avoid extra splits",
@@ -1190,11 +1201,11 @@ void Context::Impl::Dispatch(Command& command) {
             }
             if (c.title_id != 0) {
                 if (!impl.options.barrier_merge &&
-                    std::getenv("EDEN_NX2_TRY_BARRIER_MERGE") == nullptr) {
+                    Common::Switch::Get("EDEN_NX2_TRY_BARRIER_MERGE") == nullptr) {
                     impl.barrier_merge = BarrierMergeMask(1);
                 }
                 if (!impl.options.ubo_mirror &&
-                    std::getenv("EDEN_NX2_TRY_UBO_MIRROR") == nullptr &&
+                    Common::Switch::Get("EDEN_NX2_TRY_UBO_MIRROR") == nullptr &&
                     impl.pool_mirror_mode != 0) {
                     impl.ubo_mirror = true;
                     impl.live_switch_startup[static_cast<size_t>(
@@ -1202,11 +1213,11 @@ void Context::Impl::Dispatch(Command& command) {
                 }
             }
             if (!impl.options.dispatch_order_by_barriers.has_value() &&
-                std::getenv("EDEN_NX2_TRY_DISPATCH_ORDER") == nullptr) {
+                Common::Switch::Get("EDEN_NX2_TRY_DISPATCH_ORDER") == nullptr) {
                 impl.dispatch_order_by_barriers = c.title_id != 0 && !impl.mario_kart_world;
             }
             if (c.title_id != 0 && !impl.options.storage_trim_age_presents.has_value() &&
-                std::getenv("EDEN_NX2_NVN_TRIM_AGE_PRESENTS") == nullptr &&
+                Common::Switch::Get("EDEN_NX2_NVN_TRIM_AGE_PRESENTS") == nullptr &&
                 impl.trim_age_presents == 0) {
                 impl.trim_age_presents = 300;
                 LOG_INFO(Render_Vulkan,
@@ -1225,22 +1236,36 @@ void Context::Impl::Dispatch(Command& command) {
                                                         memory_pressure.budget, "ok");
             }
             impl.UpdateMemoryPolicy(memory_pressure);
-            if (impl.HostImportEnabled()) {
-                std::string probe_error;
-                VkResult probe_result = VK_SUCCESS;
-                if (!impl.importer->ProbeSharedMapping(impl.pool_usage, probe_error,
-                                                       probe_result) &&
-                    probe_result == VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR) {
-                    impl.host_import_disabled.store(true, std::memory_order_release);
-                    LOG_INFO(Render_Vulkan,
-                             "[nvn] host import rejected for shared guest RAM ({}, {}); "
-                             "disabling host import and backing CPU pools on demand",
-                             probe_error, static_cast<int>(probe_result));
-                }
-            }
             impl.draw_resources->OpenCache(c.title_id, c.build_id);
         }
+        void operator()(CmdProbeHostImport&) const {
+            if (!impl.HostImportEnabled()) {
+                return;
+            }
+            std::string probe_error;
+            VkResult probe_result = VK_SUCCESS;
+            if (!impl.importer->ProbeSharedMapping(impl.pool_usage, probe_error,
+                                                   probe_result) &&
+                probe_result == VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR) {
+                impl.host_import_disabled.store(true, std::memory_order_release);
+                LOG_INFO(Render_Vulkan,
+                         "[nvn] host import rejected for shared guest RAM ({}, {}); "
+                         "disabling host import and backing CPU pools on demand",
+                         probe_error, static_cast<int>(probe_result));
+            }
+            if (impl.importer->ImportsDmaBufs()) {
+                LOG_INFO(Render_Vulkan,
+                         "[nvn] the driver refuses host pointers to shared guest RAM; "
+                         "importing it as dma-bufs through /dev/udmabuf");
+            }
+        }
         void operator()(CmdPresent& c) const {
+            if (!impl.threads_pinned) {
+                impl.threads_pinned = true;
+                if (Common::GpuThreadPinningEnabled()) {
+                    Common::PinNvnThreads();
+                }
+            }
             impl.ProcessPresent(std::move(c));
         }
         void operator()(CmdMapVirtual& c) const {
@@ -1257,7 +1282,7 @@ void Context::Impl::Dispatch(Command& command) {
             impl.NotifyEventCpuNow(c);
         }
         void operator()(CmdTextureWritten& c) const {
-            impl.NotifyTextureWrittenNow(c.serial);
+            impl.NotifyTextureWrittenNow(c.serial, c.replacement_mask);
         }
         void operator()(CmdFlushTexture& c) const {
             impl.FlushSubmitBatch();
@@ -1337,19 +1362,21 @@ void Context::Impl::MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 v
 }
 
 void Context::Impl::FailFlight(InFlight& flight) {
-    if (Core::Det::ModeActive() && !device_lost.load(std::memory_order_acquire) &&
-        !det_replay_failure_noted.exchange(true, std::memory_order_acq_rel)) {
-        LOG_ERROR(Render_Vulkan,
-                  "[nvn] deterministic mode: a submission failed to replay and is completed "
-                  "without its GPU work, so the run is no longer reproducible from here");
-    }
     CommandStream::Drain();
     MarkSubmitted(flight, VK_NULL_HANDLE, 0);
 }
 
-void Context::Impl::NoteDeviceLost(const char* where) {
+void Context::Impl::NoteDeviceLost(const char* where, u64 failed_submit_seq,
+                                   std::source_location location) {
     if (device_lost.exchange(true, std::memory_order_acq_rel)) {
         return;
+    }
+    if (options.report_device_loss) {
+        Common::CrashRecord::NoteDeviceLost(location);
+        if (failed_submit_seq != 0) {
+            Common::CrashDiagnostics::RecordGpuSubmitFailure(failed_submit_seq,
+                                                               "VK_ERROR_DEVICE_LOST");
+        }
     }
     LOG_CRITICAL(Render_Vulkan,
                  "[nvn] the Vulkan device was lost ({}): the replay completes every later "
@@ -1530,6 +1557,33 @@ MeshIndirectGpu* Context::Impl::MeshIndirect() {
         }
     }
     return mesh_indirect.get();
+}
+
+AccelerationStructures* Context::Impl::Acceleration() {
+    if (!acceleration && !acceleration_failed) {
+        if (!SupportsRayQuery(device)) {
+            acceleration_failed = true;
+            LOG_WARNING(Render_Vulkan, "[nvn] the GPU has no ray queries: acceleration structures "
+                                       "stay empty");
+            return nullptr;
+        }
+        try {
+            acceleration = std::make_unique<AccelerationStructures>(
+                device,
+                [this](u64 size, VkBufferUsageFlags usage) {
+                    return CreateHostBuffer(size, usage, MemoryUsage::DeviceLocal);
+                },
+                [this](std::shared_ptr<const void> object) {
+                    retired.push_back({replay_seq.load(std::memory_order_relaxed),
+                                       [object]() mutable { object.reset(); }});
+                });
+        } catch (const std::exception& exception) {
+            acceleration_failed = true;
+            LOG_ERROR(Render_Vulkan, "[nvn] acceleration structures unavailable: {}",
+                      exception.what());
+        }
+    }
+    return acceleration.get();
 }
 
 QuadIndirectGpu* Context::Impl::QuadIndirect() {
@@ -1779,9 +1833,13 @@ vk::Buffer Context::Impl::AcquireStaging(u64 size) {
 }
 
 vk::Buffer Context::Impl::AcquireDownload(u64 size) {
-    const u64 alloc_size = (std::max)(size, u64{64} << 10);
-    const u64 max_reuse = (std::max)(size * 2, u64{1} << 20);
-    {
+    if (size > SmallDownloadLimit) {
+        std::scoped_lock lock{download_cache_mutex};
+        if (auto buffer = large_download_cache.Take(size)) {
+            return buffer;
+        }
+    } else {
+        const u64 max_reuse = (std::max)(size * 2, u64{1} << 20);
         std::scoped_lock lock{download_cache_mutex};
         size_t best = download_cache.size();
         u64 best_size = ~u64{0};
@@ -1799,7 +1857,8 @@ vk::Buffer Context::Impl::AcquireDownload(u64 size) {
             return std::move(download_cache[best]);
         }
     }
-    return CreateHostBuffer(alloc_size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+    return CreateHostBuffer(DownloadAllocationSize(size), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                            MemoryUsage::Download);
 }
 
 void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
@@ -1860,13 +1919,18 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
         }
     }
     mark(3);
-    if (gpu_complete && flight.download && !device_lost.load(std::memory_order_acquire) &&
-        flight.download.Mapped().size() <= (u64{16} << 20)) {
+    if (gpu_complete && flight.download && !device_lost.load(std::memory_order_acquire)) {
+        const u64 size = flight.download.Mapped().size();
+        std::vector<vk::Buffer> evicted;
         std::scoped_lock lock{download_cache_mutex};
-        for (auto& slot : download_cache) {
-            if (!slot) {
-                slot = std::move(flight.download);
-                break;
+        if (size > SmallDownloadLimit) {
+            large_download_cache.Put(std::move(flight.download), size, evicted);
+        } else {
+            for (auto& slot : download_cache) {
+                if (!slot) {
+                    slot = std::move(flight.download);
+                    break;
+                }
             }
         }
     }
@@ -2352,6 +2416,16 @@ Context::Context(const Device& device, Scheduler& scheduler, PresentManager& pre
           device, scheduler.submit_mutex,
           std::make_unique<PresentManagerTarget>(device, present_manager, render_window),
           ContextOptions{
+              .host_import_limit = MemoryPolicy::HostImportLimit(
+#ifdef __linux__
+                  true,
+#else
+                  false,
+#endif
+                  device.GetPhysical().GetProperties().deviceType ==
+                      VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,
+                  Common::GetMemInfo().TotalPhysicalMemory, device.GetMainHeapSize(),
+                  Common::Switch::Get("EDEN_NX2_NVN_NO_HOST_IMPORT") != nullptr),
               .in_pass_queries = Settings::values.nvn_in_pass_queries.GetValue(),
               .shader_notify = &shader_notify,
               .load_progress = &load_progress,
@@ -2492,8 +2566,8 @@ VC::GpuWriteState Context::PollGpuWrites(u64 marker, u64 guest_address, u64 size
     return state;
 }
 
-void Context::NotifyTextureWritten(u64 texture_serial) {
-    impl->Enqueue(CmdTextureWritten{texture_serial}, nullptr);
+void Context::NotifyTextureWritten(u64 texture_serial, u32 replacement_mask) {
+    impl->Enqueue(CmdTextureWritten{texture_serial, replacement_mask}, nullptr);
 }
 
 void Context::NotifyEventCpu(u64 address, VC::EventCpuChange change, u32 value) {
@@ -2505,13 +2579,13 @@ void Context::NotifyEventCpu(u64 address, VC::EventCpuChange change, u32 value) 
     impl->Enqueue(CmdEventCpu{address, change, value}, nullptr);
 }
 
-bool Context::FlushTextureToGuest(u64 texture_serial) {
+bool Context::FlushTextureToGuest(u64 texture_serial, u32 replacement_mask) {
     if (impl->device_lost.load(std::memory_order_acquire)) {
         return false;
     }
     auto done = std::make_shared<std::promise<bool>>();
     std::future<bool> result = done->get_future();
-    impl->Enqueue(CmdFlushTexture{texture_serial, done}, nullptr);
+    impl->Enqueue(CmdFlushTexture{texture_serial, replacement_mask, done}, nullptr);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (result.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) {
         bool stopping;
@@ -2627,7 +2701,7 @@ void Context::SetCompletionCallback(std::function<void(u64 seq)> callback) {
 
 void Context::RequestQueueFinish(u64 seq, u64 predecessor) {
     static const bool enabled = [] {
-        const char* const value = std::getenv("EDEN_NX2_NVN_QUEUE_FINISH_PROGRESS");
+        const char* const value = Common::Switch::Get("EDEN_NX2_NVN_QUEUE_FINISH_PROGRESS");
         return value == nullptr || std::string_view{value} != "0";
     }();
     if (!enabled) {
@@ -2667,9 +2741,16 @@ void Context::SetTitleId(u64 title_id, const std::array<u8, 32>& build_id) {
 }
 
 void Context::SetGuestMemory(VC::GuestMemory* memory) {
+    Common::HostMemory* const backing = memory != nullptr ? memory->HostMemoryBacking() : nullptr;
+    if (impl->importer) {
+        impl->importer->SetGuestBacking(backing, !impl->import_budget);
+    }
     impl->guest.store(memory, std::memory_order_seq_cst);
     while (impl->background_guest_reads.load(std::memory_order_seq_cst) != 0) {
         std::this_thread::yield();
+    }
+    if (backing != nullptr) {
+        impl->Enqueue(CmdProbeHostImport{}, nullptr);
     }
 }
 
@@ -3102,8 +3183,12 @@ std::string Context::DescribeMemory() const {
         if (const auto& cache = impl->draw_resources->cache_instance) {
             const PipelineCacheStats p = cache->Stats();
             text += fmt::format(
-                "; pipelines graphics {} compute {}, lowered programs {}, shader refreshes {}",
+                "; pipelines graphics {} compute {}, lowered programs {} ({} MiB native, {} MiB "
+                "emitted), translated sets {} ({} modules, {} MiB records), driver cache {} MiB, "
+                "shader refreshes {}",
                 p.graphics_pipelines, p.compute_pipelines, p.lowered_programs,
+                p.lowered_native_bytes >> 20, p.emitted_cache_bytes >> 20, p.translated_sets,
+                p.shader_modules, p.shader_record_bytes >> 20, p.driver_cache_bytes >> 20,
                 cache->ShaderGeneration());
         }
     }
@@ -3129,16 +3214,20 @@ std::string Context::DescribeState() const {
     static constexpr std::array<const char*, std::variant_size_v<Command>> names{
         "pool",     "texture", "sampler", "program",  "destroy", "submit",
         "present",  "title",   "mapvirt", "cpuwrite", "texwrit", "flushtex",
-        "eventcpu", "holders", "sync",    "savestate"};
+        "eventcpu", "holders", "sync",    "savestate",
+        "importprobe"};
     text += fmt::format(" pool_ms(pointer/import/buffer)={}/{}/{} pool_MB={}",
                         impl->pool_ns_pointer.load() / 1'000'000,
                         impl->pool_ns_import.load() / 1'000'000,
                         impl->pool_ns_buffer.load() / 1'000'000,
                         impl->pool_bytes.load() >> 20);
-    text += fmt::format(" imports(n/ms/MB)={}/{}/{} pools_in_chunks={} import_fallbacks={} "
+    text += fmt::format(" imports(n/ms/MB)={}/{}/{} guest_windows={} pools_in_chunks={} "
+                        "import_fallbacks={} "
                         "backed_in_background={} raw_rebuilds={}",
                         impl->chunk_imports.load(), impl->chunk_import_ns.load() / 1'000'000,
-                        impl->chunk_import_bytes.load() >> 20, impl->pools_in_chunks.load(),
+                        impl->chunk_import_bytes.load() >> 20,
+                        impl->importer ? impl->importer->GuestWindowsImported() : 0,
+                        impl->pools_in_chunks.load(),
                         impl->pool_import_fallbacks.load(), impl->pools_backed_background.load(),
                         impl->stats.raw_global_rebuilds.load());
     {
@@ -3501,6 +3590,10 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
         out.push_back({"draw state elided: descriptor sets", draw.elided_descriptors.load()});
         out.push_back({"draw state elided: vertex buffer binds", draw.elided_vertex_binds.load()});
         out.push_back({"draw state elided: index buffer binds", draw.elided_index_binds.load()});
+        out.push_back({"virtual draw inputs: ranges gathered", draw.virtual_input_ranges.load()});
+        out.push_back({"virtual draw inputs: bytes gathered", draw.virtual_input_bytes.load()});
+        out.push_back({"virtual draw inputs: cached binds", draw.virtual_input_reuses.load()});
+        out.push_back({"virtual draw inputs: budget skips", draw.virtual_input_budget_skips.load()});
         out.push_back({"vertex staging: passes", draw.vertex_stage_passes.load()});
         out.push_back({"vertex staging: ranges copied", draw.vertex_stage_ranges.load()});
         out.push_back({"vertex staging: copy regions", draw.vertex_stage_regions.load()});
