@@ -44,8 +44,7 @@ void CheckPreset(const Settings::Values& settings, u64 program_id) {
     CHECK(settings.astc_recompression.GetValue() == Settings::AstcRecompression::Bc3);
     CHECK(settings.vram_usage_mode.GetValue() == Settings::VramUsageMode::Conservative);
     CHECK(settings.use_reactive_flushing.GetValue() ==
-          (program_id == Settings::OcarinaOfTimeProgramId ||
-           program_id == Settings::HyruleWarriorsProgramId));
+          (program_id == Settings::HyruleWarriorsProgramId));
     CHECK(settings.vsync_mode.GetValue() == Settings::VSyncMode::Mailbox);
     CHECK(settings.use_docked_mode.GetValue() == Settings::ConsoleMode::Docked);
     CHECK(settings.scaling_filter.GetValue() == Settings::ScalingFilter::ScaleForce);
@@ -164,6 +163,7 @@ TEST_CASE("Ocarina of Time preset selects NVN and ScarletNX AOT multithreaded",
     CHECK(settings->graphics_path.GetValue() == Settings::GraphicsPath::Hle);
     CHECK(settings->cpu_backend.GetValue() == Settings::CpuBackend::ScarletNx);
     CHECK(settings->scarletnx_aot.GetValue());
+    CHECK_FALSE(settings->use_reactive_flushing.GetValue());
     CHECK(settings->graphics_path.GetValue(true) == saved_path);
     CHECK(settings->cpu_backend.GetValue(true) == saved_backend);
     CHECK(settings->scarletnx_aot.GetValue(true) == saved_aot);
