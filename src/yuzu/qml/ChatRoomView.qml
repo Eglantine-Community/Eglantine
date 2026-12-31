@@ -70,19 +70,35 @@ Item {
                     height: 56
                     color: memberMouse.containsMouse ? theme.alternateBase : "transparent"
 
-                    Image {
-                        id: avatar
+                    Rectangle {
+                        id: avatarFrame
                         x: 4
                         anchors.verticalCenter: parent.verticalCenter
                         width: 48
                         height: 48
-                        sourceSize.width: 48
-                        sourceSize.height: 48
-                        source: root.avatarUrl(memberRow.modelData.avatar)
+                        radius: width / 2
+                        color: theme.base
+                        border.width: 1
+                        border.color: theme.mid
+                        clip: true
+
+                        Image {
+                            id: avatar
+                            objectName: "memberAvatar"
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            sourceSize.width: 48
+                            sourceSize.height: 48
+                            source: root.avatarUrl(memberRow.modelData.avatar)
+                            fillMode: memberRow.modelData.avatar.length > 0
+                                      ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                            cache: false
+                            smooth: true
+                        }
                     }
 
                     Column {
-                        anchors.left: avatar.right
+                        anchors.left: avatarFrame.right
                         anchors.leftMargin: 6
                         anchors.right: parent.right
                         anchors.rightMargin: 4

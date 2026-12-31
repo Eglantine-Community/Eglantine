@@ -50,6 +50,8 @@ bool WarnDisconnect();
 
 std::string GetProfileUsername(Core::System& system);
 
+std::string GetProfileAvatar(Core::System& system);
+
 QString GetDefaultDisplayName(const QString& name);
 
 bool IsShippedDefaultNickname(const QString& name);

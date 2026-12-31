@@ -151,6 +151,49 @@ private:
     bool skip_prompt{};
 };
 
+class TestChatModel : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString chatHtml READ chatHtml CONSTANT)
+    Q_PROPERTY(QVariantList members READ members CONSTANT)
+    Q_PROPERTY(bool enabled READ isEnabled CONSTANT)
+    Q_PROPERTY(QString message READ message WRITE setMessage NOTIFY messageChanged)
+    Q_PROPERTY(int maxMessageSize READ maxMessageSize CONSTANT)
+
+public:
+    explicit TestChatModel(QObject* parent = nullptr) : QObject{parent} {}
+
+    [[nodiscard]] QString chatHtml() const {
+        return {};
+    }
+    [[nodiscard]] QVariantList members() const {
+        return member_list;
+    }
+    [[nodiscard]] bool isEnabled() const {
+        return true;
+    }
+    [[nodiscard]] QString message() const {
+        return message_;
+    }
+    void setMessage(const QString& value) {
+        message_ = value;
+        emit messageChanged();
+    }
+    [[nodiscard]] int maxMessageSize() const {
+        return 500;
+    }
+
+    Q_INVOKABLE void sendChat() {}
+    Q_INVOKABLE void openMemberMenu(int, qreal, qreal) {}
+
+    QVariantList member_list;
+
+signals:
+    void messageChanged();
+
+private:
+    QString message_;
+};
+
 class QmlDialogsUiTest : public QObject {
     Q_OBJECT
 
@@ -181,4 +224,5 @@ private slots:
     void progressDialogBehavesLikeQProgressDialog();
     void recommendedSettingsActionsStayReachable();
     void lobbyModelFiltersAndSorts();
+    void chatRoomShowsMemberAvatar();
 };

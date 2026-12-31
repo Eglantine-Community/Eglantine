@@ -58,6 +58,7 @@
 #include "core/file_sys/nup_writer.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/vfs/vfs_real.h"
+#include "core/hle/service/acc.h"
 #include "core/hle/service/am.h"
 #include "core/hle/service/filesystem_types.h"
 #include "core/loader/loader.h"
@@ -788,7 +789,15 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             member->BindOnStateChanged(OnStateChanged);
             member->BindOnError(OnNetworkError);
             LOG_DEBUG(Network, "Start connection to {}:{} with nickname {}", lp.address, lp.port, lp.nickname);
-            member->Join(lp.nickname, lp.address.c_str(), lp.port, 0, Network::NoPreferredIP, lp.password);
+            std::string avatar;
+            const auto& profile_manager = state->system.GetProfileManager();
+            if (const auto uuid =
+                    profile_manager.GetUser(Settings::values.current_user.GetValue())) {
+                const auto data = profile_manager.GetUserAvatar(*uuid);
+                avatar.assign(reinterpret_cast<const char*>(data.data()), data.size());
+            }
+            member->Join(lp.nickname, lp.address.c_str(), lp.port, 0, Network::NoPreferredIP,
+                         lp.password, "", avatar);
         } else {
             LOG_ERROR(Network, "Could not access RoomMember");
             return SDL_APP_FAILURE;

@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <optional>
+#include <vector>
 
 #include "common/common_funcs.h"
 #include "common/common_types.h"
@@ -193,6 +194,7 @@ public:
                                UserData& data) const;
     bool GetProfileBaseAndData(Common::UUID uuid, ProfileBase& profile, UserData& data) const;
     bool GetProfileBaseAndData(const ProfileInfo& user, ProfileBase& profile, UserData& data) const;
+    [[nodiscard]] std::vector<u8> GetUserAvatar(Common::UUID uuid) const;
     std::size_t GetUserCount() const;
     std::size_t GetOpenUserCount() const;
     bool UserExists(Common::UUID uuid) const;

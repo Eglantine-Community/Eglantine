@@ -13,6 +13,7 @@
 #include <QImage>
 #include <QPointer>
 #include <QQuickItem>
+#include <QQuickView>
 #include <QQuickWidget>
 #include <QQmlContext>
 #include <QSignalSpy>
@@ -39,6 +40,7 @@
 #include "yuzu/deps_dialog.h"
 #include "yuzu/install_dialog.h"
 #include "yuzu/multiplayer/lobby_model.h"
+#include "yuzu/multiplayer/multiplayer_common.h"
 #include "yuzu/nx_metadata_dialog.h"
 #include "yuzu/set_play_time_dialog.h"
 #include "yuzu/util/icon_choice_dialog.h"
@@ -815,6 +817,42 @@ void QmlDialogsUiTest::lobbyModelFiltersAndSorts() {
     QCOMPARE(model.RoomAt(0)->game_name, QStringLiteral("Kart"));
     QCOMPARE(model.RoomAt(0)->ip, QStringLiteral("192.0.2.1"));
     QCOMPARE(model.RoomAt(0)->port, static_cast<u16>(24872));
+}
+
+void QmlDialogsUiTest::chatRoomShowsMemberAvatar() {
+    SettingsTheme theme;
+    QImage image{4, 4, QImage::Format_ARGB32};
+    image.fill(Qt::red);
+    TestChatModel chat;
+    chat.member_list.append(QVariantMap{
+        {QStringLiteral("name"), QStringLiteral("Alice")},
+        {QStringLiteral("game"), QStringLiteral("Mario Kart")},
+        {QStringLiteral("avatar"),
+         MultiplayerImages::Source(QStringLiteral("test-avatar"), image)},
+    });
+
+    QQuickView view;
+    view.setResizeMode(QQuickView::SizeRootObjectToView);
+    view.engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{nullptr});
+    MultiplayerImages::Install(view.engine());
+    view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    view.setInitialProperties(
+        {{QStringLiteral("chat"), QVariant::fromValue<QObject*>(&chat)}});
+    view.setSource(QUrl(QStringLiteral("qrc:/qml/ChatRoomView.qml")));
+    QCOMPARE(view.status(), QQuickView::Ready);
+    view.resize(807, 432);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
+    QTest::qWait(30);
+
+    auto* root = view.rootObject();
+    QVERIFY(root != nullptr);
+    auto* avatar = FindItem(root, QStringLiteral("memberAvatar"));
+    QVERIFY(avatar != nullptr);
+    QVERIFY(avatar->property("source")
+                .toString()
+                .startsWith(QStringLiteral("image://multiplayer/")));
+    view.close();
 }
 
 void QmlDialogsUiTest::recommendedSettingsActionsStayReachable() {

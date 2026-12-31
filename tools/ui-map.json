@@ -2045,6 +2045,7 @@
       "control: SettingsTextField",
       "objectName: \"chatHistory\"",
       "objectName: \"chatMessage\"",
+      "objectName: \"memberAvatar\"",
       "objectName: \"memberList\"",
       "objectName: \"sendMessage\"",
       "onAccepted: root.chat.sendChat()",
@@ -12373,7 +12374,7 @@
         "src/yuzu/multiplayer/chat_room.h"
       ],
       "owners": [],
-      "source_hash": "7ccdbd1306e8e9e0539b925253f24a3f084a416188b391614950e55b3403e2f2"
+      "source_hash": "0b0f35785a6c5d41186bf5b74fcf749533a7ecb0f62e94c42448681a1c3c185d"
     },
     "src/yuzu/multiplayer/chat_room.h": {
       "summary": "chat room desktop frontend declarations. Types: ChatRoom, Member.",
@@ -12382,7 +12383,7 @@
         "src/yuzu/multiplayer/chat_room.cpp"
       ],
       "owners": [],
-      "source_hash": "59cc9454338b99ffa701e5ffac70d3a329f2853347eee6dbdb09797bcf4f11d1"
+      "source_hash": "a4f0af42074726a25e009cef463b0911f70435f070bd771ba8adb752de626404"
     },
     "src/yuzu/multiplayer/client_room.cpp": {
       "summary": "client room desktop frontend implementation. Types: ClientRoomWindow.",
@@ -12418,7 +12419,7 @@
         "src/yuzu/qml/DirectConnect.qml"
       ],
       "owners": [],
-      "source_hash": "b6db81cc20805e28a31d2676b4ecb233af2980005e8ebf777bb431384d776310"
+      "source_hash": "799305450d99e3ebecf2e8fdf6e468754254a0e069e8d1ad9d3dc22be2a43196"
     },
     "src/yuzu/multiplayer/direct_connect.h": {
       "summary": "direct connect desktop frontend declarations. Types: DirectConnectWindow.",
@@ -12440,7 +12441,7 @@
         "src/yuzu/qml/HostRoom.qml"
       ],
       "owners": [],
-      "source_hash": "26357dc621f696475cbe5b704f9ff431590aa031ff1a0a2578dcee3837187505"
+      "source_hash": "7f76c62521dcb78303b0ef8aa0c4350ff21d14f88db9af7f23bf29058b4e6252"
     },
     "src/yuzu/multiplayer/host_room.h": {
       "summary": "host room desktop frontend declarations. Types: HostRoomWindow.",
@@ -12463,7 +12464,7 @@
         "src/yuzu/qml/Lobby.qml"
       ],
       "owners": [],
-      "source_hash": "47ed9882ed2788e8b902edbc8f57830e63c1a3e5f5369ec94b75eabecf510e57"
+      "source_hash": "a4a190b061576005fc5862d9444186b54c48327725c0b67773f4b55790c84656"
     },
     "src/yuzu/multiplayer/lobby.h": {
       "summary": "lobby desktop frontend declarations. Types: Lobby.",
@@ -12512,7 +12513,7 @@
         "src/yuzu/multiplayer/message.h"
       ],
       "owners": [],
-      "source_hash": "d6865d63b04a5d10d66ad49a6cfe30543fb11cf588ec388d748aeca694c9e85a"
+      "source_hash": "f564a754904b7349c44e8a38ec71f955e1fdefa0247439f1d9bd82dd5e220e00"
     },
     "src/yuzu/multiplayer/message.h": {
       "summary": "message desktop frontend declarations. Types: ConnectionError, ErrorManager.",
@@ -12521,7 +12522,7 @@
         "src/yuzu/multiplayer/message.cpp"
       ],
       "owners": [],
-      "source_hash": "9e3d12761dec4a80b0cfa76a7de96a5063ccdd4f9dcbd8943ea015bcfabeb91e"
+      "source_hash": "bab30023b15502893ee2fa220ef2f42ba6bd9239603fb962ce990425f04af00a"
     },
     "src/yuzu/multiplayer/moderation_dialog.cpp": {
       "summary": "moderation dialog desktop frontend implementation. Types: ModerationDialog.",
@@ -12923,12 +12924,13 @@
         "src/yuzu/qml/ClientRoom.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsTextField.qml",
+        "src/yuzu/tests/qml_dialogs_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/multiplayer/client_room.cpp"
       ],
-      "source_hash": "6d52bcaf15613ab4a7dbd8dab2851fbff8f5605599a66e1cd8556d771a508292"
+      "source_hash": "e999d3180a63b21e240d8874c9ca6df98ed5887ac834864a33c134d559de9a8f"
     },
     "src/yuzu/qml/Checklist.qml": {
       "summary": "Checklist Qt Quick UI component (Rectangle). Controls: SettingsCheckBox.",
@@ -17319,12 +17321,13 @@
       "summary": "qml dialogs ui desktop UI test implementation.",
       "keywords": [],
       "related": [
+        "src/yuzu/qml/ChatRoomView.qml",
         "src/yuzu/qml/NewUser.qml",
         "src/yuzu/qml/RecommendedSettings.qml",
         "src/yuzu/tests/qml_dialogs_ui.h"
       ],
       "owners": [],
-      "source_hash": "afa9c791f077b1de34c8e1dd536ffb6b41d2d147b556df2fedb023505abb13c3"
+      "source_hash": "aaf5e0f561dd483bd5fd11093c9144288f0377fabbde07d23c151a534f4c4958"
     },
     "src/yuzu/tests/qml_dialogs_ui.h": {
       "summary": "qml dialogs ui desktop UI test declarations.",
@@ -17333,7 +17336,7 @@
         "src/yuzu/tests/qml_dialogs_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "d5bb0c218cdb8b795f07bf36ffe96babdc28f9a94b79c1394a3ea5a292c17164"
+      "source_hash": "2001cce897f50890a97df6009c2948a5086e4b6697cba894613380fe5824871d"
     },
     "src/yuzu/tests/qml_menu_ui.cpp": {
       "summary": "qml menu ui desktop UI test implementation.",

@@ -1305,6 +1305,19 @@ bool ProfileManager::GetProfileBase(const ProfileInfo& user, ProfileBase& profil
     return GetProfileBase(user.user_uuid, profile);
 }
 
+std::vector<u8> ProfileManager::GetUserAvatar(Common::UUID uuid) const {
+    const Common::FS::IOFile image(GetImagePath(uuid), Common::FS::FileAccessMode::Read,
+                                   Common::FS::FileType::BinaryFile);
+    if (image.IsOpen()) {
+        std::vector<u8> buffer(static_cast<std::size_t>(image.GetSize()));
+        if (!buffer.empty() && image.Read(buffer) == buffer.size()) {
+            return buffer;
+        }
+    }
+    return {Core::Constants::ACCOUNT_BACKUP_JPEG.begin(),
+            Core::Constants::ACCOUNT_BACKUP_JPEG.end()};
+}
+
 
 std::size_t ProfileManager::GetUserCount() const {
     return user_count;

@@ -82,6 +82,7 @@ private:
         std::string nickname;
         std::string username;
         std::string avatar_url;
+        std::string avatar_data;
         QString game_name;
         QString game_version;
     };
@@ -102,6 +103,7 @@ private:
     QVariantList members_;
     ::Common::unordered_set<std::string> block_list;
     ::Common::unordered_map<std::string, QImage> icon_cache;
+    ::Common::unordered_map<std::string, QImage> local_icon_cache;
 };
 
 Q_DECLARE_METATYPE(Network::ChatEntry);

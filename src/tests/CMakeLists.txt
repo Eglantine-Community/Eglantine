@@ -150,6 +150,7 @@ add_executable(tests
     core/priority_queue.cpp
     core/internal_network/bounded_query.cpp
     core/internal_network/network.cpp
+    network/room_avatar.cpp
     video_core/frame_dump_schedule.cpp
     video_core/resource_trace.cpp
     video_core/framebuffer_limits.cpp

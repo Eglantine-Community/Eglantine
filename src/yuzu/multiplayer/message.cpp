@@ -141,6 +141,17 @@ std::string GetProfileUsername(Core::System& system) {
         reinterpret_cast<const char*>(profile.username.data()), profile.username.size());
 }
 
+std::string GetProfileAvatar(Core::System& system) {
+    const auto& profile_manager = system.GetProfileManager();
+    const auto current_user =
+        profile_manager.GetUser(Settings::values.current_user.GetValue());
+    if (!current_user.has_value()) {
+        return {};
+    }
+    const auto avatar = profile_manager.GetUserAvatar(*current_user);
+    return std::string(reinterpret_cast<const char*>(avatar.data()), avatar.size());
+}
+
 QString GetDefaultDisplayName(const QString& name) {
     const auto* default_name = FindDefaultDisplayName(name);
     return default_name != nullptr ? QString::fromLatin1(default_name->name) : QString();

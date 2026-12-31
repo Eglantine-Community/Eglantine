@@ -324,7 +324,7 @@ void HostRoomWindow::host() {
         }
 #endif
         member->Join(username_.toStdString(), "127.0.0.1", port, 0, Network::NoPreferredIP,
-                     password, token);
+                     password, token, NetworkMessage::GetProfileAvatar(system));
 
         UISettings::values.multiplayer_room_nickname = username_.toStdString();
         UISettings::values.multiplayer_room_name = room_name.toStdString();

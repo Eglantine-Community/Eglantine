@@ -321,10 +321,29 @@ void ChatRoom::RebuildMembers() {
                                     ? QString{}
                                     : QStringLiteral("(%1)").arg(member.game_version);
         QString avatar;
-        if (const auto cached = icon_cache.find(member.avatar_url); cached != icon_cache.end()) {
-            avatar = MultiplayerImages::Source(
-                QStringLiteral("avatar/") + QString::fromStdString(member.avatar_url),
-                cached->second);
+        if (!member.avatar_data.empty()) {
+            auto cached = local_icon_cache.find(member.avatar_data);
+            if (cached == local_icon_cache.end()) {
+                QImage image;
+                if (image.loadFromData(reinterpret_cast<const uchar*>(member.avatar_data.data()),
+                                       static_cast<qsizetype>(member.avatar_data.size()))) {
+                    image = image.scaled(48, 48, Qt::KeepAspectRatioByExpanding,
+                                         Qt::SmoothTransformation);
+                    cached = local_icon_cache.emplace(member.avatar_data, std::move(image)).first;
+                }
+            }
+            if (cached != local_icon_cache.end()) {
+                avatar = MultiplayerImages::Source(QStringLiteral("avatar/local/") + nickname,
+                                                   cached->second);
+            }
+        }
+        if (avatar.isEmpty()) {
+            if (const auto cached = icon_cache.find(member.avatar_url);
+                cached != icon_cache.end()) {
+                avatar = MultiplayerImages::Source(
+                    QStringLiteral("avatar/") + QString::fromStdString(member.avatar_url),
+                    cached->second);
+            }
         }
         members_.push_back(QVariantMap{
             {QStringLiteral("name"), name},
@@ -348,6 +367,7 @@ void ChatRoom::SetPlayerList(const Network::RoomMember::MemberList& member_list)
             .nickname = member.nickname,
             .username = member.username,
             .avatar_url = member.avatar_url,
+            .avatar_data = member.avatar_data,
             .game_name = member.game_info.name.empty()
                              ? QObject::tr("Not playing a game")
                              : QString::fromStdString(member.game_info.name),
@@ -355,7 +375,8 @@ void ChatRoom::SetPlayerList(const Network::RoomMember::MemberList& member_list)
         });
 
 #ifdef ENABLE_WEB_SERVICE
-        if (!icon_cache.count(member.avatar_url) && !member.avatar_url.empty()) {
+        if (member.avatar_data.empty() && !icon_cache.count(member.avatar_url) &&
+            !member.avatar_url.empty()) {
             const QUrl url(QString::fromStdString(member.avatar_url));
             QFuture<std::string> future = QtConcurrent::run([url] {
                 WebService::Client client(

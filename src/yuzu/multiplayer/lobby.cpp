@@ -195,8 +195,9 @@ void Lobby::joinRoom(int row) {
     const std::string ip = room.ip.toStdString();
     const int port = room.port;
     const std::string verify_uid = room.verify_uid.toStdString();
+    const std::string avatar = NetworkMessage::GetProfileAvatar(system);
 
-    QFuture<void> f = QtConcurrent::run([nickname, ip, port, password, verify_uid] {
+    QFuture<void> f = QtConcurrent::run([nickname, ip, port, password, verify_uid, avatar] {
         std::string token;
 #ifdef ENABLE_WEB_SERVICE
         if (!Settings::values.eden_username.GetValue().empty() &&
@@ -214,7 +215,7 @@ void Lobby::joinRoom(int row) {
 #endif
         if (auto room_member = Network::GetRoomMember().lock()) {
             room_member->Join(nickname, ip.c_str(), static_cast<u16>(port), 0,
-                              Network::NoPreferredIP, password, token);
+                              Network::NoPreferredIP, password, token, avatar);
         }
     });
     watcher->setFuture(f);

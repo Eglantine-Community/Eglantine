@@ -140,9 +140,11 @@ void DirectConnectWindow::connectToRoom() {
     const std::string ip = ip_.toStdString();
     const std::string password = password_.toStdString();
     const auto port = UISettings::values.multiplayer_port.GetValue();
-    QFuture<void> f = QtConcurrent::run([nickname, ip, password, port] {
+    const std::string avatar = NetworkMessage::GetProfileAvatar(system);
+    QFuture<void> f = QtConcurrent::run([nickname, ip, password, port, avatar] {
         if (auto room_member = Network::GetRoomMember().lock()) {
-            room_member->Join(nickname, ip.c_str(), port, 0, Network::NoPreferredIP, password);
+            room_member->Join(nickname, ip.c_str(), port, 0, Network::NoPreferredIP, password, "",
+                              avatar);
         }
     });
     watcher->setFuture(f);
