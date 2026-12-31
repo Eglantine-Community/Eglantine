@@ -118,6 +118,7 @@ u32 DescriptorTable::ReplaceSerial(u64 old_serial, u64 new_serial) {
 IdSnapshot DescriptorTable::Snapshot() {
     std::lock_guard lock{mutex};
     if (dirty || !snapshot) {
+        ++snapshot_revision;
         size_t size = entries.size();
         while (size > 0 && entries[size - 1] == 0) {
             --size;
@@ -164,7 +165,7 @@ IdSnapshot DescriptorTable::Snapshot() {
                     }};
         dirty = false;
     }
-    return IdSnapshot{snapshot};
+    return IdSnapshot{snapshot, snapshot_revision};
 }
 
 
@@ -197,6 +198,14 @@ bool Recorder::Impl::GuestWrite(u64 va, const void* src, size_t size) {
         return false;
     }
     return true;
+}
+
+bool Recorder::ScalarReadGuest(u64 address, void* destination, size_t size) {
+    return impl->memory.Read(address, destination, size);
+}
+
+bool Recorder::ScalarWriteGuest(u64 address, const void* source, size_t size) {
+    return impl->memory.Write(address, source, size);
 }
 
 bool Recorder::Impl::ReadTag(u64 va, GuestTag& tag) {

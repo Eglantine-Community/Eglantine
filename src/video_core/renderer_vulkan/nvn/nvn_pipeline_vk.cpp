@@ -338,6 +338,12 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
 void PipelineBase::SetDescriptors(VC::DescriptorLayout merged) {
     descriptors_read_only = !merged.stores_raw_global_memory &&
                             std::ranges::none_of(merged.bindings, &VC::DescriptorBinding::is_written);
+    has_combined_images = std::ranges::any_of(merged.bindings, [](const auto& binding) {
+        return binding.kind == VC::DescriptorKind::CombinedImageSampler;
+    });
+    has_storage_images = std::ranges::any_of(merged.bindings, [](const auto& binding) {
+        return binding.kind == VC::DescriptorKind::StorageImage;
+    });
     descriptors = std::move(merged);
 }
 
@@ -547,7 +553,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             CreateLayoutObjects(pipeline->descriptors, false, push_stages, emulated_mesh);
         std::optional<VkPrimitiveTopology> emulated_topology;
         if (emulated_mesh) {
-            auto& emulation = pipeline->mesh_emulation.emplace();
+            auto& emulation = pipeline->mesh_emulation.emplace(GraphicsPipeline::MeshEmulation{});
             emulation.has_task = emulated_mesh->has_task;
             emulation.output_binding = emulated_mesh->output_binding;
             emulation.payload_stride = emulated_mesh->payload_stride;

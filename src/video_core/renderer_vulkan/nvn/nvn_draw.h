@@ -77,9 +77,9 @@ struct StageBindings {
 
 struct TextureSlot {
     u32 id{~0u};
-    TextureInfo info{};
     u64 snapshot{};
     std::shared_ptr<Texture> texture;
+    TextureInfo info{};
 
     [[nodiscard]] bool Serves(u32 requested, u64 generation, const VC::IdSnapshot& ids,
                               u64& missing_serial, bool slots_known_live = false) {
@@ -789,7 +789,7 @@ private:
         PipelineBatch* batch{};
         u64 urgency{1};
     };
-    std::shared_ptr<GraphicsPipeline> ResolvePipeline(u32 mode, u32 element_count,
+    GraphicsPipeline* ResolvePipeline(u32 mode, u32 element_count,
                                                       bool& awaiting_async,
                                                       PipelineLookahead* lookahead = nullptr);
     [[nodiscard]] TargetUse CurrentTargetUse() const;
@@ -1279,7 +1279,8 @@ private:
         RenderPassKey targets{};
         std::shared_ptr<GraphicsPipeline> pipeline;
         std::array<u64, BIND_STAGES> query_handle_gen{};
-        u64 query_sub_seq{~u64{0}};
+        u64 query_snapshot_rev{~u64{0}};
+        const void* query_snapshot_identity{};
         u64 query_tex_epoch{~u64{0}};
     };
     struct PipelineSet {
@@ -1289,10 +1290,12 @@ private:
         std::array<PipelineMemo, Ways> entries;
     };
     std::vector<PipelineSet> pipeline_memo;
+    std::array<BufferRef, MAX_VERTEX_STREAMS> vertex_scratch{};
     u64 memo_clock{};
     void ResetPipelineCache(u64 generation);
     struct QueryCache {
-        u64 sub_seq{~u64{0}};
+        u64 snapshot_rev{~u64{0}};
+        const void* snapshot_identity{};
         u64 tex_epoch{~u64{0}};
         std::array<u64, BIND_STAGES> handle_gen{};
     } query_cache;
@@ -1300,7 +1303,9 @@ private:
                                        const TextureOracle& oracle) const;
     [[nodiscard]] bool QueriesValidFor(const GraphicsPipeline& candidate,
                                        const std::array<u64, BIND_STAGES>& cached_gen,
-                                       u64 cached_sub_seq, u64 cached_tex_epoch) const noexcept;
+                                       u64 cached_snapshot_rev,
+                                       const void* cached_snapshot_identity,
+                                       u64 cached_tex_epoch) const noexcept;
     u64 shader_generation{};
     struct ComputeMemo {
         u64 serial{};
@@ -1334,6 +1339,8 @@ private:
         BufferRef ref;
     };
     std::array<BankCache, BIND_STAGES> driver_banks;
+    std::array<std::array<u8, DRIVER_BANK_SIZE>, BIND_STAGES> driver_bank_data{};
+    std::array<bool, BIND_STAGES> driver_bank_data_valid{};
     std::array<BankCache, BIND_STAGES> handle_banks;
     std::array<BankCache, 2> push_banks;
     struct ComputeBankCache {

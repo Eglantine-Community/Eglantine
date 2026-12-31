@@ -644,6 +644,7 @@ private:
     };
     std::shared_ptr<Spare> spare{std::make_shared<Spare>()};
     std::shared_ptr<const std::vector<u64>> snapshot;
+    u64 snapshot_revision{};
     bool dirty = true;
 };
 

@@ -1765,7 +1765,7 @@ public:
                                }
                                return false;
                            },
-                           [&](u64 pc, u64& cmd, const std::array<u64, 4>& values) {
+                           [&](u64 pc, u64& cmd, const std::array<u64, 6>& values) {
                                return fx.bridge->TryDispatchScalar(fixture_owner, number, pc,
                                                                    recorder, cmd, values);
                            })) {

@@ -157,16 +157,17 @@ bool ArmScarletNx64::TryScalarSvc(u32 svc) {
         return false;
     }
     u64 x0 = m_cpu.x[0];
-    const std::array<u64, 4> args{m_cpu.x[1], m_cpu.x[2], m_cpu.x[3], m_cpu.x[4]};
-    if (bridge->TryHandleScalar(system, &process, svc, pc, x0, args)) {
+    const std::array<u64, 6> args{m_cpu.x[1], m_cpu.x[2], m_cpu.x[3], m_cpu.x[4], m_cpu.x[5], m_cpu.x[6]};
+    if (bridge->HasScalarSlot(svc) &&
+        bridge->TryHandleScalar(system, &process, svc, pc, x0, args)) {
         m_cpu.x[0] = x0;
         m_cpu.excl_on = 0;
         return true;
     }
-    if (!bridge->DirectCallsOn()) {
+    if (!bridge->DirectCallsOn() || !bridge->HasDirectSlot(svc)) {
         return false;
     }
-    Kernel::Svc::ThreadContext ctx{};
+    Kernel::Svc::ThreadContext ctx;
     for (std::size_t i = 0; i < ctx.r.size(); ++i) {
         ctx.r[i] = m_cpu.x[i];
     }
@@ -175,6 +176,7 @@ bool ArmScarletNx64::TryScalarSvc(u32 svc) {
     ctx.sp = m_cpu.x[31];
     ctx.pc = pc;
     ctx.pstate = get_nzcv(&m_cpu);
+    ctx.padding = 0;
     std::memcpy(ctx.v.data(), m_cpu.v, sizeof(m_cpu.v));
     ctx.fpcr = m_cpu.fpcr;
     ctx.fpsr = m_cpu.fpsr;

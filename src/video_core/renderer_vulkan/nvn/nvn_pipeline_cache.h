@@ -343,6 +343,8 @@ struct PipelineBase {
     VkDescriptorUpdateTemplate update_template{VK_NULL_HANDLE};
     bool push_descriptors{};
     bool descriptors_read_only{};
+    bool has_combined_images{};
+    bool has_storage_images{};
     VC::DescriptorLayout descriptors;
     CombinedImageReads combined_images;
     u32 push_constant_size{};

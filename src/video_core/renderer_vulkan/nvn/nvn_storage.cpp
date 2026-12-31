@@ -112,10 +112,7 @@ bool Context::Impl::TakePoolCpuWrites(Pool& pool) {
             for (const auto& [offset, end] : writebacks) {
                 for (u64 page = offset / Pool::MIRROR_PAGE; page * Pool::MIRROR_PAGE < end;
                      ++page) {
-                    const size_t index = static_cast<size_t>(page);
-                    if (index < pool.page_write_gen.size()) {
-                        pool.page_write_gen[index] = pool.cpu_write_gen;
-                    }
+                    pool.NotePageWrite(static_cast<size_t>(page));
                 }
             }
         }
@@ -132,6 +129,8 @@ bool Context::Impl::TakePoolCpuWrites(Pool& pool) {
         const size_t page_count =
             static_cast<size_t>((pool.size + Pool::MIRROR_PAGE - 1) / Pool::MIRROR_PAGE);
         pool.page_write_gen.assign(page_count, 0);
+        pool.page_write_block_gen.assign((page_count + 15) / 16, 0);
+        pool.max_page_write_gen = 0;
         pool.mirror_armed_bits.assign((page_count + 63) / 64, 0);
         pool.mirror_write_epoch = memory->WriteEpoch(pool.mirror_track);
         pool.mirror_epoch_clean = pool.mirror_write_epoch
@@ -171,9 +170,7 @@ bool Context::Impl::TakePoolCpuWrites(Pool& pool) {
                     pool.mirror_pages[index].valid = false;
                 }
             }
-            if (index < pool.page_write_gen.size()) {
-                pool.page_write_gen[index] = pool.cpu_write_gen;
-            }
+            pool.NotePageWrite(index);
         }
     }
     pool.mirror_epoch_clean = epoch;
@@ -256,9 +253,22 @@ bool Context::Impl::PoolWrittenSince(const Pool& pool, u64 offset, u64 size, u32
     if (last >= pool.page_write_gen.size()) {
         return true;
     }
-    for (u64 page = first; page <= last; ++page) {
-        if (pool.page_write_gen[static_cast<size_t>(page)] > gen) {
-            return true;
+    if (pool.max_page_write_gen <= gen) {
+        return false;
+    }
+    u64 page = first;
+    while (page <= last) {
+        if ((page & 15) == 0 && page + 15 <= last &&
+            (page >> 4) < pool.page_write_block_gen.size()) {
+            if (pool.page_write_block_gen[static_cast<size_t>(page >> 4)] > gen) {
+                return true;
+            }
+            page += 16;
+        } else {
+            if (pool.page_write_gen[static_cast<size_t>(page)] > gen) {
+                return true;
+            }
+            ++page;
         }
     }
     return false;
@@ -320,7 +330,9 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         return;
     }
     s.checked_seq = seq;
-    const u64 tick = PollTick();
+    const u64 tick = poll_tick_for_seq == seq
+                         ? poll_tick_seq_value
+                         : (poll_tick_for_seq = seq, poll_tick_seq_value = PollTick());
     const auto pool_it = pools.find(s.pool_serial);
     if (pool_it == pools.end() || s.pool_offset >= pool_it->second->size) {
         return;

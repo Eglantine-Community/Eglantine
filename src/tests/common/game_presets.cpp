@@ -154,6 +154,21 @@ TEST_CASE("Mario Kart World preset selects the NVN graphics path", "[game_preset
     CHECK(settings->graphics_path.GetValue(true) == Settings::GraphicsPath::Emulated);
 }
 
+TEST_CASE("Ocarina of Time preset selects NVN and ScarletNX AOT multithreaded",
+          "[game_presets]") {
+    auto settings = std::make_unique<Settings::Values>();
+    const auto saved_path = settings->graphics_path.GetValue(true);
+    const auto saved_backend = settings->cpu_backend.GetValue(true);
+    const bool saved_aot = settings->scarletnx_aot.GetValue(true);
+    REQUIRE(Settings::ApplyGamePreset(*settings, Settings::OcarinaOfTimeProgramId, true));
+    CHECK(settings->graphics_path.GetValue() == Settings::GraphicsPath::Hle);
+    CHECK(settings->cpu_backend.GetValue() == Settings::CpuBackend::ScarletNx);
+    CHECK(settings->scarletnx_aot.GetValue());
+    CHECK(settings->graphics_path.GetValue(true) == saved_path);
+    CHECK(settings->cpu_backend.GetValue(true) == saved_backend);
+    CHECK(settings->scarletnx_aot.GetValue(true) == saved_aot);
+}
+
 TEST_CASE("Donkey Kong Bananza preset uses real GPU time and no memory operation sync",
           "[game_presets]") {
     auto settings = std::make_unique<Settings::Values>();

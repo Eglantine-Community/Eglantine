@@ -8781,6 +8781,55 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
     impl.ApplyLiveSwitches();
     const auto& debug = Debug::Get();
     const bool log_ops = debug.op_log && Debug::FrameSelected(impl.presents_recorded + 1);
+    const bool stats_enabled = Common::FrameStats::Enabled();
+    struct OpStats {
+        using Cause = Common::FrameStats::Cause;
+        using Counter = Common::FrameStats::Counter;
+        std::array<u64, static_cast<size_t>(Cause::Count)> ticks{};
+        u64 draws{};
+        u64 dispatches{};
+        ~OpStats() {
+            const double scale =
+                Common::FrameStats::Detail::g_ns_per_tick.load(std::memory_order_relaxed);
+            for (size_t i = 0; i < ticks.size(); ++i) {
+                if (ticks[i] != 0) {
+                    Common::FrameStats::Detail::g_stall_ns[i].fetch_add(
+                        static_cast<u64>(static_cast<double>(ticks[i]) * scale),
+                        std::memory_order_relaxed);
+                }
+            }
+            if (draws != 0) {
+                Common::FrameStats::Detail::g_counters[static_cast<size_t>(Counter::Draws)]
+                    .fetch_add(draws, std::memory_order_relaxed);
+            }
+            if (dispatches != 0) {
+                Common::FrameStats::Detail::g_counters[static_cast<size_t>(Counter::Dispatches)]
+                    .fetch_add(dispatches, std::memory_order_relaxed);
+            }
+        }
+    };
+    OpStats op_stats;
+    struct OpTick {
+        using Cause = Common::FrameStats::Cause;
+        bool active;
+        Cause cause;
+        u64 start{};
+        OpStats& stats;
+        OpTick(bool active_, Cause cause_, OpStats& stats_)
+            : active{active_}, cause{cause_}, stats{stats_} {
+            if (active) {
+                start = Common::FrameStats::Detail::Ticks();
+            }
+        }
+        ~OpTick() {
+            if (active) {
+                stats.ticks[static_cast<size_t>(cause)] +=
+                    Common::FrameStats::Detail::Ticks() - start;
+            }
+        }
+        OpTick(const OpTick&) = delete;
+        OpTick& operator=(const OpTick&) = delete;
+    };
     const u64 watch = debug.watch_address;
     size_t index = start;
     while (index < list.size()) {
@@ -8802,12 +8851,11 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         draw.NoteRecord(op);
         const void* payload = header + 1;
         const size_t payload_size = header->size - sizeof(VC::RecordHeader);
-        std::optional<Common::FrameStats::Scope> op_timing;
-        if (const auto cause = ReplayCauseOf(op)) {
-            op_timing.emplace(*cause);
-        }
-        if (op == VC::Op::Dispatch) {
-            Common::FrameStats::Count(Common::FrameStats::Counter::Dispatches, 1);
+        const auto cause = ReplayCauseOf(op);
+        OpTick op_timing{stats_enabled && cause.has_value(),
+                         cause.value_or(Common::FrameStats::Cause::GuestAcquireWait), op_stats};
+        if (stats_enabled && op == VC::Op::Dispatch) {
+            ++op_stats.dispatches;
         }
         if (flight.gpu_prof) {
             flight.gpu_prof->MarkOp(Cmd(), header->op, draw.PassOpen());
@@ -8871,9 +8919,11 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         next_record = index + words;
         if (static_cast<u16>(op) >= static_cast<u16>(VC::Op::SetRenderTargets) &&
             draw.Handle(header)) {
-            if (ReplayCauseOf(op) == Common::FrameStats::Cause::ReplayDraw) {
+            if (cause == Common::FrameStats::Cause::ReplayDraw) {
                 impl.stats.draw_records.fetch_add(1, std::memory_order_relaxed);
-                Common::FrameStats::Count(Common::FrameStats::Counter::Draws, 1);
+                if (stats_enabled) {
+                    ++op_stats.draws;
+                }
             }
             index += words;
             continue;

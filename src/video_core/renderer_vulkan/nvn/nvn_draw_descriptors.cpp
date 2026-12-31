@@ -281,8 +281,8 @@ const TextureSlot& DrawContext::LookupTexture(u32 id) const {
     }
     const Texture& texture = *it->second;
     const bool valid = texture.storage || IsTextureBuffer(texture);
-    slot = {id, valid ? InfoOfTexture(texture) : TextureInfo{}, texture_snapshot_generation,
-            it->second};
+    slot = {id, texture_snapshot_generation, it->second,
+            valid ? InfoOfTexture(texture) : TextureInfo{}};
     return slot;
 }
 
@@ -1080,8 +1080,16 @@ std::shared_ptr<Texture> DrawContext::ScaledTextureFor(Texture& texture, bool gr
 }
 
 ImageSetStamp DrawContext::CurrentImageSetStamp() const {
-    return {submission != nullptr ? submission->seq : ~u64{0}, impl.texture_change_epoch,
-            resources.samplers_epoch};
+    const u64 texture_snapshot =
+        submission != nullptr
+            ? reinterpret_cast<u64>(submission->texture_pool_snapshot.Identity())
+            : 0;
+    const u64 sampler_snapshot =
+        submission != nullptr
+            ? reinterpret_cast<u64>(submission->sampler_pool_snapshot.Identity())
+            : 0;
+    return {texture_snapshot, impl.texture_change_epoch, resources.samplers_epoch,
+            sampler_snapshot};
 }
 
 std::optional<std::span<const HandleTableMemo::Entry>> DrawContext::FilledTableEntries(
@@ -1188,8 +1196,15 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         compute_thread_group = {};
     }
     const VC::DescriptorLayout& layout = pipe.descriptors;
+    const u64 pool_gen_value = impl.pool_generation.load(std::memory_order_acquire);
+    const u64 mapping_gen_value = impl.mkw_mapping_generation;
+    const u64 alias_gen_value = impl.ro_alias_generation;
     const Storage* depth_attachment =
         graphics && depth_target.texture ? depth_target.texture->storage.get() : nullptr;
+    const auto blocked_target = [&](const Storage* storage) {
+        return IsBoundTarget(storage) &&
+               !(plan.read_only_depth && storage == depth_attachment);
+    };
     const auto can_read_depth = [&] {
         if (!depth_attachment || impl.device.ApiVersion() < VK_API_VERSION_1_3 ||
             depth_target.alias || !depth_attachment->host.depth ||
@@ -1298,9 +1313,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     const bool can_reuse_buffers = (pass_open || !host->HostHasLinearWritebacks()) &&
                                    impl.state_cache;
     const auto backing_matches = [&](const CachedBuffer& cached) {
-        if (cached.pool_gen != impl.pool_generation.load(std::memory_order_acquire) ||
-            cached.mapping_gen != impl.mkw_mapping_generation ||
-            cached.alias_gen != impl.ro_alias_generation || !cached.ref.pool ||
+        if (cached.pool_gen != pool_gen_value || cached.mapping_gen != mapping_gen_value ||
+            cached.alias_gen != alias_gen_value || !cached.ref.pool ||
             cached.ref.pool->pending.load(std::memory_order_acquire) ||
             cached.ref.pool->upload_pending || cached.ref.buffer == VK_NULL_HANDLE) {
             return false;
@@ -1401,9 +1415,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 !ref.pool->pending.load(std::memory_order_acquire) && !ref.pool->upload_pending) {
                 *slot_cache = {
                     .ref = ref,
-                    .pool_gen = impl.pool_generation.load(std::memory_order_acquire),
-                    .mapping_gen = impl.mkw_mapping_generation,
-                    .alias_gen = impl.ro_alias_generation,
+                    .pool_gen = pool_gen_value,
+                    .mapping_gen = mapping_gen_value,
+                    .alias_gen = alias_gen_value,
                     .address = binding.address,
                     .binding_size = bound_size,
                 };
@@ -1605,7 +1619,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     const CombinedImageReads& reads = pipe.combined_images;
     const bool images_read =
         graphics && pass_open && !rescaling && !diag_bindings && plan.images.empty() &&
-        plan.bindings.empty() && !Debug::Tracing() && (reads.count != 0 || ReadImageSet(layout));
+        plan.bindings.empty() && !Debug::Tracing() &&
+        (reads.count != 0 ||
+         (pipe.has_combined_images && !pipe.has_storage_images && ReadImageSet(layout)));
     const auto texture_at = [&](u32 id) -> const std::shared_ptr<Texture>& {
         return TextureOfId(id);
     };
@@ -1615,9 +1631,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     if (images_read) {
         image_set_hash = reads.count != 0 ? ImageSetMemo::ReadCombined(reads, stages, image_words)
                                           : ImageSetMemo::HashOf(image_words);
-        image_set = image_sets.Find(image_words, image_set_hash, CurrentImageSetStamp(), texture_at,
-                                    sampler_at,
-                                    [&](const Storage* storage) { return IsBoundTarget(storage); });
+        image_set = image_sets.Find(image_words, image_set_hash, CurrentImageSetStamp(),
+                                    texture_at, sampler_at, blocked_target);
         if (image_set && !ImageSetMemo::Serve(*image_set, plan, scratch_images)) {
             image_set = nullptr;
         }
@@ -1720,34 +1735,40 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                             const u64 pool_bases = u64{texture_pool_base} << 32 | sampler_pool_base;
                             const u32 alpha_reference =
                                 stage == STAGE_FRAGMENT ? fixed.alpha_ref_bits : 0;
-                            if (cache.seq != seq || cache.a != storage_gen[stage] ||
-                                cache.b != push_gen[0] || cache.c != raw_generation ||
-                                cache.d != raw_device || cache.e != mesh_draw_gen ||
-                                cache.f != coverage_ring || cache.g != alias_generation ||
-                                cache.h != pool_bases || cache.i != alpha_reference) {
+                            const bool same_content =
+                                cache.a == storage_gen[stage] && cache.b == push_gen[0] &&
+                                cache.c == raw_generation && cache.d == raw_device &&
+                                cache.e == mesh_draw_gen && cache.f == coverage_ring &&
+                                cache.g == alias_generation && cache.h == pool_bases &&
+                                cache.i == alpha_reference;
+                            if (cache.seq != seq || !same_content) {
                                 u8* destination = nullptr;
                                 cache.ref = AllocArena(DRIVER_BANK_SIZE, 256, &destination);
-                                u8* const pointer = bank.data();
                                 ++counters.driver_bank_uploads;
-                                FillDriverBank(stage, stages[stage], PushConstants(false), mesh_dims,
-                                               mesh_first, texture_pool_base, sampler_pool_base,
-                                               alpha_reference, pointer);
-                                if (raw_table != nullptr) {
-                                    WriteRawGlobalTable(raw_table->device.get(), coverage_ring,
-                                                        std::span<u8>{pointer, DRIVER_BANK_SIZE},
-                                                        alias_header);
+                                if (!same_content || !driver_bank_data_valid[stage]) {
+                                    u8* const pointer = driver_bank_data[stage].data();
+                                    FillDriverBank(stage, stages[stage], PushConstants(false),
+                                                   mesh_dims, mesh_first, texture_pool_base,
+                                                   sampler_pool_base, alpha_reference, pointer);
+                                    if (raw_table != nullptr) {
+                                        WriteRawGlobalTable(
+                                            raw_table->device.get(), coverage_ring,
+                                            std::span<u8>{pointer, DRIVER_BANK_SIZE}, alias_header);
+                                    }
+                                    driver_bank_data_valid[stage] = true;
+                                    cache.a = storage_gen[stage];
+                                    cache.b = push_gen[0];
+                                    cache.c = raw_generation;
+                                    cache.d = raw_device;
+                                    cache.e = mesh_draw_gen;
+                                    cache.f = coverage_ring;
+                                    cache.g = alias_generation;
+                                    cache.h = pool_bases;
+                                    cache.i = alpha_reference;
                                 }
-                                std::memcpy(destination, pointer, bank.size());
+                                std::memcpy(destination, driver_bank_data[stage].data(),
+                                            DRIVER_BANK_SIZE);
                                 cache.seq = seq;
-                                cache.a = storage_gen[stage];
-                                cache.b = push_gen[0];
-                                cache.c = raw_generation;
-                                cache.d = raw_device;
-                                cache.e = mesh_draw_gen;
-                                cache.f = coverage_ring;
-                                cache.g = alias_generation;
-                                cache.h = pool_bases;
-                                cache.i = alpha_reference;
                             }
                             ref = {cache.ref.buffer, cache.ref.offset, DRIVER_BANK_SIZE};
                         }
@@ -2379,8 +2400,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     }
     if (images_read && image_set == nullptr && plan.images_resolved) {
         image_sets.Keep(image_words, image_set_hash, CurrentImageSetStamp(), plan, scratch_images,
-                        texture_at, sampler_at,
-                        [&](const Storage* storage) { return IsBoundTarget(storage); });
+                        texture_at, sampler_at, blocked_target);
     }
     if (scratch_template_ok) {
         scratch_template_ok = pipe.shared_layout->descriptor_scratch.counts ==

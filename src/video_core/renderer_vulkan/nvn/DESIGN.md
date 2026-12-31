@@ -2670,7 +2670,10 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     `MAX_WARMED_PROGRAM_SETS` (512) attempted recipes per shader generation, because the OoT programs
     created ahead of use otherwise keep thousands of pipeline parts and driver host memory alive;
     later programs still lower on the prepare worker and compile their parts at the first draw.
-    Creating a program wakes a worker, so loading screens without presents are used too. A new
+    Creating a program wakes a worker, so loading screens without presents are used too.
+    Ocarina of Time skips the early compilation of the game shader library compute programs: on
+    the Field, Kakariko Village, alternate-save and second-save routes 13 to 34 such programs
+    were compiled early in 13 to 70 s of worker time and none was used later. A new
     compute program goes straight to an idle thread of `prompt_workers`, otherwise to this queue.
     `CompileClaims` keeps one driver compile per compute shader in flight: a dispatch waits for it
     and raises its thread priority, then creates its own pipeline from the driver cache.

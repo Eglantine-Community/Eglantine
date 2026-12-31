@@ -135,6 +135,7 @@ struct DrawPlan {
     std::vector<ImageUse> images;
     std::array<u32, 64> image_heads{};
     std::vector<RangeUse> ranges;
+    std::vector<u32> shadow_ranges;
     size_t first_write{};
     size_t write_end{};
 
@@ -173,6 +174,7 @@ struct DrawPlan {
         images.clear();
         image_heads_ready = false;
         ranges.clear();
+        shadow_ranges.clear();
         first_write = write_end = 0;
         bindings.clear();
         diagnostics.clear();
@@ -284,6 +286,7 @@ struct DrawPlan {
                 write_end = ranges.size() + 1;
             }
             mirror_ranges |= !direct_imported && pool->backing == Pool::Backing::Mirror;
+            const u32 index = static_cast<u32>(ranges.size());
             RangeUse& use = ranges.emplace_back();
             use.pool = pool;
             use.offset = offset;
@@ -293,6 +296,9 @@ struct DrawPlan {
             use.shadowable = shadowable;
             use.creates_mirror = creates_mirror;
             use.direct_imported = direct_imported;
+            if (shadowable && !write) {
+                shadow_ranges.push_back(index);
+            }
         }
     }
 };

@@ -254,7 +254,22 @@ struct Pool {
     std::shared_ptr<const std::atomic<u64>> mirror_write_epoch;
     u64 mirror_epoch_clean{};
     std::vector<u32> page_write_gen;
+    std::vector<u32> page_write_block_gen;
+    u32 max_page_write_gen{};
     u32 cpu_write_gen{1};
+    void NotePageWrite(size_t index) noexcept {
+        if (index >= page_write_gen.size()) {
+            return;
+        }
+        page_write_gen[index] = cpu_write_gen;
+        if (max_page_write_gen < cpu_write_gen) {
+            max_page_write_gen = cpu_write_gen;
+        }
+        const size_t block = index >> 4;
+        if (block < page_write_block_gen.size() && page_write_block_gen[block] < cpu_write_gen) {
+            page_write_block_gen[block] = cpu_write_gen;
+        }
+    }
     u32 raw_write_gen{0};
     std::unique_ptr<PoolMirror> vram_mirror;
     bool vram_mirror_refused{false};
@@ -1381,7 +1396,9 @@ struct Context::Impl {
         u64 offset{};
     };
     static constexpr unsigned ResolveSetBits = 11;
-    mutable std::array<std::array<ResolveSlot, 2>, 1U << ResolveSetBits> resolve_cache{};
+    static constexpr unsigned ResolveWays = 4;
+    mutable std::array<std::array<ResolveSlot, ResolveWays>, 1U << ResolveSetBits>
+        resolve_cache{};
     u64 mkw_mapping_generation{};
     mutable u64 mkw_resolve_hits{};
     mutable u64 mkw_resolve_misses{};
@@ -1526,6 +1543,8 @@ struct Context::Impl {
     u64 poll_tick_at_change{0};
     std::chrono::steady_clock::time_point poll_last_change{};
     u64 poll_frame_ticks_x8{0};
+    u64 poll_tick_for_seq{~u64{0}};
+    u64 poll_tick_seq_value{0};
     u64 full_hash_tick{~u64{0}};
     u64 full_hash_bytes{0};
     [[nodiscard]] u64 PollTick();

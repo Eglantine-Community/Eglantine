@@ -457,7 +457,7 @@ void nvnMemoryPoolGetSize(Call& c) {
     c.ret.SetU64(info ? info->size : 0);
 }
 
-bool TryMemoryPoolGetFlags(VideoCommon::Nvn::Recorder& rec, u64& x0, const std::array<u64, 4>&) {
+bool TryMemoryPoolGetFlags(VideoCommon::Nvn::Recorder& rec, u64& x0, const std::array<u64, 6>&) {
     const auto flags = rec.TryMemoryPoolFlags(x0);
     if (!flags) {
         return false;

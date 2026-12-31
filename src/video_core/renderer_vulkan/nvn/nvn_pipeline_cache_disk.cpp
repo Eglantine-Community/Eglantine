@@ -15,6 +15,7 @@
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "video_core/load_progress.h"
+#include "video_core/spirv_inline_control.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_recipe_schedule.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
@@ -897,6 +898,10 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
         shaders.reserve(contents.shaders.size());
         auto observations = ReadObservedInputs(prepared);
         for (Disk::ShaderRecord& record : contents.shaders) {
+            if (device.GetDriverID() != VK_DRIVER_ID_NVIDIA_PROPRIETARY ||
+                (record.stage != STAGE_TASK && record.stage != STAGE_MESH)) {
+                VideoCommon::MarkSharedFunctionsDontInline(record.spirv, 32, 2);
+            }
             StageArtifact artifact;
             if (record.has_program_constants) {
                 artifact.constants =

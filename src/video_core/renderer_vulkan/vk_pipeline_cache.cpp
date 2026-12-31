@@ -84,6 +84,7 @@
 #include "video_core/shader_cache.h"
 #include "video_core/shader_environment.h"
 #include "video_core/shader_notify.h"
+#include "video_core/spirv_inline_control.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
 #include "video_core/shader_warm/warm_records.h"
 #include "video_core/surface.h"
@@ -3587,6 +3588,10 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
                 }
             }
         }
+        if (device.GetDriverID() != VK_DRIVER_ID_NVIDIA_PROPRIETARY ||
+            (program.stage != Shader::Stage::Task && program.stage != Shader::Stage::Mesh)) {
+            VideoCommon::MarkSharedFunctionsDontInline(code, 32, 2);
+        }
         device.SaveShader(code);
         emit_timer.reset();
         {
@@ -4365,6 +4370,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(ShaderPools& pool
                   key.unique_hash, error->message);
         return {.failure = error->message};
     }
+    VideoCommon::MarkSharedFunctionsDontInline(code, 32, 2);
     device.SaveShader(code);
     vk::ShaderModule spv_module;
     const VkResult module_status = BuildShader(device, code, spv_module);

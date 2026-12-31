@@ -403,6 +403,8 @@ public:
     void SamplerFinalize(u64 sampler_va);
     [[nodiscard]] std::optional<SamplerDesc> GetSampler(u64 sampler_va);
 
+    bool ScalarReadGuest(u64 address, void* destination, size_t size);
+    bool ScalarWriteGuest(u64 address, const void* source, size_t size);
     bool BufferInitialize(u64 buffer_va, u64 memory_pool_va, u64 offset, u64 size);
     void BufferFinalize(u64 buffer_va);
     [[nodiscard]] std::optional<BufferInfo> GetBuffer(u64 buffer_va);
@@ -486,7 +488,7 @@ public:
     void ClearDepthStencil(u64 cmd_va, f32 depth, u32 depth_mask, s32 stencil, u32 stencil_mask);
     void RecordScalar(ScalarCommand command, u64 cmd_va, const std::array<s32, 4>& values);
     [[nodiscard]] bool TryRecordScalar(ScalarCommand command, u64 cmd_va,
-                                       const std::array<u64, 4>& args);
+                                       const std::array<u64, 6>& args);
     void SetViewports(u64 cmd_va, s32 first, s32 count, u64 values_va);
     void SetScissors(u64 cmd_va, s32 first, s32 count, u64 values_va);
     void SetDepthRanges(u64 cmd_va, s32 first, s32 count, u64 values_va);

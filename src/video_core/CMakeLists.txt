@@ -115,6 +115,8 @@ add_library(video_core STATIC
     pathdiff.h
     shader_log.cpp
     shader_log.h
+    spirv_inline_control.cpp
+    spirv_inline_control.h
     shader_log_title.h
     sampler_overrides.h
     pipeline_cache_files.h

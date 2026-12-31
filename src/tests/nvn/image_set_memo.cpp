@@ -490,3 +490,41 @@ TEST_CASE("NVN vertex staging: a served range counts for its own scan only", "[n
     served.NextScan();
     CHECK_FALSE(served.Contains({0x1000, 64}));
 }
+
+TEST_CASE("NVN image set memo serves empty and bound entries together", "[nvn][image-set]") {
+    Fixture f;
+    const std::array<ImageSetWord, 2> words{{{5 | 1u << 20, 0, 1}, {0, 0, 1}}};
+    DrawPlan plan;
+    plan.flight = &f.flight;
+    Texture& texture = *f.textures[5];
+    const auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    const u32 use = plan.UseImage(texture.storage, sampled, true);
+    plan.BindImage(0, use, &texture, {}, VK_IMAGE_VIEW_TYPE_2D, false, false);
+    const std::array<VkDescriptorImageInfo, 2> infos{{
+        {VK_NULL_HANDLE, VK_NULL_HANDLE, sampled},
+        {VK_NULL_HANDLE, VK_NULL_HANDLE, sampled},
+    }};
+    f.memo.Keep(words, ImageSetMemo::HashOf(words), f.stamp, plan, infos, f.TextureAt(),
+                f.SamplerAt(), f.IsTarget());
+    const ImageSetMemo::Set* const set =
+        f.memo.Find(words, ImageSetMemo::HashOf(words), f.stamp, f.TextureAt(), f.SamplerAt(),
+                    f.IsTarget());
+    REQUIRE(set != nullptr);
+    InFlight next;
+    next.seq = 11;
+    DrawPlan served;
+    served.flight = &next;
+    std::vector<VkDescriptorImageInfo> served_infos;
+    REQUIRE(ImageSetMemo::Serve(*set, served, served_infos));
+    REQUIRE(served.images.size() == 1);
+    REQUIRE(served.bindings.size() == 1);
+    CHECK(served.bindings[0].index == 0);
+    REQUIRE(served_infos.size() == 2);
+    CHECK(next.touched.size() == 1);
+    CHECK(next.touched[0] == texture.storage);
+    CHECK(f.memo.Find(words, ImageSetMemo::HashOf(words), {10, 21, 31}, f.TextureAt(),
+                      f.SamplerAt(), f.IsTarget()) == nullptr);
+    f.textures[5].reset();
+    CHECK(f.memo.Find(words, ImageSetMemo::HashOf(words), {10, 21, 30}, f.TextureAt(),
+                      f.SamplerAt(), f.IsTarget()) == nullptr);
+}

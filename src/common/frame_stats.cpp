@@ -172,12 +172,9 @@ std::atomic<u64> g_present_crop{};
 namespace {
 
 const Common::Switch::Latch g_enabled_latch{[] {
-    const bool enabled = Env() != nullptr;
-    if (enabled) {
-        static const double ns_per_tick = NanosecondsPerTick();
-        Detail::g_ns_per_tick.store(ns_per_tick, std::memory_order_relaxed);
-    }
-    Detail::g_enabled.store(enabled, std::memory_order_relaxed);
+    static const double ns_per_tick = NanosecondsPerTick();
+    Detail::g_ns_per_tick.store(ns_per_tick, std::memory_order_relaxed);
+    Detail::g_enabled.store(Env() != nullptr, std::memory_order_relaxed);
 }};
 
 std::array<IdleClock, GuestCores> g_guest_idle{};
