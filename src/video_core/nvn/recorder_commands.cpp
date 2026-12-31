@@ -800,6 +800,90 @@ bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::arr
             impl->Emit<CallListPayload>(cb, Op::CallList)->handle = handle;
             return true;
         }
+        case ScalarCommand::UpdateUniformBuffer: {
+            const u32 size = static_cast<u32>(args[3]) & ~3U;
+            if (size > MAX_UNIFORM_UPDATE) {
+                return false;
+            }
+            const u64 address = args[0] + static_cast<u32>(args[2]);
+            const u64 data_va = args[4];
+            std::vector<u8>& data = Scratch();
+            data.resize(size);
+            if (size && !impl->GuestRead(data_va, data.data(), size)) {
+                return false;
+            }
+            if (!HasRoom(cb, sizeof(UpdateUniformBufferPayload) + size)) {
+                return false;
+            }
+            auto* payload = impl->Emit<UpdateUniformBufferPayload>(cb, Op::UpdateUniformBuffer, 0,
+                                                                    size);
+            payload->address = address;
+            payload->size = size;
+            if (size) {
+                std::memcpy(payload + 1, data.data(), size);
+            }
+            return true;
+        }
+        case ScalarCommand::DrawArraysInstanced: {
+            if (!HasRoom(cb, sizeof(DrawPayload))) {
+                return false;
+            }
+            auto* payload = impl->Emit<DrawPayload>(cb, Op::Draw);
+            payload->mode = static_cast<u32>(args[0]);
+            payload->first = static_cast<s32>(args[1]);
+            payload->count = static_cast<u32>(args[2]);
+            payload->base_instance = static_cast<u32>(args[3]);
+            payload->instance_count = static_cast<u32>(args[4]);
+            payload->max_draws = 1;
+            return true;
+        }
+        case ScalarCommand::DrawElementsBaseVertex: {
+            if (!HasRoom(cb, sizeof(DrawIndexedPayload))) {
+                return false;
+            }
+            EmitIndexedDraw(*impl, cb, static_cast<u32>(args[0]), static_cast<u32>(args[1]),
+                            static_cast<u32>(args[2]), args[3], static_cast<s32>(args[4]), 0, 1);
+            return true;
+        }
+        case ScalarCommand::SetRenderTargets: {
+            const s32 count = static_cast<s32>(args[0]);
+            if (count < 0 || count > 8) {
+                return false;
+            }
+            std::array<u64, 8> color_vas{};
+            std::array<u64, 8> view_vas{};
+            const u64 textures_va = args[1];
+            const u64 views_va = args[2];
+            if (count > 0 && textures_va &&
+                !impl->GuestRead(textures_va, color_vas.data(), sizeof(u64) * count)) {
+                return false;
+            }
+            if (count > 0 && views_va &&
+                !impl->GuestRead(views_va, view_vas.data(), sizeof(u64) * count)) {
+                return false;
+            }
+            std::array<RenderTargetRef, 9> targets{};
+            for (s32 i = 0; i < count; ++i) {
+                impl->ResolveTarget(cb, color_vas[i], view_vas[i], targets[i],
+                                    "nvnCommandBufferSetRenderTargets");
+            }
+            const u32 has_depth = args[3] != 0 ? 1 : 0;
+            if (has_depth) {
+                impl->ResolveTarget(cb, args[3], args[4], targets[count],
+                                    "nvnCommandBufferSetRenderTargets");
+            }
+            const u32 total = static_cast<u32>(count) + has_depth;
+            if (!HasRoom(cb, sizeof(SetRenderTargetsPayload) + total * sizeof(RenderTargetRef))) {
+                return false;
+            }
+            auto* payload = impl->Emit<SetRenderTargetsPayload>(cb, Op::SetRenderTargets, 0,
+                                                                total * sizeof(RenderTargetRef));
+            payload->color_count = static_cast<u32>(count);
+            payload->has_depth = has_depth;
+            std::memcpy(const_cast<RenderTargetRef*>(TrailingArray<RenderTargetRef>(payload)),
+                        targets.data(), total * sizeof(RenderTargetRef));
+            return true;
+        }
         default:
             return false;
         }

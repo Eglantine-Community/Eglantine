@@ -51,7 +51,7 @@ namespace Core {
 
 namespace {
 
-constexpr u64 CodeWindowSize = 128 * 1024;
+constexpr u64 CodeWindowSize = 512 * 1024;
 
 constexpr u64 CodeWindow(u64 pc) {
     return pc & ~(CodeWindowSize - 1);

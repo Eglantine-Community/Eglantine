@@ -33,6 +33,10 @@ enum class ScalarCommand : u8 {
     BindProgram,
     CallCommands,
     DrawElementsInstanced,
+    UpdateUniformBuffer,
+    DrawArraysInstanced,
+    DrawElementsBaseVertex,
+    SetRenderTargets,
 };
 
 struct BindingQueue {
