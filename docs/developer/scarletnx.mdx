@@ -65,7 +65,7 @@ amount of time each resolution stage takes.
 ### 1. Demand compilation across code windows
 
 Each core borrows one of `Hardware::NUM_CPU_CORES` recompiler instances from a
-per-process pool. A 128 KiB code window has its own compile lock, so a second
+per-process pool. A 512 KiB code window has its own compile lock, so a second
 core that misses inside the window being compiled waits in the
 `compile_lock_wait` stage of `Resolve`, then rechecks whether the first compile
 already published the entry. Cores missing in different windows compile in
@@ -130,7 +130,7 @@ the epoch) and signal every emulated core. `InvalidateCacheRange` refreshes the
 matching module code snapshots from guest memory, invalidates only functions
 overlapping the requested range, clears shared dispatch slots for the retired
 function spans and republishes the remaining entries in affected windows. Other
-functions in the same 128 KiB window stay compiled. A module whose functions
+functions in the same 512 KiB window stay compiled. A module whose functions
 are all retired is removed from the window and moved to `m_retired_modules`;
 native code stays loaded until the process is destroyed because running threads
 may still be inside it. `ClearInstructionCache` still invalidates all modules
