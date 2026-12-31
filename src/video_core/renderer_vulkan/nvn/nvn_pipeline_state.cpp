@@ -583,6 +583,7 @@ TranslationState MakeTranslationState(const GraphicsFixedState& key_state,
     out.dual_source_blend = UsesDualSourceBlend(key_state) ? 1 : 0;
     out.alpha_to_coverage =
         VCN::MultisampleState::AlphaToCoverage(key_state.multisample.data()) ? 1 : 0;
+    out.discard_keeps_depth = key_state.discard_keeps_depth != 0 ? 1 : 0;
     for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
         out.color_output_types[slot] =
             static_cast<u8>(ColorOutputType(static_cast<VkFormat>(targets.color[slot])));
@@ -631,6 +632,11 @@ TranslationState VisibleState(const TranslationState& state,
         }
     }
     return out;
+}
+
+bool DiscardKeepsDepth(const GraphicsFixedState& state) noexcept {
+    const DynamicFixedState fixed = MakeDynamicFixedState(state);
+    return !fixed.depth_write_enable && !fixed.WritesStencil(~0U, ~0U);
 }
 
 bool ShadesEarlierDepth(const GraphicsFixedState& state) noexcept {

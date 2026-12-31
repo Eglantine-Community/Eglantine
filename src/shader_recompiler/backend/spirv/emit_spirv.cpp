@@ -299,10 +299,13 @@ bool OnlyMissReportsWriteMemory(const Info& info) {
 }
 
 bool KeepsCoverageAndDepth(const Info& info, const RuntimeInfo& runtime_info) {
-    return !info.uses_demote_to_helper_invocation && !info.stores_frag_depth &&
-           !info.stores_sample_mask && !runtime_info.alpha_to_coverage &&
-           runtime_info.alpha_test_func.value_or(CompareFunction::Always) ==
-               CompareFunction::Always;
+    if (info.stores_frag_depth || info.stores_sample_mask) {
+        return false;
+    }
+    return runtime_info.discard_keeps_depth ||
+           (!info.uses_demote_to_helper_invocation && !runtime_info.alpha_to_coverage &&
+            runtime_info.alpha_test_func.value_or(CompareFunction::Always) ==
+                CompareFunction::Always);
 }
 
 void DefineEntryPoint(const IR::Program& program, EmitContext& ctx, Id main) {

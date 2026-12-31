@@ -614,7 +614,7 @@ void CanonicalizeState(GraphicsFixedState& s, VertexInputMode mode) {
     namespace N = VideoCommon::Nvn;
     using N::StateBits::Mask;
     s.provoking_first = s.provoking_first != 0 ? 1 : 0;
-    s.pad1 = 0;
+    s.discard_keeps_depth = s.discard_keeps_depth != 0 ? 1 : 0;
     s.primitive_restart = s.primitive_restart != 0 ? 1 : 0;
     s.restart_index = 0;
     s.depth_clamp = s.depth_clamp != 0 ? 1 : 0;
