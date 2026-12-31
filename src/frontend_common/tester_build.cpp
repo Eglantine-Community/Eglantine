@@ -1142,7 +1142,10 @@ std::optional<bool> ConfiguredWithBundledQt(const Layout& layout) {
     return cache.find("YUZU_USE_BUNDLED_QT:BOOL=ON") != std::string::npos;
 }
 
-bool SourceBuildsWithClangCl(const Layout& layout) {
+bool SourceBuildsWithClangCl(const Layout& layout, Platform platform) {
+    if (platform != Platform::Windows) {
+        return false;
+    }
     const auto workflow = ReadFile(layout.src / ".github" / "workflows" / "build-windows.yml");
     return workflow.find("clang-cl.exe") != std::string::npos;
 }

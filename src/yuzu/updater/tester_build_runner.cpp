@@ -1406,7 +1406,7 @@ void TesterBuildRunner::ChooseQt() {
 
 bool TesterBuildRunner::Build() {
     ChooseQt();
-    const bool needs_clang_cl = TesterBuild::SourceBuildsWithClangCl(m_layout);
+    const bool needs_clang_cl = TesterBuild::SourceBuildsWithClangCl(m_layout, m_platform);
     if (needs_clang_cl && m_clang_cl.empty()) {
         Log(tr("This commit requires Visual Studio's C++ Clang tools for Windows (clang-cl). "
                "Install the C++ Clang tools component and run the build again."));
