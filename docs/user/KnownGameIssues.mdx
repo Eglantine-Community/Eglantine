@@ -64,6 +64,12 @@ of an earlier scene across the clouds. The emulated GPU now keeps the scene
 texture in sync with its padded render target when the game adds mip levels.
 No graphics setting change is needed.
 
+On the emulated GPU, the glow around bright areas could switch off for up to
+several seconds, or stay off. It depended on the resolution the game picked. The
+emulated GPU skipped a copy between textures when it reused the previous draw's
+setup. In older builds, `--set EDEN_NX2_FAST_DRAW=0` avoids it at a performance
+cost.
+
 ## Ocarina of Time
 
 A brief burst of noise near the end of the Song of Time was traced to reversed

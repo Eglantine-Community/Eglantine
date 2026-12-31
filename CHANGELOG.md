@@ -27,6 +27,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   the edge between two source pixels. Some AMD cards picked its neighbour.
 - Tears of the Kingdom no longer stays on its loading screen with ScarletNX and the emulated GPU.
   A game thread stopped when it used an atomic instruction on memory the graphics cache tracks.
+- The glow around bright areas in Tears of the Kingdom no longer switches off and on with the
+  emulated GPU. A draw could sample a texture before the newest render was copied to it.
 - With ScarletNX and the system overlay on, Linux no longer writes an "Unhandled SIGSEGV" line for
   every tracked memory write.
 - ScarletNX checks guest memory addresses with one instruction instead of three on 64-bit x86 Linux,
