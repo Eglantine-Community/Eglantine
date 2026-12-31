@@ -2144,6 +2144,54 @@ TEST_CASE("nvn memory: virtual pool ranges resolve through MapVirtual", "[nvn]")
     REQUIRE(rig.context.Stats().ops_failed == 1);
 }
 
+TEST_CASE("nvn memory: a buffer copy follows scattered virtual mappings", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const bool allow_import = GENERATE(true, false);
+    constexpr u64 PHYSICAL_POOL = 5;
+    constexpr u64 VIRTUAL_POOL = 6;
+    constexpr u64 PHYSICAL_VA = 0x3000'0000;
+    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 PAGE = 0x10000;
+    Rig rig{*vulkan, allow_import};
+    u8* physical = rig.memory.Add(PHYSICAL_VA, 1_MiB);
+    for (size_t i = 0; i < 1_MiB; ++i) {
+        physical[i] = static_cast<u8>(i * 31 + (i >> 8) + (i >> 16) * 7);
+    }
+    const std::vector<u8> original(physical, physical + 1_MiB);
+    rig.context.CreatePool({.serial = PHYSICAL_POOL, .guest_address = PHYSICAL_VA, .size = 1_MiB,
+                            .flags = POOL_CPU_CACHED});
+    rig.context.CreatePool({.serial = VIRTUAL_POOL, .guest_address = VIRTUAL_VA, .size = 4_MiB,
+                            .flags = POOL_VIRTUAL});
+    rig.context.MapVirtual(VIRTUAL_POOL, {{0, PHYSICAL_POOL, 9 * PAGE, PAGE},
+                                          {PAGE, PHYSICAL_POOL, 6 * PAGE, PAGE},
+                                          {3 * PAGE, PHYSICAL_POOL, 12 * PAGE, PAGE}});
+    std::vector<u64> list;
+    VC::CopyBufferToBufferPayload copy{};
+    copy.src = PHYSICAL_VA + 0x100;
+    copy.dst = VIRTUAL_VA + 0x8000;
+    copy.size = 3 * PAGE;
+    Push(list, VC::Op::CopyBufferToBuffer, copy);
+    copy.src = VIRTUAL_VA;
+    copy.dst = Rig::BUFFER_POOL_VA;
+    copy.size = 4 * PAGE;
+    Push(list, VC::Op::CopyBufferToBuffer, copy);
+    std::memset(rig.readback, 0xCD, 4 * PAGE);
+    Run(rig.context, rig.seq, std::move(list));
+    REQUIRE(rig.context.Stats().ops_failed == 0);
+    REQUIRE(rig.context.Stats().virtual_unresolved == 0);
+
+    std::vector<u8> expected(4 * PAGE);
+    std::memcpy(expected.data(), original.data() + 9 * PAGE, PAGE);
+    std::memcpy(expected.data() + PAGE, original.data() + 6 * PAGE, PAGE);
+    std::memcpy(expected.data() + 3 * PAGE, original.data() + 12 * PAGE, PAGE);
+    std::memcpy(expected.data() + 0x8000, original.data() + 0x100, 2 * PAGE - 0x8000);
+    std::memcpy(expected.data() + 3 * PAGE, original.data() + 0x100 + 3 * PAGE - 0x8000, 0x8000);
+    REQUIRE(std::memcmp(rig.readback, expected.data(), expected.size()) == 0);
+}
+
 TEST_CASE("nvn memory: a texture in a virtual pool reads the mapped bytes", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {

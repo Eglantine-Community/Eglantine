@@ -7077,17 +7077,39 @@ void Recorder::CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p) {
     if (p.size == 0) {
         return;
     }
+    const auto overlaps = [size = p.size](u64 a, u64 b) {
+        return a < b ? b - a < size : a - b < size;
+    };
     Pool* src{};
     Pool* dst{};
     u64 src_offset{};
     u64 dst_offset{};
+    if (!impl.ResolveBuffer(p.src, p.size, src, src_offset) ||
+        !impl.ResolveBuffer(p.dst, p.size, dst, dst_offset)) {
+        const auto source = impl.FirstVirtualPiece(p.src, p.size);
+        const auto target = impl.FirstVirtualPiece(p.dst, p.size);
+        if ((source.size < p.size || target.size < p.size) && !overlaps(p.src, p.dst)) {
+            for (u64 done = 0; done < p.size;) {
+                const auto from = impl.FirstVirtualPiece(p.src + done, p.size - done);
+                const auto to = impl.FirstVirtualPiece(p.dst + done, from.size);
+                if (to.mapped && from.mapped) {
+                    auto piece = p;
+                    piece.src += done;
+                    piece.dst += done;
+                    piece.size = to.size;
+                    CopyBufferToBuffer(piece);
+                } else if (to.mapped) {
+                    ClearBuffer({.address = p.dst + done, .size = to.size});
+                }
+                done += to.size;
+            }
+            return;
+        }
+    }
     if (!ResolvePoolRange(p.src, p.size, src, src_offset, "CopyBufferToBuffer") ||
         !ResolvePoolRange(p.dst, p.size, dst, dst_offset, "CopyBufferToBuffer")) {
         return;
     }
-    const auto overlaps = [size = p.size](u64 a, u64 b) {
-        return a < b ? b - a < size : a - b < size;
-    };
     if ((src == dst && overlaps(src_offset, dst_offset)) ||
         (src->backing == Pool::Backing::Imported && dst->backing == Pool::Backing::Imported &&
          overlaps(reinterpret_cast<uintptr_t>(src->host + src_offset),

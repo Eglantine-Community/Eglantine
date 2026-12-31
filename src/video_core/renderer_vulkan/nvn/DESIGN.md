@@ -813,6 +813,9 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
   submission share a 64 MiB staging budget including alignment allowances. The `virtual draw inputs`
   counters report ranges and bytes gathered, cached binds and budget skips. Holes, missing physical
   storage and requests that cannot be gathered still fail and increment `virtual_unresolved`.
+  A buffer copy whose source or destination is split over several runs is recorded as one copy per
+  run: bytes written to a hole are discarded and bytes read from a hole are zero. A copy that lies
+  in a hole completely still fails.
 - A texture placed in a virtual pool reads its bytes by gathering the mapped parts from the physical
   pools (zeros for holes). A remap that changes the runs under a storage makes it upload again; one
   that maps what is already mapped changes nothing.
