@@ -842,7 +842,9 @@ void RegisterCommandBufferFunctions(Registry& registry) {
     NVN_HLE(registry, nvnCommandBufferSetCopyImageStride);
     NVN_HLE(registry, nvnCommandBufferGetCopyRowStride);
     NVN_HLE(registry, nvnCommandBufferGetCopyImageStride);
-    NVN_HLE(registry, nvnCommandBufferUpdateUniformBuffer);
+    registry.Add<&nvnCommandBufferUpdateUniformBuffer>(
+        "nvnCommandBufferUpdateUniformBuffer",
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::UpdateUniformBuffer>);
 
     NVN_HLE(registry, nvnCommandBufferFenceSync);
     NVN_HLE(registry, nvnCommandBufferWaitSync);
@@ -854,10 +856,14 @@ void RegisterCommandBufferFunctions(Registry& registry) {
     NVN_HLE(registry, nvnCommandBufferBarrier);
 
     NVN_HLE(registry, nvnCommandBufferDrawArrays);
-    NVN_HLE(registry, nvnCommandBufferDrawArraysInstanced);
+    registry.Add<&nvnCommandBufferDrawArraysInstanced>(
+        "nvnCommandBufferDrawArraysInstanced",
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::DrawArraysInstanced>);
     NVN_HLE(registry, nvnCommandBufferDrawArraysIndirect);
     NVN_HLE(registry, nvnCommandBufferDrawElements);
-    NVN_HLE(registry, nvnCommandBufferDrawElementsBaseVertex);
+    registry.Add<&nvnCommandBufferDrawElementsBaseVertex>(
+        "nvnCommandBufferDrawElementsBaseVertex",
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::DrawElementsBaseVertex>);
     NVN_HLE(registry, nvnCommandBufferDrawElementsInstanced);
     NVN_HLE(registry, nvnCommandBufferDrawElementsIndirect);
     NVN_HLE(registry, nvnCommandBufferMultiDrawArraysIndirectCount);

@@ -437,7 +437,9 @@ void nvnCommandBufferShadingRateImagePalette(Call& c) {
 }
 
 void RegisterCommandBufferBindFunctions(Registry& registry) {
-    NVN_HLE(registry, nvnCommandBufferSetRenderTargets);
+    registry.Add<&nvnCommandBufferSetRenderTargets>(
+        "nvnCommandBufferSetRenderTargets",
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::SetRenderTargets>);
     registry.Add<&ClearColorImpl<false>>("nvnCommandBufferClearColor");
     registry.Add<&ClearColorImpl<true>>("nvnCommandBufferClearColori");
     registry.Add<&ClearColorImpl<true>>("nvnCommandBufferClearColorui");
