@@ -1427,6 +1427,60 @@ TEST_CASE("ScarletNX links direct calls within a batch and retires a changed cal
     CHECK(snx_lookup(&cpu, callee) == snx_recompiled_function(other.get(), callee));
 }
 
+TEST_CASE("ScarletNX links direct calls within an AOT range batch and retires a changed callee",
+          "[scarletnx][local-links]") {
+    constexpr u64 entry = 0x104000;
+    constexpr u64 callee = entry + 20;
+    constexpr u64 return_pc = 0x1240000;
+    constexpr std::array<u32, 7> code{
+        0xaa1e03e9,
+        0x94000004,
+        0x91000400,
+        0xaa0903fe,
+        0xd65f03c0,
+        0x91000800,
+        0xd65f03c0,
+    };
+    const snx_code_range range{entry, code.data(), sizeof(code)};
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    const bool linked = GENERATE(false, true);
+    snx_recompiler_set_local_links(compiler.get(), linked);
+    using Module = std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)>;
+    Module module{snx_recompile_ranges(compiler.get(), &range, 1, &entry, 1),
+                  &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+    const auto caller = snx_recompiled_function(module.get(), entry);
+    REQUIRE(caller);
+    REQUIRE(snx_recompiled_function(module.get(), callee));
+
+    RtAPI rt{};
+    snx_runtime_defaults(&rt);
+    rt.miss = +[](CPU* cpu, u64) {
+        ++cpu->x[1];
+        cpu->pc = cpu->x[30];
+    };
+    CPU cpu{};
+    cpu.rt = &rt;
+    cpu.x[30] = return_pc;
+    caller(&cpu, entry);
+    CHECK(cpu.pc == return_pc);
+    CHECK(cpu.x[0] == (linked ? 3 : 1));
+    CHECK(cpu.x[1] == (linked ? 0 : 1));
+
+    if (linked) {
+        REQUIRE(snx_recompiled_invalidate(module.get(), callee, sizeof(u32), nullptr, nullptr) == 1);
+        cpu.x[0] = 7;
+        caller(&cpu, entry);
+        CHECK(cpu.pc == callee);
+        CHECK(cpu.x[0] == 7);
+    }
+}
+
 TEST_CASE("ScarletNX requires fastmem without reactive flushing", "[scarletnx][cpu-backend]") {
     using Core::ScarletNxProcess;
     CHECK(ScarletNxProcess::MemoryModeFallback(false, false) == "requires fastmem");
