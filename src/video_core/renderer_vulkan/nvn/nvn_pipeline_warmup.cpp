@@ -576,7 +576,8 @@ std::optional<Disk::ContentId> PipelineCache::Impl::CompileComputeAhead(
 }
 
 void PipelineCache::Impl::StartLibraryPrograms() {
-    if (!options.library_programs || !options.prefetch_graphics) {
+    if (!options.library_programs || !options.prefetch_graphics ||
+        options.title_id == Settings::OcarinaOfTimeProgramId) {
         return;
     }
     library_share = LibraryWorkerShare(warm_limits.loading);

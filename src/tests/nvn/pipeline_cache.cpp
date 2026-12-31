@@ -6137,6 +6137,30 @@ TEST_CASE("GPL: a library compute program is compiled before the game asks for i
     CHECK(cache.Stats().library_used_other == 0);
 }
 
+TEST_CASE("GPL: Ocarina of Time does not compile library compute programs early",
+          "[nvn][nvn-shader-parts][pipeline-lookahead]") {
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
+    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
+    }
+    RequireSpeculativeWarmup(*vulkan);
+    const auto program = MakeAddProgram(5, 42);
+    auto options = GplOptions();
+    options.title_id = Settings::OcarinaOfTimeProgramId;
+    options.prefetch_graphics = true;
+    options.library_programs = [&program](std::stop_token) {
+        VideoCommon::ShaderWarm::LibraryPrograms programs;
+        programs.compute.push_back({program.control, program.code});
+        return programs;
+    };
+    PipelineCache cache{*vulkan->device, options};
+    std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    cache.Flush();
+    CHECK(cache.Stats().library_compiled == 0);
+    CHECK(cache.Stats().compute_pipelines == 0);
+    CHECK(cache.Stats().lowered_programs == 0);
+}
+
 TEST_CASE("GPL: a library compute program that reads a buffer texture is compiled as the game uses it",
           "[nvn][nvn-shader-parts][pipeline-lookahead]") {
     const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
