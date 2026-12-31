@@ -118,8 +118,12 @@ struct StorageTrimPlan {
     }
     const u64 allowance = (std::min)(device_budget / 32, cache_budget / 12);
     const u64 working_set_target = (std::max)(target, (std::min)(budget_target, target + allowance));
+    const bool rebuilding = bytes > cache_budget && !pressure.hard;
+    const u64 pressure_spares =
+        rebuilding ? (std::min)({device_budget / 32, cache_budget / 8, u64{512} << 20})
+                   : (std::min)({device_budget / 128, cache_budget / 64, u64{64} << 20});
     const u64 recycle_budget = pressure.excess != 0
-                                   ? (std::min)({device_budget / 128, cache_budget / 64, u64{64} << 20})
+                                   ? pressure_spares
                                    : StorageTrimPlan::FULL_RECYCLE_BUDGET;
     return {target, budget_target, working_set_target, pressure.hard, pressure.excess != 0,
             recycle_budget, false, bytes > cache_budget};
