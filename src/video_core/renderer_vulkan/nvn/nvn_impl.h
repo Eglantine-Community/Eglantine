@@ -456,6 +456,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     bool redrawn_view{false};
     u64 last_full_clear_frame{0};
     u64 trim_checked_gen{~u64{0}};
+    u64 trim_covered_sweep{0};
     u64 superseded_gen{~u64{0}};
     u64 superseded_seq{0};
     const u8* guest_pointer{};
@@ -1484,6 +1485,7 @@ struct Context::Impl {
     u64 trim_unnamed_cursor{0};
     u64 trim_named_cursor{0};
     u64 trim_created_targets{0};
+    u64 trim_sweep{0};
     bool trim_superseded_pending{};
     u64 allocation_reclaim_present{~u64{0}};
     u32 allocation_reclaim_passes{};
