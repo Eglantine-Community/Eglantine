@@ -12,6 +12,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -33,6 +34,8 @@ public:
     [[nodiscard]] bool IsReady(QString* reason = nullptr) const;
 
     [[nodiscard]] Core::Cloud::ProviderKind Kind() const;
+    void SetKind(Core::Cloud::ProviderKind kind);
+    void SetAllowedKinds(const std::vector<Core::Cloud::ProviderKind>& kinds);
     [[nodiscard]] bool IsLocalFolder() const;
     [[nodiscard]] QString FolderPath() const;
 
@@ -48,6 +51,7 @@ private:
     void BuildFtpPage();
     void BuildSftpPage();
     void BuildWebdavPage();
+    void UpdateWebdavPreset();
     void BuildSmbPage();
     void AddPage(QWidget* page);
     void UpdatePage();
@@ -86,8 +90,12 @@ private:
     QString kept_key_hint;
     std::string kept_key;
 
+    QFormLayout* dav_layout{};
+    QComboBox* dav_preset{};
     QLineEdit* dav_name{};
     QLineEdit* dav_url{};
+    QLineEdit* dav_server{};
+    QLineEdit* dav_folder{};
     QLineEdit* dav_user{};
     QLineEdit* dav_password{};
     QCheckBox* dav_insecure{};

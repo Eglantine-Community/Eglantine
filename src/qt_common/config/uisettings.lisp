@@ -114,7 +114,7 @@ Enabling it bypasses such prompts and directly exits the emulation."
 
 (defsetting "select_user_on_boot" :type "bool"
   :text "Prompt for user profile on boot"
-  :tooltip "Useful if multiple people use the same PC."
+  :tooltip "Useful if multiple people use the same device."
   :default nil
   :category "UiGeneral"
   :specialization ("Default")
@@ -145,7 +145,7 @@ Nightly offers the daily builds of nx2-experimental, with the newest changes and
   :text "Build type"
   :tooltip "PGO builds are optimized using a profile of real games and are usually faster.
 When a release has no PGO build, the non-PGO one is used.
-Experimental builds compiled on this computer are always non-PGO."
+Experimental builds compiled on this device are always non-PGO."
   :default (enum "Auto")
   :category "UiGeneral")
 

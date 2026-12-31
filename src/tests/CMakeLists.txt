@@ -18,6 +18,7 @@ add_executable(tests
     cloud/profiles.cpp
     cloud/sync.cpp
     audio_core/xspe_dsp.cpp
+    cloud/webdav.cpp
     audio_core/renderer_hold.cpp
     audio_core/sink_restore.cpp
     common/test_shader_cache_isolation.cpp

@@ -44,6 +44,8 @@ add_library(core STATIC
     cloud/save_path.h
     cloud/rclone_host.h
     cloud/sftp_host.h
+    cloud/webdav_host.cpp
+    cloud/webdav_host.h
     cloud/sync_engine.cpp
     cloud/sync_engine.h
     cloud/sync_runner.cpp
@@ -744,6 +746,7 @@ else()
 
     target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
     set_property(SOURCE
+        cloud/webdav_host.cpp
         debugger/debugger.cpp
         debugger/nx2_debug_server.cpp
         debugger/nx2_debug_tools.cpp

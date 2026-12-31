@@ -10,6 +10,7 @@
       "connect(browse, &QPushButton::clicked, this, [this] { const QString chosen = QFileDialog::getExistingDirectory( this, tr(\"Choose cloud folder\"), QString(), QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks); if (!chosen.isEmpty()) { folder_path->setText(chosen); emit Changed(); } })",
       "connect(clear, &QPushButton::clicked, this, [this] { folder_path->clear(); emit Changed(); })",
       "connect(dav_insecure, &QCheckBox::toggled, this, &CloudProviderForm::Changed)",
+      "connect(dav_preset, &QComboBox::currentIndexChanged, this, [this] { UpdateWebdavPreset(); emit Changed(); })",
       "connect(edit, &QLineEdit::textChanged, this, &CloudProviderForm::Changed)",
       "connect(edit, &QLineEdit::textChanged, this, &CloudProviderForm::Changed)",
       "connect(edit, &QLineEdit::textChanged, this, &CloudProviderForm::Changed)",
@@ -25,6 +26,18 @@
       "connect(sftp_system_key, &QPushButton::clicked, this, &CloudProviderForm::UseSystemSshKey)",
       "connect(smb_login, &QComboBox::currentIndexChanged, this, [this](int index) { const bool password_login = index == 0; smb_user->setEnabled(password_login); smb_domain->setEnabled(password_login); smb_password->setEnabled(password_login); emit Changed(); })",
       "connect(smb_port, &QSpinBox::valueChanged, this, &CloudProviderForm::Changed)"
+    ],
+    "src/yuzu/configuration/cloud_setup_wizard.cpp": [
+      "connect(back_button_, &QPushButton::clicked, this, &CloudSetupWizard::OnBack)",
+      "connect(backup_check_, &QCheckBox::toggled, this, [this](bool checked) { if (!checked) { ResetProbe(*backup_flow_); } UpdateButtons(); })",
+      "connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject)",
+      "connect(flow.backup_name, &QLineEdit::textChanged, this, [this, &flow] { flow.details_status->clear(); UpdateButtons(); })",
+      "connect(flow.profile_name, &QLineEdit::textChanged, this, [this, &flow] { flow.details_status->clear(); UpdateButtons(); })",
+      "connect(flow.provider_form, &CloudProviderForm::Changed, this, [this, &flow] { ResetProbe(flow); flow.connection_status->clear(); UpdateConnectionHint(flow); UpdateButtons(); QTimer::singleShot(0, this, [this] { AdjustSize(); }); })",
+      "connect(flow.test_button, &QPushButton::clicked, this, [this, &flow] { OnTestConnection(flow); })",
+      "connect(next_button_, &QPushButton::clicked, this, &CloudSetupWizard::OnNext)",
+      "connect(shared_check_, &QCheckBox::toggled, this, [this](bool checked) { if (!checked) { ResetProbe(*shared_flow_); } UpdateButtons(); })",
+      "setWindowTitle(tr(\"Set up cloud saves\"))"
     ],
     "src/yuzu/configuration/configure_applets.cpp": [
       "Expose(QStringLiteral(\"page\"), this)",
@@ -68,6 +81,7 @@
       "connect(list, &QListWidget::customContextMenuRequested, this, &ConfigureCloud::ShowContextMenu)",
       "connect(list, &QListWidget::itemSelectionChanged, this, &ConfigureCloud::UpdateControls)",
       "connect(remove_button, &QPushButton::clicked, this, &ConfigureCloud::RemoveSelected)",
+      "connect(setup_button, &QPushButton::clicked, this, &ConfigureCloud::OpenSetupWizard)",
       "setAccessibleName(tr(\"Cloud\"))",
       "setWindowTitle(tr(\"Manage backup\"))"
     ],
@@ -150,6 +164,7 @@
       "SettingsPage::Ui: return {ui_tab.get()};",
       "SettingsPage::Updates: if (QWidget* const updates_page = general_tab->UpdatesPage()) { return {updates_page};",
       "SettingsPage::Web: return {web_tab.get()};",
+      "connect(cloud_tab.get(), &ConfigureCloud::CloudConfigurationChanged, this, [this] { profile_tab->SetConfiguration(); })",
       "connect(filesystem_tab.get(), &ConfigureFilesystem::ExternalContentDirsChanged, this, &ConfigureDialog::ExternalContentDirsChanged)",
       "connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this, &ConfigureDialog::HandleApplyButtonClicked)",
       "connect(frame, &ConfigurationShared::SettingsFrame::pageHovered, this, &ConfigurationShared::QmlTab::PreparePage)",
@@ -7971,7 +7986,7 @@
         "src/common/settings.h"
       ],
       "owners": [],
-      "source_hash": "1545450b47a0988db2349b558c88ef7d6d00f0798c0e067107ebde54c7b50d48"
+      "source_hash": "90fda16421a5232db79b966126ed209f0c1bcdb3c5932513d7f0b0a276620b81"
     },
     "src/common/settings_common.cpp": {
       "summary": "Shared settings common definitions and settings metadata.",
@@ -8442,7 +8457,7 @@
         "singleWindowMode",
         "Start in Home Menu",
         "Use the custom window title bar",
-        "Useful if multiple people use the same PC.",
+        "Useful if multiple people use the same device.",
         "Whether or not to check for updates upon startup."
       ],
       "related": [
@@ -8450,7 +8465,7 @@
         "src/qt_common/config/uisettings.h"
       ],
       "owners": [],
-      "source_hash": "534db78f0bb2cb7e57e242c954978ef46d91a80c4f670a52c531d25de1c210ce"
+      "source_hash": "e39d5b9215b96171635a3ec39851239f59b806317f0cf0e42e9acae51c668013"
     },
     "src/qt_common/discord/discord.h": {
       "summary": "discord shared Qt frontend declarations. Types: DiscordInterface, NullImpl.",
@@ -9358,9 +9373,11 @@
         "Choose the folder that holds the shared profile.",
         "Choose…",
         "Clear",
+        "Custom WebDAV",
         "Domain",
         "dropbox:eglantine/chaos",
         "eglantine",
+        "eglantine/saves",
         "Empty for the login's home folder",
         "Enter a username, or turn on anonymous login.",
         "Enter the FTP server address.",
@@ -9372,10 +9389,14 @@
         "Enter the SMB server address.",
         "Enter the SMB username, or choose Guest or Anonymous.",
         "Enter the WebDAV URL, including the folder path.",
+        "Enter your Nextcloud password or app password.",
+        "Enter your Nextcloud server address.",
+        "Enter your Nextcloud username.",
         "Folder",
         "ftp.example.com",
         "Guest",
-        "https://cloud.example.com/remote.php/dav/files/me",
+        "https://cloud.example.com",
+        "https://cloud.example.com/remote.php/dav/files/me/eglantine/saves",
         "Key passphrase, if any",
         "Login",
         "My NAS",
@@ -9391,13 +9412,16 @@
         "Paste an OpenSSH or PEM private key",
         "Pick the folder that holds the shared profile",
         "Port",
+        "Preset",
         "Public key login",
         "rclone",
         "Remote",
+        "Server",
         "Shared dir",
         "ssh.example.com",
         "Stored key - paste a new key to replace it",
         "URL",
+        "URL (including folder)",
         "Use system SSH key",
         "Username",
         "Using %1",
@@ -9408,7 +9432,7 @@
         "src/yuzu/configuration/cloud_provider_form.h"
       ],
       "owners": [],
-      "source_hash": "abc1557924eb8d4684f61cc911d9f81cd893bf2e8ef90fa5623eb9e16d997268"
+      "source_hash": "6d597a26ed5f4c27c51d2605ded55cf761b6998ad313027765af297c6004867a"
     },
     "src/yuzu/configuration/cloud_provider_form.h": {
       "summary": "cloud provider form desktop frontend declarations. Types: CloudProviderForm.",
@@ -9417,7 +9441,64 @@
         "src/yuzu/configuration/cloud_provider_form.cpp"
       ],
       "owners": [],
-      "source_hash": "3f6eb6db8250c02436e910f444b5937f5f1bb5cbfe6c7b285b96db049b9b1817"
+      "source_hash": "a1d2893dbf3c8b36e854f815e7084220a4cd9da3bbc6222f61e47913dec9d7f8"
+    },
+    "src/yuzu/configuration/cloud_setup_wizard.cpp": {
+      "summary": "cloud setup wizard desktop frontend implementation. Types: CloudSetupWizard.",
+      "keywords": [
+        "%1 backup",
+        "&Back",
+        "&Finish",
+        "&Next",
+        "Back up automatically when a game closes",
+        "Backup location",
+        "Backup location \"%1\" is ready.",
+        "Cannot read the shared profile: %1",
+        "Choose at least one thing to set up.",
+        "Choose one or both. Each selection gets its own connection and folder next.",
+        "Cloud backup",
+        "Cloud backups",
+        "Cloud saves",
+        "Connected.",
+        "Connected. A new shared profile will be created in this location.",
+        "Connected. Found shared profile \"%1\".",
+        "Connected. The folder will be created on the first upload.",
+        "Connection failed: %1",
+        "Enter a name for this backup location.",
+        "Enter a profile name between 1 and 20 characters.",
+        "Name",
+        "Only saves used by the Switch account selected when the game starts are backed up.",
+        "Personal cloud backups",
+        "Profile name",
+        "Set up cloud saves",
+        "Shared cloud profile",
+        "Shared profile",
+        "Shared profile \"%1\" is ready. It appears in System → Profiles with a ⇄ marker.",
+        "Test connection",
+        "Testing connection…",
+        "That location does not hold a usable shared cloud profile.",
+        "The account could not be created. The account service returned error %1.",
+        "The cloud folder does not exist or cannot be reached.",
+        "The cloud folder does not exist or cannot be reached: %1",
+        "The profile has no usable account ID.",
+        "What do you want to set up?",
+        "Where should the backups live?",
+        "Where should the shared profile live?"
+      ],
+      "related": [
+        "src/yuzu/configuration/cloud_setup_wizard.h"
+      ],
+      "owners": [],
+      "source_hash": "a62cd63f538ed86a8c83327191445c04de075a28a07cdd586fd0bc19b0cb6de2"
+    },
+    "src/yuzu/configuration/cloud_setup_wizard.h": {
+      "summary": "cloud setup wizard desktop frontend declarations. Types: CloudSetupWizard, Mode, Page.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/configuration/cloud_setup_wizard.cpp"
+      ],
+      "owners": [],
+      "source_hash": "1b4ac695d5130680673eaab57e0030e1a83eb0799a1afe3ef2164f53e8905d23"
     },
     "src/yuzu/configuration/configuration_shared.cpp": {
       "summary": "configuration shared desktop frontend implementation. Types: Tab.",
@@ -9516,13 +9597,14 @@
         "Remove",
         "Remove \"%1\"? Nothing on the location is deleted.",
         "Remove backup location",
+        "Set up cloud saves…",
         "With this on, the saves a game used are copied to \"%1\" as soon as it closes."
       ],
       "related": [
         "src/yuzu/configuration/configure_cloud.h"
       ],
       "owners": [],
-      "source_hash": "3ea196e83cdafb011544fcacec019c4dd5f16dab3b3d880279a470285b4c3b6d"
+      "source_hash": "9a6259233d8b166cfbd999f38a5c368122634e36681b352a381e043a6af3c47d"
     },
     "src/yuzu/configuration/configure_cloud.h": {
       "summary": "configure cloud desktop frontend declarations. Types: ConfigureCloud.",
@@ -9531,7 +9613,7 @@
         "src/yuzu/configuration/configure_cloud.cpp"
       ],
       "owners": [],
-      "source_hash": "d3ed11b23cdf030fbb9fee18b75f883f520d3f33049b6619f3b66b2fd997d285"
+      "source_hash": "8178d56d2827cc1844cd3523a394174ffe95fed8ad20f0287879684b19e758b2"
     },
     "src/yuzu/configuration/configure_cpu.cpp": {
       "summary": "configure cpu desktop frontend implementation. Types: ConfigurationShared, ConfigureCpu.",
@@ -9672,7 +9754,7 @@
         "src/yuzu/configuration/configure_dialog.h"
       ],
       "owners": [],
-      "source_hash": "8fa287a8fcb69cd2323e0b7152c2c087c3adfd1977673fa5db505247fd5e6260"
+      "source_hash": "54c0115881b4fd69ca7902e3e6c0e8e05bad8ddbecaa50ba66dfafb1c68e3fa2"
     },
     "src/yuzu/configuration/configure_dialog.h": {
       "summary": "configure dialog desktop frontend declarations. Types: ConfigureDialog.",
@@ -17521,6 +17603,34 @@
       "related": [],
       "owners": [],
       "source_hash": "59822708a30d8ebb71a9f432c789d3caaf52b0f10684428167d39285a66f02ad"
+    },
+    "src/yuzu/tests/cloud_setup_wizard_ui.cpp": {
+      "summary": "cloud setup wizard ui desktop UI test implementation.",
+      "keywords": [
+        "Both Backup",
+        "Both Shared",
+        "https://dav.example.com/root",
+        "Live Wizard",
+        "My Saves/game saves",
+        "nextcloud.example.com",
+        "WebDAV Wizard",
+        "Wizard Backup",
+        "Wizard Shared"
+      ],
+      "related": [
+        "src/yuzu/tests/cloud_setup_wizard_ui.h"
+      ],
+      "owners": [],
+      "source_hash": "3ad8ae37acda166681f308c693d19d3a3e1f9c2adfdaaad5e733065d564c4440"
+    },
+    "src/yuzu/tests/cloud_setup_wizard_ui.h": {
+      "summary": "cloud setup wizard ui desktop UI test declarations.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/tests/cloud_setup_wizard_ui.cpp"
+      ],
+      "owners": [],
+      "source_hash": "d5238312373929c2dc241d6c303a8935c08b6ccd668eaecd74a97ad74057b490"
     },
     "src/yuzu/tests/find_item.h": {
       "summary": "find item desktop UI test declarations.",

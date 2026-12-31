@@ -549,7 +549,7 @@ void NewUserDialog::UpdateCloudState() {
         username_locked_ = true;
         setUuid(ReversedUuidText(profile.account_uuid));
         uuid_hint_ =
-            tr("Shared profile: the ID comes from the folder so every PC uses the same saves.");
+            tr("Shared profile: the ID comes from the folder so every device uses the same saves.");
         cloud_status_ = tr("This folder already holds the shared profile \"%1\". You will join it.")
                             .arg(QString::fromStdString(profile.name));
 
@@ -570,7 +570,7 @@ void NewUserDialog::UpdateCloudState() {
             pending_account_uuid = Core::Cloud::NewId();
         }
         setUuid(ReversedUuidText(*pending_account_uuid));
-        uuid_hint_ = tr("Shared profile: this ID will be stored in the folder for every PC to use.");
+        uuid_hint_ = tr("Shared profile: this ID will be stored in the folder for every device to use.");
         cloud_status_ =
             tr("A new shared profile will be created in this folder. Friends join it by picking "
                "the same folder.");

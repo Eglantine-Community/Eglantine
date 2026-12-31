@@ -8,6 +8,7 @@
 #include "core/cloud/local_host.h"
 #include "core/cloud/rclone_host.h"
 #include "core/cloud/sftp_host.h"
+#include "core/cloud/webdav_host.h"
 
 namespace Core::Cloud {
 
@@ -17,6 +18,7 @@ bool ProviderIsAvailable(ProviderKind kind) {
     switch (kind) {
     case ProviderKind::Folder:
     case ProviderKind::Rclone:
+    case ProviderKind::Webdav:
         return true;
     case ProviderKind::Sftp:
 #ifdef HAS_LIBSSH2
@@ -25,7 +27,6 @@ bool ProviderIsAvailable(ProviderKind kind) {
         return false;
 #endif
     case ProviderKind::Ftp:
-    case ProviderKind::Webdav:
     case ProviderKind::Smb:
         return false;
     }
@@ -65,8 +66,15 @@ Status OpenHost(const ProviderConfig& config, const fs::path& known_hosts, Opene
         return Status::Fail(Error::Unsupported, error);
 #endif
     }
+    case ProviderKind::Webdav: {
+        std::unique_ptr<WebdavHost> host = WebdavHost::Create(config, error);
+        if (!host) {
+            return Status::Fail(Error::Protocol, error);
+        }
+        out.host = std::move(host);
+        return Status::Ok();
+    }
     case ProviderKind::Ftp:
-    case ProviderKind::Webdav:
     case ProviderKind::Smb:
         error = std::string{ProviderDisplayName(config.kind)} + " is not wired yet";
         return Status::Fail(Error::Unsupported, error);

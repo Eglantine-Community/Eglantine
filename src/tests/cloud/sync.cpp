@@ -111,7 +111,7 @@ TEST_CASE("A first push lays out blobs and a manifest", "[cloud][sync]") {
           Error::NotFound);
 }
 
-TEST_CASE("A second PC pulls the same save", "[cloud][sync]") {
+TEST_CASE("A second device pulls the same save", "[cloud][sync]") {
     const TempDirectory cloud_dir;
     const TempDirectory first_pc;
     const TempDirectory second_pc;
@@ -152,7 +152,7 @@ TEST_CASE("Pull removes saves the cloud no longer lists", "[cloud][sync]") {
     const Pushed next = PushAll(cloud, local);
     CHECK(next.manifest.version == 2);
 
-    Write(local, "stale.bin", "left over on this PC");
+    Write(local, "stale.bin", "left over on this device");
     REQUIRE(Pull(cloud, local, next.manifest));
     Entry stale{};
     CHECK(local.Stat("stale.bin", stale).error == Error::NotFound);
@@ -208,7 +208,7 @@ TEST_CASE("A first sync with unrelated local saves is a conflict", "[cloud][sync
 
     const TempDirectory fresh_dir;
     LocalHost fresh{fresh_dir.path};
-    Write(fresh, "save.bin", "this PC side");
+    Write(fresh, "save.bin", "this device side");
 
     std::string reason;
     CHECK(Decide(pushed.cloud, nullptr, Local(fresh), reason) == Decision::Conflict);
