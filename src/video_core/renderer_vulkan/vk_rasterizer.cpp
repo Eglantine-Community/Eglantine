@@ -4049,7 +4049,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
             }
         }
         if (render_half) {
-            std::vector<std::pair<DAddr, u64>> ranges;
+            std::vector<std::pair<DAddr, std::size_t>> ranges;
             ranges.reserve(sequences.size());
             for (const auto& [addr, size] : sequences) {
                 ranges.emplace_back(addr, size);
