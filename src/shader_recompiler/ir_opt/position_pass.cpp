@@ -116,8 +116,13 @@ void PrecisePositionPass(IR::Program& program) {
             pending.push_back(inst);
         }
     };
+    const bool stage_buffer = program.stage == Stage::Task || program.stage == Stage::Mesh;
     for (IR::Block* const block : program.post_order_blocks) {
         for (IR::Inst& inst : block->Instructions()) {
+            if (stage_buffer && inst.GetOpcode() == IR::Opcode::IsbeWriteAttribute) {
+                visit(inst.Arg(1));
+                continue;
+            }
             if (inst.GetOpcode() != IR::Opcode::SetAttribute) {
                 continue;
             }

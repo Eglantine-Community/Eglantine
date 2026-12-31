@@ -2965,10 +2965,12 @@ texture/buffer a draw bound, by reason.
 
 - **Depth EQUAL after a pre-pass.** DK draws a depth pre-pass (color mask 0, LESS) and then its
   G-buffer draws with depth func EQUAL, no depth write, with *different* vertex shaders. The replay
-  tests EQUAL exactly (`EDEN_NX2_NVN_RELAX_DEPTH_EQUAL=1` tests it as LESS_OR_EQUAL). The NVN profile
-  decorates the vertex position output `Invariant` (`Profile::position_invariant`) and every
-  floating point add/mul/fma of the position stages `NoContraction` (`Profile::position_precise`;
-  the guest's FADD/FMUL/FFMA already are). Measured on a town frame: the canonical position
+  tests EQUAL exactly (`EDEN_NX2_NVN_RELAX_DEPTH_EQUAL=1` tests it as LESS_OR_EQUAL). The
+  position output of every stage, mesh included, is `Invariant`, and `PrecisePositionPass` marks the
+  add/mul/fma a position depends on `NoContraction`. A task or mesh program writes its outputs
+  through computed stage buffer addresses, so there the maths behind every output it writes is marked.
+  Maths that an earlier vertex or tessellation stage does for a position of a later stage, and values
+  that pass through shared or storage memory, are not followed. Measured on a town frame: the canonical position
   expression of a pre-pass and a G-buffer vertex shader of the same mesh is identical, with strict
   EQUAL the terrain of the first area and the platform render the same as with LESS_OR_EQUAL; a
   LEQUAL+depth-write probe (`EDEN_NX2_NVN_DEPTH_PROBE=1`) only moves depth for fur shells and a few

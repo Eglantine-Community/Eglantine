@@ -148,6 +148,36 @@ TEST_CASE("Geometry stages keep only the generics the fragment stage reads",
     }
 }
 
+TEST_CASE("Task and mesh output arithmetic keeps the rounding of the guest shader",
+          "[video_core][spirv][position][mesh]") {
+    for (const Shader::Stage stage : {Shader::Stage::Task, Shader::Stage::Mesh}) {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::Program program;
+        program.stage = stage;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+
+        IR::IREmitter ir{block};
+        const IR::F32 x{ir.BitCast<IR::F32>(ir.IsbeRead(ir.Imm32(16)))};
+        const IR::F32 y{ir.BitCast<IR::F32>(ir.IsbeRead(ir.Imm32(20)))};
+        const IR::F32 product{ir.FPMul(x, y)};
+        const IR::F32 fused{ir.FPFma(product, y, x)};
+        const IR::F32 distance{ir.FPAdd(ir.FPMul(x, x), y)};
+        const IR::U1 visible{ir.FPLessThan(distance, y)};
+        ir.IsbeWriteAttribute(ir.Imm32(0), ir.BitCast<IR::U32>(fused));
+        ir.IsbeWriteMapU8(ir.Imm32(4), IR::U32{ir.Select(visible, ir.Imm32(1), ir.Imm32(0))});
+
+        Shader::Optimization::PrecisePositionPass(program);
+        const auto exact = [](const IR::F32& value) {
+            return value.InstRecursive()->Flags<IR::FpControl>().no_contraction;
+        };
+        CHECK(exact(product));
+        CHECK(exact(fused));
+        CHECK_FALSE(exact(distance));
+    }
+}
+
 TEST_CASE("Vertex position arithmetic keeps the rounding of the guest shader",
           "[video_core][spirv][position]") {
     Shader::ObjectPool<IR::Inst> pool;
