@@ -214,6 +214,9 @@ bool PipelineCache::Impl::MayOptimize(std::chrono::steady_clock::time_point requ
         std::chrono::steady_clock::now() - requested < LONGEST_HOLD) {
         return false;
     }
+    if (!Common::Loading::Active() && Common::Loading::GpuLoad() >= BUSY_GPU) {
+        return false;
+    }
     return async_outstanding == 0 &&
            (Common::Loading::Active() ||
             (optimizing == 0 && std::chrono::steady_clock::now() >= optimize_resume));
