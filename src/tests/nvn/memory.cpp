@@ -2110,11 +2110,19 @@ TEST_CASE("nvn memory: an image that nothing filled reads as zero", "[nvn]") {
     const auto clear_target = [&](s32 width) {
         std::vector<u64> list;
         const VC::RenderTargetRef color{.texture = {.serial = 10, .level = 0, .layer = 0}};
-        Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
-             {reinterpret_cast<const u8*>(&color), sizeof(color)});
+        const struct {
+            VC::SetRenderTargetsPayload head;
+            VC::RenderTargetRef color;
+        } targets{{.color_count = 1, .has_depth = 0}, color};
+        static_assert(sizeof(targets) == sizeof(targets.head) + sizeof(targets.color));
+        Push(list, VC::Op::SetRenderTargets, targets);
         const VC::ScissorRect rect{0, 0, width, static_cast<s32>(SIZE)};
-        Push(list, VC::Op::SetScissors, VC::SetScissorsPayload{.first = 0, .count = 1},
-             {reinterpret_cast<const u8*>(&rect), sizeof(rect)});
+        const struct {
+            VC::SetScissorsPayload head;
+            VC::ScissorRect rect;
+        } scissors{{.first = 0, .count = 1}, rect};
+        static_assert(sizeof(scissors) == sizeof(scissors.head) + sizeof(scissors.rect));
+        Push(list, VC::Op::SetScissors, scissors);
         VC::ClearColorPayload clear{.index = 0, .mask = 0xF};
         const std::array<f32, 4> white{1.0f, 1.0f, 1.0f, 1.0f};
         std::memcpy(clear.color, white.data(), sizeof(clear.color));
