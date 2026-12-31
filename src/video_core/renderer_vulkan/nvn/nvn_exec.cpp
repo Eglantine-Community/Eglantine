@@ -432,9 +432,16 @@ public:
     }
     bool HostEnsureContents(Storage& storage, bool will_overwrite,
                             const char* caller = "DrawOrDispatch") override {
-        return EnsureContentsAs(caller, storage, will_overwrite);
+        const bool unfilled = will_overwrite && !storage.contents_valid;
+        if (!EnsureContentsAs(caller, storage, will_overwrite)) {
+            return false;
+        }
+        if (unfilled) {
+            ZeroUnfilled(storage);
+        }
+        return true;
     }
-    bool HostEnsureAttachmentContents(Storage& storage) override;
+    bool HostEnsureAttachmentContents(Storage& storage, bool cleared_whole) override;
     bool HostUpgradeImageCaps(Storage& storage, bool need_storage,
                               bool need_unrestricted_formats) override {
         return UpgradeImageCaps(storage, need_storage, need_unrestricted_formats);
@@ -929,6 +936,7 @@ private:
                            const Rescale::CopyRegion& region, bool dst_covered);
     void NoteGpuWrite(Storage& s);
     void UploadStorage(Storage& s);
+    bool ZeroUnfilled(Storage& s);
     void PauseGpuSpan();
     void ResumeGpuSpan();
     void SyncSparse(Storage& s, bool will_overwrite);
@@ -2620,6 +2628,14 @@ bool Recorder::EnsureContents(Storage& s, bool will_overwrite, bool keep_scaled)
         impl.NoteBindlessStorageChanged(s);
         if (!will_overwrite) {
             UploadStorage(s);
+            if (ZeroUnfilled(s)) {
+                LogOnce(fmt::format("no contents for a texture that is read: {}x{}x{} levels {} "
+                                    "layers {} samples {} format {:#x} pool {:#x}+{:#x}; it reads "
+                                    "as zero",
+                                    s.extent.width, s.extent.height, s.extent.depth, s.levels,
+                                    s.layers, static_cast<u32>(s.samples), s.desc.format,
+                                    s.pool_serial, s.pool_offset));
+            }
         }
     } else if (!will_overwrite) {
         RefreshFromGuest(s);
@@ -2807,9 +2823,35 @@ bool Recorder::UpgradeImageCaps(Storage& s, bool need_storage, bool need_unrestr
     return created;
 }
 
-bool Recorder::HostEnsureAttachmentContents(Storage& s) {
-    const bool fresh_color = impl.mario_kart_world && !s.contents_valid && !s.scale_owner &&
-                             !s.sparse && s.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
+bool Recorder::ZeroUnfilled(Storage& s) {
+    if (s.origin != StorageOrigin::None || !s.image || s.image.IsUnbacked() || s.sparse ||
+        s.scale_owner || (s.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0 || s.host.bc_standin) {
+        return false;
+    }
+    const BlockInfo block = FormatBlockInfo(s.desc.format);
+    if (!s.host.needs_transcode && (block.width != 1 || block.height != 1)) {
+        return false;
+    }
+    const bool color = s.aspect == VK_IMAGE_ASPECT_COLOR_BIT;
+    const bool saved = std::exchange(track_writes, false);
+    PrepareImages({{&s, color ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL}});
+    track_writes = saved;
+    const VkImageSubresourceRange range{s.aspect, 0, VK_REMAINING_MIP_LEVELS, 0,
+                                        VK_REMAINING_ARRAY_LAYERS};
+    if (color) {
+        Cmd().ClearColorImage(*s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, {}, range);
+    } else {
+        Cmd().ClearDepthStencilImage(*s.image, {}, range);
+    }
+    MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    impl.stats.images_zeroed.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+bool Recorder::HostEnsureAttachmentContents(Storage& s, bool cleared_whole) {
+    const bool unfilled = !s.contents_valid && !cleared_whole;
+    const bool fresh_color = impl.mario_kart_world && unfilled && !s.scale_owner && !s.sparse &&
+                             s.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
                              (s.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
     if (impl.ShouldReturnToDevice(s)) {
         const bool moved = UpgradeImageCaps(s, false, false, true);
@@ -2822,6 +2864,9 @@ bool Recorder::HostEnsureAttachmentContents(Storage& s) {
         return false;
     }
     if (!fresh_color) {
+        if (unfilled) {
+            ZeroUnfilled(s);
+        }
         return true;
     }
     const auto block = FormatBlockInfo(s.desc.format);
@@ -2831,15 +2876,7 @@ bool Recorder::HostEnsureAttachmentContents(Storage& s) {
     if (CpuReadablePoolOf(impl, s) != nullptr) {
         UploadStorage(s);
     }
-    if (s.origin == StorageOrigin::None) {
-        const bool saved = std::exchange(track_writes, false);
-        PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
-        track_writes = saved;
-        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0,
-                                            VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-        Cmd().ClearColorImage(*s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, {}, range);
-        MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-    }
+    ZeroUnfilled(s);
     ResolveOverlaps(s);
     return true;
 }

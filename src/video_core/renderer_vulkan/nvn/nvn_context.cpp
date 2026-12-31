@@ -2809,6 +2809,7 @@ ContextStats Context::Stats() const {
         .alias_events = s.alias_events.load(relaxed),
         .storages_created = s.storages_created.load(relaxed),
         .storages_recycled = s.storages_recycled.load(relaxed),
+        .images_zeroed = s.images_zeroed.load(relaxed),
         .storages_reused = s.storages_reused.load(relaxed),
         .storages_evicted = s.storages_evicted.load(relaxed),
         .storages_superseded_evicted = s.storages_superseded_evicted.load(relaxed),
@@ -3492,6 +3493,7 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
                    impl->stats.alias_events_stale.load()});
     out.push_back({"alias_unsupported: events, reader holds the guest's initial bytes",
                    impl->stats.alias_events_initial.load()});
+    out.push_back({"images zeroed before use (nothing had filled them)", s.images_zeroed});
     out.push_back({"overlaps not copied over a guest upload (CPU rewrote the bytes after the GPU write)",
                    impl->stats.overlaps_skipped_cpu_rewrite.load()});
     out.push_back({"alias_transfers: through the pool's bytes (nvn_alias_transfer.comp)",

@@ -1332,6 +1332,7 @@ bool DrawContext::BeginPass(bool read_only_depth) {
         Storage* storage;
         AttachmentShape shape;
         VkImageView view;
+        bool cleared;
     };
     std::array<Attachment, MAX_COLOR_TARGETS + 1> attachments{};
     u32 attachment_count = 0;
@@ -1377,7 +1378,11 @@ bool DrawContext::BeginPass(bool read_only_depth) {
             clear_mask |= static_cast<u16>(1u << slot);
             clear_values[attachment_count].color = clears.color[slot];
         }
-        attachments[attachment_count++] = {&texture, &storage, shape, VK_NULL_HANDLE};
+        const bool cleared =
+            is_depth ? (clears.clear_depth || !storage.host.depth) &&
+                           (clears.clear_stencil || !storage.host.stencil)
+                     : (clears.color_mask & (1u << slot)) != 0;
+        attachments[attachment_count++] = {&texture, &storage, shape, VK_NULL_HANDLE, cleared};
         return true;
     };
     for (u32 slot = 0; slot < color_target_count; ++slot) {
@@ -1428,7 +1433,12 @@ bool DrawContext::BeginPass(bool read_only_depth) {
                 return false;
             }
         }
-        if (!host->HostEnsureAttachmentContents(*attachment.storage)) {
+        const Storage& target = *attachment.storage;
+        const bool cleared_whole = attachment.cleared && target.levels == 1 &&
+                                   target.layers == 1 && target.type == VK_IMAGE_TYPE_2D &&
+                                   extent.width == target.extent.width &&
+                                   extent.height == target.extent.height;
+        if (!host->HostEnsureAttachmentContents(*attachment.storage, cleared_whole)) {
             host->HostFailed("SetRenderTargets", fmt::format("no image for render target {:#x}",
                                                              attachment.texture->serial));
             return false;

@@ -198,7 +198,7 @@ public:
     virtual void HostNoteTouched(const std::shared_ptr<Storage>& storage) = 0;
     virtual bool HostEnsureContents(Storage& storage, bool will_overwrite,
                                     const char* caller = "DrawOrDispatch") = 0;
-    virtual bool HostEnsureAttachmentContents(Storage& storage) = 0;
+    virtual bool HostEnsureAttachmentContents(Storage& storage, bool cleared_whole) = 0;
     virtual bool HostUpgradeImageCaps(Storage& storage, bool need_storage,
                                       bool need_unrestricted_formats) = 0;
     [[nodiscard]] virtual bool HostIsCpuReadablePool(const Storage& storage) const = 0;

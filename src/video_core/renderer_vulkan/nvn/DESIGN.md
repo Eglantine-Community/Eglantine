@@ -722,6 +722,13 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   tiled storages without a decode on the GPU, above) and copies them
   in. Skipped when the caller overwrites the whole storage, for multisampled images and for GPU-only
   pools' storages after the first upload (their bytes never change again).
+- **Images nothing has filled.** A new or reused `VkImage` holds whatever video memory held before.
+  `ZeroUnfilled` clears every level and layer to zero when the storage still has no origin: after an
+  upload that could not read the texture (logged once per texture), before the first pass that draws
+  into a target, and before the first dispatch assumed to overwrite an image, because that
+  assumption counts invocations and not texels. A pass whose load clears cover the whole
+  single-level, single-layer image skips it. Block-compressed images are not cleared.
+  `images_zeroed` counts them.
 - **CPU writes (the video panel).** A storage uploaded from a CPU-accessible pool is
   `StorageOrigin::Cpu`: it remembers a sampled signature (256 lines of 64 B over the storage) and a
   full hash of the bytes it was built from. At most once per submission and present, when its check
