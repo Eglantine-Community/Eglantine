@@ -155,6 +155,7 @@ public:
         std::array<DrawPlan::ImageUse, MAX_IMAGES> images;
         std::array<DrawPlan::ImageBinding, MAX_IMAGES> bindings;
         bool tracked_images{};
+        u32 sampled_in_general{};
         Placeholder placeholder;
     };
 
@@ -282,6 +283,17 @@ public:
         std::ranges::copy(plan.images, set.images.begin());
         std::ranges::copy(plan.bindings, set.bindings.begin());
         set.tracked_images = plan.tracked_images;
+        u32 general = 0;
+        for (u32 i = 0; i < words.size(); ++i) {
+            if (set.items[i].storage_layout == VK_IMAGE_LAYOUT_GENERAL) {
+                ++general;
+            }
+        }
+        if (set.placeholder.index != MAX_IMAGES &&
+            set.items[set.placeholder.index].storage_layout == VK_IMAGE_LAYOUT_GENERAL) {
+            --general;
+        }
+        set.sampled_in_general = general;
         set.uses = static_cast<u32>(plan.images.size());
         set.stamp = stamp;
         set.hash = hash;
@@ -315,12 +327,7 @@ public:
     }
 
     [[nodiscard]] static u64 SampledInGeneral(const Set& set) {
-        const auto count = std::ranges::count(std::span{set.items}.first(set.count),
-                                              VK_IMAGE_LAYOUT_GENERAL, &Item::storage_layout);
-        const bool placeholder_in_general =
-            set.placeholder.index != MAX_IMAGES &&
-            set.items[set.placeholder.index].storage_layout == VK_IMAGE_LAYOUT_GENERAL;
-        return static_cast<u64>(count - placeholder_in_general);
+        return set.sampled_in_general;
     }
 
 private:

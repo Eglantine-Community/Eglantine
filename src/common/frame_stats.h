@@ -327,7 +327,9 @@ public:
         if (active) {
             const double scale =
                 ticks ? Detail::g_ns_per_tick.load(std::memory_order_relaxed) : 1.0;
-            AddStall(cause, static_cast<u64>(static_cast<double>(Now() - start) * scale));
+            Detail::g_stall_ns[static_cast<size_t>(cause)].fetch_add(
+                static_cast<u64>(static_cast<double>(Now() - start) * scale),
+                std::memory_order_relaxed);
         }
     }
     Scope(const Scope&) = delete;
