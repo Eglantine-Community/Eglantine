@@ -503,6 +503,71 @@ TEST_CASE("NVN raw fragment reads search only after a private range miss",
     CHECK(guarded_calls == expected);
 }
 
+TEST_CASE("NVN fragment tests run early when miss reports are the only writes",
+          "[nvn][shaders][raw_global]") {
+    namespace IR = Shader::IR;
+    Translated translated{};
+    IR::Block block{translated.pools.inst};
+    IR::IREmitter ir{block};
+    auto& program = translated.program;
+    program.stage = Shader::Stage::Fragment;
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
+                           {{}, IR::AbstractSyntaxNode::Type::Return}};
+    program.info.nvn_raw_global_memory = true;
+    program.info.raw_coverage = true;
+    const auto value = ir.LoadGlobal32(ir.Imm64(u64{0x1000}));
+    Shader::RuntimeInfo runtime_info;
+    runtime_info.previous_stage_stores.mask.set();
+    bool early = false;
+    SECTION("reads that can only report a miss") {
+        early = true;
+    }
+    SECTION("an alpha test that always passes") {
+        runtime_info.alpha_test_func = Shader::CompareFunction::Always;
+        early = true;
+    }
+    SECTION("no reporter leaves the choice to the driver") {
+        program.info.raw_coverage = false;
+    }
+    SECTION("a guest write") {
+        ir.WriteGlobal32(ir.Imm64(u64{0x1004}), value);
+    }
+    SECTION("a discard") {
+        ir.DemoteToHelperInvocation();
+    }
+    SECTION("a depth output") {
+        ir.SetFragDepth(ir.Imm32(0.5f));
+    }
+    SECTION("a sample mask output") {
+        ir.SetSampleMask(value);
+    }
+    SECTION("an alpha test") {
+        runtime_info.alpha_test_func = Shader::CompareFunction::Greater;
+    }
+    SECTION("alpha to coverage") {
+        runtime_info.alpha_to_coverage = true;
+    }
+    VertexEnvironment env{std::span<const u64>{}};
+    Shader::Optimization::CollectShaderInfoPass(env, program);
+    Shader::Profile profile = MakeReferenceProfile();
+    profile.support_descriptor_aliasing = true;
+    profile.support_raw_global_memory = true;
+    Shader::Backend::Bindings bindings;
+    const std::vector<u32> words =
+        Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, program, bindings);
+    REQUIRE_FALSE(Scan(words).malformed);
+    CHECK(ValidSpirv(words));
+    constexpr u32 OpExecutionMode = 16;
+    constexpr u32 EarlyFragmentTests = 9;
+    bool found = false;
+    for (size_t i = 5; i < words.size(); i += words[i] >> 16) {
+        found |= (words[i] & 0xffff) == OpExecutionMode && words[i + 2] == EarlyFragmentTests;
+    }
+    CHECK(found == early);
+}
+
 TEST_CASE("NVN raw global directory narrows sorted ranges and retains holes",
           "[nvn][raw_global][raw_directory]") {
     using Vulkan::Nvn::MakeRawGlobalDirectory;

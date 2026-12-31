@@ -98,6 +98,7 @@ struct RuntimeInfo {
 
     bool convert_depth_mode{};
     bool force_early_z{};
+    bool alpha_to_coverage{};
     std::array<f32, 2> fragment_depth_clamp_range{};
     bool use_array_instance_id{};
 

@@ -262,6 +262,7 @@ ByteBuffer RuntimeKey(u32 nvn_stage, const Shader::RuntimeInfo& info,
     }
     buf.Add(info.convert_depth_mode);
     buf.Add(info.force_early_z);
+    buf.Add(info.alpha_to_coverage);
     buf.Add(static_cast<u32>(info.tess_primitive));
     buf.Add(static_cast<u32>(info.tess_spacing));
     buf.Add(info.tess_clockwise);
@@ -1127,6 +1128,7 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
         }
         info.alpha_test_reference = std::bit_cast<float>(ts.alpha_ref_bits);
         info.dual_source_blend = ts.dual_source_blend != 0;
+        info.alpha_to_coverage = ts.alpha_to_coverage != 0;
         for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
             info.color_output_types[slot] =
                 static_cast<Shader::AttributeType>(ts.color_output_types[slot]);

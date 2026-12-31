@@ -461,6 +461,7 @@ std::vector<u8> StageCache::RuntimeKey(const Shader::RuntimeInfo& info,
     }
     writer.Put(info.convert_depth_mode);
     writer.Put(info.force_early_z);
+    writer.Put(info.alpha_to_coverage);
     writer.Put(info.fragment_depth_clamp_range);
     writer.Put(info.use_array_instance_id);
     writer.Put(info.tess_primitive);

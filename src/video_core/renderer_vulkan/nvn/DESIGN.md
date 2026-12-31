@@ -3068,6 +3068,12 @@ texture/buffer a draw bound, by reason.
   a hit can go straight to the physical load. A miss still searches the directory and
   sorted table, updates the same private range and reports an unmapped address as before.
   Programs with raw stores or atomics keep the shared translation check.
+  The miss report writes memory, and a fragment shader that writes memory runs before the depth test unless it
+  asks for early tests. Hidden pixels were then shaded in full. When the reports are the only writes, the
+  module declares `EarlyFragmentTests` (`emit_spirv.cpp`). Programs that discard, write depth or a sample mask,
+  run under an alpha test or draw with alpha to coverage keep the late tests, because early tests would write
+  depth for samples the shader drops. For that reason alpha to coverage is part of the pipeline key even where
+  it is dynamic state. A miss on a hidden pixel is no longer reported; its colour was never shown.
   A task or mesh shader that runs as compute does not write a report at every access. The driver
   copies helper functions into each caller, and one mesh shader in Ocarina of Time has 145 raw
   loads, so the reports alone were about 40% of its compile time on RADV. Each invocation keeps one
