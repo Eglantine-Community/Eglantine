@@ -27,6 +27,43 @@ struct Store {
     std::array<u8, 8> immediate{};
 };
 
+inline bool DecodeMemoryOperand(const u8* code, std::size_t& pos, u8 rex,
+                                const std::array<u64, 16>& regs, u64& address, unsigned& reg) {
+    const u8 modrm = code[pos++];
+    const u8 mod = modrm >> 6;
+    reg = ((modrm >> 3) & 7) | ((rex & 4) << 1);
+    if (mod == 3) {
+        return false;
+    }
+    unsigned rm = (modrm & 7) | ((rex & 1) << 3);
+    unsigned index = 4;
+    unsigned scale = 0;
+    if ((modrm & 7) == 4) {
+        const u8 sib = code[pos++];
+        rm = (sib & 7) | ((rex & 1) << 3);
+        index = ((sib >> 3) & 7) | ((rex & 2) << 2);
+        scale = sib >> 6;
+        if (mod == 0 && (rm & 7) == 5) {
+            return false;
+        }
+    } else if (mod == 0 && (modrm & 7) == 5) {
+        return false;
+    }
+    s32 displacement = 0;
+    if (mod == 1) {
+        displacement = static_cast<s8>(code[pos++]);
+    } else if (mod == 2) {
+        std::memcpy(&displacement, code + pos, sizeof(displacement));
+        pos += sizeof(displacement);
+    }
+    address = regs[rm];
+    if (index != 4) {
+        address += regs[index] << scale;
+    }
+    address += static_cast<u64>(static_cast<s64>(displacement));
+    return true;
+}
+
 inline bool DecodeStore(const u8* code, const std::array<u64, 16>& regs, u64 arena, u64 fault_address,
                         std::size_t page_size, Store& result, bool allow_cross_page = false) {
     if (code == nullptr || page_size == 0) {
@@ -119,38 +156,12 @@ inline bool DecodeStore(const u8* code, const std::array<u64, 16>& regs, u64 are
         return false;
     }
 
-    const u8 modrm = code[pos++];
-    const u8 mod = modrm >> 6;
-    const unsigned reg = ((modrm >> 3) & 7) | ((rex & 4) << 1);
-    if (mod == 3 || (size == 1 && rex == 0 && reg >= 4) || (immediate && reg != 0)) {
+    u64 address{};
+    unsigned reg{};
+    if (!DecodeMemoryOperand(code, pos, rex, regs, address, reg) ||
+        (size == 1 && rex == 0 && reg >= 4) || (immediate && reg != 0)) {
         return false;
     }
-    unsigned rm = (modrm & 7) | ((rex & 1) << 3);
-    unsigned index = 4;
-    unsigned scale = 0;
-    if ((modrm & 7) == 4) {
-        const u8 sib = code[pos++];
-        rm = (sib & 7) | ((rex & 1) << 3);
-        index = ((sib >> 3) & 7) | ((rex & 2) << 2);
-        scale = sib >> 6;
-        if (mod == 0 && (rm & 7) == 5) {
-            return false;
-        }
-    } else if (mod == 0 && (modrm & 7) == 5) {
-        return false;
-    }
-    s32 displacement = 0;
-    if (mod == 1) {
-        displacement = static_cast<s8>(code[pos++]);
-    } else if (mod == 2) {
-        std::memcpy(&displacement, code + pos, sizeof(displacement));
-        pos += sizeof(displacement);
-    }
-    u64 address = regs[rm];
-    if (index != 4) {
-        address += regs[index] << scale;
-    }
-    address += static_cast<u64>(static_cast<s64>(displacement));
     address -= arena;
     const auto remaining = page_size - address % page_size;
     if (size > remaining) {

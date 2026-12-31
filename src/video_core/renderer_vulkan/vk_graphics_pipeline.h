@@ -418,6 +418,7 @@ public:
     }
     bool ApplyDeltaHandleRefresh();
     [[nodiscard]] bool CanReuseOwnDeltaState(u32* reject = nullptr) noexcept;
+    [[nodiscard]] bool DeltaImagesCurrent() noexcept;
 
     bool TakeDeltaStateFrom(const GraphicsPipeline& other);
     bool ConfigureDelta(bool is_indexed, std::optional<PreparedBinding>* deferred = nullptr);
@@ -605,6 +606,7 @@ private:
         const void* image_table{};
         u64 image_changes{};
     };
+    [[nodiscard]] bool DeltaViewsExist() noexcept;
     DeltaValidity delta_validity{};
     std::vector<VideoCommon::ImageViewInOut> delta_views;
     std::vector<VideoCommon::ImageViewInOut> delta_draw_views;

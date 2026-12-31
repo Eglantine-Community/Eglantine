@@ -2688,18 +2688,8 @@ bool GraphicsPipeline::CanReuseOwnDeltaState(u32* reject) noexcept {
         fail(delta_validity.syncpoint_shim == gpu_memory->GetNativeSyncpointShim())) {
         return false;
     }
-    const u64 removal_serial = texture_cache.ImageViewRemovalSerial();
-    if (delta_validity.removal_serial != removal_serial) {
-        bool valid = delta_view_serials.size() == delta_views.size();
-        for (size_t i = 0; valid && i < delta_views.size(); ++i) {
-            valid = delta_view_serials[i] == texture_cache.ImageViewSerial(delta_views[i].id);
-        }
-        if (fail(valid)) {
-            return false;
-        }
-        delta_validity.removal_serial = removal_serial;
-    } else {
-        ++index;
+    if (fail(DeltaViewsExist())) {
+        return false;
     }
     if (fail(delta_validity.scale_epoch == texture_cache.ScaleEpoch())) {
         return false;
@@ -2710,11 +2700,31 @@ bool GraphicsPipeline::CanReuseOwnDeltaState(u32* reject) noexcept {
         return false;
     }
     if (fail(delta_validity.image_table == texture_cache.GraphicsImageTableKey()) ||
-        fail(delta_validity.image_changes == texture_cache.GraphicsImageTableChanges()) ||
-        fail(!texture_cache.SampledViewsChange(delta_views))) {
+        fail(delta_validity.image_changes == texture_cache.GraphicsImageTableChanges())) {
         return false;
     }
     return true;
+}
+
+bool GraphicsPipeline::DeltaViewsExist() noexcept {
+    const u64 removal_serial = texture_cache.ImageViewRemovalSerial();
+    if (delta_validity.removal_serial == removal_serial) {
+        return true;
+    }
+    if (delta_view_serials.size() != delta_views.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < delta_views.size(); ++i) {
+        if (delta_view_serials[i] != texture_cache.ImageViewSerial(delta_views[i].id)) {
+            return false;
+        }
+    }
+    delta_validity.removal_serial = removal_serial;
+    return true;
+}
+
+bool GraphicsPipeline::DeltaImagesCurrent() noexcept {
+    return DeltaViewsExist() && !texture_cache.SampledViewsChange(delta_views);
 }
 
 bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {
