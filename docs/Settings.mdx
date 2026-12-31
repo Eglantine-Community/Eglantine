@@ -366,8 +366,8 @@ affinity unchanged.
 On NVN (VTX-HLE) on Linux, the first frame switches to a placement based on the shared L3 cache.
 If eight performance cores share a cache, each of the six game threads, replay and encoding gets a
 separate physical core. On a hybrid CPU with four two-thread performance cores and four single-thread
-efficiency cores sharing one L3, all six game threads share the eight performance threads. Replay and
-encoding can use all twelve logical processors. This hybrid plan requires the full cache domain and
+efficiency cores sharing one L3, all six game threads share the eight performance threads, and replay
+and encoding run on the efficiency cores. This hybrid plan requires the full cache domain and
 known core types. With no matching NVN plan, the earlier placement stays in effect.
 Workers that start later receive the same placement. The log line `NVN thread pinning` shows the masks.
 
