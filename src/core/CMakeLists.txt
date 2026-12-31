@@ -973,7 +973,11 @@ if (NOT EGLANTINE_LIBSSH2_TARGET)
         GIT_TAG libssh2-1.11.1
         GIT_SHALLOW TRUE
         EXCLUDE_FROM_ALL)
-    FetchContent_MakeAvailable(libssh2)
+    block(SCOPE_FOR VARIABLES)
+        string(REGEX REPLACE "(^|[ \t])-mllvm[ \t]+-static-func-full-module-prefix=false([ \t]|$)"
+            " " CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
+        FetchContent_MakeAvailable(libssh2)
+    endblock()
     if (TARGET libssh2::libssh2)
         set(EGLANTINE_LIBSSH2_TARGET libssh2::libssh2)
     elseif (TARGET libssh2)
