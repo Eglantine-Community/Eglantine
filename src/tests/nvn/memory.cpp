@@ -2039,6 +2039,58 @@ TEST_CASE("nvn memory: a texture reads what an overlapping texture of another si
     REQUIRE(stats.storages_created == 2);
 }
 
+TEST_CASE("nvn memory: an image that nothing filled reads as zero", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 SIZE = 64;
+    constexpr u32 HALF = SIZE / 2;
+    Rig rig{*vulkan, true, POOL_CPU_NO_ACCESS};
+    rig.context.CreateTexture(MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, SIZE, SIZE));
+    const auto clear_target = [&](s32 width) {
+        std::vector<u64> list;
+        const VC::RenderTargetRef color{.texture = {.serial = 10, .level = 0, .layer = 0}};
+        Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
+             {reinterpret_cast<const u8*>(&color), sizeof(color)});
+        const VC::ScissorRect rect{0, 0, width, static_cast<s32>(SIZE)};
+        Push(list, VC::Op::SetScissors, VC::SetScissorsPayload{.first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&rect), sizeof(rect)});
+        VC::ClearColorPayload clear{.index = 0, .mask = 0xF};
+        const std::array<f32, 4> white{1.0f, 1.0f, 1.0f, 1.0f};
+        std::memcpy(clear.color, white.data(), sizeof(clear.color));
+        Push(list, VC::Op::ClearColor, clear);
+        Run(rig.context, rig.seq, std::move(list));
+    };
+
+    SECTION("the part of a new target that the first pass leaves alone") {
+        clear_target(HALF);
+        CHECK(rig.context.Stats().images_zeroed == 1);
+        const std::vector<u8> seen = rig.Read(10, SIZE, SIZE);
+        size_t wrong = 0;
+        for (u32 y = 0; y < SIZE; ++y) {
+            for (u32 x = 0; x < SIZE; ++x) {
+                wrong += seen[(y * SIZE + x) * 4] != (x < HALF ? 255 : 0);
+            }
+        }
+        CHECK(wrong == 0);
+        clear_target(HALF);
+        CHECK(rig.context.Stats().images_zeroed == 1);
+    }
+    SECTION("not a target that the first pass clears whole") {
+        clear_target(SIZE);
+        CHECK(rig.context.Stats().images_zeroed == 0);
+        CHECK(AllTexels(rig.Read(10, SIZE, SIZE), 255, 255, 255, 255));
+    }
+    SECTION("a texture whose bytes cannot be read") {
+        rig.context.CreateTexture(
+            MakeTexture(11, Rig::TEXTURE_POOL, 4_MiB, NVN_FORMAT_RGBA8, SIZE, SIZE));
+        CHECK(AllTexels(rig.Read(11, SIZE, SIZE), 0, 0, 0, 0));
+        CHECK(rig.context.Stats().images_zeroed == 1);
+    }
+    CHECK(rig.context.Stats().ops_failed == 0);
+}
+
 TEST_CASE("nvn memory: overlapping textures of other layouts exchange contents through the pool's bytes",
           "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();

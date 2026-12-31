@@ -964,6 +964,7 @@ struct Context::Impl {
         std::atomic<u64> overlaps_skipped_cpu_rewrite{};
         std::atomic<u64> storages_created{};
         std::atomic<u64> storages_recycled{};
+        std::atomic<u64> images_zeroed{};
         std::atomic<u64> storages_reused{};
         std::atomic<u64> storages_evicted{};
         std::atomic<u64> storages_superseded_evicted{};
