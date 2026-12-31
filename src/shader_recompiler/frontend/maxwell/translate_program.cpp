@@ -448,6 +448,7 @@ IR::Program FinalizeProgram(IR::AbstractSyntaxList&& syntax_list, Environment& e
     if (Settings::values.resolution_info.active && !host_info.skip_rescaling_pass) {
         Optimization::RescalingPass(program);
     }
+    Optimization::PrecisePositionPass(program);
     Optimization::DeadCodeEliminationPass(program);
     TightenOutputVertices(program);
     if (Settings::values.renderer_debug) {
