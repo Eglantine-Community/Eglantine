@@ -25,6 +25,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   emulated GPU threads on separate halves.
 - NVN scaled texture copies without filtering pick the right pixel when a destination pixel falls on
   the edge between two source pixels. Some AMD cards picked its neighbour.
+- Tears of the Kingdom no longer stays on its loading screen with ScarletNX and the emulated GPU.
+  A game thread stopped when it used an atomic instruction on memory the graphics cache tracks.
 - With ScarletNX and the system overlay on, Linux no longer writes an "Unhandled SIGSEGV" line for
   every tracked memory write.
 - ScarletNX checks guest memory addresses with one instruction instead of three on 64-bit x86 Linux,

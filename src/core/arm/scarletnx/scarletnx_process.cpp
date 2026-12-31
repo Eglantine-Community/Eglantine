@@ -30,6 +30,7 @@
 #include "core/arm/scarletnx/scarletnx_aot_profile.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
+#include "core/arm/scarletnx/scarletnx_x64_atomic.h"
 #include "core/arm/scarletnx/scarletnx_x64_store.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -90,22 +91,47 @@ void ChainSignal(int sig, siginfo_t* info, void* raw_context) {
 
 
 #if defined(ARCHITECTURE_x86_64) && !defined(_WIN32)
+constexpr std::array<int, 16> RegisterOrder{REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP,
+                                            REG_RSI, REG_RDI, REG_R8,  REG_R9,  REG_R10, REG_R11,
+                                            REG_R12, REG_R13, REG_R14, REG_R15};
+
+std::array<u64, 16> ReadRegisters(const gregset_t& gregs) {
+    std::array<u64, 16> regs;
+    std::ranges::transform(RegisterOrder, regs.begin(),
+                           [&](int reg) { return static_cast<u64>(gregs[reg]); });
+    return regs;
+}
+
+bool TryCompleteCachedAtomic(ScarletNxFaultScope& scope, ucontext_t& context, u64 fault_address) {
+    auto& g = context.uc_mcontext.gregs;
+    auto regs = ReadRegisters(g);
+    ScarletNxX64::Atomic atomic;
+    if (!ScarletNxX64::DecodeAtomic(reinterpret_cast<const u8*>(g[REG_RIP]), regs,
+                                    reinterpret_cast<uintptr_t>(scope.arena), fault_address,
+                                    Memory::YUZU_PAGESIZE, atomic)) {
+        return false;
+    }
+    u64 flags = static_cast<u64>(g[REG_EFL]);
+    if (!ScarletNxX64::CompleteAtomicInMemory(atomic, regs, flags, *scope.memory)) {
+        return false;
+    }
+    for (size_t i = 0; i < regs.size(); ++i) {
+        g[RegisterOrder[i]] = static_cast<greg_t>(regs[i]);
+    }
+    g[REG_EFL] = static_cast<greg_t>(flags);
+    g[REG_RIP] += static_cast<greg_t>(atomic.length);
+    scope.last_attempt = {};
+    scope.fault = {};
+    return true;
+}
+
 bool TryCompleteCachedStore(ScarletNxFaultScope& scope, ucontext_t& context, u64 fault_address) {
     const auto* code = reinterpret_cast<const u8*>(context.uc_mcontext.gregs[REG_RIP]);
     if (code == nullptr) {
         return false;
     }
     const auto& g = context.uc_mcontext.gregs;
-    const std::array<u64, 16> regs{
-        static_cast<u64>(g[REG_RAX]), static_cast<u64>(g[REG_RCX]),
-        static_cast<u64>(g[REG_RDX]), static_cast<u64>(g[REG_RBX]),
-        static_cast<u64>(g[REG_RSP]), static_cast<u64>(g[REG_RBP]),
-        static_cast<u64>(g[REG_RSI]), static_cast<u64>(g[REG_RDI]),
-        static_cast<u64>(g[REG_R8]),  static_cast<u64>(g[REG_R9]),
-        static_cast<u64>(g[REG_R10]), static_cast<u64>(g[REG_R11]),
-        static_cast<u64>(g[REG_R12]), static_cast<u64>(g[REG_R13]),
-        static_cast<u64>(g[REG_R14]), static_cast<u64>(g[REG_R15]),
-    };
+    const auto regs = ReadRegisters(g);
     ScarletNxX64::Store store;
     if (!ScarletNxX64::DecodeStore(code, regs, reinterpret_cast<uintptr_t>(scope.arena), fault_address,
                                    Memory::YUZU_PAGESIZE, store, true)) {
@@ -261,7 +287,9 @@ bool CompleteCachedStore(ScarletNxFaultScope& scope, CONTEXT& context) {
             context, reinterpret_cast<uintptr_t>(scope.arena), fault.address,
             [&](u64 address, const void* data, size_t size) {
                 return scope.memory->WriteBlock(address, data, size);
-            })) {
+            }) &&
+        !ScarletNxWin64::TryAtomic<Memory::YUZU_PAGESIZE>(
+            context, reinterpret_cast<uintptr_t>(scope.arena), fault.address, *scope.memory)) {
         return false;
     }
     scope.last_attempt = {};
@@ -362,7 +390,10 @@ void FaultHandler(int sig, siginfo_t* info, void* raw_context) {
         if (guest_page < scope->page_table->entries.size() &&
             scope->page_table->entries[guest_page].Type() ==
                 Common::PageType::RasterizerCachedMemory &&
-            TryCompleteCachedStore(*scope, *static_cast<ucontext_t*>(raw_context), guest_address)) {
+            (TryCompleteCachedStore(*scope, *static_cast<ucontext_t*>(raw_context),
+                                    guest_address) ||
+             TryCompleteCachedAtomic(*scope, *static_cast<ucontext_t*>(raw_context),
+                                     guest_address))) {
             return;
         }
     }

@@ -103,9 +103,18 @@ When a guest writes through a rasterizer-cached page, the host protection fault
 first tries to complete the x86-64 store directly on Linux and Windows. Both use
 the decoded scalar and SSE store forms in `scarletnx_x64_store.h`, including
 64-bit sign-extended immediates, `movlps`/`movhps`, `movaps`, `movntps`,
-`movntdq` and `movnti`. Read-modify-write stores (locked operations and `xchg`)
-and helper string or `memcpy` stores stay on the general path, which invalidates
-the page (`InvalidateNCE`) or reads it (`ReadBlock`) and retries the instruction.
+`movntdq` and `movnti`. Helper string or `memcpy` stores stay on the general
+path, which invalidates the page (`InvalidateNCE`) or reads it (`ReadBlock`) and
+retries the instruction.
+
+The locked operations ScarletNX generates (`lock cmpxchg`, `lock cmpxchg16b`,
+`lock xadd` and `xchg`) are completed too, by `scarletnx_x64_atomic.h`. It
+repeats the operation as a compare and swap through `Memory::WriteExclusive*`,
+like Dynarmic does, and sets the registers and flags the processor would. The
+general path cannot serve them: the page can still be cached after
+`InvalidateNCE`, so the retries run out and the guest thread is suspended.
+Tears of the Kingdom stopped on its loading screen that way on the emulated GPU.
+A locked operation that crosses a page still uses the general path.
 
 On Linux x86-64, a scalar or unaligned SSE store can span two pages in the
 same mapping. The handler checks that both pages are mapped in the arena,
