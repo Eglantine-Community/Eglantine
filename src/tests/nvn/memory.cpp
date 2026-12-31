@@ -6255,9 +6255,10 @@ TEST_CASE("NVN sparse tile verification preserves GPU writes until guest bytes c
     const Nvn::SparseGuestSnapshot tile{
         .pool_serial = 4, .tracked_offset = 64_KiB, .generation = 5};
     CHECK_FALSE(tile.TrackedWrite(source));
-    source.page_write_gen[15] = ++source.cpu_write_gen;
+    ++source.cpu_write_gen;
+    source.NotePageWrite(15);
     CHECK_FALSE(tile.TrackedWrite(source));
-    source.page_write_gen[16] = source.cpu_write_gen;
+    source.NotePageWrite(16);
     CHECK(tile.TrackedWrite(source));
 }
 

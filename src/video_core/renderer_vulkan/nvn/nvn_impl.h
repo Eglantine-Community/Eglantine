@@ -254,7 +254,22 @@ struct Pool {
     std::shared_ptr<const std::atomic<u64>> mirror_write_epoch;
     u64 mirror_epoch_clean{};
     std::vector<u32> page_write_gen;
+    std::vector<u32> page_write_block_gen;
+    u32 max_page_write_gen{};
     u32 cpu_write_gen{1};
+    void NotePageWrite(size_t index) noexcept {
+        if (index >= page_write_gen.size()) {
+            return;
+        }
+        page_write_gen[index] = cpu_write_gen;
+        if (max_page_write_gen < cpu_write_gen) {
+            max_page_write_gen = cpu_write_gen;
+        }
+        const size_t block = index >> 4;
+        if (block < page_write_block_gen.size() && page_write_block_gen[block] < cpu_write_gen) {
+            page_write_block_gen[block] = cpu_write_gen;
+        }
+    }
     u32 raw_write_gen{0};
     std::unique_ptr<PoolMirror> vram_mirror;
     bool vram_mirror_refused{false};
