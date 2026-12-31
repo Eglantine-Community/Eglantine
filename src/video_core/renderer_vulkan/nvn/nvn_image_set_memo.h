@@ -127,6 +127,7 @@ public:
     struct Placeholder {
         std::weak_ptr<Texture> texture;
         u32 index{MAX_IMAGES};
+        u32 binding{MAX_IMAGES};
         u32 layers{};
         bool row{};
     };
@@ -148,6 +149,7 @@ public:
         u64 hash{};
         u32 count{};
         u32 uses{};
+        u32 binding_count{};
         ImageSetStamp stamp;
         std::array<ImageSetWord, MAX_IMAGES> words;
         std::array<Item, MAX_IMAGES> items;
@@ -198,9 +200,17 @@ public:
             }
             for (u32 i = 0; i < set.count; ++i) {
                 const Item& item = set.items[i];
-                const auto& texture = texture_at(words[i].TextureId());
-                if (texture.get() != item.texture || texture->serial != item.texture_serial ||
-                    sampler_at(words[i].SamplerId()) != item.sampler_serial) {
+                if (words[i].TextureId() != 0 || words[i].SamplerId() != 0) {
+                    if (item.texture == nullptr) {
+                        return nullptr;
+                    }
+                    const auto& texture = texture_at(words[i].TextureId());
+                    if (texture.get() != item.texture ||
+                        texture->serial != item.texture_serial ||
+                        sampler_at(words[i].SamplerId()) != item.sampler_serial) {
+                        return nullptr;
+                    }
+                } else if (item.texture != nullptr) {
                     return nullptr;
                 }
             }
@@ -208,6 +218,12 @@ public:
         }
         for (u32 i = 0; i < set.count; ++i) {
             const Item& item = set.items[i];
+            if (item.texture == nullptr) {
+                if (words[i].TextureId() != 0 || words[i].SamplerId() != 0) {
+                    return nullptr;
+                }
+                continue;
+            }
             const Storage* const storage = item.texture->storage.get();
             if (storage != item.storage || storage->image_failed ||
                 storage->view_epoch != item.view_epoch ||
@@ -224,7 +240,7 @@ public:
               const DrawPlan& plan, std::span<const VkDescriptorImageInfo> infos,
               TextureAt&& texture_at, SamplerAt&& sampler_at, IsTarget&& is_target) {
         if (words.empty() || words.size() > MAX_IMAGES || infos.size() != words.size() ||
-            plan.bindings.size() != words.size() || plan.images.size() > words.size()) {
+            plan.bindings.size() > words.size() || plan.images.size() > words.size()) {
             return;
         }
         if (plan.feedback.size() > 1) {
@@ -241,14 +257,33 @@ public:
         Set& set = sets[hash % SETS];
         set.count = 0;
         set.placeholder = {};
+        size_t next_binding = 0;
         for (size_t i = 0; i < words.size(); ++i) {
             const auto& texture = texture_at(words[i].TextureId());
             const u64 sampler = sampler_at(words[i].SamplerId());
-            if (!texture || !texture->storage || texture->storage->scale_owner != nullptr ||
-                sampler == 0 || is_target(texture->storage.get())) {
+            if (!texture) {
+                if (words[i].TextureId() != 0 || words[i].SamplerId() != 0 ||
+                    (next_binding < plan.bindings.size() &&
+                     plan.bindings[next_binding].index == i)) {
+                    return;
+                }
+                set.items[i] = {
+                    .texture = nullptr,
+                    .storage = nullptr,
+                    .texture_serial = 0,
+                    .sampler_serial = 0,
+                    .view_epoch = 0,
+                    .storage_format = VK_FORMAT_UNDEFINED,
+                    .storage_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                };
+                continue;
+            }
+            if (!texture->storage || texture->storage->scale_owner != nullptr ||
+                is_target(texture->storage.get()) || next_binding >= plan.bindings.size() ||
+                plan.bindings[next_binding].index != i) {
                 return;
             }
-            const auto& binding = plan.bindings[i];
+            const auto& binding = plan.bindings[next_binding];
             if (binding.scratch) {
                 if (!copy || set.placeholder.index != MAX_IMAGES || binding.is_image ||
                     binding.index != i || binding.use_index >= plan.images.size() ||
@@ -259,11 +294,13 @@ public:
                     !infos[i].imageView) {
                     return;
                 }
-                set.placeholder = {copy->scratch_texture, binding.index, copy->retype_layers,
+                set.placeholder = {copy->scratch_texture, binding.index,
+                                   static_cast<u32>(next_binding), copy->retype_layers,
                                    copy->retype_row};
             } else if (texture.get() != binding.texture) {
                 return;
             }
+            ++next_binding;
             const Storage& storage = *texture->storage;
             set.items[i] = {
                 .texture = texture.get(),
@@ -275,6 +312,9 @@ public:
                 .storage_layout = storage.current_layout,
             };
         }
+        if (next_binding != plan.bindings.size()) {
+            return;
+        }
         if (copy && set.placeholder.index == MAX_IMAGES) {
             return;
         }
@@ -285,7 +325,8 @@ public:
         set.tracked_images = plan.tracked_images;
         u32 general = 0;
         for (u32 i = 0; i < words.size(); ++i) {
-            if (set.items[i].storage_layout == VK_IMAGE_LAYOUT_GENERAL) {
+            if (set.items[i].texture != nullptr &&
+                set.items[i].storage_layout == VK_IMAGE_LAYOUT_GENERAL) {
                 ++general;
             }
         }
@@ -295,6 +336,7 @@ public:
         }
         set.sampled_in_general = general;
         set.uses = static_cast<u32>(plan.images.size());
+        set.binding_count = static_cast<u32>(plan.bindings.size());
         set.stamp = stamp;
         set.hash = hash;
         set.count = static_cast<u32>(words.size());
@@ -304,7 +346,7 @@ public:
                                     std::vector<VkDescriptorImageInfo>& infos) {
         const auto& copy = set.placeholder;
         if (copy.index != MAX_IMAGES) {
-            const auto& binding = set.bindings[copy.index];
+            const auto& binding = set.bindings[copy.binding];
             const auto& info = set.infos[copy.index];
             auto scratch = copy.texture.lock();
             if (!scratch || !scratch->storage ||
@@ -317,10 +359,10 @@ public:
                                      std::move(scratch), 0, 1, 0, 1, copy.layers, copy.row});
         }
         plan.RestoreImages(std::span{set.images}.first(set.uses));
-        plan.bindings.assign(set.bindings.begin(), set.bindings.begin() + set.count);
+        plan.bindings.assign(set.bindings.begin(), set.bindings.begin() + set.binding_count);
         plan.tracked_images |= set.tracked_images;
         infos.assign(set.infos.begin(), set.infos.begin() + set.count);
-        for (u32 i = 0; i < set.count; ++i) {
+        for (u32 i = 0; i < set.binding_count; ++i) {
             plan.flight->RetainStorage(set.bindings[i].texture->storage);
         }
         return true;

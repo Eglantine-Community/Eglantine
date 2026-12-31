@@ -397,7 +397,8 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             }
         }
         if (!allow_create || (mirror->ubo_dynamic && !mirror->storage)) {
-            const bool current = impl.MirrorCurrent(*use.pool, use.offset, use.size);
+            const bool current = mirror->CurrentInOneWord(use.offset, use.size) ||
+                                 impl.MirrorCurrent(*use.pool, use.offset, use.size);
             if (reuse_prefetch) {
                 mirror->MarkWanted(use.pool->size, use.offset, use.size, current);
             }
@@ -406,6 +407,10 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             } else {
                 impl.stats.vram_bindings_host.fetch_add(1, std::memory_order_relaxed);
             }
+            continue;
+        }
+        if (mirror->CurrentInOneWord(use.offset, use.size)) {
+            serve(use, *mirror->buffer);
             continue;
         }
         mirror_runs.clear();

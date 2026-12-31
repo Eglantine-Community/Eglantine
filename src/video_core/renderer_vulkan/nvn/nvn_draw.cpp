@@ -1441,7 +1441,7 @@ bool DrawContext::BeginPass(bool read_only_depth) {
                                                  : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     }
     for (size_t i = 0; i < flip_targets.Size();) {
-        if (!flip_targets[i].MayNeedFlip() && !flip_targets[i].target.expired()) {
+        if (!flip_targets[i].MayNeedFlip()) {
             ++i;
             continue;
         }

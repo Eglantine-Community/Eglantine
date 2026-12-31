@@ -1553,6 +1553,39 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     const bool reuse_bindings = can_reuse_buffers && cs_mode == CostSplit::Mode::Count;
     const auto reuse_uniform = [&](const BufferBinding& range, CachedBuffer& cached) {
         const u64 size = (std::min)(range.size, MAX_UNIFORM_RANGE);
+        if (usnap.Active() && !InlineUpdatePending(range.address, size)) {
+            const bool same = cached.address == range.address && cached.binding_size == range.size;
+            size_t index = same ? cached.snapshot_index : UniformSnapshotView::npos;
+            if (index != UniformSnapshotView::npos &&
+                !usnap.CachedBytes(index, range.address, size)) {
+                index = UniformSnapshotView::npos;
+            }
+            if (index == UniformSnapshotView::npos) {
+                index = usnap.Find(range.address, size);
+            }
+            if (index != UniformSnapshotView::npos) {
+                VkDescriptorBufferInfo info = usnap.Uploaded(index, range.address, size);
+                if (info.buffer) {
+                    ++counters.uniform_snapshot_binds;
+                } else if (const auto made = SnapshotUniform(index, range.address, size)) {
+                    info = *made;
+                }
+                if (info.buffer) {
+                    if (!same) {
+                        cached.ref = {};
+                        cached.pool_gen = ~u64{0};
+                        cached.mapping_gen = ~u64{0};
+                        cached.alias_gen = ~u64{0};
+                    }
+                    cached.address = range.address;
+                    cached.binding_size = range.size;
+                    cached.snapshot_index = index;
+                    cached.snapshot_miss = {};
+                    AppendBufferInfo(scratch_buffers, info.buffer, info.offset, info.range);
+                    return true;
+                }
+            }
+        }
         const BufferRef& ref = cached.ref;
         const bool exact = cached.address == range.address && cached.binding_size == range.size &&
                            ref.range == size;
