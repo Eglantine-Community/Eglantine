@@ -48,12 +48,12 @@ void TranslatorVisitor::LoadRayTraversal(const Instruction& insn) {
     load(b, 2U);
 }
 
-void TranslatorVisitor::RunRayTraversal(std::span<const Instruction> code, u32 index) {
+void TranslatorVisitor::RunRayTraversal(std::span<const Instruction> instructions, u32 index) {
     u32 open = index;
-    while (open > 0U && Sm86::OpcodeOf(code[open]) != Sm86::Opcode::TTUOPEN) {
+    while (open > 0U && Sm86::OpcodeOf(instructions[open]) != Sm86::Opcode::TTUOPEN) {
         --open;
     }
-    const u32 mode = code[open].words[1];
+    const u32 mode = instructions[open].words[1];
     if (mode == RayTraversalMode::Trace) {
         ir.RunRayTraversal(index);
         return;
