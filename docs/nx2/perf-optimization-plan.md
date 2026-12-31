@@ -742,8 +742,10 @@ and one Kakariko run on the NVN path. Each cell lists the runs. P95 and replay C
 | Kakariko Village | on | new recording | 61.2, 61.5 | 21.3 | 11.6 |
 
 With both, 40% of the steady frames in Hyrule Field and 24% in Kakariko still took longer than
-16.67 ms. Both scenes were in the recording, so other places can gain less. The new recording is not
-in the repository: no other game and no emulated GPU run has been checked with it.
+16.67 ms. Both scenes were in the recording, so other places can gain less. The test recording is
+not the one in the repository; the repository profile now merges the 2026-12-31 Ocarina of Time
+recordings from `pgo-perf-collection` (`f74da0569d` Hyrule Field and `d04a506daa` mixed scenes). No
+other game and no emulated GPU run has been checked with a fresh recording.
 
 ### OOT performance after integrating `0bddc98f1a`
 

@@ -45,7 +45,9 @@ Version pushes and scheduled builds request both PGO variants. Branch builds def
 
 ## PGO profile
 
-Every PGO build reads `eglantine.profdata` from the repository root. [PGO and LTO builds](./developer/pgo-lto) explains how to build with it, add LTO and train it again.
+Every PGO build reads `eglantine.profdata` from the repository root. It includes NVN recordings and
+Ocarina of Time runs from [`pgo-perf-collection`](https://github.com/Eglantine-Community/pgo-perf-collection).
+[PGO and LTO builds](./developer/pgo-lto) explains how to build with it, add LTO and train it again.
 
 ## Platform jobs and artifacts
 
