@@ -157,7 +157,7 @@ bool ArmScarletNx64::TryScalarSvc(u32 svc) {
         return false;
     }
     u64 x0 = m_cpu.x[0];
-    const std::array<u64, 4> args{m_cpu.x[1], m_cpu.x[2], m_cpu.x[3], m_cpu.x[4]};
+    const std::array<u64, 6> args{m_cpu.x[1], m_cpu.x[2], m_cpu.x[3], m_cpu.x[4], m_cpu.x[5], m_cpu.x[6]};
     if (bridge->HasScalarSlot(svc) &&
         bridge->TryHandleScalar(system, &process, svc, pc, x0, args)) {
         m_cpu.x[0] = x0;
