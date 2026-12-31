@@ -571,6 +571,14 @@ A shader can also pick one of two handle tables with a select on a condition tha
 texture instruction already tests. `ConditionalSelectPass` replaces such a select with the side the
 branch proves (`KnownPredicate`), so the handle is a single table again.
 
+The 32 threads of a guest warp run in step, so a compute program needs no `BAR` between a shared memory
+store and a load of that slot by another thread of the same warp, and the game's compiler leaves it out.
+Vulkan orders shared memory between invocations only at a barrier. Without one the host's compiler may
+move the load before the store. Cyberpunk 2077's 16x16 tile depth reduction lost the nearest depth of the
+lower rows that way. `SharedMemoryOrderPass` puts a workgroup barrier between such a store (or atomic)
+and the next load. It adds one only in a block that every thread runs once: outside branches and loops, and
+before any conditional exit. A store and a load inside the same branch or loop stay unordered.
+
 The same holds for an NVN texture view of another format of the same texel size: the view can be
 registered as an image even when the texture's own format cannot be stored. Every uncompressed
 colour format that cannot be stored but whose texel size has a storable unsigned integer format

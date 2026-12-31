@@ -428,6 +428,7 @@ IR::Program FinalizeProgram(IR::AbstractSyntaxList&& syntax_list, Environment& e
     if (!normalized_host_info.support_conditional_barrier) {
         Optimization::ConditionalBarrierPass(program);
     }
+    Optimization::SharedMemoryOrderPass(program);
     Optimization::SsaRewritePass(program);
 
     Optimization::ConstantPropagationPass(env, program);
