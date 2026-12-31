@@ -480,6 +480,8 @@ bool Context::Impl::ResolveBuffer(u64 address, u64 size, Pool*& pool, u64& offse
     if (next != pools_by_address.end()) {
         span = (std::min)(span, next->first - base);
     }
+    slots[3] = slots[2];
+    slots[2] = slots[1];
     slots[1] = slots[0];
     slots[0] = {generation, mkw_mapping_generation, base, span, pool, physical_offset};
     return true;
