@@ -1108,6 +1108,9 @@ bool Context::Impl::EnsureImage(Storage& s) {
     }
     if (s.cached) {
         AccountImage(s);
+        if ((s.usage & TARGET_USAGE) != 0) {
+            ++trim_created_targets;
+        }
         if (s.HasNewerTwin()) {
             trim_next_present = 0;
         } else {
@@ -2347,7 +2350,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
                           !hard_pressure_due && !demotion_due;
         if (superseded_only) {
             if (!memory || presents < trim_superseded_next_present ||
-                pressure(*memory).excess == 0) {
+                (!over_budget && pressure(*memory).excess == 0)) {
                 return;
             }
         } else {
@@ -2379,7 +2382,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     }
     auto plan = PlanStorageTrim(storage_cache_bytes, storage_cache_budget,
                                 memory ? memory->budget : 0, current_pressure);
-    if (superseded_only && !plan.pressure) {
+    if (superseded_only && !plan.pressure && !plan.over_cache) {
         return;
     }
     plan.superseded_only = superseded_only;
@@ -2394,10 +2397,12 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         plan.recycle_budget = 0;
     }
     TrimRecycledImages(plan.recycle_budget, presents);
+    const u64 cached_before = storage_cache_bytes;
     const bool incomplete = TrimResidentImages(plan, at_present, retire_seq);
     if (at_present) {
+        const bool gaining = plan.over_cache && storage_cache_bytes < cached_before;
         trim_superseded_next_present =
-            presents + (trim_superseded_pending || (superseded_only && incomplete)
+            presents + (trim_superseded_pending || gaining || (superseded_only && incomplete)
                             ? SOFT_PRESSURE_INTERVAL_PRESENTS
                             : StorageTrimPlan::MIN_IDLE);
     }
@@ -2513,7 +2518,9 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     if (plan.pressure || !trim_for_budget) {
         trim_candidates.clear();
     }
-    const bool resume = !trim_candidates.empty();
+    const bool resume = !plan.superseded_only && !trim_candidates.empty();
+    const size_t dead_ops = StorageTrimPlan::DeadTargetQuota(
+        max_ops, at_present && !resume ? std::exchange(trim_created_targets, 0) : 0);
     const size_t scan_count = resume ? (std::min)(trim_candidates.size(), max_ops) : resident_count;
     for (size_t i = 0; i < scan_count; ++i) {
         size_t slot = i;
@@ -2675,7 +2682,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     sort_from(gpu_written, std::exchange(trim_unnamed_cursor, 0));
     u64 last_tested = 0;
     for (Candidate& candidate : gpu_written) {
-        if (storage_cache_bytes <= target || operations >= max_ops) {
+        if (storage_cache_bytes <= target || operations >= dead_ops) {
             break;
         }
         if (tests >= unnamed_tests) {
@@ -2702,8 +2709,9 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
         }
     }
     if (can_demote && (storage_cache_bytes > target || !cold_scaled.empty()) &&
-        operations < max_ops) {
+        operations < dead_ops) {
         constexpr size_t demote_limit = 192;
+        const size_t dead_limit = (std::max)(demote_limit, dead_ops);
         size_t demote_ops = 0;
         enum class Release { Guest, Superseded, StaleNative };
         const auto detach = [&](Storage& s, bool recycle) {
@@ -2793,7 +2801,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
             }
         }
         const auto reclaim_targets = [&](std::vector<Candidate>& candidates, u64& cursor) {
-            if (storage_cache_bytes <= target || operations >= max_ops) {
+            if (storage_cache_bytes <= target || operations >= dead_ops) {
                 return;
             }
             if (tests >= MAX_SUPERSEDED_TESTS && !candidates.empty()) {
@@ -2803,8 +2811,8 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
             sort_from(candidates, std::exchange(cursor, 0));
             u64 last = 0;
             for (const Candidate& candidate : candidates) {
-                if (storage_cache_bytes <= target || operations >= max_ops ||
-                    demote_ops >= demote_limit) {
+                if (storage_cache_bytes <= target || operations >= dead_ops ||
+                    demote_ops >= dead_limit) {
                     break;
                 }
                 if (tests >= MAX_SUPERSEDED_TESTS) {
@@ -2834,7 +2842,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
             }
             demote_storage(*candidate.entry->second, Release::Guest);
         }
-        if (!plan.superseded_only) {
+        if (plan.ReleaseRebuiltTargets()) {
             u64 rebuilt_cursor = 0;
             reclaim_targets(rebuilt_targets, rebuilt_cursor);
         }

@@ -1497,6 +1497,7 @@ struct Context::Impl {
     u64 trim_superseded_next_present{0};
     u64 trim_unnamed_cursor{0};
     u64 trim_named_cursor{0};
+    u64 trim_created_targets{0};
     bool trim_superseded_pending{};
     u64 allocation_reclaim_present{~u64{0}};
     u32 allocation_reclaim_passes{};
