@@ -1381,7 +1381,9 @@ struct Context::Impl {
         u64 offset{};
     };
     static constexpr unsigned ResolveSetBits = 11;
-    mutable std::array<std::array<ResolveSlot, 2>, 1U << ResolveSetBits> resolve_cache{};
+    static constexpr unsigned ResolveWays = 4;
+    mutable std::array<std::array<ResolveSlot, ResolveWays>, 1U << ResolveSetBits>
+        resolve_cache{};
     u64 mkw_mapping_generation{};
     mutable u64 mkw_resolve_hits{};
     mutable u64 mkw_resolve_misses{};

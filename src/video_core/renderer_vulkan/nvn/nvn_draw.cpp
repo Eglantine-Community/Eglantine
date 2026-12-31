@@ -2647,8 +2647,9 @@ bool DrawContext::QueriesValidFor(const GraphicsPipeline& candidate,
     if (candidate.queries.empty()) {
         return true;
     }
-    if (!candidate.queries_handle_bank_only || submission == nullptr ||
-        cached_sub_seq != submission->seq || cached_tex_epoch != impl.texture_change_epoch) {
+    if ((!candidate.queries_handle_bank_only && !candidate.queries_combined_only) ||
+        submission == nullptr || cached_sub_seq != submission->seq ||
+        cached_tex_epoch != impl.texture_change_epoch) {
         return false;
     }
     u32 mask = candidate.query_stage_mask;
@@ -3013,7 +3014,7 @@ bool DrawContext::LeavesOutDepthPass() {
     return left_out;
 }
 
-std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 element_count,
+GraphicsPipeline* DrawContext::ResolvePipeline(u32 mode, u32 element_count,
     bool& awaiting_async, PipelineLookahead* lookahead) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::DrawPipeline};
     const u64 generation = resources.Cache().ShaderGeneration();
@@ -3044,7 +3045,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         queries_ok(*pipeline, query_cache.handle_gen, query_cache.sub_seq,
                    query_cache.tex_epoch)) {
         ++counters.pipeline_state_reuses;
-        return pipeline;
+        return pipeline.get();
     }
     const bool mesh = mode == MESH_DRAW_MODE;
     const bool patches = mode == PATCHES;
@@ -3129,7 +3130,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
             last_mode = mode;
             pipeline_dirty = false;
             query_cache = {memo.query_sub_seq, memo.query_tex_epoch, memo.query_handle_gen};
-            return pipeline;
+            return pipeline.get();
         }
     }
     GraphicsRequest request;
@@ -3295,7 +3296,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         memo.query_sub_seq = sub_seq;
         memo.query_tex_epoch = tex_epoch;
     }
-    return result;
+    return pipeline.get();
 }
 
 void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
@@ -4123,7 +4124,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         return false;
     }
     bool awaiting_async = false;
-    std::shared_ptr<GraphicsPipeline> active = ResolvePipeline(mode, element_count, awaiting_async);
+    GraphicsPipeline* active = ResolvePipeline(mode, element_count, awaiting_async);
     if (!active) {
         if (awaiting_async) {
             ++counters.draws_skipped_async;
@@ -4136,14 +4137,14 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         resources.Cache().NoteGraphicsUsed(*active);
     }
     out = {};
-    out.pipeline = active.get();
+    out.pipeline = active;
     out.host_topology = mode;
     out.quad_list = mode == 7;
     out.quad_strip = mode == 8;
     out.line_loop = mode == 2;
-    if (last_kept != active.get()) {
-        host->HostFlight().keepalive.push_back(active);
-        last_kept = active.get();
+    if (last_kept != active) {
+        host->HostFlight().keepalive.push_back(pipeline);
+        last_kept = active;
     }
 
     if (active->mesh_emulation) {
@@ -4224,11 +4225,13 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         ref = copy;
         return true;
     };
+    const u64 pool_generation_now = impl.pool_generation.load(std::memory_order_acquire);
+    const u64 mapping_generation_now = impl.mkw_mapping_generation;
     const auto resolve_input = [&](u32 slot, u64 address, u64 size, BufferRef& result) {
         CachedBuffer& cached = vertex_cache[slot];
-        const u64 generation = impl.pool_generation.load(std::memory_order_acquire);
+        const u64 generation = pool_generation_now;
         if (cached.address == address && cached.binding_size == size &&
-            cached.pool_gen == generation && cached.mapping_gen == impl.mkw_mapping_generation &&
+            cached.pool_gen == generation && cached.mapping_gen == mapping_generation_now &&
             cached.ref.pool && (pass_open || !host->HostHasLinearWritebacks()) &&
             cached.ref.pool->Handle() == cached.ref.buffer) {
             result = cached.ref;
@@ -4236,7 +4239,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             return true;
         }
         const bool rebased = cached.pool_gen == generation &&
-                             cached.mapping_gen == impl.mkw_mapping_generation &&
+                             cached.mapping_gen == mapping_generation_now &&
                              (pass_open || !host->HostHasLinearWritebacks()) &&
                              RebaseInPool(cached.ref, address, size, result) &&
                              address < impl.NextPoolAddress(*result.pool, generation);
@@ -4255,13 +4258,13 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         if (result.pool->backing == Pool::Backing::Imported && !result.pool->upload_pending) {
             cached = {.ref = result,
                       .pool_gen = generation,
-                      .mapping_gen = impl.mkw_mapping_generation,
+                      .mapping_gen = mapping_generation_now,
                       .address = address,
                       .binding_size = size};
         }
         return true;
     };
-    std::array<BufferRef, MAX_VERTEX_STREAMS> vertex{};
+    auto& vertex = vertex_scratch;
     const u32 used_streams = active->mesh ? 0u : vertex_input.used_streams;
     u32 inpass_arena_streams = 0;
     for (u32 mask = used_streams; mask != 0; mask &= mask - 1) {

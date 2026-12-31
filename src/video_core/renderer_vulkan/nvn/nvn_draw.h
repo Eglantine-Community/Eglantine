@@ -77,9 +77,9 @@ struct StageBindings {
 
 struct TextureSlot {
     u32 id{~0u};
-    TextureInfo info{};
     u64 snapshot{};
     std::shared_ptr<Texture> texture;
+    TextureInfo info{};
 
     [[nodiscard]] bool Serves(u32 requested, u64 generation, const VC::IdSnapshot& ids,
                               u64& missing_serial, bool slots_known_live = false) {
@@ -789,7 +789,7 @@ private:
         PipelineBatch* batch{};
         u64 urgency{1};
     };
-    std::shared_ptr<GraphicsPipeline> ResolvePipeline(u32 mode, u32 element_count,
+    GraphicsPipeline* ResolvePipeline(u32 mode, u32 element_count,
                                                       bool& awaiting_async,
                                                       PipelineLookahead* lookahead = nullptr);
     [[nodiscard]] TargetUse CurrentTargetUse() const;
@@ -1289,6 +1289,7 @@ private:
         std::array<PipelineMemo, Ways> entries;
     };
     std::vector<PipelineSet> pipeline_memo;
+    std::array<BufferRef, MAX_VERTEX_STREAMS> vertex_scratch{};
     u64 memo_clock{};
     void ResetPipelineCache(u64 generation);
     struct QueryCache {

@@ -8781,6 +8781,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
     impl.ApplyLiveSwitches();
     const auto& debug = Debug::Get();
     const bool log_ops = debug.op_log && Debug::FrameSelected(impl.presents_recorded + 1);
+    const bool stats_enabled = Common::FrameStats::Enabled();
     const u64 watch = debug.watch_address;
     size_t index = start;
     while (index < list.size()) {
@@ -8802,8 +8803,9 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         draw.NoteRecord(op);
         const void* payload = header + 1;
         const size_t payload_size = header->size - sizeof(VC::RecordHeader);
+        const auto cause = ReplayCauseOf(op);
         std::optional<Common::FrameStats::Scope> op_timing;
-        if (const auto cause = ReplayCauseOf(op)) {
+        if (stats_enabled && cause) {
             op_timing.emplace(*cause);
         }
         if (op == VC::Op::Dispatch) {
@@ -8871,7 +8873,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         next_record = index + words;
         if (static_cast<u16>(op) >= static_cast<u16>(VC::Op::SetRenderTargets) &&
             draw.Handle(header)) {
-            if (ReplayCauseOf(op) == Common::FrameStats::Cause::ReplayDraw) {
+            if (cause == Common::FrameStats::Cause::ReplayDraw) {
                 impl.stats.draw_records.fetch_add(1, std::memory_order_relaxed);
                 Common::FrameStats::Count(Common::FrameStats::Counter::Draws, 1);
             }

@@ -43,6 +43,7 @@ struct ImageSetStamp {
     u64 submission{};
     u64 textures{};
     u64 samplers{};
+    u64 sampler_snapshot{};
 
     bool operator==(const ImageSetStamp&) const = default;
 };
@@ -190,7 +191,8 @@ public:
             return nullptr;
         }
         if (set.stamp != stamp) {
-            if (set.stamp.samplers != stamp.samplers) {
+            if (set.stamp.samplers != stamp.samplers ||
+                set.stamp.sampler_snapshot != stamp.sampler_snapshot) {
                 return nullptr;
             }
             for (u32 i = 0; i < set.count; ++i) {

@@ -281,8 +281,8 @@ const TextureSlot& DrawContext::LookupTexture(u32 id) const {
     }
     const Texture& texture = *it->second;
     const bool valid = texture.storage || IsTextureBuffer(texture);
-    slot = {id, valid ? InfoOfTexture(texture) : TextureInfo{}, texture_snapshot_generation,
-            it->second};
+    slot = {id, texture_snapshot_generation, it->second,
+            valid ? InfoOfTexture(texture) : TextureInfo{}};
     return slot;
 }
 
@@ -1080,8 +1080,16 @@ std::shared_ptr<Texture> DrawContext::ScaledTextureFor(Texture& texture, bool gr
 }
 
 ImageSetStamp DrawContext::CurrentImageSetStamp() const {
-    return {submission != nullptr ? submission->seq : ~u64{0}, impl.texture_change_epoch,
-            resources.samplers_epoch};
+    const u64 texture_snapshot =
+        submission != nullptr
+            ? reinterpret_cast<u64>(submission->texture_pool_snapshot.Identity())
+            : 0;
+    const u64 sampler_snapshot =
+        submission != nullptr
+            ? reinterpret_cast<u64>(submission->sampler_pool_snapshot.Identity())
+            : 0;
+    return {texture_snapshot, impl.texture_change_epoch, resources.samplers_epoch,
+            sampler_snapshot};
 }
 
 std::optional<std::span<const HandleTableMemo::Entry>> DrawContext::FilledTableEntries(
@@ -1188,6 +1196,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         compute_thread_group = {};
     }
     const VC::DescriptorLayout& layout = pipe.descriptors;
+    const u64 pool_gen_value = impl.pool_generation.load(std::memory_order_acquire);
+    const u64 mapping_gen_value = impl.mkw_mapping_generation;
+    const u64 alias_gen_value = impl.ro_alias_generation;
     const Storage* depth_attachment =
         graphics && depth_target.texture ? depth_target.texture->storage.get() : nullptr;
     const auto can_read_depth = [&] {
@@ -1298,9 +1309,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     const bool can_reuse_buffers = (pass_open || !host->HostHasLinearWritebacks()) &&
                                    impl.state_cache;
     const auto backing_matches = [&](const CachedBuffer& cached) {
-        if (cached.pool_gen != impl.pool_generation.load(std::memory_order_acquire) ||
-            cached.mapping_gen != impl.mkw_mapping_generation ||
-            cached.alias_gen != impl.ro_alias_generation || !cached.ref.pool ||
+        if (cached.pool_gen != pool_gen_value || cached.mapping_gen != mapping_gen_value ||
+            cached.alias_gen != alias_gen_value || !cached.ref.pool ||
             cached.ref.pool->pending.load(std::memory_order_acquire) ||
             cached.ref.pool->upload_pending || cached.ref.buffer == VK_NULL_HANDLE) {
             return false;
@@ -1401,9 +1411,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 !ref.pool->pending.load(std::memory_order_acquire) && !ref.pool->upload_pending) {
                 *slot_cache = {
                     .ref = ref,
-                    .pool_gen = impl.pool_generation.load(std::memory_order_acquire),
-                    .mapping_gen = impl.mkw_mapping_generation,
-                    .alias_gen = impl.ro_alias_generation,
+                    .pool_gen = pool_gen_value,
+                    .mapping_gen = mapping_gen_value,
+                    .alias_gen = alias_gen_value,
                     .address = binding.address,
                     .binding_size = bound_size,
                 };
