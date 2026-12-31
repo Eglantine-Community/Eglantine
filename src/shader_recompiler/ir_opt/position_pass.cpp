@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <bitset>
 #include <boost/container/small_vector.hpp>
 
 #include "shader_recompiler/frontend/ir/basic_block.h"
@@ -20,6 +21,65 @@ struct PositionInst {
     IR::Attribute attr;
 };
 using PositionInstVector = boost::container::small_vector<PositionInst, 24>;
+
+using BlitAddressOffsets = std::bitset<0x60>;
+
+void NoteBlitAddress(const IR::Inst& inst, BlitAddressOffsets& addresses) {
+    switch (inst.GetOpcode()) {
+    case IR::Opcode::LoadGlobalU8:
+    case IR::Opcode::LoadGlobalS8:
+    case IR::Opcode::LoadGlobalU16:
+    case IR::Opcode::LoadGlobalS16:
+    case IR::Opcode::LoadGlobal32:
+    case IR::Opcode::LoadGlobal64:
+    case IR::Opcode::LoadGlobal128:
+        break;
+    default:
+        return;
+    }
+    const IR::Inst* address = inst.Arg(0).TryInstRecursive();
+    if (address && address->GetOpcode() == IR::Opcode::IAdd64 && address->Arg(1).IsImmediate()) {
+        address = address->Arg(0).TryInstRecursive();
+    }
+    if (!address || address->GetOpcode() != IR::Opcode::PackUint2x32) {
+        return;
+    }
+    const auto note = [&](const IR::Value& value) {
+        const IR::Inst* word = value.TryInstRecursive();
+        if (word && word->GetOpcode() == IR::Opcode::CompositeExtractU32x2) {
+            word = word->Arg(0).TryInstRecursive();
+        }
+        if (!word || (word->GetOpcode() != IR::Opcode::GetCbufU32 &&
+                      word->GetOpcode() != IR::Opcode::GetCbufU32x2) ||
+            !word->Arg(0).IsImmediate() || word->Arg(0).U32() != 17 ||
+            !word->Arg(1).IsImmediate()) {
+            return;
+        }
+        const u32 offset = word->Arg(1).U32();
+        if (offset < addresses.size()) {
+            addresses.set(offset);
+            if (word->GetOpcode() == IR::Opcode::GetCbufU32x2 && offset + 4 < addresses.size()) {
+                addresses.set(offset + 4);
+            }
+        }
+    };
+    const IR::Value pair = address->Arg(0);
+    const IR::Inst* const words = pair.TryInstRecursive();
+    if (words && words->GetOpcode() == IR::Opcode::CompositeConstructU32x2) {
+        for (size_t i = 0; i < 2; ++i) {
+            const IR::Value half = words->Arg(i);
+            const IR::Inst* const sum = half.TryInstRecursive();
+            if (sum && sum->GetOpcode() == IR::Opcode::IAdd32) {
+                note(sum->Arg(0));
+                note(sum->Arg(1));
+            } else {
+                note(half);
+            }
+        }
+    } else {
+        note(pair);
+    }
+}
 
 bool IsFloatBits(const IR::Value& value, int depth) {
     const IR::Inst* const inst = value.TryInstRecursive();
@@ -107,8 +167,13 @@ void BlitConstantsPass(Environment& env, IR::Program& program) {
         return offset < 0x20 || offset == 0x38 || offset == 0x3c || offset == 0x58 || offset == 0x5c;
     };
     bool reads_nonzero_word{};
+    const bool nvn = env.IsNvnHleProgram();
+    BlitAddressOffsets addresses;
     for (IR::Block* const block : program.post_order_blocks) {
         for (IR::Inst& inst : block->Instructions()) {
+            if (nvn) {
+                NoteBlitAddress(inst, addresses);
+            }
             const IR::Opcode opcode{inst.GetOpcode()};
             if ((opcode != IR::Opcode::GetCbufU32 && opcode != IR::Opcode::GetCbufF32 &&
                  opcode != IR::Opcode::GetCbufU32x2) ||
@@ -149,7 +214,8 @@ void BlitConstantsPass(Environment& env, IR::Program& program) {
                         continue;
                     }
                     const u32 offset = bias->Arg(1).U32();
-                    if (offset == 0x10 || offset == 0x14 || offset == 0x18) {
+                    if ((offset == 0x10 || offset == 0x14 || offset == 0x18) &&
+                        !addresses.test(offset)) {
                         inst.SetArg(0, arithmetic->Arg(1 - bias_arg));
                         break;
                     }
@@ -166,6 +232,12 @@ void BlitConstantsPass(Environment& env, IR::Program& program) {
                 continue;
             }
             if (!inst.Arg(0).IsImmediate() || inst.Arg(0).U32() != 17 || !inst.Arg(1).IsImmediate()) {
+                continue;
+            }
+            const u32 offset{inst.Arg(1).U32()};
+            if (offset >= addresses.size() || addresses.test(offset) ||
+                (opcode == IR::Opcode::GetCbufU32x2 &&
+                 (offset + 4 >= addresses.size() || addresses.test(offset + 4)))) {
                 continue;
             }
             IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(inst)};
@@ -196,7 +268,6 @@ void BlitConstantsPass(Environment& env, IR::Program& program) {
                     return ir.Imm32(0U);
                 }
             };
-            const u32 offset{inst.Arg(1).U32()};
             IR::Value value;
             if (opcode == IR::Opcode::GetCbufU32x2) {
                 value = ir.CompositeConstruct(word(offset), word(offset + 4));

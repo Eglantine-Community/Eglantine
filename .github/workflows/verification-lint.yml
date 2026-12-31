@@ -26,18 +26,35 @@ jobs:
 
       - name: Test the checks
         run: |
-          python3 -I tools/test_stack_lint.py
-          python3 -I tools/test_checkout_guard.py
-          python3 -I tools/test_run_tests.py
-          python3 -I tools/test_formal_coverage.py
-          python3 -I tools/test_knowledge.py
-          python3 -I tools/test_portability_check.py
-          python3 -I tools/test_agent_guard.py
-          python3 -I tools/test_git_hooks.py
-          python3 -I tools/nx2/test_prove_fix.py
-          python3 -I tools/nx2/test_benchmark.py
-          python3 -I tools/nx2/test_benchmark_step.py
-          python3 -I tools/nx2/test_benchmark_screens.py
+          python3 -I tools/tests/test_stack_lint.py
+          python3 -I tools/tests/test_checkout_guard.py
+          python3 -I tools/tests/test_run_tests.py
+          python3 -I tools/tests/test_formal_coverage.py
+          python3 -I tools/tests/test_knowledge.py
+          python3 -I tools/tests/test_ui_map.py
+          python3 -I tools/tests/test_configure.py
+          python3 -I tools/tests/test_portability_check.py
+          python3 -I tools/tests/test_agent_guard.py
+          python3 -I tools/tests/test_git_hooks.py
+          python3 -I tools/tests/test_map_hook.py
+          python3 -I tools/tests/test_commit_guard.py
+          python3 -I tools/tests/test_references.py
+          python3 -I tools/tests/test_modules.py
+          python3 -I tools/tests/test_todo.py
+          python3 -I tools/tests/test_todo_guard.py
+          python3 -I tools/tests/test_opencode_hook.py
+          python3 -I tools/tests/test_lab_ctl.py
+          python3 -I tools/tests/test_debug_mcp.py
+          python3 -I tools/tests/test_prove_fix.py
+          python3 -I tools/tests/test_frame_compare.py
+          python3 -I tools/tests/test_flame.py
+          python3 -I tools/tests/test_benchmark.py
+          python3 -I tools/tests/test_benchmark_step.py
+          python3 -I tools/tests/test_benchmark_screens.py
+
+      - name: Check the module map
+        if: always()
+        run: python3 -I tools/modules.py check
 
       - name: Check project languages
         run: python3 -I tools/stack-lint.py
