@@ -348,7 +348,11 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             }
         }
     }
-    for (DrawPlan::RangeUse& use : plan.ranges) {
+    for (const u32 range_index : plan.shadow_ranges) {
+        if (range_index >= plan.ranges.size()) {
+            continue;
+        }
+        DrawPlan::RangeUse& use = plan.ranges[range_index];
         if (!use.shadowable || use.write) {
             continue;
         }

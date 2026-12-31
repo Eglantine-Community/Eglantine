@@ -1339,6 +1339,8 @@ private:
         BufferRef ref;
     };
     std::array<BankCache, BIND_STAGES> driver_banks;
+    std::array<std::array<u8, DRIVER_BANK_SIZE>, BIND_STAGES> driver_bank_data{};
+    std::array<bool, BIND_STAGES> driver_bank_data_valid{};
     std::array<BankCache, BIND_STAGES> handle_banks;
     std::array<BankCache, 2> push_banks;
     struct ComputeBankCache {

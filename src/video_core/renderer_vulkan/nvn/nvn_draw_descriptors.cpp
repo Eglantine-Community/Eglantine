@@ -1201,6 +1201,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     const u64 alias_gen_value = impl.ro_alias_generation;
     const Storage* depth_attachment =
         graphics && depth_target.texture ? depth_target.texture->storage.get() : nullptr;
+    const auto blocked_target = [&](const Storage* storage) {
+        return IsBoundTarget(storage) &&
+               !(plan.read_only_depth && storage == depth_attachment);
+    };
     const auto can_read_depth = [&] {
         if (!depth_attachment || impl.device.ApiVersion() < VK_API_VERSION_1_3 ||
             depth_target.alias || !depth_attachment->host.depth ||
@@ -1553,39 +1557,6 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     const bool reuse_bindings = can_reuse_buffers && cs_mode == CostSplit::Mode::Count;
     const auto reuse_uniform = [&](const BufferBinding& range, CachedBuffer& cached) {
         const u64 size = (std::min)(range.size, MAX_UNIFORM_RANGE);
-        if (usnap.Active() && !InlineUpdatePending(range.address, size)) {
-            const bool same = cached.address == range.address && cached.binding_size == range.size;
-            size_t index = same ? cached.snapshot_index : UniformSnapshotView::npos;
-            if (index != UniformSnapshotView::npos &&
-                !usnap.CachedBytes(index, range.address, size)) {
-                index = UniformSnapshotView::npos;
-            }
-            if (index == UniformSnapshotView::npos) {
-                index = usnap.Find(range.address, size);
-            }
-            if (index != UniformSnapshotView::npos) {
-                VkDescriptorBufferInfo info = usnap.Uploaded(index, range.address, size);
-                if (info.buffer) {
-                    ++counters.uniform_snapshot_binds;
-                } else if (const auto made = SnapshotUniform(index, range.address, size)) {
-                    info = *made;
-                }
-                if (info.buffer) {
-                    if (!same) {
-                        cached.ref = {};
-                        cached.pool_gen = ~u64{0};
-                        cached.mapping_gen = ~u64{0};
-                        cached.alias_gen = ~u64{0};
-                    }
-                    cached.address = range.address;
-                    cached.binding_size = range.size;
-                    cached.snapshot_index = index;
-                    cached.snapshot_miss = {};
-                    AppendBufferInfo(scratch_buffers, info.buffer, info.offset, info.range);
-                    return true;
-                }
-            }
-        }
         const BufferRef& ref = cached.ref;
         const bool exact = cached.address == range.address && cached.binding_size == range.size &&
                            ref.range == size;
@@ -1660,9 +1631,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     if (images_read) {
         image_set_hash = reads.count != 0 ? ImageSetMemo::ReadCombined(reads, stages, image_words)
                                           : ImageSetMemo::HashOf(image_words);
-        image_set = image_sets.Find(image_words, image_set_hash, CurrentImageSetStamp(), texture_at,
-                                    sampler_at,
-                                    [&](const Storage* storage) { return IsBoundTarget(storage); });
+        image_set = image_sets.Find(image_words, image_set_hash, CurrentImageSetStamp(),
+                                    texture_at, sampler_at, blocked_target);
         if (image_set && !ImageSetMemo::Serve(*image_set, plan, scratch_images)) {
             image_set = nullptr;
         }
@@ -1765,34 +1735,40 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                             const u64 pool_bases = u64{texture_pool_base} << 32 | sampler_pool_base;
                             const u32 alpha_reference =
                                 stage == STAGE_FRAGMENT ? fixed.alpha_ref_bits : 0;
-                            if (cache.seq != seq || cache.a != storage_gen[stage] ||
-                                cache.b != push_gen[0] || cache.c != raw_generation ||
-                                cache.d != raw_device || cache.e != mesh_draw_gen ||
-                                cache.f != coverage_ring || cache.g != alias_generation ||
-                                cache.h != pool_bases || cache.i != alpha_reference) {
+                            const bool same_content =
+                                cache.a == storage_gen[stage] && cache.b == push_gen[0] &&
+                                cache.c == raw_generation && cache.d == raw_device &&
+                                cache.e == mesh_draw_gen && cache.f == coverage_ring &&
+                                cache.g == alias_generation && cache.h == pool_bases &&
+                                cache.i == alpha_reference;
+                            if (cache.seq != seq || !same_content) {
                                 u8* destination = nullptr;
                                 cache.ref = AllocArena(DRIVER_BANK_SIZE, 256, &destination);
-                                u8* const pointer = bank.data();
                                 ++counters.driver_bank_uploads;
-                                FillDriverBank(stage, stages[stage], PushConstants(false), mesh_dims,
-                                               mesh_first, texture_pool_base, sampler_pool_base,
-                                               alpha_reference, pointer);
-                                if (raw_table != nullptr) {
-                                    WriteRawGlobalTable(raw_table->device.get(), coverage_ring,
-                                                        std::span<u8>{pointer, DRIVER_BANK_SIZE},
-                                                        alias_header);
+                                if (!same_content || !driver_bank_data_valid[stage]) {
+                                    u8* const pointer = driver_bank_data[stage].data();
+                                    FillDriverBank(stage, stages[stage], PushConstants(false),
+                                                   mesh_dims, mesh_first, texture_pool_base,
+                                                   sampler_pool_base, alpha_reference, pointer);
+                                    if (raw_table != nullptr) {
+                                        WriteRawGlobalTable(
+                                            raw_table->device.get(), coverage_ring,
+                                            std::span<u8>{pointer, DRIVER_BANK_SIZE}, alias_header);
+                                    }
+                                    driver_bank_data_valid[stage] = true;
+                                    cache.a = storage_gen[stage];
+                                    cache.b = push_gen[0];
+                                    cache.c = raw_generation;
+                                    cache.d = raw_device;
+                                    cache.e = mesh_draw_gen;
+                                    cache.f = coverage_ring;
+                                    cache.g = alias_generation;
+                                    cache.h = pool_bases;
+                                    cache.i = alpha_reference;
                                 }
-                                std::memcpy(destination, pointer, bank.size());
+                                std::memcpy(destination, driver_bank_data[stage].data(),
+                                            DRIVER_BANK_SIZE);
                                 cache.seq = seq;
-                                cache.a = storage_gen[stage];
-                                cache.b = push_gen[0];
-                                cache.c = raw_generation;
-                                cache.d = raw_device;
-                                cache.e = mesh_draw_gen;
-                                cache.f = coverage_ring;
-                                cache.g = alias_generation;
-                                cache.h = pool_bases;
-                                cache.i = alpha_reference;
                             }
                             ref = {cache.ref.buffer, cache.ref.offset, DRIVER_BANK_SIZE};
                         }
@@ -2424,8 +2400,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     }
     if (images_read && image_set == nullptr && plan.images_resolved) {
         image_sets.Keep(image_words, image_set_hash, CurrentImageSetStamp(), plan, scratch_images,
-                        texture_at, sampler_at,
-                        [&](const Storage* storage) { return IsBoundTarget(storage); });
+                        texture_at, sampler_at, blocked_target);
     }
     if (scratch_template_ok) {
         scratch_template_ok = pipe.shared_layout->descriptor_scratch.counts ==

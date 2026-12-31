@@ -112,7 +112,7 @@ private:
 class ImageSetMemo {
 public:
     static constexpr size_t MAX_IMAGES = CombinedImageReads::MAX_IMAGES;
-    static constexpr size_t SETS = 1024;
+    static constexpr size_t SETS = 4096;
 
     struct Item {
         Texture* texture{};
