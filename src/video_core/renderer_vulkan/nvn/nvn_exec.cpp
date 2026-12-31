@@ -432,9 +432,16 @@ public:
     }
     bool HostEnsureContents(Storage& storage, bool will_overwrite,
                             const char* caller = "DrawOrDispatch") override {
-        return EnsureContentsAs(caller, storage, will_overwrite);
+        const bool unfilled = will_overwrite && !storage.contents_valid;
+        if (!EnsureContentsAs(caller, storage, will_overwrite)) {
+            return false;
+        }
+        if (unfilled) {
+            ZeroUnfilled(storage);
+        }
+        return true;
     }
-    bool HostEnsureAttachmentContents(Storage& storage) override;
+    bool HostEnsureAttachmentContents(Storage& storage, bool cleared_whole) override;
     bool HostUpgradeImageCaps(Storage& storage, bool need_storage,
                               bool need_unrestricted_formats) override {
         return UpgradeImageCaps(storage, need_storage, need_unrestricted_formats);
@@ -929,6 +936,7 @@ private:
                            const Rescale::CopyRegion& region, bool dst_covered);
     void NoteGpuWrite(Storage& s);
     void UploadStorage(Storage& s);
+    bool ZeroUnfilled(Storage& s);
     void PauseGpuSpan();
     void ResumeGpuSpan();
     void SyncSparse(Storage& s, bool will_overwrite);
@@ -2620,6 +2628,14 @@ bool Recorder::EnsureContents(Storage& s, bool will_overwrite, bool keep_scaled)
         impl.NoteBindlessStorageChanged(s);
         if (!will_overwrite) {
             UploadStorage(s);
+            if (ZeroUnfilled(s)) {
+                LogOnce(fmt::format("no contents for a texture that is read: {}x{}x{} levels {} "
+                                    "layers {} samples {} format {:#x} pool {:#x}+{:#x}; it reads "
+                                    "as zero",
+                                    s.extent.width, s.extent.height, s.extent.depth, s.levels,
+                                    s.layers, static_cast<u32>(s.samples), s.desc.format,
+                                    s.pool_serial, s.pool_offset));
+            }
         }
     } else if (!will_overwrite) {
         RefreshFromGuest(s);
@@ -2807,9 +2823,35 @@ bool Recorder::UpgradeImageCaps(Storage& s, bool need_storage, bool need_unrestr
     return created;
 }
 
-bool Recorder::HostEnsureAttachmentContents(Storage& s) {
-    const bool fresh_color = impl.mario_kart_world && !s.contents_valid && !s.scale_owner &&
-                             !s.sparse && s.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
+bool Recorder::ZeroUnfilled(Storage& s) {
+    if (s.origin != StorageOrigin::None || !s.image || s.image.IsUnbacked() || s.sparse ||
+        s.scale_owner || (s.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0 || s.host.bc_standin) {
+        return false;
+    }
+    const BlockInfo block = FormatBlockInfo(s.desc.format);
+    if (!s.host.needs_transcode && (block.width != 1 || block.height != 1)) {
+        return false;
+    }
+    const bool color = s.aspect == VK_IMAGE_ASPECT_COLOR_BIT;
+    const bool saved = std::exchange(track_writes, false);
+    PrepareImages({{&s, color ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL}});
+    track_writes = saved;
+    const VkImageSubresourceRange range{s.aspect, 0, VK_REMAINING_MIP_LEVELS, 0,
+                                        VK_REMAINING_ARRAY_LAYERS};
+    if (color) {
+        Cmd().ClearColorImage(*s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, {}, range);
+    } else {
+        Cmd().ClearDepthStencilImage(*s.image, {}, range);
+    }
+    MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    impl.stats.images_zeroed.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+bool Recorder::HostEnsureAttachmentContents(Storage& s, bool cleared_whole) {
+    const bool unfilled = !s.contents_valid && !cleared_whole;
+    const bool fresh_color = impl.mario_kart_world && unfilled && !s.scale_owner && !s.sparse &&
+                             s.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
                              (s.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
     if (impl.ShouldReturnToDevice(s)) {
         const bool moved = UpgradeImageCaps(s, false, false, true);
@@ -2822,6 +2864,9 @@ bool Recorder::HostEnsureAttachmentContents(Storage& s) {
         return false;
     }
     if (!fresh_color) {
+        if (unfilled) {
+            ZeroUnfilled(s);
+        }
         return true;
     }
     const auto block = FormatBlockInfo(s.desc.format);
@@ -2831,15 +2876,7 @@ bool Recorder::HostEnsureAttachmentContents(Storage& s) {
     if (CpuReadablePoolOf(impl, s) != nullptr) {
         UploadStorage(s);
     }
-    if (s.origin == StorageOrigin::None) {
-        const bool saved = std::exchange(track_writes, false);
-        PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
-        track_writes = saved;
-        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0,
-                                            VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-        Cmd().ClearColorImage(*s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, {}, range);
-        MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-    }
+    ZeroUnfilled(s);
     ResolveOverlaps(s);
     return true;
 }
@@ -3184,6 +3221,7 @@ void Recorder::UploadStorage(Storage& s) {
     s.force_upload = false;
     s.force_check = false;
     s.coherency_unhashed = false;
+    s.baseline_pending = false;
     if (s.samples != VK_SAMPLE_COUNT_1_BIT) {
         return;
     }
@@ -3326,6 +3364,11 @@ void Recorder::UploadStorage(Storage& s) {
             s.guest_hash = 0;
             s.sample_hash = 0;
             s.coherency_unhashed = true;
+        } else if (!again && gpu_levels == 0 &&
+                   impl.VirtualRangeHiddenFromCpu(pool, s.pool_offset, size)) {
+            s.guest_hash = 0;
+            s.sample_hash = 0;
+            s.baseline_pending = true;
         } else {
             s.guest_hash = HashGuestBytes(data, size);
             s.sample_hash = SampleGuestBytes(data, size, impl.mario_kart_world);
@@ -6880,9 +6923,14 @@ void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
         if (p.view_format != 0) {
             view = ResolveHostFormat(impl.device, p.view_format).value_or(view);
         }
-        const u32 bytes = Debug::PixelBytes(s.host.format, VK_IMAGE_ASPECT_COLOR_BIT);
+        const BlockInfo image_block = FormatBlockInfo(s.desc.format);
+        const BlockInfo view_block =
+            FormatBlockInfo(p.view_format != 0 ? s32{p.view_format} : texture->desc.format);
         if (view.attachable && !view.depth && !view.stencil && !view.needs_transcode &&
-            bytes != 0 && bytes == Debug::PixelBytes(view.format, VK_IMAGE_ASPECT_COLOR_BIT)) {
+            image_block.width == 1 && image_block.height == 1 && view_block.width == 1 &&
+            view_block.height == 1 && image_block.bytes != 0 &&
+            image_block.bytes == view_block.bytes &&
+            HostTexelBytes(s.host) == HostTexelBytes(view)) {
             clear_format = view.format;
         }
     }
@@ -7077,17 +7125,39 @@ void Recorder::CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p) {
     if (p.size == 0) {
         return;
     }
+    const auto overlaps = [size = p.size](u64 a, u64 b) {
+        return a < b ? b - a < size : a - b < size;
+    };
     Pool* src{};
     Pool* dst{};
     u64 src_offset{};
     u64 dst_offset{};
+    if (!impl.ResolveBuffer(p.src, p.size, src, src_offset) ||
+        !impl.ResolveBuffer(p.dst, p.size, dst, dst_offset)) {
+        const auto source = impl.FirstVirtualPiece(p.src, p.size);
+        const auto target = impl.FirstVirtualPiece(p.dst, p.size);
+        if ((source.size < p.size || target.size < p.size) && !overlaps(p.src, p.dst)) {
+            for (u64 done = 0; done < p.size;) {
+                const auto from = impl.FirstVirtualPiece(p.src + done, p.size - done);
+                const auto to = impl.FirstVirtualPiece(p.dst + done, from.size);
+                if (to.mapped && from.mapped) {
+                    auto piece = p;
+                    piece.src += done;
+                    piece.dst += done;
+                    piece.size = to.size;
+                    CopyBufferToBuffer(piece);
+                } else if (to.mapped) {
+                    ClearBuffer({.address = p.dst + done, .size = to.size});
+                }
+                done += to.size;
+            }
+            return;
+        }
+    }
     if (!ResolvePoolRange(p.src, p.size, src, src_offset, "CopyBufferToBuffer") ||
         !ResolvePoolRange(p.dst, p.size, dst, dst_offset, "CopyBufferToBuffer")) {
         return;
     }
-    const auto overlaps = [size = p.size](u64 a, u64 b) {
-        return a < b ? b - a < size : a - b < size;
-    };
     if ((src == dst && overlaps(src_offset, dst_offset)) ||
         (src->backing == Pool::Backing::Imported && dst->backing == Pool::Backing::Imported &&
          overlaps(reinterpret_cast<uintptr_t>(src->host + src_offset),

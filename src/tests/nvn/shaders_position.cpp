@@ -105,6 +105,8 @@ std::vector<u32> EmitWords(const Shader::Profile& profile, std::span<const u64> 
 struct MeshOutput {
     std::vector<u32> modes;
     std::vector<u32> builtins;
+    std::vector<u32> positions;
+    std::vector<u32> invariants;
     bool malformed{};
     [[nodiscard]] bool HasMode(u32 mode) const {
         return std::ranges::find(modes, mode) != modes.end();
@@ -118,6 +120,8 @@ MeshOutput ScanMeshOutput(std::span<const u32> words) {
     constexpr u32 OpExecutionMode = 16;
     constexpr u32 OpDecorate = 71;
     constexpr u32 DecorationBuiltIn = 11;
+    constexpr u32 DecorationInvariant = 18;
+    constexpr u32 BuiltInPosition = 0;
     MeshOutput result;
     for (size_t i = 5; i < words.size();) {
         const u32 count = words[i] >> 16;
@@ -130,6 +134,11 @@ MeshOutput ScanMeshOutput(std::span<const u32> words) {
             result.modes.push_back(words[i + 2]);
         } else if (opcode == OpDecorate && count >= 4 && words[i + 2] == DecorationBuiltIn) {
             result.builtins.push_back(words[i + 3]);
+            if (words[i + 3] == BuiltInPosition) {
+                result.positions.push_back(words[i + 1]);
+            }
+        } else if (opcode == OpDecorate && count == 3 && words[i + 2] == DecorationInvariant) {
+            result.invariants.push_back(words[i + 1]);
         }
         i += count;
     }
@@ -170,6 +179,8 @@ TEST_CASE("Shaders: mesh programs output points, lines or triangles", "[nvn][sha
     CHECK(triangles.HasMode(ModeOutputTrianglesEXT));
     CHECK(triangles.HasBuiltIn(BuiltInPrimitiveTriangleIndicesEXT));
     CHECK_FALSE(triangles.HasMode(ModeOutputPoints));
+    CHECK(triangles.positions.size() == 1);
+    CHECK(triangles.invariants == triangles.positions);
 
     CHECK_THROWS(EmitWords(profile, program, Shader::Stage::Mesh, 2));
 }

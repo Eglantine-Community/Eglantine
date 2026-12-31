@@ -2809,6 +2809,7 @@ ContextStats Context::Stats() const {
         .alias_events = s.alias_events.load(relaxed),
         .storages_created = s.storages_created.load(relaxed),
         .storages_recycled = s.storages_recycled.load(relaxed),
+        .images_zeroed = s.images_zeroed.load(relaxed),
         .storages_reused = s.storages_reused.load(relaxed),
         .storages_evicted = s.storages_evicted.load(relaxed),
         .storages_superseded_evicted = s.storages_superseded_evicted.load(relaxed),
@@ -3365,10 +3366,10 @@ std::string Context::DescribeState() const {
         impl->stats.device_peak_bytes.exchange(0, std::memory_order_relaxed) >> 20);
     text += fmt::format(
         " image_reuse(allocated/recycled/taken_over={}/{}/{} freed(over_limit/too_large)={}/{} "
-        "spares_MiB={})",
+        "spares_MiB={} kept_after_retire={})",
         s.images_allocated.load(), s.storages_recycled.load(), s.storages_taken_over.load(),
         s.spare_images_freed.load(), s.images_too_large_to_spare.load(),
-        s.spare_image_bytes.load() >> 20);
+        s.spare_image_bytes.load() >> 20, s.images_kept_after_retire.load());
     text += fmt::format(" bc7_upgrades(done/dropped/MiB/gpu_ms)={}/{}/{}/{}",
                         impl->standin_upgrades.finished.load(),
                         impl->standin_upgrades.dropped.load(),
@@ -3492,6 +3493,7 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
                    impl->stats.alias_events_stale.load()});
     out.push_back({"alias_unsupported: events, reader holds the guest's initial bytes",
                    impl->stats.alias_events_initial.load()});
+    out.push_back({"images zeroed before use (nothing had filled them)", s.images_zeroed});
     out.push_back({"overlaps not copied over a guest upload (CPU rewrote the bytes after the GPU write)",
                    impl->stats.overlaps_skipped_cpu_rewrite.load()});
     out.push_back({"alias_transfers: through the pool's bytes (nvn_alias_transfer.comp)",

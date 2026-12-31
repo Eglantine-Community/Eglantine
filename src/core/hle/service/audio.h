@@ -34,6 +34,7 @@
 #include "audio_core/out/audio_out_system.h"
 #include "audio_core/renderer/audio_device.h"
 #include "audio_core/renderer/audio_renderer.h"
+#include "audio_core/sink/output_cushion.h"
 #include "common/string_util.h"
 #include "common/switches.h"
 #include "core/core.h"
@@ -1086,8 +1087,16 @@ private:
                         stream->report_peak = 0;
                     }
                 } else if (stream->sink && stream->sink->GetQueueSize() < 8) {
+                    const auto cushion = static_cast<u32>(
+                        stream->sample_rate *
+                        std::chrono::duration<double>(DrainInterval * OutputPrefillTicks).count());
+                    const u32 wanted =
+                        stream->sink->IsPaused()
+                            ? owed
+                            : AudioCore::Sink::FramesToQueue(
+                                  owed, stream->sink->GetQueuedFrames(), cushion);
                     const u32 remaining =
-                        PlayFromRing(memory, state, *stream, read, filled, owed, capacity);
+                        PlayFromRing(memory, state, *stream, read, filled, wanted, capacity);
                     if (stream->output_prefill_ticks < OutputPrefillTicks &&
                         (remaining != filled || stream->output_prefill_ticks != 0)) {
                         if (++stream->output_prefill_ticks == OutputPrefillTicks) {

@@ -93,6 +93,10 @@ public:
         return queued_buffers.load();
     }
 
+    u32 GetQueuedFrames() const {
+        return static_cast<u32>(samples_buffer.Size() / device_channels);
+    }
+
     void SetRingSize(u32 ring_size) {
         max_queue_size = ring_size;
     }

@@ -581,6 +581,8 @@ TranslationState MakeTranslationState(const GraphicsFixedState& key_state,
     out.alpha_ref_bits = 0;
     out.convert_depth_mode = key_state.depth_mode == 0 ? 1 : 0;
     out.dual_source_blend = UsesDualSourceBlend(key_state) ? 1 : 0;
+    out.alpha_to_coverage =
+        VCN::MultisampleState::AlphaToCoverage(key_state.multisample.data()) ? 1 : 0;
     for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
         out.color_output_types[slot] =
             static_cast<u8>(ColorOutputType(static_cast<VkFormat>(targets.color[slot])));
@@ -795,7 +797,6 @@ void StripDynamicKeyState(GraphicsFixedState& state, const DynamicStateCaps& cap
         state.patch_vertices = 0;
     }
     if (caps.alpha_to_coverage) {
-        state.multisample[VCN::MultisampleState::OFFSET_ALPHA_TO_COVERAGE] = 0;
         state.multisample[VCN::MultisampleState::OFFSET_ALPHA_TO_COVERAGE_DITHER] = 0;
     }
     if (caps.blend) {

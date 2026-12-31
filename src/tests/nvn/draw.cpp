@@ -16,6 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
 #include "common/literals.h"
 #include "shader_recompiler/shader_info.h"
@@ -621,6 +622,80 @@ TEST_CASE("NVN ClearTexture uses the requested color format on shared storage",
                     CAPTURE(x, y, inside);
                     FAIL("clear produced " << pixel << " instead of " << (inside ? red : black));
                 }
+            }
+        }
+    }
+}
+
+TEST_CASE("NVN ClearTexture writes the view's bytes into an image of any format of the same size",
+          "[nvn][clear-view]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr s32 RGBA8 = 0x25;
+    constexpr s32 RGBA16F = 0x29;
+    struct Pair {
+        s32 image;
+        s32 view;
+        u32 texel_bytes;
+        u64 black;
+        u64 red;
+    };
+    static constexpr std::array PAIRS{
+        Pair{0x14, RGBA8, 4, 0xFF000000u, 0xFF0000FFu},
+        Pair{0x12, RGBA8, 4, 0xFF000000u, 0xFF0000FFu},
+        Pair{0x13, RGBA8, 4, 0xFF000000u, 0xFF0000FFu},
+        Pair{0x0B, RGBA8, 4, 0xFF000000u, 0xFF0000FFu},
+        Pair{0x26, RGBA8, 4, 0xFF000000u, 0xFF0000FFu},
+        Pair{0x2C, RGBA16F, 8, 0x3C00'0000'0000'0000u, 0x3C00'0000'0000'3C00u},
+        Pair{0x17, RGBA16F, 8, 0x3C00'0000'0000'0000u, 0x3C00'0000'0000'3C00u},
+    };
+    const Pair pair = GENERATE(from_range(PAIRS));
+    const bool explicit_view = GENERATE(false, true);
+    const bool whole_level = GENERATE(false, true);
+    CAPTURE(pair.image, pair.view, explicit_view, whole_level);
+    const auto image = Vulkan::Nvn::ResolveHostFormat(*vulkan->device, pair.image);
+    const auto view = Vulkan::Nvn::ResolveHostFormat(*vulkan->device, pair.view);
+    REQUIRE(image);
+    REQUIRE(view);
+    if (!image->attachable || !view->attachable || image->storage != view->storage) {
+        SKIP("device cannot share color storage between these formats");
+    }
+    Rig rig{*vulkan};
+    rig.context.CreateTexture(MakeTexture(10, pair.image, 0));
+    rig.context.CreateTexture(MakeTexture(11, pair.view, 0));
+    std::vector<u64> list;
+    const auto clear = [&](const VC::CopyRegion& region, std::array<float, 4> color) {
+        VC::ClearTexturePayload fill{};
+        fill.texture.serial = explicit_view ? 10 : 11;
+        fill.view_format = explicit_view ? static_cast<u16>(pair.view) : 0;
+        fill.region = region;
+        std::memcpy(fill.color, color.data(), sizeof(fill.color));
+        Push(list, VC::Op::ClearTexture, fill, {}, 0xF);
+    };
+    constexpr s32 HALF = TEX_SIZE / 2;
+    if (whole_level) {
+        clear({0, 0, 0, TEX_SIZE, TEX_SIZE, 1}, {0.0f, 0.0f, 0.0f, 1.0f});
+    } else {
+        clear({0, 0, 0, HALF, TEX_SIZE, 1}, {0.0f, 0.0f, 0.0f, 1.0f});
+        clear({HALF, 0, 0, HALF, TEX_SIZE, 1}, {1.0f, 0.0f, 0.0f, 1.0f});
+    }
+    CopyToBuffer(list, 10, BUFFER_POOL_VA);
+    rig.Run(std::move(list), {10, 11});
+    const auto stats = rig.context.Stats();
+    REQUIRE(stats.storages_reused == 1);
+    REQUIRE(stats.ops_failed == 0);
+    REQUIRE(stats.ops_unsupported == 0);
+    for (u32 y = 0; y < TEX_SIZE; ++y) {
+        for (u32 x = 0; x < TEX_SIZE; ++x) {
+            u64 texel{};
+            std::memcpy(&texel, rig.readback + (y * TEX_SIZE + x) * pair.texel_bytes,
+                        pair.texel_bytes);
+            const u64 expected = whole_level || x < TEX_SIZE / 2 ? pair.black : pair.red;
+            if (texel != expected) {
+                CAPTURE(x, y);
+                FAIL("clear produced " << texel << " instead of " << expected);
             }
         }
     }

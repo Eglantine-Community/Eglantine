@@ -447,6 +447,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 guest_hash{0};
     u64 sample_hash{0};
     bool coherency_unhashed{false};
+    bool baseline_pending{false};
     u64 gpu_guest_sig{0};
     bool gpu_guest_sig_valid{false};
     bool gpu_takeover_armed{false};
@@ -471,6 +472,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     bool redrawn_view{false};
     u64 last_full_clear_frame{0};
     u64 trim_checked_gen{~u64{0}};
+    u64 trim_covered_sweep{0};
     u64 superseded_gen{~u64{0}};
     u64 superseded_seq{0};
     const u8* guest_pointer{};
@@ -979,6 +981,7 @@ struct Context::Impl {
         std::atomic<u64> overlaps_skipped_cpu_rewrite{};
         std::atomic<u64> storages_created{};
         std::atomic<u64> storages_recycled{};
+        std::atomic<u64> images_zeroed{};
         std::atomic<u64> storages_reused{};
         std::atomic<u64> storages_evicted{};
         std::atomic<u64> storages_superseded_evicted{};
@@ -992,6 +995,7 @@ struct Context::Impl {
         std::atomic<u64> images_allocated{};
         std::atomic<u64> spare_images_freed{};
         std::atomic<u64> images_too_large_to_spare{};
+        std::atomic<u64> images_kept_after_retire{};
         std::atomic<u64> spare_image_bytes{};
         std::atomic<u64> targets_new_shape{};
         std::atomic<u64> targets_new_place{};
@@ -1482,6 +1486,7 @@ struct Context::Impl {
     RecycledImages recycled_images;
     std::map<ImageRecycleKey, std::deque<RecycledImages::iterator>> image_recycle_pool;
     u64 image_recycle_bytes{};
+    u64 retired_spare_capacity{StorageTrimPlan::FULL_RECYCLE_BUDGET};
     static constexpr VkImageUsageFlags TARGET_USAGE =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     std::map<ImageRecycleKey, std::vector<std::weak_ptr<Storage>>> superseded_images;
@@ -1497,6 +1502,8 @@ struct Context::Impl {
     u64 trim_superseded_next_present{0};
     u64 trim_unnamed_cursor{0};
     u64 trim_named_cursor{0};
+    u64 trim_created_targets{0};
+    u64 trim_sweep{0};
     bool trim_superseded_pending{};
     u64 allocation_reclaim_present{~u64{0}};
     u32 allocation_reclaim_passes{};
@@ -1903,8 +1910,16 @@ struct Context::Impl {
         }
     }
 
+    [[nodiscard]] bool VirtualRangeHiddenFromCpu(const Pool& virtual_pool, u64 offset,
+                                                 u64 size) const;
     bool ResolveVirtualRange(const Pool& virtual_pool, u64 offset, u64 size, Pool*& physical,
                              u64& physical_offset) const;
+
+    struct VirtualPiece {
+        u64 size;
+        bool mapped;
+    };
+    [[nodiscard]] VirtualPiece FirstVirtualPiece(u64 address, u64 size) const;
 
     [[nodiscard]] bool StorageCurrent(const Storage& s, u64 seq, bool scaled_ok = false) const {
         return !s.sparse && s.contents_valid && !s.force_upload &&
@@ -1920,7 +1935,14 @@ struct Context::Impl {
     [[nodiscard]] ImageRecycleKey RecycleKeyOf(const Storage& s) const;
     void RemoveStorageSpan(const Storage& s);
     void NoteNewTarget(const Storage& s);
+    [[nodiscard]] static constexpr u64 SpareImageLimit(bool target, u64 capacity) {
+        return capacity >= StorageTrimPlan::FULL_RECYCLE_BUDGET ? capacity / 2
+               : target                                         ? capacity / 4
+                                                                : capacity / 32;
+    }
     void RecycleImage(Storage& s, u64 capacity);
+    void KeepRetiredImage(const ImageRecycleKey& key, vk::Image image);
+    void KeepSpareImage(const ImageRecycleKey& key, vk::Image image, u64 bytes, u64 capacity);
     void TrimRecycledImages(u64 capacity, u64 presents);
     void ClearRecycledImages();
     bool EnsureImage(Storage& s);

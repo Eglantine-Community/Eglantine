@@ -210,6 +210,7 @@ add_executable(tests
     video_core/ampere_returns.cpp
     video_core/ampere_guarded_ulea.cpp
     video_core/ampere_compute_lowering.cpp
+    video_core/shared_memory_order.cpp
     video_core/native_macro_fifo.cpp
     video_core/native_image_matching.cpp
     video_core/texture_cache_budget.cpp

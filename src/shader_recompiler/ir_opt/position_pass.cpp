@@ -5,10 +5,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <bitset>
+#include <unordered_set>
+#include <vector>
 #include <boost/container/small_vector.hpp>
 
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
+#include "shader_recompiler/frontend/ir/modifiers.h"
 #include "shader_recompiler/frontend/ir/value.h"
 #include "shader_recompiler/ir_opt/passes.h"
 
@@ -99,6 +102,61 @@ bool IsFloatBits(const IR::Value& value, int depth) {
     }
     return true;
 }
+}
+
+void PrecisePositionPass(IR::Program& program) {
+    if (program.stage == Stage::Fragment || program.stage == Stage::Compute) {
+        return;
+    }
+    std::vector<IR::Inst*> pending;
+    std::unordered_set<const IR::Inst*> visited;
+    const auto visit = [&](const IR::Value& value) {
+        IR::Inst* const inst = value.TryInstRecursive();
+        if (inst && visited.insert(inst).second) {
+            pending.push_back(inst);
+        }
+    };
+    const bool stage_buffer = program.stage == Stage::Task || program.stage == Stage::Mesh;
+    for (IR::Block* const block : program.post_order_blocks) {
+        for (IR::Inst& inst : block->Instructions()) {
+            if (stage_buffer && inst.GetOpcode() == IR::Opcode::IsbeWriteAttribute) {
+                visit(inst.Arg(1));
+                continue;
+            }
+            if (inst.GetOpcode() != IR::Opcode::SetAttribute) {
+                continue;
+            }
+            const IR::Attribute attr = inst.Arg(0).Attribute();
+            if (attr >= IR::Attribute::PositionX && attr <= IR::Attribute::PositionW) {
+                visit(inst.Arg(1));
+            }
+        }
+    }
+    while (!pending.empty()) {
+        IR::Inst* const inst = pending.back();
+        pending.pop_back();
+        switch (inst->GetOpcode()) {
+        case IR::Opcode::FPAdd16:
+        case IR::Opcode::FPAdd32:
+        case IR::Opcode::FPAdd64:
+        case IR::Opcode::FPFma16:
+        case IR::Opcode::FPFma32:
+        case IR::Opcode::FPFma64:
+        case IR::Opcode::FPMul16:
+        case IR::Opcode::FPMul32:
+        case IR::Opcode::FPMul64: {
+            IR::FpControl control = inst->Flags<IR::FpControl>();
+            control.no_contraction = true;
+            inst->SetFlags(control);
+            break;
+        }
+        default:
+            break;
+        }
+        for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+            visit(inst->Arg(arg));
+        }
+    }
 }
 
 void PositionPass(Environment& env, IR::Program& program) {

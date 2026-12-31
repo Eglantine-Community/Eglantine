@@ -8,6 +8,8 @@ sidebar_label: Design Overview
 
 The emulator uses high-level emulation (HLE) for many system services: rather than reproducing every underlying device in detail, it implements guest-visible interfaces. For example, filesystem services map guest file operations onto host storage, and audio is processed by the emulator and sent to host audio output. This approach has accuracy and compatibility limits; behavior may differ from the original hardware.
 
+The Nintendo Switch 2 mixer output (`nx2:audsmx:u`) is read from the ring shared with the game every 5 ms and queued in the host sink. The queue holds a cushion of 20 ms. When a late game or a busy host has used part of it, the next reads take more frames than real time until the cushion is back, so one late write does not leave the output on the edge of running empty.
+
 :::
 
 ## Subsystems

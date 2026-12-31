@@ -571,6 +571,14 @@ A shader can also pick one of two handle tables with a select on a condition tha
 texture instruction already tests. `ConditionalSelectPass` replaces such a select with the side the
 branch proves (`KnownPredicate`), so the handle is a single table again.
 
+The 32 threads of a guest warp run in step, so a compute program needs no `BAR` between a shared memory
+store and a load of that slot by another thread of the same warp, and the game's compiler leaves it out.
+Vulkan orders shared memory between invocations only at a barrier. Without one the host's compiler may
+move the load before the store. Cyberpunk 2077's 16x16 tile depth reduction lost the nearest depth of the
+lower rows that way. `SharedMemoryOrderPass` puts a workgroup barrier between such a store (or atomic)
+and the next load. It adds one only in a block that every thread runs once: outside branches and loops, and
+before any conditional exit. A store and a load inside the same branch or loop stay unordered.
+
 The same holds for an NVN texture view of another format of the same texel size: the view can be
 registered as an image even when the texture's own format cannot be stored. Every uncompressed
 colour format that cannot be stored but whose texel size has a storable unsigned integer format
@@ -722,6 +730,13 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   tiled storages without a decode on the GPU, above) and copies them
   in. Skipped when the caller overwrites the whole storage, for multisampled images and for GPU-only
   pools' storages after the first upload (their bytes never change again).
+- **Images nothing has filled.** A new or reused `VkImage` holds whatever video memory held before.
+  `ZeroUnfilled` clears every level and layer to zero when the storage still has no origin: after an
+  upload that could not read the texture (logged once per texture), before the first pass that draws
+  into a target, and before the first dispatch assumed to overwrite an image, because that
+  assumption counts invocations and not texels. A pass whose load clears cover the whole
+  single-level, single-layer image skips it. Block-compressed images are not cleared.
+  `images_zeroed` counts them.
 - **CPU writes (the video panel).** A storage uploaded from a CPU-accessible pool is
   `StorageOrigin::Cpu`: it remembers a sampled signature (256 lines of 64 B over the storage) and a
   full hash of the bytes it was built from. At most once per submission and present, when its check
@@ -736,6 +751,10 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   Replay checks every byte on further raw invalidations and only repeats the upload for changed
   data. A match keeps the next check due in one tick. Direct physical uploads keep their existing
   policy.
+  The first upload from a virtual pool whose range is mapped only to CPU-inaccessible physical pools
+  takes its hashes at the first check that finds the image still holding guest bytes
+  (`Storage::baseline_pending`): no CPU write can come in between, and a render target is usually
+  written by the GPU before that check, so it never pays for them.
   The check clock is the present count, plus one per 16 ms while nothing presents.
   For a GPU-written image in a readable physical pool, replay watches a guest signature
   for later changes. A nearby flush alone leaves GPU contents intact. When the GPU owns
@@ -813,6 +832,9 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
   submission share a 64 MiB staging budget including alignment allowances. The `virtual draw inputs`
   counters report ranges and bytes gathered, cached binds and budget skips. Holes, missing physical
   storage and requests that cannot be gathered still fail and increment `virtual_unresolved`.
+  A buffer copy whose source or destination is split over several runs is recorded as one copy per
+  run: bytes written to a hole are discarded and bytes read from a hole are zero. A copy that lies
+  in a hole completely still fails.
 - A texture placed in a virtual pool reads its bytes by gathering the mapped parts from the physical
   pools (zeros for holes). A remap that changes the runs under a storage makes it upload again; one
   that maps what is already mapped changes nothing.
@@ -973,8 +995,8 @@ same kinds as over the cache budget (superseded, then guest bytes, oldest first)
 1/32 of the device budget, sparing storages used in the last 4 presents (the transient targets a
 game re-creates every frame). A superseded target that a texture still names is released once it
 has been idle for 60 presents, 16 under device pressure and 4 when usage is over the budget
-(`StorageTrimPlan::SupersededTargetIdle`): its texels are dead, and a game that steps its
-resolution leaves a whole set behind at each step. Such a target may still be registered in the
+or the cache over its own (`StorageTrimPlan::SupersededTargetIdle`): its texels are dead, and a
+game that steps its resolution leaves a whole set behind at each step. Such a target may still be registered in the
 bindless texture table. It is then released only in a virtual or CPU-inaccessible pool, when
 targets written after its last write or sync cover all of its bytes and none of them shares its
 texel layout (`PinnedTargetSuperseded`), and when every submission received by the pass that first
@@ -997,10 +1019,22 @@ While usage is only above the pressure threshold (85% of the budget), a pass tha
 superseded GPU targets and nothing else runs every 16 presents, or 4 when the last one left some
 untested or waiting for submissions (`StorageTrimPlan::superseded_only`): images holding guest
 bytes, unused targets that are not superseded and targets re-created soon after a release are left
-to the full pass. Before `EnsureImage` creates a colour or depth image that does not fit in the rest
-of the budget, `ReclaimForImage` frees recycled spares and then superseded targets no texture names
+to the full pass. While the cache is over its own budget this pass runs too, whatever the device
+usage, every 4 presents as long as the last one released something, or every 2 when at least 64
+targets were created since the pass before (`StorageTrimPlan::DeadTargetInterval`). It then also
+takes the targets re-created soon after a release, after all others. A pass at a present releases at least as many
+dead targets as its fixed limit allows, and up to 5/4 of the targets created since the last such
+pass, at most 512 (`StorageTrimPlan::DeadTargetQuota`): a game that creates more targets than a
+fixed limit releases would otherwise grow the cache without end. The larger limit never applies to
+images holding guest bytes.
+
+Before `EnsureImage` creates a colour or depth image that does not fit in the rest of the budget,
+`ReclaimForImage` frees recycled spares and then superseded targets no texture names
 and no unfinished submission uses, up to the missing bytes, at most 4 times per present and not
-again in a present in which nothing could be freed. A pass tests at most 1024 targets and keeps 256
+again in a present in which nothing could be freed. A pass first walks the GPU-written images of a
+pool once, newest write first, and marks those whose bytes strictly newer writes cover together
+(`VisitCoveredSpans`). Only marked targets go to the exact checks above, which still decide alone
+what is released; the rest cannot pass them and cost no test. A pass tests at most 1024 targets and keeps 256
 of those tests for targets a texture still names; when it runs out, the next pass goes on after the
 last target tested, so old targets that stay valid cannot hide newer ones that are superseded.
 
@@ -1009,10 +1043,16 @@ asks for the same image at another pool offset, which is another `Storage`. Unde
 `EnsureImage` first looks for a superseded target with the same create info that no texture names,
 no bindless slot holds, no unfinished submission uses and that has been idle for 16 presents, and
 moves its `VkImage` to the new storage (`TakeSupersededImage`): no allocation, no destroy and no
-second copy in memory. The candidates are listed again every 4 presents. Superseded targets the
+second copy in memory. The candidates are listed again every 4 presents. An image that still had
+views or a bindless slot at its release becomes a spare only after every submission up to the
+release has completed and its views are gone (`KeepRetiredImage`), within the same limits and not
+when the last pass found usage over the budget. Superseded targets the
 trim releases become spares too, except while usage is over the budget; under pressure one may take
-a quarter of the spare budget (at most 16 of 64 MiB), other images 1/32. New contents start
-undefined either way.
+a quarter of the spare budget (at most 16 of 64 MiB), other images 1/32. While the cache is over its
+own limit and usage is below the budget, the spare budget under pressure is 1/32 of the device
+budget instead (at most 1/8 of the cache limit and 512 MiB): the game is then re-creating targets,
+mostly in shapes just released. From 256 MiB on, one image may take half of it, as without pressure.
+New contents start undefined either way.
 
 **Spilled render targets.** A render target that VMA placed in host memory while the budget was
 full is copied to a new device-local image at its next use as an attachment, once usage is below
@@ -2951,10 +2991,12 @@ texture/buffer a draw bound, by reason.
 
 - **Depth EQUAL after a pre-pass.** DK draws a depth pre-pass (color mask 0, LESS) and then its
   G-buffer draws with depth func EQUAL, no depth write, with *different* vertex shaders. The replay
-  tests EQUAL exactly (`EDEN_NX2_NVN_RELAX_DEPTH_EQUAL=1` tests it as LESS_OR_EQUAL). The NVN profile
-  decorates the vertex position output `Invariant` (`Profile::position_invariant`) and every
-  floating point add/mul/fma of the position stages `NoContraction` (`Profile::position_precise`;
-  the guest's FADD/FMUL/FFMA already are). Measured on a town frame: the canonical position
+  tests EQUAL exactly (`EDEN_NX2_NVN_RELAX_DEPTH_EQUAL=1` tests it as LESS_OR_EQUAL). The
+  position output of every stage, mesh included, is `Invariant`, and `PrecisePositionPass` marks the
+  add/mul/fma a position depends on `NoContraction`. A task or mesh program writes its outputs
+  through computed stage buffer addresses, so there the maths behind every output it writes is marked.
+  Maths that an earlier vertex or tessellation stage does for a position of a later stage, and values
+  that pass through shared or storage memory, are not followed. Measured on a town frame: the canonical position
   expression of a pre-pass and a G-buffer vertex shader of the same mesh is identical, with strict
   EQUAL the terrain of the first area and the platform render the same as with LESS_OR_EQUAL; a
   LEQUAL+depth-write probe (`EDEN_NX2_NVN_DEPTH_PROBE=1`) only moves depth for fur shells and a few
@@ -3065,6 +3107,12 @@ texture/buffer a draw bound, by reason.
   a hit can go straight to the physical load. A miss still searches the directory and
   sorted table, updates the same private range and reports an unmapped address as before.
   Programs with raw stores or atomics keep the shared translation check.
+  The miss report writes memory, and a fragment shader that writes memory runs before the depth test unless it
+  asks for early tests. Hidden pixels were then shaded in full. When the reports are the only writes, the
+  module declares `EarlyFragmentTests` (`emit_spirv.cpp`). Programs that discard, write depth or a sample mask,
+  run under an alpha test or draw with alpha to coverage keep the late tests, because early tests would write
+  depth for samples the shader drops. For that reason alpha to coverage is part of the pipeline key even where
+  it is dynamic state. A miss on a hidden pixel is no longer reported; its colour was never shown.
   A task or mesh shader that runs as compute does not write a report at every access. The driver
   copies helper functions into each caller, and one mesh shader in Ocarina of Time has 145 raw
   loads, so the reports alone were about 40% of its compile time on RADV. Each invocation keeps one
