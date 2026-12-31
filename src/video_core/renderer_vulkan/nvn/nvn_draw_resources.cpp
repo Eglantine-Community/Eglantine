@@ -214,7 +214,7 @@ PipelineCache& DrawResources::Cache() {
         options.async_compile =
             !shader_refresh && Settings::values.use_asynchronous_shaders.GetValue();
         options.graphics_pipeline_library = Settings::values.nvn_pipeline_library.GetValue();
-        options.gpl_optimize_after_presents = 30;
+        options.gpl_optimize_after_presents = 1;
         options.dedup_dynamic_state = true;
         options.sync_diet = Settings::values.nvn_sync_diet.GetValue();
         options.shader_notify = impl.options.shader_notify;
@@ -247,7 +247,7 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
     options.prefetch_graphics = !shader_refresh;
     options.async_compile = !shader_refresh && Settings::values.use_asynchronous_shaders.GetValue();
     options.graphics_pipeline_library = Settings::values.nvn_pipeline_library.GetValue();
-    options.gpl_optimize_after_presents = 30;
+    options.gpl_optimize_after_presents = 1;
     options.dedup_dynamic_state = true;
     options.sync_diet = Settings::values.nvn_sync_diet.GetValue();
     options.shader_notify = impl.options.shader_notify;
