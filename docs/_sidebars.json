@@ -141,6 +141,7 @@
             "CPMUtil",
             "Debug",
             "Settings",
+            "developer/CloudSaves",
             "developer/ipc-services",
             "developer/scarletnx",
             "developer/shared-fonts"
