@@ -403,6 +403,8 @@ public:
     void SamplerFinalize(u64 sampler_va);
     [[nodiscard]] std::optional<SamplerDesc> GetSampler(u64 sampler_va);
 
+    bool ScalarReadGuest(u64 address, void* destination, size_t size);
+    bool ScalarWriteGuest(u64 address, const void* source, size_t size);
     bool BufferInitialize(u64 buffer_va, u64 memory_pool_va, u64 offset, u64 size);
     void BufferFinalize(u64 buffer_va);
     [[nodiscard]] std::optional<BufferInfo> GetBuffer(u64 buffer_va);

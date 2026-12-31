@@ -199,6 +199,14 @@ bool Recorder::Impl::GuestWrite(u64 va, const void* src, size_t size) {
     return true;
 }
 
+bool Recorder::ScalarReadGuest(u64 address, void* destination, size_t size) {
+    return impl->memory.Read(address, destination, size);
+}
+
+bool Recorder::ScalarWriteGuest(u64 address, const void* source, size_t size) {
+    return impl->memory.Write(address, source, size);
+}
+
 bool Recorder::Impl::ReadTag(u64 va, GuestTag& tag) {
     return GuestRead(va, &tag, sizeof(tag));
 }
