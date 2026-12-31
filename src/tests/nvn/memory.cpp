@@ -8480,10 +8480,10 @@ TEST_CASE("nvn memory: the kept raw table equals a full build after every pool e
             u64 offset = 0;
             u64 expected_offset = 0;
             const bool found = impl.ResolveBuffer(address, size, pool, offset);
-            const auto cache = impl.resolve_cache;
-            impl.resolve_cache = {};
+            const auto cache = std::make_unique<decltype(impl.resolve_cache)>(impl.resolve_cache);
+            impl.resolve_cache.fill({});
             REQUIRE(found == impl.ResolveBuffer(address, size, expected, expected_offset));
-            impl.resolve_cache = cache;
+            impl.resolve_cache = *cache;
             if (found) {
                 REQUIRE(pool == expected);
                 REQUIRE(offset == expected_offset);
