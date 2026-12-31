@@ -27,6 +27,9 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   the edge between two source pixels. Some AMD cards picked its neighbour.
 - With ScarletNX and the system overlay on, Linux no longer writes an "Unhandled SIGSEGV" line for
   every tracked memory write.
+- ScarletNX checks guest memory addresses with one instruction instead of three on 64-bit x86 Linux,
+  which makes games limited by the CPU faster. Tools such as `top` show about 64 TB of virtual memory
+  for Eglantine as a result. This is reserved address space, not used memory.
 
 ## [1.2.1] - 2026-12-28
 

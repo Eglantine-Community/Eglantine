@@ -49,6 +49,10 @@ and authenticated returns, as well as its deterministic masked XOR for `PACGA`.
 `sail-fastmem-regs.patch` keeps the fastmem mask, limit and zero in `CPU` state so generated
 switches read them as x86-64 memory operands, and stores the dispatch table span to shorten
 indirect branch lookups. Both change `SNX_ABI`.
+`sail-fastmem-guard.patch` adds `snx_recompiler_set_guarded_fastmem`. With it, generated code
+confines an address with `CPU.fastmem_mask` alone. The caller must own the whole masked range
+plus a page, with nothing accessible outside guest memory. The option is part of the module and
+unit cache keys. The module's own JIT always emits the full check.
 The register and return forms still require PAuth support in the guest profile.
 Instructions Sail cannot lower raise an undefined-instruction exception.
 

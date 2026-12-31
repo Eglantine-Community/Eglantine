@@ -111,7 +111,8 @@ ArmScarletNx64::ArmScarletNx64(std::shared_ptr<ScarletNxProcess> process)
     m_cpu.rt = Runtime();
     m_cpu.thread = this;
     m_cpu.cntfrq = static_cast<u32>(Common::g_wall_clock.GetGuestCNTFRQ());
-    m_cpu.fastmem_mask = SNX_FASTMEM_MASK;
+    const u64 guard_mask = m_process->m_guard_mask;
+    m_cpu.fastmem_mask = guard_mask != 0 ? guard_mask : SNX_FASTMEM_MASK;
     m_cpu.fastmem_limit = SNX_FASTMEM_LIMIT;
     m_cpu.fastmem_zero = 0;
 
@@ -120,6 +121,7 @@ ArmScarletNx64::ArmScarletNx64(std::shared_ptr<ScarletNxProcess> process)
     m_fault_scope.page_table = &m_process->m_process.GetPageTable().GetImpl();
     m_fault_scope.arena = m_process->m_arena;
     m_fault_scope.arena_size = m_process->m_system.DeviceMemory().buffer.VirtualSize();
+    m_fault_scope.guarded_size = guard_mask != 0 ? guard_mask + 1 + Memory::YUZU_PAGESIZE : 0;
     m_shared_dispatch = m_process->SharedDispatch();
 }
 

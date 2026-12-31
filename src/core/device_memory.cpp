@@ -12,9 +12,15 @@ constexpr size_t VirtualReserveSize = 1ULL << 38;
 constexpr size_t VirtualReserveSize = 1ULL << 39;
 #endif
 
+#if defined(__linux__) && defined(ARCHITECTURE_x86_64)
+constexpr u32 VirtualGuardBits = 46;
+#else
+constexpr u32 VirtualGuardBits = 0;
+#endif
+
 DeviceMemory::DeviceMemory()
     : buffer{Kernel::Board::Nintendo::Nx::KSystemControl::Init::GetIntendedMemorySize(),
-             VirtualReserveSize} {}
+             VirtualReserveSize, VirtualGuardBits} {}
 
 DeviceMemory::~DeviceMemory() = default;
 
