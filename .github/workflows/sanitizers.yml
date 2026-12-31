@@ -121,7 +121,7 @@ jobs:
             libavfilter-dev libavcodec-dev libswscale-dev pkg-config zlib1g-dev \
             libva-dev libvdpau-dev spirv-tools spirv-headers libusb-1.0-0-dev \
             libboost-dev libboost-fiber-dev libboost-context-dev \
-            libopus-dev libasound2-dev ccache catch2 \
+            libopus-dev libasound2-dev ccache catch2 rclone \
             "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "libclang-rt-$LLVM_VERSION-dev" "llvm-$LLVM_VERSION"
           symbolizer="/usr/lib/llvm-$LLVM_VERSION/bin/llvm-symbolizer"
           "$symbolizer" --version
@@ -129,6 +129,7 @@ jobs:
           echo "LLVM_SYMBOLIZER_PATH=$symbolizer" >> "$GITHUB_ENV"
           echo "$(dirname "$symbolizer")" >> "$GITHUB_PATH"
           "clang-$LLVM_VERSION" --version
+          rclone version
 
       # Pull requests only read the caches; pushes to nx2 and nx2-experimental and the weekly run
       # write them. The key holds the branch and commit, so each saving run writes a fresh entry
