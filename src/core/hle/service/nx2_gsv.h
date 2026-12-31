@@ -4978,9 +4978,10 @@ private:
                         d.pref_pitch_gobs, d.layout.block_height_log2, d.layout.pitch,
                         d.image_size, d.memory_size, d.bound);
         }
-        if (Nx2FirstVideoCommand("nx2:gsv", 961) || words[0] == 0) {
-            LOG_INFO(Service, "nx2:gsv 961 image {} -> kind {:#x} offset {:#x} pitch {:#x}", id,
-                     words[0], words[2], words[4]);
+        const u32 command = ctx.GetCommand();
+        if (Nx2FirstVideoCommand("nx2:gsv", command) || words[0] == 0) {
+            LOG_INFO(Service, "nx2:gsv {} image {} -> kind {:#x} offset {:#x} pitch {:#x}",
+                     command, id, words[0], words[2], words[4]);
         }
         TipcReplyWords(ctx, words);
     }
