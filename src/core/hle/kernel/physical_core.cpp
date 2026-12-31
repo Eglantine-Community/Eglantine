@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <thread>
 #include "common/frame_stats.h"
+#include "common/game_presets.h"
 #include "common/progress_counter.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -263,7 +264,11 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         const KProcess* process = kernel.ApplicationProcess();
         spin_us = 0;
         if (process != nullptr && process->IsSwitch2()) {
-            spin_us = process->IsMkwDynamicFpsPatchApplied() && !Core::NvnHle::HleRunning() ? 20 : 100;
+            const bool hle = Core::NvnHle::HleRunning();
+            const bool short_spin =
+                (process->IsMkwDynamicFpsPatchApplied() && !hle) ||
+                (process->GetProgramId() == Settings::OcarinaOfTimeProgramId && hle);
+            spin_us = short_spin ? 20 : 100;
         }
 #endif
     }
