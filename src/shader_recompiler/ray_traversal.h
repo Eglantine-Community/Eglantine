@@ -23,7 +23,7 @@ inline constexpr u32 Root{12};
 inline constexpr u32 Triangle{16};
 inline constexpr u32 Hit{20};
 inline constexpr u32 Instance{24};
-inline constexpr u32 Status{28};
+inline constexpr u32 StatusWord{28};
 inline constexpr u32 Vertices{32};
 inline constexpr u32 Start{44};
 inline constexpr u32 CandidateDistance{45};
@@ -68,7 +68,7 @@ inline constexpr u32 EntryBytes = 16;
     case 0x320:
         return RayTraversalWord::Instance;
     case 0x380:
-        return RayTraversalWord::Status;
+        return RayTraversalWord::StatusWord;
     case 0x340:
         return RayTraversalWord::Vertices;
     case 0x350:

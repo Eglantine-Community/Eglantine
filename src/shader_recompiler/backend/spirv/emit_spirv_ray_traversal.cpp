@@ -137,8 +137,8 @@ private:
         const Id zero{ctx.Const(0U)};
         for (const u32 word : {Word::Hit, Word::Hit + 1U, Word::Hit + 2U, Word::Instance,
                                Word::Instance + 1U, Word::Instance + 2U, Word::Instance + 3U,
-                               Word::Status, Word::Status + 1U, Word::Status + 2U,
-                               Word::Status + 3U}) {
+                               Word::StatusWord, Word::StatusWord + 1U, Word::StatusWord + 2U,
+                               Word::StatusWord + 3U}) {
             Store(word, zero);
         }
         Store(Word::ActiveSite, zero);
@@ -251,12 +251,12 @@ private:
         Store(Word::Instance, zero);
         Store(Word::Instance + 2U, zero);
         Store(Word::Instance + 3U, zero);
-        Store(Word::Status + 2U, zero);
-        Store(Word::Status + 3U, zero);
+        Store(Word::StatusWord + 2U, zero);
+        Store(Word::StatusWord + 3U, zero);
         Store(Word::Instance + 1U,
               ctx.OpIAdd(ctx.U32[1], ctx.OpBitcast(ctx.U32[1], instance), ctx.Const(1U)));
-        Store(Word::Status, zero);
-        Store(Word::Status + 1U, ctx.Const(committed ? 0U : 1U));
+        Store(Word::StatusWord, zero);
+        Store(Word::StatusWord + 1U, ctx.Const(committed ? 0U : 1U));
         if (!committed) {
             Store(Word::CandidateDistance, distance_bits);
         }
