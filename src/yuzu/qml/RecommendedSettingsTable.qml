@@ -52,7 +52,7 @@ GridLayout {
     Repeater {
         model: root.entries
 
-        delegate: SettingsCheckBox {
+        delegate: FittedCheckBox {
             required property var modelData
             required property int index
             objectName: "recommendedCheck" + index

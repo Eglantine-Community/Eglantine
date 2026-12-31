@@ -6656,7 +6656,7 @@
       "objectName: \"recommendedTable\""
     ],
     "src/yuzu/qml/RecommendedSettingsTable.qml": [
-      "control: SettingsCheckBox",
+      "control: FittedCheckBox",
       "objectName: \"recommendedCheck\" + index",
       "onToggled: { if (root.model) root.model.setChecked(index, checked); else root.rowToggled(index, checked); }",
       "qsTr(\"Already using the recommended value.\")",
@@ -15113,6 +15113,7 @@
         "src/yuzu/qml/HomeCustomizePanel.qml",
         "src/yuzu/qml/HostRoom.qml",
         "src/yuzu/qml/Lobby.qml",
+        "src/yuzu/qml/RecommendedSettingsTable.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/yuzu.qrc"
       ],
@@ -16249,7 +16250,7 @@
       "source_hash": "678fdf3d72af0a151f74e50591101fbf7b156cf733dae9e5c23dc3b6a80435cf"
     },
     "src/yuzu/qml/RecommendedSettingsTable.qml": {
-      "summary": "Recommended Settings Table Qt Quick UI component (GridLayout). Controls: SettingsCheckBox.",
+      "summary": "Recommended Settings Table Qt Quick UI component (GridLayout). Controls: FittedCheckBox.",
       "keywords": [
         "Already using the recommended value.",
         "Current",
@@ -16259,16 +16260,16 @@
       ],
       "related": [
         "src/yuzu/qml/ConfigurePerGameTweaks.qml",
+        "src/yuzu/qml/FittedCheckBox.qml",
         "src/yuzu/qml/RecommendedSettings.qml",
         "src/yuzu/qml/RecommendedSettingsList.qml",
-        "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_per_game_tweaks.cpp",
         "src/yuzu/recommended_settings_dialog.cpp"
       ],
-      "source_hash": "58a19e750bd562da5bc9be9529c6c963bae99b6350c912827420fa38850e23bb"
+      "source_hash": "d05119f15dab430ea3a29f59500fd3968fa36c4557f6f09bcf6f33aa13c3e175"
     },
     "src/yuzu/qml/RenHDrumHardware.qml": {
       "summary": "Ren HDrum Hardware Qt Quick UI component (Rectangle). Controls: SettingsButton.",
@@ -16630,7 +16631,6 @@
         "src/yuzu/qml/PostProcessing.qml",
         "src/yuzu/qml/QuickStart.qml",
         "src/yuzu/qml/RecommendedSettings.qml",
-        "src/yuzu/qml/RecommendedSettingsTable.qml",
         "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/TesterBuild.qml",
         "src/yuzu/yuzu.qrc"
