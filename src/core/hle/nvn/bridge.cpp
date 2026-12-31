@@ -1035,7 +1035,7 @@ Bridge* Bridge::FastCandidate(u32 svc) {
 }
 
 bool Bridge::TryHandleScalar(Core::System& system, const void* process, u32 svc, u64 pc,
-                             u64& x0, const std::array<u64, 4>& values) {
+                             u64& x0, const std::array<u64, 6>& values) {
     auto* const recorder = Hle::Runtime::Instance().ReadyScalarRecorder(system);
     return recorder && TryDispatchScalar(process, svc, pc, *recorder, x0, values,
                                           system.Kernel().GetCurrentHostThreadID());
@@ -1043,7 +1043,7 @@ bool Bridge::TryHandleScalar(Core::System& system, const void* process, u32 svc,
 
 bool Bridge::TryDispatchScalar(const void* process, u32 svc, u64 pc,
                                VideoCommon::Nvn::Recorder& recorder, u64& x0,
-                               const std::array<u64, 4>& values, u32 core) {
+                               const std::array<u64, 6>& values, u32 core) {
     if (core >= scalar_cores.size() || svc < Thunk::SvcBase ||
         svc >= Thunk::SvcBase + Thunk::SlotCount || hle_state.load(std::memory_order_acquire) != 1) {
         return false;

@@ -164,7 +164,7 @@ void BindStateImpl(Call& c) {
 template <StateKind Kind>
 void RegisterState(Registry& registry, std::string_view name) {
     registry.Add<&BindStateImpl<Kind>>(
-        name, [](VideoCommon::Nvn::Recorder& recorder, u64& cmd, const std::array<u64, 4>& args) {
+        name, [](VideoCommon::Nvn::Recorder& recorder, u64& cmd, const std::array<u64, 6>& args) {
             return recorder.TryRecordScalar(VideoCommon::Nvn::ScalarCommand::BindState, cmd,
                                             {args[0], static_cast<u32>(Kind)});
         });

@@ -136,7 +136,7 @@ void nvnBufferSetDebugLabel(Call& c) {
 }
 
 template <bool Map>
-bool TryBufferAddress(VideoCommon::Nvn::Recorder& rec, u64& x0, const std::array<u64, 4>&) {
+bool TryBufferAddress(VideoCommon::Nvn::Recorder& rec, u64& x0, const std::array<u64, 6>&) {
     const auto info = rec.TryGetBuffer(x0);
     if (!info) {
         return false;

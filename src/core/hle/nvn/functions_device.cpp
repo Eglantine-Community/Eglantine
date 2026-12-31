@@ -173,7 +173,7 @@ u64 CombinedHandle(s32 texture_id, s32 sampler_id) {
     return SignExtend(texture_id) | SignExtend(sampler_id) << 20;
 }
 
-bool TryTextureHandle(VideoCommon::Nvn::Recorder&, u64& result, const std::array<u64, 4>& args) {
+bool TryTextureHandle(VideoCommon::Nvn::Recorder&, u64& result, const std::array<u64, 6>& args) {
     const auto texture_id = static_cast<s32>(args[0]);
     if (texture_id == 0) {
         return false;
