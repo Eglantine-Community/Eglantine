@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <optional>
 #include <span>
@@ -480,6 +481,7 @@ enum class HandleOp : u32 {
     Load,
     Index,
     Global,
+    FindUMsb,
 };
 
 template <typename ReadConstant>
@@ -573,6 +575,10 @@ std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& r
         if (op == HandleOp::Neg || op == HandleOp::Not || op == HandleOp::LNot) {
             const u32 a = pop();
             push(op == HandleOp::Neg ? 0U - a : op == HandleOp::Not ? ~a : (a == 0 ? 1U : 0U));
+            continue;
+        }
+        if (op == HandleOp::FindUMsb) {
+            push(static_cast<u32>(std::bit_width(pop()) - 1));
             continue;
         }
         if (op == HandleOp::Tee) {

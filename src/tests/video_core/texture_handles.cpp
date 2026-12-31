@@ -540,6 +540,19 @@ TEST_CASE("NVN texture addresses scale a uniform index through a packed left shi
     }
 }
 
+TEST_CASE("Computed texture handles find the highest set bit of a draw-uniform word",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    const Value bit{shader.Emit(Opcode::FindUMsb32, {shader.Storage(0)})};
+    auto& sample{shader.Sample(shader.Add(shader.Storage(4), bit))};
+    shader.Run();
+
+    CHECK(shader.Evaluate(sample, 0U, 8U) == 7U);
+    CHECK(shader.Evaluate(sample, 1U, 8U) == 8U);
+    CHECK(shader.Evaluate(sample, 0x124U, 8U) == 16U);
+    CHECK(shader.Evaluate(sample, 0x80000000U, 8U) == 39U);
+}
+
 TEST_CASE("Sampled descriptors distinguish static and computed handles",
           "[video_core][texture_handles]") {
     HandleProgram shader;

@@ -1260,6 +1260,7 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
     case IR::Opcode::BitwiseXor32: return binary(Op::Xor);
     case IR::Opcode::ShiftRightLogical32: return binary(Op::Shr);
     case IR::Opcode::ShiftRightArithmetic32: return binary(Op::Sar);
+    case IR::Opcode::FindUMsb32: return unary(Op::FindUMsb);
     case IR::Opcode::INeg32: return unary(Op::Neg);
     case IR::Opcode::BitwiseNot32: return unary(Op::Not);
     case IR::Opcode::UMin32: return binary(Op::UMin);
