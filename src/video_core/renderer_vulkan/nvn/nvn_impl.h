@@ -1887,6 +1887,12 @@ struct Context::Impl {
     bool ResolveVirtualRange(const Pool& virtual_pool, u64 offset, u64 size, Pool*& physical,
                              u64& physical_offset) const;
 
+    struct VirtualPiece {
+        u64 size;
+        bool mapped;
+    };
+    [[nodiscard]] VirtualPiece FirstVirtualPiece(u64 address, u64 size) const;
+
     [[nodiscard]] bool StorageCurrent(const Storage& s, u64 seq, bool scaled_ok = false) const {
         return !s.sparse && s.contents_valid && !s.force_upload &&
                s.checked_seq == seq && s.scale_owner == nullptr &&

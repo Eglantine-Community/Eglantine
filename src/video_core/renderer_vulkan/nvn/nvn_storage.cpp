@@ -1236,6 +1236,26 @@ bool Context::Impl::ResolveVirtualRange(const Pool& virtual_pool, u64 offset, u6
     return true;
 }
 
+Context::Impl::VirtualPiece Context::Impl::FirstVirtualPiece(u64 address, u64 size) const {
+    const auto it = pools_by_address.upper_bound(address);
+    if (it == pools_by_address.begin()) {
+        return {size, true};
+    }
+    const Pool& pool = *std::prev(it)->second;
+    const u64 offset = address - pool.address;
+    if (!pool.IsVirtual() || offset >= pool.size) {
+        return {size, true};
+    }
+    const auto next = pool.virtual_runs.upper_bound(offset);
+    if (next != pool.virtual_runs.begin()) {
+        const auto& [begin, run] = *std::prev(next);
+        if (offset - begin < run.size) {
+            return {(std::min)(size, run.size - (offset - begin)), true};
+        }
+    }
+    return {next == pool.virtual_runs.end() ? size : (std::min)(size, next->first - offset), false};
+}
+
 std::string Context::Impl::DescribeUnresolved(u64 address, u64 size) const {
     auto it = pools_by_address.upper_bound(address);
     if (it != pools_by_address.begin()) {
