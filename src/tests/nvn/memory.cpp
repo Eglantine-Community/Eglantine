@@ -297,11 +297,30 @@ TEST_CASE("NVN storage trim bounds the working set without flushing it on hard p
     const auto ordinary = plan(4200_MiB, 5_GiB);
     CHECK(ordinary.GuestImageTarget(90, true, false) > 4200_MiB);
     CHECK(ordinary.GuestImageTarget(180, true, false) == ordinary.budget_target);
-    CHECK(ordinary.SupersededTargetIdle() == 60);
+    CHECK(ordinary.over_cache);
+    CHECK(ordinary.SupersededTargetIdle() == 4);
+    const auto roomy = plan(4000_MiB, 5_GiB);
+    CHECK_FALSE(roomy.over_cache);
+    CHECK(roomy.SupersededTargetIdle() == 60);
     const auto small = PlanStorageTrim(600_MiB, 512_MiB, 1_GiB,
                                        Nvn::MeasureStoragePressure(1_GiB, 2_GiB, 0));
     CHECK(small.working_set_target <= small.budget_target);
     CHECK(small.working_set_target <= small.target + 32_MiB);
+}
+
+TEST_CASE("NVN storage trim sizes its dead target quota by the targets created",
+          "[nvn][nvn-storage-pressure]") {
+    using Plan = Nvn::StorageTrimPlan;
+    CHECK(Plan::DeadTargetQuota(48, 0) == 48);
+    CHECK(Plan::DeadTargetQuota(48, 30) == 48);
+    CHECK(Plan::DeadTargetQuota(48, 160) == 200);
+    CHECK(Plan::DeadTargetQuota(192, 100) == 192);
+    CHECK(Plan::DeadTargetQuota(48, 100'000) == Plan::MAX_DEAD_TARGETS);
+    CHECK(Plan::DeadTargetQuota(48, ~u64{0}) == Plan::MAX_DEAD_TARGETS);
+    CHECK(Plan::DeadTargetQuota(1'000, 100'000) == 1'000);
+    CHECK(Plan{}.ReleaseRebuiltTargets());
+    CHECK_FALSE(Plan{.pressure = true, .superseded_only = true}.ReleaseRebuiltTargets());
+    CHECK(Plan{.superseded_only = true, .over_cache = true}.ReleaseRebuiltTargets());
 }
 
 TEST_CASE("NVN storage trim credits only the main heap of its own allocator",
@@ -5912,6 +5931,62 @@ TEST_CASE("NVN storage trim releases dead targets and keeps up with their creati
             CHECK(guest->image);
             CHECK_FALSE(unnamed_guest.expired());
         }
+    }
+    SECTION("a cache over its own budget releases dead targets between the full passes") {
+        const auto cover = target(512, 256, 1);
+        const auto guest = target(64, 64, 2);
+        guest->origin = Nvn::StorageOrigin::Cpu;
+        const std::weak_ptr<Nvn::Storage> queued = guest;
+        impl.trim_candidates.push_back({queued, guest->last_used_seq});
+        impl.trim_next_present = 5000;
+        impl.stats.presents.store(1000);
+        old->last_demoted_present = 950;
+        SECTION("once they are idle") {
+            impl.storage_cache_budget = impl.storage_cache_bytes - 1;
+            old->last_used_present = 997;
+            impl.TrimStorageCache(true, 12);
+            CHECK(old->image);
+            CHECK(impl.trim_candidates.size() == 1);
+            impl.trim_superseded_next_present = 0;
+            impl.stats.presents.store(1002);
+            old->last_used_present = 998;
+            impl.TrimStorageCache(true, 12);
+            CHECK_FALSE(old->image);
+            CHECK(impl.trim_superseded_next_present == 1006);
+        }
+        SECTION("but not within it") {
+            impl.storage_cache_budget = impl.storage_cache_bytes;
+            impl.TrimStorageCache(true, 12);
+            CHECK(old->image);
+        }
+        CHECK(cover->image);
+        CHECK(guest->image);
+        CHECK(impl.trim_next_present == 5000);
+    }
+    SECTION("the quota follows the targets created but spares guest images") {
+        std::vector<std::shared_ptr<Nvn::Storage>> dead;
+        std::vector<std::shared_ptr<Nvn::Storage>> guests;
+        for (u32 i = 0; i < 100; ++i) {
+            dead.push_back(target(64, 64, 10 + i));
+            guests.push_back(target(32, 32, 200 + i));
+            guests.back()->origin = Nvn::StorageOrigin::Cpu;
+        }
+        const auto cover = target(512, 256, 1);
+        const auto released = [](const auto& images) {
+            return std::ranges::count_if(images, [](const auto& s) { return !s->image; });
+        };
+        impl.stats.presents.store(1000);
+        const Nvn::StorageTrimPlan soft{.pressure = true};
+        impl.trim_created_targets = 64;
+        impl.TrimResidentImages(soft, true, 12);
+        CHECK(released(dead) + (old->image ? 0 : 1) == 80);
+        CHECK(released(guests) == 0);
+        CHECK(impl.trim_created_targets == 0);
+        impl.TrimResidentImages(soft, true, 12);
+        CHECK(released(dead) == 100);
+        CHECK_FALSE(old->image);
+        CHECK(released(guests) == 27);
+        CHECK(cover->image);
     }
     SECTION("room for a new target comes from dead ones no submission uses") {
         const auto cover = target(512, 256, 1);

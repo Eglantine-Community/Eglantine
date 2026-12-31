@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 
 #include "common/common_types.h"
 
@@ -50,14 +51,26 @@ struct StorageTrimPlan {
     static constexpr u64 FULL_RECYCLE_BUDGET = u64{256} << 20;
     u64 recycle_budget{FULL_RECYCLE_BUDGET};
     bool superseded_only{};
+    bool over_cache{};
 
     static constexpr u64 MIN_IDLE = 16;
     static constexpr u64 PRESSURE_IDLE = 60;
     static constexpr u64 BUDGET_IDLE = 180;
     static constexpr u64 HARD_TARGET_IDLE = 4;
+    static constexpr size_t MAX_DEAD_TARGETS = 256;
 
     [[nodiscard]] constexpr u64 SupersededTargetIdle() const {
-        return hard ? HARD_TARGET_IDLE : pressure ? MIN_IDLE : PRESSURE_IDLE;
+        return hard || over_cache ? HARD_TARGET_IDLE : pressure ? MIN_IDLE : PRESSURE_IDLE;
+    }
+
+    [[nodiscard]] static constexpr size_t DeadTargetQuota(size_t operations, u64 created) {
+        const u64 wanted = (std::min)(created, u64{MAX_DEAD_TARGETS}) * 5 / 4;
+        return (std::max)(operations,
+                          static_cast<size_t>((std::min)(wanted, u64{MAX_DEAD_TARGETS})));
+    }
+
+    [[nodiscard]] constexpr bool ReleaseRebuiltTargets() const {
+        return !superseded_only || over_cache;
     }
 
     [[nodiscard]] constexpr bool DeferRebuiltTarget(u64 now, u64 demoted, u64 idle) const {
@@ -97,7 +110,7 @@ struct StorageTrimPlan {
                                    ? (std::min)({device_budget / 128, cache_budget / 64, u64{64} << 20})
                                    : StorageTrimPlan::FULL_RECYCLE_BUDGET;
     return {target, budget_target, working_set_target, pressure.hard, pressure.excess != 0,
-            recycle_budget, false};
+            recycle_budget, false, bytes > cache_budget};
 }
 
 }

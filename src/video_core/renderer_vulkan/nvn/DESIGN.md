@@ -976,8 +976,8 @@ same kinds as over the cache budget (superseded, then guest bytes, oldest first)
 1/32 of the device budget, sparing storages used in the last 4 presents (the transient targets a
 game re-creates every frame). A superseded target that a texture still names is released once it
 has been idle for 60 presents, 16 under device pressure and 4 when usage is over the budget
-(`StorageTrimPlan::SupersededTargetIdle`): its texels are dead, and a game that steps its
-resolution leaves a whole set behind at each step. Such a target may still be registered in the
+or the cache over its own (`StorageTrimPlan::SupersededTargetIdle`): its texels are dead, and a
+game that steps its resolution leaves a whole set behind at each step. Such a target may still be registered in the
 bindless texture table. It is then released only in a virtual or CPU-inaccessible pool, when
 targets written after its last write or sync cover all of its bytes and none of them shares its
 texel layout (`PinnedTargetSuperseded`), and when every submission received by the pass that first
@@ -1000,8 +1000,16 @@ While usage is only above the pressure threshold (85% of the budget), a pass tha
 superseded GPU targets and nothing else runs every 16 presents, or 4 when the last one left some
 untested or waiting for submissions (`StorageTrimPlan::superseded_only`): images holding guest
 bytes, unused targets that are not superseded and targets re-created soon after a release are left
-to the full pass. Before `EnsureImage` creates a colour or depth image that does not fit in the rest
-of the budget, `ReclaimForImage` frees recycled spares and then superseded targets no texture names
+to the full pass. While the cache is over its own budget this pass runs too, whatever the device
+usage, every 4 presents as long as the last one released something. It then also takes the targets
+re-created soon after a release, after all others. A pass at a present releases at least as many
+dead targets as its fixed limit allows, and up to 5/4 of the targets created since the last such
+pass, at most 256 (`StorageTrimPlan::DeadTargetQuota`): a game that creates more targets than a
+fixed limit releases would otherwise grow the cache without end. The larger limit never applies to
+images holding guest bytes.
+
+Before `EnsureImage` creates a colour or depth image that does not fit in the rest of the budget,
+`ReclaimForImage` frees recycled spares and then superseded targets no texture names
 and no unfinished submission uses, up to the missing bytes, at most 4 times per present and not
 again in a present in which nothing could be freed. A pass tests at most 1024 targets and keeps 256
 of those tests for targets a texture still names; when it runs out, the next pass goes on after the
