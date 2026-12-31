@@ -130,6 +130,11 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   their sizes, deferred staging buffer cache mutations are serialized, and deferred query writes
   guard their backing. With ScarletNX and the system overlay on, Linux no longer writes an
   "Unhandled SIGSEGV" line for every tracked memory write.
+- NVN (VTX-HLE) frees dead render targets promptly, reuses released render-target images, clears
+  images and textures in the format of their views before use, copies buffers whose virtual mapping
+  is split, and sizes its spare-image store from the video memory budget. Vertex and mesh shader
+  positions keep their exact rounding, shared memory is ordered between shader invocations, and the
+  audio cushion is rebuilt after it runs dry.
 
 ### Compatibility and fixes
 
