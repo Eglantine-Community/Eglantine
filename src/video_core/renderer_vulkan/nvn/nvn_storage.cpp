@@ -2415,12 +2415,14 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     retired_spare_capacity = plan.hard ? 0 : plan.recycle_budget;
     TrimRecycledImages(plan.recycle_budget, presents);
     const u64 cached_before = storage_cache_bytes;
+    const u64 created = trim_created_targets;
     const bool incomplete = TrimResidentImages(plan, at_present, retire_seq);
     if (at_present) {
         const bool gaining = plan.over_cache && storage_cache_bytes < cached_before;
+        const u64 dead_interval = plan.DeadTargetInterval(created);
         trim_superseded_next_present =
             presents + (trim_superseded_pending || gaining || (superseded_only && incomplete)
-                            ? SOFT_PRESSURE_INTERVAL_PRESENTS
+                            ? dead_interval
                             : StorageTrimPlan::MIN_IDLE);
     }
     if (superseded_only) {
@@ -2655,15 +2657,43 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     };
     size_t tests = 0;
     bool awaiting_reads = false;
+    const u64 sweep = ++trim_sweep;
+    std::vector<u64> swept_pools;
+    const auto may_be_superseded = [&](const Storage& storage) {
+        const auto index = storage_index.find(storage.pool_serial);
+        if (index == storage_index.end()) {
+            return false;
+        }
+        if (std::ranges::find(swept_pools, storage.pool_serial) == swept_pools.end()) {
+            swept_pools.push_back(storage.pool_serial);
+            std::vector<Storage*> written;
+            std::vector<WrittenSpan> spans;
+            for (const auto& [offset, image] : index->second.images) {
+                if (image->origin != StorageOrigin::Gpu || image->sparse ||
+                    image->samples != VK_SAMPLE_COUNT_1_BIT || image->layout.size == 0 ||
+                    (!image->image && !image->HasNewerTwin())) {
+                    continue;
+                }
+                spans.push_back({offset, offset + image->layout.size, image->gpu_write_gen,
+                                 written.size()});
+                written.push_back(image);
+            }
+            VisitCoveredSpans(spans, [&](size_t id) { written[id]->trim_covered_sweep = sweep; });
+        }
+        return storage.trim_covered_sweep == sweep;
+    };
     const auto superseded = [&](Storage& storage) -> std::optional<bool> {
         const auto index = storage_index.find(storage.pool_serial);
         const u64 gen = index != storage_index.end() ? index->second.write_gen : 0;
         if (storage.trim_checked_gen == gen || tests >= MAX_SUPERSEDED_TESTS) {
             return std::nullopt;
         }
-        ++tests;
+        const bool covered = may_be_superseded(storage);
+        if (covered) {
+            ++tests;
+        }
         if (storage.bindless_active_count != 0) {
-            if (PinnedTargetSuperseded(storage)) {
+            if (covered && PinnedTargetSuperseded(storage)) {
                 if (PinnedReadsDone(storage, retire_seq)) {
                     return true;
                 }
@@ -2672,7 +2702,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
             }
             storage.superseded_gen = ~u64{0};
             storage.superseded_seq = 0;
-        } else if (StorageSuperseded(storage)) {
+        } else if (covered && StorageSuperseded(storage)) {
             return true;
         }
         storage.trim_checked_gen = gen;

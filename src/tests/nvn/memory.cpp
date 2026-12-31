@@ -318,9 +318,53 @@ TEST_CASE("NVN storage trim sizes its dead target quota by the targets created",
     CHECK(Plan::DeadTargetQuota(48, 100'000) == Plan::MAX_DEAD_TARGETS);
     CHECK(Plan::DeadTargetQuota(48, ~u64{0}) == Plan::MAX_DEAD_TARGETS);
     CHECK(Plan::DeadTargetQuota(1'000, 100'000) == 1'000);
+    CHECK(Plan{.over_cache = true}.DeadTargetInterval(64) == 2);
+    CHECK(Plan{.over_cache = true}.DeadTargetInterval(63) == 4);
+    CHECK(Plan{.pressure = true}.DeadTargetInterval(1'000) == 4);
     CHECK(Plan{}.ReleaseRebuiltTargets());
     CHECK_FALSE(Plan{.pressure = true, .superseded_only = true}.ReleaseRebuiltTargets());
     CHECK(Plan{.superseded_only = true, .over_cache = true}.ReleaseRebuiltTargets());
+}
+
+TEST_CASE("NVN storage trim finds the targets that newer writes cover together",
+          "[nvn][nvn-storage-pressure]") {
+    const auto covered = [](std::vector<Nvn::WrittenSpan> spans) {
+        std::vector<size_t> ids;
+        Nvn::VisitCoveredSpans(spans, [&](size_t id) { ids.push_back(id); });
+        std::ranges::sort(ids);
+        return ids;
+    };
+    CHECK(covered({}).empty());
+    CHECK(covered({{0, 100, 1, 0}}).empty());
+    CHECK(covered({{0, 100, 1, 0}, {0, 100, 2, 1}}) == std::vector<size_t>{0});
+    CHECK(covered({{0, 100, 1, 0}, {0, 100, 1, 1}}).empty());
+    CHECK(covered({{0, 100, 1, 0}, {0, 50, 2, 1}, {50, 100, 3, 2}}) == std::vector<size_t>{0});
+    CHECK(covered({{0, 100, 1, 0}, {0, 50, 2, 1}, {51, 100, 3, 2}}).empty());
+    CHECK(covered({{0, 100, 2, 0}, {0, 50, 1, 1}, {50, 100, 3, 2}}) == std::vector<size_t>{1});
+    CHECK(covered({{10, 20, 1, 0}, {30, 40, 2, 1}, {0, 50, 3, 2}}) ==
+          std::vector<size_t>{0, 1});
+    CHECK(covered({{10, 10, 1, 0}, {0, 50, 3, 1}}).empty());
+
+    std::mt19937_64 random{7};
+    std::vector<Nvn::WrittenSpan> spans;
+    for (size_t i = 0; i < 300; ++i) {
+        const u64 begin = random() % 200;
+        spans.push_back({begin, begin + 1 + random() % 30, random() % 100, i});
+    }
+    std::vector<size_t> expected;
+    for (const auto& span : spans) {
+        bool whole = true;
+        for (u64 at = span.begin; at < span.end; ++at) {
+            whole = whole && std::ranges::any_of(spans, [&](const auto& other) {
+                        return other.gen > span.gen && other.begin <= at && at < other.end;
+                    });
+        }
+        if (whole) {
+            expected.push_back(span.id);
+        }
+    }
+    CHECK_FALSE(expected.empty());
+    CHECK(covered(spans) == expected);
 }
 
 TEST_CASE("NVN storage trim credits only the main heap of its own allocator",
@@ -6118,15 +6162,40 @@ TEST_CASE("NVN storage trim releases dead targets and keeps up with their creati
         const auto cover = place(2000, 1501);
         impl.completed_seq.store(3000);
         impl.stats.presents.store(100);
-        impl.TrimResidentImages(hard, true, 3001);
-        REQUIRE_FALSE(dead.expired());
-        CHECK(impl.trim_superseded_pending);
-        CHECK(impl.stats.storage_trim_capped.load() == 1);
-        ++index.write_gen;
-        impl.TrimResidentImages(hard, true, 3002);
-        CHECK(dead.expired());
-        CHECK(cover->image);
-        CHECK(impl.storage_cache.size() == 1102);
+        SECTION("because they cost no test") {
+            impl.TrimResidentImages(hard, true, 3001);
+            CHECK(dead.expired());
+            CHECK(impl.stats.storage_trim_capped.load() == 0);
+            CHECK(cover->image);
+            CHECK(impl.storage_cache.size() == 1102);
+        }
+        SECTION("unless newer writes cover them and the exact check keeps them") {
+            const std::vector<Nvn::Storage*> valid = [&] {
+                std::vector<Nvn::Storage*> images;
+                for (const auto& [key, s] : impl.storage_cache) {
+                    if (s->last_used_seq >= 2 && s->last_used_seq <= 1101 &&
+                        s->pool_offset != 0) {
+                        images.push_back(s.get());
+                    }
+                }
+                return images;
+            }();
+            REQUIRE(valid.size() == 1100);
+            for (Nvn::Storage* const s : valid) {
+                const auto newer = place(s->pool_offset / STRIDE, 1600 + s->last_used_seq);
+                impl.alias_logged.insert(
+                    {reinterpret_cast<u64>(s), reinterpret_cast<u64>(newer.get())});
+            }
+            impl.TrimResidentImages(hard, true, 3001);
+            REQUIRE_FALSE(dead.expired());
+            CHECK(impl.trim_superseded_pending);
+            CHECK(impl.stats.storage_trim_capped.load() == 1);
+            ++index.write_gen;
+            impl.TrimResidentImages(hard, true, 3002);
+            CHECK(dead.expired());
+            CHECK(cover->image);
+            CHECK(impl.storage_cache.size() == 2202);
+        }
     }
     impl.EvictPoolStorages(11);
     CHECK(impl.storage_cache_bytes == 0);

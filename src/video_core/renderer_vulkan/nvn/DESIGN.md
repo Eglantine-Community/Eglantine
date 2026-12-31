@@ -1008,17 +1008,21 @@ superseded GPU targets and nothing else runs every 16 presents, or 4 when the la
 untested or waiting for submissions (`StorageTrimPlan::superseded_only`): images holding guest
 bytes, unused targets that are not superseded and targets re-created soon after a release are left
 to the full pass. While the cache is over its own budget this pass runs too, whatever the device
-usage, every 4 presents as long as the last one released something. It then also takes the targets
-re-created soon after a release, after all others. A pass at a present releases at least as many
+usage, every 4 presents as long as the last one released something, or every 2 when at least 64
+targets were created since the pass before (`StorageTrimPlan::DeadTargetInterval`). It then also
+takes the targets re-created soon after a release, after all others. A pass at a present releases at least as many
 dead targets as its fixed limit allows, and up to 5/4 of the targets created since the last such
-pass, at most 256 (`StorageTrimPlan::DeadTargetQuota`): a game that creates more targets than a
+pass, at most 512 (`StorageTrimPlan::DeadTargetQuota`): a game that creates more targets than a
 fixed limit releases would otherwise grow the cache without end. The larger limit never applies to
 images holding guest bytes.
 
 Before `EnsureImage` creates a colour or depth image that does not fit in the rest of the budget,
 `ReclaimForImage` frees recycled spares and then superseded targets no texture names
 and no unfinished submission uses, up to the missing bytes, at most 4 times per present and not
-again in a present in which nothing could be freed. A pass tests at most 1024 targets and keeps 256
+again in a present in which nothing could be freed. A pass first walks the GPU-written images of a
+pool once, newest write first, and marks those whose bytes strictly newer writes cover together
+(`VisitCoveredSpans`). Only marked targets go to the exact checks above, which still decide alone
+what is released; the rest cannot pass them and cost no test. A pass tests at most 1024 targets and keeps 256
 of those tests for targets a texture still names; when it runs out, the next pass goes on after the
 last target tested, so old targets that stay valid cannot hide newer ones that are superseded.
 

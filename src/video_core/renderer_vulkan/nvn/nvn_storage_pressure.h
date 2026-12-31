@@ -5,6 +5,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <vector>
 
 #include "common/common_types.h"
 
@@ -57,7 +61,10 @@ struct StorageTrimPlan {
     static constexpr u64 PRESSURE_IDLE = 60;
     static constexpr u64 BUDGET_IDLE = 180;
     static constexpr u64 HARD_TARGET_IDLE = 4;
-    static constexpr size_t MAX_DEAD_TARGETS = 256;
+    static constexpr size_t MAX_DEAD_TARGETS = 512;
+    static constexpr u64 DEAD_TARGET_INTERVAL = 4;
+    static constexpr u64 BUSY_DEAD_TARGET_INTERVAL = 2;
+    static constexpr u64 BUSY_CREATED_TARGETS = 64;
 
     [[nodiscard]] constexpr u64 SupersededTargetIdle() const {
         return hard || over_cache ? HARD_TARGET_IDLE : pressure ? MIN_IDLE : PRESSURE_IDLE;
@@ -67,6 +74,11 @@ struct StorageTrimPlan {
         const u64 wanted = (std::min)(created, u64{MAX_DEAD_TARGETS}) * 5 / 4;
         return (std::max)(operations,
                           static_cast<size_t>((std::min)(wanted, u64{MAX_DEAD_TARGETS})));
+    }
+
+    [[nodiscard]] constexpr u64 DeadTargetInterval(u64 created) const {
+        return over_cache && created >= BUSY_CREATED_TARGETS ? BUSY_DEAD_TARGET_INTERVAL
+                                                             : DEAD_TARGET_INTERVAL;
     }
 
     [[nodiscard]] constexpr bool ReleaseRebuiltTargets() const {
@@ -111,6 +123,50 @@ struct StorageTrimPlan {
                                    : StorageTrimPlan::FULL_RECYCLE_BUDGET;
     return {target, budget_target, working_set_target, pressure.hard, pressure.excess != 0,
             recycle_budget, false, bytes > cache_budget};
+}
+
+struct WrittenSpan {
+    u64 begin{};
+    u64 end{};
+    u64 gen{};
+    size_t id{};
+};
+
+template <typename Visitor>
+void VisitCoveredSpans(std::vector<WrittenSpan>& spans, Visitor&& visit) {
+    std::ranges::sort(spans, std::ranges::greater{}, &WrittenSpan::gen);
+    std::map<u64, u64> written;
+    const auto covered = [&](const WrittenSpan& span) {
+        const auto next = written.upper_bound(span.begin);
+        return next != written.begin() && std::prev(next)->second >= span.end;
+    };
+    const auto add = [&](const WrittenSpan& span) {
+        u64 begin = span.begin;
+        u64 end = span.end;
+        auto it = written.upper_bound(begin);
+        if (it != written.begin() && std::prev(it)->second >= begin) {
+            --it;
+            begin = it->first;
+        }
+        while (it != written.end() && it->first <= end) {
+            end = (std::max)(end, it->second);
+            it = written.erase(it);
+        }
+        written.emplace_hint(it, begin, end);
+    };
+    for (size_t first = 0; first < spans.size();) {
+        size_t last = first;
+        for (; last < spans.size() && spans[last].gen == spans[first].gen; ++last) {
+            if (spans[last].begin < spans[last].end && covered(spans[last])) {
+                visit(spans[last].id);
+            }
+        }
+        for (; first < last; ++first) {
+            if (spans[first].begin < spans[first].end) {
+                add(spans[first]);
+            }
+        }
+    }
 }
 
 }
