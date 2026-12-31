@@ -1526,6 +1526,8 @@ struct Context::Impl {
     u64 poll_tick_at_change{0};
     std::chrono::steady_clock::time_point poll_last_change{};
     u64 poll_frame_ticks_x8{0};
+    u64 poll_tick_for_seq{~u64{0}};
+    u64 poll_tick_seq_value{0};
     u64 full_hash_tick{~u64{0}};
     u64 full_hash_bytes{0};
     [[nodiscard]] u64 PollTick();

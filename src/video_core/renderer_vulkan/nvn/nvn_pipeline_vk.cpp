@@ -338,6 +338,12 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
 void PipelineBase::SetDescriptors(VC::DescriptorLayout merged) {
     descriptors_read_only = !merged.stores_raw_global_memory &&
                             std::ranges::none_of(merged.bindings, &VC::DescriptorBinding::is_written);
+    has_combined_images = std::ranges::any_of(merged.bindings, [](const auto& binding) {
+        return binding.kind == VC::DescriptorKind::CombinedImageSampler;
+    });
+    has_storage_images = std::ranges::any_of(merged.bindings, [](const auto& binding) {
+        return binding.kind == VC::DescriptorKind::StorageImage;
+    });
     descriptors = std::move(merged);
 }
 

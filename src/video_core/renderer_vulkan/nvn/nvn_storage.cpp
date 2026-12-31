@@ -320,7 +320,9 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         return;
     }
     s.checked_seq = seq;
-    const u64 tick = PollTick();
+    const u64 tick = poll_tick_for_seq == seq
+                         ? poll_tick_seq_value
+                         : (poll_tick_for_seq = seq, poll_tick_seq_value = PollTick());
     const auto pool_it = pools.find(s.pool_serial);
     if (pool_it == pools.end() || s.pool_offset >= pool_it->second->size) {
         return;
