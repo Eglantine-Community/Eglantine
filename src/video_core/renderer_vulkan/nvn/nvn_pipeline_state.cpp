@@ -1639,6 +1639,9 @@ u64 HashTranslationSwitches(const TranslationSwitches& switches) {
     if (switches.lean_global_memory.has_value()) {
         key += *switches.lean_global_memory ? " lean_global=1" : " lean_global=0";
     }
+    if (switches.raw_miss_sampling) {
+        key += " raw_miss_sampling=1";
+    }
     if (switches.strong_global_fence) {
         key += " strong_fence=1";
     }

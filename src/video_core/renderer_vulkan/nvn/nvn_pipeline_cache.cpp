@@ -40,6 +40,7 @@
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/program_header.h"
 #include "shader_recompiler/ray_traversal.h"
+#include "video_core/buffer_cache/raw_coverage.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/nx2_knobs.h"
@@ -526,6 +527,7 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
       host_info{MakeHostInfo(device_, profile)} {
     if (options.raw_miss_reporting && profile.support_raw_global_memory) {
         host_info.raw_coverage = true;
+        host_info.raw_miss_sampling = !VideoCommon::RawCoverageEnabled();
     }
     try_generation_at_init = Common::DiagRequest::TrySwitchGeneration();
     const VkPhysicalDeviceProperties props = device.GetPhysical().GetProperties();
@@ -586,6 +588,7 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
     TranslationSwitches switches = CurrentTranslationSwitches();
     if (options.raw_miss_reporting && profile.support_raw_global_memory) {
         switches.raw_coverage = true;
+        switches.raw_miss_sampling = host_info.raw_miss_sampling;
     }
     switches.tensor_lowering = static_cast<u8>(tensor_lowering);
     disk_header.translation_key = Disk::MakeTranslationKey({

@@ -399,6 +399,7 @@ struct Info {
     u32 raw_global_table_index{};
     bool raw_coverage{};
     u64 raw_coverage_program{};
+    bool raw_miss_sampling{};
     bool raw_global_last_hit{};
     bool raw_global_store_alias{};
     bool uses_atomic_image_u32{};

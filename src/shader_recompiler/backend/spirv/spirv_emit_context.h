@@ -498,6 +498,12 @@ public:
     Id mesh_task_offsets_buffer{};
     Id mesh_task_args_buffer{};
     Id mesh_group_index{};
+    Id sampled_miss_address{};
+    Id sampled_miss_op{};
+    Id sampled_miss_count{};
+    Id report_raw_miss{};
+
+    void ReportSampledRawMiss();
 
     Id load_const_func_u8{};
     Id load_const_func_u16{};
@@ -543,6 +549,7 @@ private:
     };
     GlobalLoadFunction BeginGlobalLoad(Id type, spv::FunctionControlMask control);
     void ReturnGlobalLoad(Id output, Id value);
+    void SampleRawMiss(Id address, Id op);
     void DefineRawGlobalMemoryFunctions(const Info& info);
     void DefineRescalingInput(const Info& info);
     void DefineRectangleNormalizeFunction(Id image_type);
