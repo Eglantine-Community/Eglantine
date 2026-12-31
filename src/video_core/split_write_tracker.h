@@ -13,7 +13,7 @@
 #include <optional>
 
 #include "common/common_types.h"
-#include "video_core/nx2_front_options.h"
+#include "video_core/nx2.h"
 
 namespace VideoCommon {
 

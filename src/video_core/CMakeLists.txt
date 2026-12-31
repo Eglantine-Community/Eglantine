@@ -43,12 +43,8 @@ add_library(video_core STATIC
     cdma_pusher.h
     compatible_formats.cpp
     compatible_formats.h
-    control/channel_state.cpp
-    control/channel_state.h
-    control/channel_state_cache.cpp
-    control/channel_state_cache.h
-    control/scheduler.cpp
-    control/scheduler.h
+    control.cpp
+    control.h
     delayed_destruction_ring.h
     dirty_flags.cpp
     dirty_flags.h
@@ -81,14 +77,9 @@ add_library(video_core STATIC
     fsr.h
     game_dlss_status.cpp
     game_dlss_status.h
-    host1x/codecs/decoder.cpp
-    host1x/codecs/decoder.h
-    host1x/codecs/h264.cpp
-    host1x/codecs/h264.h
-    host1x/codecs/vp8.cpp
-    host1x/codecs/vp8.h
-    host1x/codecs/vp9.cpp
-    host1x/codecs/vp9.h
+    host1x/codecs.cpp
+    host1x/codecs.h
+    host1x/nvdec.lisp
     host1x/codec_types.h
     host1x/ffmpeg.cpp
     host1x/ffmpeg.h
@@ -140,9 +131,7 @@ add_library(video_core STATIC
     nvn/gpu_contents.h
     nvn/guest_layouts.h
     nvn/guest_memory.h
-    nvn/nvn_enums.inc
     nvn/nvn_functions.inc
-    nvn/nvn_signatures.inc
     nvn/nvn_types.h
     nvn/queue_sync.cpp
     nvn/queue_sync.h
@@ -171,27 +160,14 @@ add_library(video_core STATIC
     nvn/shader/nvn_program_map.h
     page_filter.h
     pending_cpu_writes.h
+    clean_inval_table.h
     native_qmd.h
     native_tensor_programs.h
     native_query_trace.h
     nvn_draw_probe.cpp
     nvn_draw_probe.h
+    nx2.cpp
     nx2.h
-    nx2_debug_control.cpp
-    nx2_debug_control.h
-    nx2_fast_draw.cpp
-    nx2_fast_draw.h
-    nx2_resource_trace.cpp
-    nx2_resource_trace.h
-    nx2_diag.h
-    nx2_gpu_latency.h
-    nx2_profile.h
-    nx2_spikes.cpp
-    nx2_spikes.h
-    nx2_timeline.cpp
-    nx2_timeline.h
-    nx2_perf.cpp
-    nx2_perf.h
     ocarina_upscale.h
     present.h
     pte_kind.h
@@ -207,11 +183,6 @@ add_library(video_core STATIC
     savestate_channel.cpp
     savestate_channel.h
     renderer_base.h
-
-    renderer_null/null_rasterizer.cpp
-    renderer_null/null_rasterizer.h
-    renderer_null/renderer_null.cpp
-    renderer_null/renderer_null.h
 
     renderer_vulkan/present/anti_alias_pass.h
     renderer_vulkan/present/filters.cpp
@@ -552,6 +523,8 @@ add_library(video_core STATIC
     textures/astc.cpp
     textures/bcn.cpp
     textures/bcn.h
+    textures/texfmt.lisp
+    textures/xspe_texfmt.h
     textures/decoders.cpp
     textures/decoders.h
     textures/texture.cpp
@@ -645,71 +618,21 @@ if (ENABLE_RESHADE)
     target_compile_definitions(video_core PUBLIC HAS_RESHADE)
 endif()
 
-if (ENABLE_OPENGL)
-    target_sources(video_core PRIVATE
-        renderer_opengl/present/filters.cpp
-        renderer_opengl/present/filters.h
-        renderer_opengl/present/fsr.cpp
-        renderer_opengl/present/fsr.h
-        renderer_opengl/present/fxaa.cpp
-        renderer_opengl/present/fxaa.h
-        renderer_opengl/present/layer.cpp
-        renderer_opengl/present/layer.h
-        renderer_opengl/present/present_uniforms.h
-        renderer_opengl/present/smaa.cpp
-        renderer_opengl/present/smaa.h
-        renderer_opengl/present/util.h
-        renderer_opengl/present/window_adapt_pass.cpp
-        renderer_opengl/present/window_adapt_pass.h
-        renderer_opengl/blit_image.cpp
-        renderer_opengl/blit_image.h
-        renderer_opengl/gl_blit_screen.cpp
-        renderer_opengl/gl_blit_screen.h
-        renderer_opengl/gl_buffer_cache_base.cpp
-        renderer_opengl/gl_buffer_cache.cpp
-        renderer_opengl/gl_buffer_cache.h
-        renderer_opengl/gl_compute_pipeline.cpp
-        renderer_opengl/gl_compute_pipeline.h
-        renderer_opengl/gl_device.cpp
-        renderer_opengl/gl_device.h
-        renderer_opengl/gl_fence_manager.cpp
-        renderer_opengl/gl_fence_manager.h
-        renderer_opengl/gl_graphics_pipeline.cpp
-        renderer_opengl/gl_graphics_pipeline.h
-        renderer_opengl/gl_rasterizer.cpp
-        renderer_opengl/gl_rasterizer.h
-        renderer_opengl/gl_resource_manager.cpp
-        renderer_opengl/gl_resource_manager.h
-        renderer_opengl/gl_shader_cache.cpp
-        renderer_opengl/gl_shader_cache.h
-        renderer_opengl/gl_shader_manager.cpp
-        renderer_opengl/gl_shader_manager.h
-        renderer_opengl/gl_shader_context.h
-        renderer_opengl/gl_shader_util.cpp
-        renderer_opengl/gl_shader_util.h
-        renderer_opengl/gl_state_tracker.cpp
-        renderer_opengl/gl_state_tracker.h
-        renderer_opengl/gl_staging_buffer_pool.cpp
-        renderer_opengl/gl_staging_buffer_pool.h
-        renderer_opengl/gl_texture_cache.cpp
-        renderer_opengl/gl_texture_cache.h
-        renderer_opengl/gl_texture_cache_base.cpp
-        renderer_opengl/gl_query_cache.cpp
-        renderer_opengl/gl_query_cache.h
-        renderer_opengl/maxwell_to_gl.h
-        renderer_opengl/renderer_opengl.cpp
-        renderer_opengl/renderer_opengl.h
-        renderer_opengl/util_shaders.cpp
-        renderer_opengl/util_shaders.h
-    )
-endif()
-
 target_link_libraries(video_core PUBLIC common core)
 target_link_libraries(video_core PRIVATE zstd::zstd ZLIB::ZLIB)
-target_link_libraries(video_core PUBLIC shader_recompiler stb bc_decoder gpu_logging)
-if (ENABLE_OPENGL)
-    target_link_libraries(video_core PUBLIC glad)
-endif()
+target_link_libraries(video_core PUBLIC shader_recompiler stb gpu_logging)
+
+add_library(xspe_engines STATIC
+    "${DECLARATIVE_GENERATED_DIR}/audio_core/renderer/dsp/xspe_dsp.c"
+    "${DECLARATIVE_GENERATED_DIR}/video_core/textures/xspe_texfmt.c"
+    "${DECLARATIVE_GENERATED_DIR}/video_core/host1x/xspe_nvdec.c")
+set_target_properties(xspe_engines PROPERTIES C_STANDARD 11)
+target_include_directories(xspe_engines PRIVATE
+    "${xspe_SOURCE_DIR}/tools/ctil/resolute/common"
+    "${xspe_SOURCE_DIR}/tools/btil/src")
+target_compile_options(xspe_engines PRIVATE $<$<COMPILE_LANGUAGE:C>:$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>>)
+target_link_libraries(xspe_engines PRIVATE common)
+target_link_libraries(video_core PRIVATE xspe_engines)
 
 if (YUZU_USE_EXTERNAL_FFMPEG)
     add_dependencies(video_core ffmpeg-build)
@@ -725,7 +648,7 @@ target_include_directories(video_core PRIVATE ${HOST_SHADERS_INCLUDE})
 
 target_link_libraries(video_core PRIVATE sirit::sirit)
 
-target_link_libraries(video_core PUBLIC Vulkan::Headers Vulkan::UtilityHeaders GPUOpen::VulkanMemoryAllocator)
+target_link_libraries(video_core PUBLIC GPUOpen::VulkanMemoryAllocator)
 
 if (ENABLE_NSIGHT_AFTERMATH)
     if (NOT DEFINED ENV{NSIGHT_AFTERMATH_SDK})
@@ -755,10 +678,7 @@ else()
     target_compile_options(video_core PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-sign-conversion>)
 
     set_property(SOURCE
-        host1x/codecs/decoder.cpp
-        host1x/codecs/h264.cpp
-        host1x/codecs/vp8.cpp
-        host1x/codecs/vp9.cpp
+        host1x/codecs.cpp
         host1x/ffmpeg.cpp
         host1x/control.cpp
         host1x/gpu_device_memory_manager.cpp
@@ -781,16 +701,8 @@ else()
 
 endif()
 
-if (ENABLE_OPENGL)
-    target_compile_definitions(video_core PUBLIC HAS_OPENGL)
-endif()
-
 if (ARCHITECTURE_x86_64)
     target_link_libraries(video_core PUBLIC xbyak::xbyak)
-endif()
-
-if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64)
-    target_link_libraries(video_core PRIVATE dynarmic::dynarmic)
 endif()
 
 if (ANDROID AND ARCHITECTURE_arm64)

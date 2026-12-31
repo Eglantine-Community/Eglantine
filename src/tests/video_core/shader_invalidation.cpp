@@ -12,7 +12,7 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "core/device_memory.h"
-#include "video_core/nx2_debug_control.h"
+#include "video_core/nx2.h"
 #include "video_core/shader_cache.h"
 
 namespace VideoCommon {

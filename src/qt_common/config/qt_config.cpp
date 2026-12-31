@@ -77,7 +77,6 @@ void QtConfig::ReloadAllValues() {
     UISettings::values.recent_files.clear();
     Settings::values.external_content_dirs.clear();
     UISettings::values.favorited_ids.clear();
-    UISettings::values.ryujinx_link_paths.clear();
     UISettings::values.recent_home_backgrounds.clear();
     UISettings::values.shortcuts.clear();
     UISettings::values.skipped_recommended_settings.clear();
@@ -336,17 +335,6 @@ void QtConfig::ReadUIGamelistValues() {
     }
     EndArray();
 
-    const int linked_size = BeginArray("ryujinx_linked");
-    for (int i = 0; i < linked_size; ++i) {
-        SetArrayIndex(i);
-
-        QDir ryu_dir = QString::fromStdString(ReadStringSetting("ryujinx_path"));
-        u64 program_id = ReadUnsignedIntegerSetting("program_id");
-
-        UISettings::values.ryujinx_link_paths.insert(program_id, ryu_dir);
-    }
-    EndArray();
-
     UISettings::values.recent_home_backgrounds.clear();
     const int backgrounds_size = BeginArray("recent_home_backgrounds");
     for (int i = 0; i < backgrounds_size; ++i) {
@@ -569,21 +557,6 @@ void QtConfig::SaveUIGamelistValues() {
         SetArrayIndex(i);
         WriteIntegerSetting(std::string("program_id"), UISettings::values.favorited_ids[i]);
     }
-    EndArray();
-
-    BeginArray(std::string("ryujinx_linked"));
-    int i = 0;
-    QMapIterator iter(UISettings::values.ryujinx_link_paths);
-
-    while (iter.hasNext()) {
-        iter.next();
-
-        SetArrayIndex(i);
-        WriteIntegerSetting("program_id", iter.key());
-        WriteStringSetting("ryujinx_path", iter.value().absolutePath().toStdString());
-        ++i;
-    }
-
     EndArray();
 
     BeginArray(std::string("recent_home_backgrounds"));

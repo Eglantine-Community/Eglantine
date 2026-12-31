@@ -57,7 +57,7 @@ static LONG WINAPI FakePageFaultHandler(PEXCEPTION_POINTERS info) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
-    LOG_ERROR(HW_Memory, "Accessing an unallocated region of a SparseLargeVector at {:#x}; this shouldn't happen and is likely a Dynarmic error!", exception_addr);
+    LOG_ERROR(HW_Memory, "Accessing an unallocated region of a SparseLargeVector at {:#x}; this shouldn't happen and is likely a CPU backend error!", exception_addr);
 
     if (addr != 0) {
         if (!CommitVectorPage(addr << HostPageBits, false)) {

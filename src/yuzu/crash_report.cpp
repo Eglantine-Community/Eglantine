@@ -45,7 +45,7 @@
 #include "common/scope_exit.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
-#include "video_core/nx2_debug_control.h"
+#include "video_core/nx2.h"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX

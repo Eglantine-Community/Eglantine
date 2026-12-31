@@ -38,8 +38,8 @@ Item {
                 radius: 8
                 color: spin.enabled ? theme.base : theme.window
                 border.width: spin.visualFocus ? 2 : 1
-                border.color: !spin.enabled ? theme.midlight
-                                             : (spin.visualFocus ? theme.highlight : theme.mid)
+                border.color: !spin.enabled ? theme.border
+                                             : (spin.visualFocus ? theme.highlight : theme.border)
             }
             contentItem: TextInput {
                 z: 2
@@ -64,7 +64,7 @@ Item {
                 color: spin.up.pressed ? theme.mid
                                        : (spin.up.hovered ? theme.midlight : theme.button)
                 border.width: 1
-                border.color: theme.mid
+                border.color: theme.border
                 opacity: spin.up.enabled ? 1 : 0.45
                 Text {
                     anchors.centerIn: parent
@@ -83,7 +83,7 @@ Item {
                 color: spin.down.pressed ? theme.mid
                                           : (spin.down.hovered ? theme.midlight : theme.button)
                 border.width: 1
-                border.color: theme.mid
+                border.color: theme.border
                 opacity: spin.down.enabled ? 1 : 0.45
                 Text {
                     anchors.centerIn: parent

@@ -11,7 +11,6 @@
 
 #include "common/common_funcs.h"
 #include "common/common_types.h"
-#include "core/arm/stall_gate.h"
 #include "core/hardware_properties.h"
 
 #include "core/hle/kernel/svc_types.h"
@@ -57,11 +56,8 @@ public:
 
     virtual void Initialize() {}
 
-    virtual void RequestStallHalt() {}
-
-    virtual bool CompileAhead() {
-        return false;
-    }
+    virtual void PrepareCode(u64 base, std::span<const u8> image, u64 text_off,
+                             std::size_t text_size) {}
 
     virtual HaltReason RunThread(Kernel::KThread* thread) = 0;
 

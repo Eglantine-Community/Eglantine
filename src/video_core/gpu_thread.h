@@ -20,9 +20,7 @@
 
 #include "common/bounded_threadsafe_queue.h"
 #include "common/polyfill_thread.h"
-#include "video_core/nx2_gpu_latency.h"
-#include "video_core/nx2_hazard.h"
-#include "video_core/nx2_timeline.h"
+#include "video_core/nx2.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/framebuffer_config.h"
 
@@ -34,9 +32,6 @@ class Scheduler;
 }
 
 namespace Core {
-namespace Frontend {
-class GraphicsContext;
-}
 class System;
 }
 
@@ -122,8 +117,8 @@ public:
     explicit ThreadManager(Core::System& system_);
     ~ThreadManager();
 
-    void StartThread(VideoCore::RendererBase& renderer, Core::Frontend::GraphicsContext& context,
-                     Tegra::Control::Scheduler& scheduler, std::function<void()> on_exit = {});
+    void StartThread(VideoCore::RendererBase& renderer, Tegra::Control::Scheduler& scheduler,
+                     std::function<void()> on_exit = {});
 
     void SubmitList(s32 channel, Tegra::CommandList&& entries, bool is_async);
 

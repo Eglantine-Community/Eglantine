@@ -36,8 +36,6 @@ cmake --build build --target tests --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-Configure with `-DDYNARMIC_TESTS=ON` to include the Dynarmic tests and replay tools in the default build.
-
 To run every unit test faster, split them over four processes:
 
 ```sh
@@ -154,11 +152,7 @@ Render-pass creation uses attachment arrays sized for the color and depth/stenci
 
 If the driver rejects the optional packed depth/stencil conversion shader, the texture cache logs the reason once and uses its direct copy path for the rest of the session.
 
-The NCZ loader rejects invalid extents and block tables at open time. A failed block read returns a short read through the VFS and logs the block index and source offset when decoding or reading the payload fails.
-
-Dynarmic's portable decode, IR, arithmetic, and selected host backend support compile without C++ exceptions. The x64 emitter catches Xbyak errors at block emission and cache invalidation and returns their status. The host x64 exclusive-monitor lock uses atomics without generating startup code. A failed block lookup halts execution and prevents reuse of the partially modified code cache. Xbyak remains exception-enabled because its status-mode byte emitter can continue after automatic buffer growth fails.
-
-Dynarmic catches initialization failures while creating its code cache and startup code. A guest process whose CPU interfaces cannot all initialize fails to load. The log records the architecture, affected core, and original error.
+The NCZ loader rejects invalid extents and block tables at open time. A failed block read returns a short read through the VFS and logs the block index and source offset when decoding or reading the payload fails. Compressed NCZBLOCK blocks are decoded by xspe, then by libzstd if xspe refuses them (ADR 0033).
 
 The capture service skips screenshot filenames it cannot parse, and NvMap lookups return their usual missing-handle values directly. Firmware key copy failures return the frontend's copy error and log the filesystem error.
 
@@ -170,7 +164,7 @@ The GDB transport reports failed socket operations through status codes. The pac
 
 The shared frontend target defaults to `-fno-exceptions` and uses filesystem error codes for data directory operations. Vulkan instance creation returns the driver status to the Qt startup and device probes, while the renderer constructor retains its compatibility adapter.
 
-Qt's device probe handles Vulkan enumeration failures with result codes. If one device cannot report its present modes, the probe logs the error and continues querying the other devices. The Qt Ryujinx save-link utility uses filesystem error codes and reports a failed unlink or copy to the user.
+Qt's device probe handles Vulkan enumeration failures with result codes. If one device cannot report its present modes, the probe logs the error and continues querying the other devices.
 
 Web-service JSON adapters handle malformed room replies, profiles, and JWT claims locally. A room registration updates local room state only after the full reply has decoded. HTTP client exceptions map to the existing web-service error result. The MCP game-state store uses the parser's status mode and treats malformed JSON as an empty store.
 

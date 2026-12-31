@@ -2,7 +2,7 @@
 
 Use when a run freezes at 0 fps, or the log loops on a wait, with the GPU thread split on
 (fast GPU accuracy). The split runs engine methods on a back thread ("GPUBack"); the front
-parses command lists and, with `EDEN_NX2_SPLIT=2`, runs macros.
+parses command lists and, with `--set EDEN_NX2_SPLIT=2`, runs macros.
 
 ## Signatures in the log
 
@@ -48,7 +48,7 @@ dump, so confirm the mode by its effect.
 ## Getting live stacks of a hang
 
 `ptrace_scope=1` blocks attaching to a running emulator. Launch it under gdb instead:
-`lab_ctl launch --binary <skill>/scripts/eden-gdb.sh` (pass-through for dynarmic's SIGSEGV).
+`lab_ctl launch --binary <skill>/scripts/eden-gdb.sh` (pass-through for fastmem SIGSEGV).
 On the freeze, SIGINT the `eden-cli` pid and gdb prints every thread to `emulator.log` under
 `=====GDB-THREADS=====`. The SIGINT needs the user's approval: ask before the run, not at the
 freeze, or the instance sits frozen on their GPU. If no stacks come, work it out from the wait

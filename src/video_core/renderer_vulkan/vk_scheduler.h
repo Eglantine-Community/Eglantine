@@ -28,7 +28,7 @@
 #include "common/progress_counter.h"
 #include "common/settings.h"
 #include "video_core/gpu_split.h"
-#include "video_core/nx2_gpu_side.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/fragment_barrier_state.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -155,6 +155,10 @@ public:
 
     bool IsRenderPassActive() const {
         return state.renderpass != VK_NULL_HANDLE;
+    }
+
+    [[nodiscard]] bool IsBetweenRenderPasses() const {
+        return state.renderpass == VK_NULL_HANDLE && deferred_clear.framebuffer == nullptr;
     }
 
     [[nodiscard]] GraphicsPipeline* BoundGraphicsPipeline() const noexcept {

@@ -28,6 +28,7 @@ This documentation includes user guides, build instructions, development guideli
 | --- | --- |
 | [General Build Instructions](./Build) | Build Eglantine |
 | [CMake Options](./Options) | Configure build options |
+| [PGO and LTO builds](./developer/pgo-lto) | Build a faster binary and train the profile it uses |
 | [Cross Compiling](./CrossCompile) | Cross-compilation guidance |
 | [Development Guidelines](./Development) | Development practices |
 | [Qt UI Verification](./developer/qt-ui-verification) | Isolated Qt Widgets tests, evidence, and the verification skill |
@@ -48,7 +49,6 @@ This documentation includes user guides, build instructions, development guideli
 | [Design Overview](./DesignOverview) | System architecture |
 | [Modernization baseline](./developer/modernization-baseline) | Modernization audits, gates and build baseline |
 | [Icons](./developer/icons) | UI glyph set and theme tinting |
-| [Dynarmic](./dynarmic/README.mdx) | ARM dynamic recompiler |
 | [HOS Kernel](./HosKernel) | Operating system kernel |
 | [NX2 Debug MCP](./nx2/debug-mcp) | NX2 debugging via MCP |
 | [NX2 Benchmarks](./nx2/benchmarks) | Replay save routes and compare GPU paths with recorded performance overlays |
@@ -56,9 +56,20 @@ This documentation includes user guides, build instructions, development guideli
 | [NX2 Benchmark Save Bank](./nx2/save-bank) | Save export layout and downloads |
 | [NX2 Emulated Bindless Table](./nx2/bindless-table) | Run-time texture handles on the emulated GPU path |
 | [NX2 Separate Texture Array Set](./nx2/separate-texture-arrays) | Retained descriptor set for large graphics texture arrays |
+| [NX2 Frame Compare](./nx2/frame-compare) | Compare emulated-GPU and NVN frame captures draw by draw |
+| [NX2 Flame Graph](./nx2/flame-graph) | See which module uses the CPU while playing |
+| [ScarletNX CPU backend](./developer/scarletnx) | Integration, current bottlenecks, profiling and development notes for the ScarletNX backend |
+| [Reference checkouts](./developer/references) | Track and query the local Mesa, Vulkan, ScarletNX and analysis references |
+| [Local todo files](./developer/todo-files) | Per-module `todo.txt` files, commands, and the mirrored root overview |
+| [Todo guard](./developer/todo-guard) | Asks agents to record the gaps they name and close the to-dos they finished |
+| [OpenCode hooks](./developer/opencode-hooks) | Runs the same project hooks for DeepSeek and other OpenCode agents |
+| [Commit guard](./developer/commit-guard) | Shader catalogue check on commit and a reminder for "fixed" claims |
+| [GPU map hook](./developer/map-hook) | Shows agents the matching GPU map section when they touch GPU code |
 | [Architecture Decision Records](./adr/README) | Decisions that used to live in code comments |
 | [Switchbrew references](./developer/switchbrew) | Where HLE behaviour comes from on Switchbrew and libnx |
-| [NX2 Determinism Log](./nx2/determinism-log) | Per-present state hashes and SVC/IPC traces to compare two runs; deterministic single-core mode |
+| [HLE IPC services](./developer/ipc-services) | How services bind handlers to the xspe declarations |
+| [Shared fonts](./developer/shared-fonts) | Font stand-ins, their licences, and offline builds |
+| [NX2 Determinism Log](./nx2/determinism-log) | Per-present state hashes and SVC/IPC traces to compare two runs |
 
 ## User Resources
 
@@ -86,7 +97,7 @@ This documentation includes user guides, build instructions, development guideli
 | [macOS](./user/MacOS) | Apple Silicon and MoltenVK notes |
 | [Linux Packaging](./user/LinuxPackaging) | AppImage, tar, and community packages |
 | [Settings](./user/Settings) | Configuration options |
-| [Environment Variables](./user/EnvironmentVariables) | Settings overridden by environment variables |
+| [Launch Switches](./user/EnvironmentVariables) | `--set` and other per-run switches |
 | [Discord Rich Presence](./user/DiscordPresence) | Sharing your current game on Discord |
 | [Update Management](./user/UpdateManagement) | Release channels and experimental branches |
 
@@ -103,7 +114,6 @@ This documentation includes user guides, build instructions, development guideli
 | Resource | Description |
 | --- | --- |
 | [Design Overview](./DesignOverview) | System architecture |
-| [Dynarmic](./dynarmic/README.mdx) | ARM dynamic recompiler |
 | [HOS Kernel](./HosKernel) | Operating system kernel |
 
 ## Policies

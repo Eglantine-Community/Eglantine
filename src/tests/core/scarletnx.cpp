@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <bit>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -13,8 +16,10 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <semaphore>
 #include <span>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -51,7 +56,19 @@
 #include "core/arm/scarletnx/scarletnx_aot_profile.h"
 #include "core/arm/scarletnx/scarletnx_dispatch_cache.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
+#include "core/arm/scarletnx/scarletnx_module_metadata.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
+#include "core/arm/scarletnx/scarletnx_x64_store.h"
+#include "core/core.h"
+#include "core/core_timing.h"
+#include "core/device_memory.h"
+#include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_resource_limit.h"
+#include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/kernel.h"
+#include "core/memory.h"
+#include "core/memory/page_tracker.h"
+#include "tests/core/system_test_context.h"
 
 #if defined(__linux__) && defined(ARCHITECTURE_x86_64)
 extern "C" {
@@ -80,6 +97,13 @@ struct ImageFault {
 thread_local ImageFault* active_image_fault{};
 thread_local bool protect_fresh_image{};
 thread_local bool observe_file_map{};
+
+struct ProtectionPause {
+    void* address{};
+    std::binary_semaphore entered{0};
+    std::binary_semaphore proceed{0};
+};
+thread_local ProtectionPause* protection_pause{};
 
 struct Mapping {
     unsigned long start, end, inode;
@@ -119,7 +143,12 @@ int __wrap_mprotect(void* address, size_t size, int protection) {
         errno = EACCES;
         return -1;
     }
-    return __real_mprotect(address, size, protection);
+    const int result = __real_mprotect(address, size, protection);
+    if (result == 0 && protection_pause && address == protection_pause->address) {
+        protection_pause->entered.release();
+        protection_pause->proceed.acquire();
+    }
+    return result;
 }
 
 void* __wrap_mmap(void* address, size_t size, int prot, int flags, int fd, off_t offset) {
@@ -258,6 +287,442 @@ TEST_CASE("ScarletNX JIT batches separate profiled entries", "[scarletnx][profil
     CHECK(snx_recompiled_function(limited.get(), Entries[2]) == nullptr);
 }
 
+TEST_CASE("ScarletNX AOT discovers and invalidates executable code", "[scarletnx][aot]") {
+    constexpr u64 Entry = 0x10000;
+    constexpr std::array<u32, 4> code{0x94000002, 0xd65f03c0, 0xd2800540, 0xd65f03c0};
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 2);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    const snx_code_range range{Entry, code.data(), sizeof(code)};
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_ranges(compiler.get(), &range, 1, &Entry, 1), &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+    REQUIRE(snx_recompiled_function(module.get(), Entry));
+    REQUIRE(snx_recompiled_function(module.get(), Entry + 8));
+    RtAPI runtime{};
+    snx_runtime_defaults(&runtime);
+    runtime.svc = +[](CPU*, u32) {};
+    runtime.undef = +[](CPU*, u64, u32) {};
+    runtime.brk = runtime.undef;
+    std::array<u8, 16> memory{};
+    CPU cpu{};
+    cpu.mem = memory.data();
+    cpu.rt = &runtime;
+    cpu.x[30] = Entry + 0x1000;
+    REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
+    snx_recompiled_call(module.get(), &cpu, Entry + 8);
+    CHECK(cpu.x[0] == 42);
+    CHECK(cpu.pc == Entry + 0x1000);
+    CHECK(snx_recompiled_invalidate(module.get(), Entry, sizeof(code), nullptr, nullptr) > 0);
+    CHECK_FALSE(snx_recompiled_function(module.get(), Entry));
+    CHECK_FALSE(snx_recompiled_function(module.get(), Entry + 8));
+}
+
+TEST_CASE("ScarletNX AOT image API discovers metadata and rodata jump tables", "[scarletnx][aot]") {
+    constexpr u64 Base = 0x10000;
+    constexpr u64 TextOff = 0x1000;
+    constexpr std::size_t TextSize = 0x1000;
+    constexpr u64 RodataOff = 0x2000;
+    constexpr std::size_t ImageSize = 0x3000;
+    constexpr u64 Return = Base + 0x8000;
+
+    std::vector<u8> image(ImageSize, 0);
+    const auto put_u32 = [&](u64 off, u32 value) {
+        std::memcpy(image.data() + off, &value, sizeof(value));
+    };
+    const auto put_i32 = [&](u64 off, s32 value) {
+        std::memcpy(image.data() + off, &value, sizeof(value));
+    };
+
+    put_u32(TextOff + 0x00, 0xd2800020);
+    put_u32(TextOff + 0x04, 0xd65f03c0);
+    put_u32(TextOff + 0x20, 0xd2800040);
+    put_u32(TextOff + 0x24, 0xd65f03c0);
+    put_u32(TextOff + 0x40, 0xd2800060);
+    put_u32(TextOff + 0x44, 0xd65f03c0);
+    put_u32(TextOff + 0x60, 0xd2800080);
+    put_u32(TextOff + 0x64, 0xd65f03c0);
+
+    put_u32(TextOff + 0x80, 0x7100041f);
+    put_u32(TextOff + 0x84, 0x54000128);
+    put_u32(TextOff + 0x88, 0xb0000001);
+    put_u32(TextOff + 0x8c, 0xb8a07822);
+    put_u32(TextOff + 0x90, 0x8b020022);
+    put_u32(TextOff + 0x94, 0xd61f0040);
+    put_u32(TextOff + 0x98, 0xd2800140);
+    put_u32(TextOff + 0x9c, 0xd65f03c0);
+    put_u32(TextOff + 0xa0, 0xd2800280);
+    put_u32(TextOff + 0xa4, 0xd65f03c0);
+    put_u32(TextOff + 0xa8, 0xd2800c60);
+    put_u32(TextOff + 0xac, 0xd65f03c0);
+
+    put_i32(RodataOff + 0x00, static_cast<s32>((TextOff + 0x98) - RodataOff));
+    put_i32(RodataOff + 0x04, static_cast<s32>((TextOff + 0xa0) - RodataOff));
+
+    constexpr std::array<u64, 2> Functions{TextOff + 0x20, TextOff + 0x80};
+    constexpr std::array<u64, 1> Relptrs{TextOff + 0x40};
+    constexpr std::array<snx_fde_range, 1> Fdes{snx_fde_range{TextOff + 0x60, 8}};
+
+    snx_code_image desc{};
+    desc.base = Base;
+    desc.image = image.data();
+    desc.image_size = image.size();
+    desc.text_off = TextOff;
+    desc.text_size = TextSize;
+    desc.functions = Functions.data();
+    desc.function_count = Functions.size();
+    desc.relptrs = Relptrs.data();
+    desc.relptr_count = Relptrs.size();
+    desc.fdes = Fdes.data();
+    desc.fde_count = Fdes.size();
+    desc.flags = SNX_CODE_IMAGE_NO_JIT;
+
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+
+    snx_code_image bad = desc;
+    bad.text_off = ImageSize;
+    CHECK(snx_recompile_images(compiler.get(), &bad, 1, nullptr, 0) == nullptr);
+    bad = desc;
+    bad.flags = 0x80;
+    CHECK(snx_recompile_images(compiler.get(), &bad, 1, nullptr, 0) == nullptr);
+
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_images(compiler.get(), &desc, 1, nullptr, 0), &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+
+    u64 lo = 0;
+    u64 hi = 0;
+    snx_recompiled_range(module.get(), &lo, &hi);
+    CHECK(lo == Base + TextOff);
+    CHECK(hi == Base + TextOff + TextSize);
+
+    REQUIRE(snx_recompiled_function(module.get(), Base + TextOff + 0x00) != nullptr);
+    REQUIRE(snx_recompiled_function(module.get(), Base + TextOff + 0x20) != nullptr);
+    REQUIRE(snx_recompiled_function(module.get(), Base + TextOff + 0x40) != nullptr);
+    REQUIRE(snx_recompiled_function(module.get(), Base + TextOff + 0x60) != nullptr);
+    REQUIRE(snx_recompiled_function(module.get(), Base + TextOff + 0x80) != nullptr);
+    CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x98) != nullptr);
+    CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0xa0) != nullptr);
+
+    std::vector<u8> memory(Base + ImageSize + 0x1000, 0);
+    std::memcpy(memory.data() + Base, image.data(), image.size());
+    bool missed = false;
+    RtAPI runtime{};
+    snx_runtime_defaults(&runtime);
+    runtime.svc = +[](CPU*, u32) {};
+    runtime.undef = +[](CPU* cpu, u64, u32) { cpu->x[0] = ~u64{0}; };
+    runtime.brk = runtime.undef;
+    runtime.miss = +[](CPU* cpu, u64) { *static_cast<bool*>(cpu->thread) = true; };
+
+    const auto run = [&](u64 entry, u64 arg0) {
+        missed = false;
+        CPU cpu{};
+        cpu.mem = memory.data();
+        cpu.rt = &runtime;
+        cpu.thread = &missed;
+        cpu.x[0] = arg0;
+        cpu.x[30] = Return;
+        cpu.fastmem_mask = SNX_FASTMEM_MASK;
+        cpu.fastmem_limit = SNX_FASTMEM_LIMIT;
+        REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
+        const auto fn = snx_recompiled_function(module.get(), entry);
+        REQUIRE(fn != nullptr);
+        fn(&cpu, entry);
+        CHECK_FALSE(missed);
+        CHECK(cpu.pc == Return);
+        return cpu.x[0];
+    };
+
+    CHECK(run(Base + TextOff + 0x00, 0) == 1);
+    CHECK(run(Base + TextOff + 0x20, 0) == 2);
+    CHECK(run(Base + TextOff + 0x40, 0) == 3);
+    CHECK(run(Base + TextOff + 0x60, 0) == 4);
+    CHECK(run(Base + TextOff + 0x80, 0) == 10);
+    CHECK(run(Base + TextOff + 0x80, 1) == 20);
+    CHECK(run(Base + TextOff + 0x80, 2) == 99);
+
+    CHECK(snx_recompiled_invalidate(module.get(), Base + TextOff + 0x20, 4, nullptr, nullptr) == 1);
+    CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x20) == nullptr);
+    CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x40) != nullptr);
+    CHECK(snx_recompiled_function(module.get(), Base + TextOff + 0x60) != nullptr);
+}
+
+TEST_CASE("ScarletNX MOD0 metadata extraction feeds full-module AOT", "[scarletnx][aot]") {
+    namespace Elf = Common::ELF;
+    constexpr u64 Base = 0x20000;
+    constexpr u64 TextOff = 0x0;
+    constexpr std::size_t TextSize = 0x1000;
+    constexpr std::size_t ImageSize = 0x3000;
+    constexpr u64 Mod0Off = 0x100;
+    constexpr u64 DynOff = 0x1000;
+    constexpr u64 SymOff = 0x1200;
+    constexpr u64 HashOff = 0x1300;
+    constexpr u64 StrOff = 0x1340;
+    constexpr u64 RelaOff = 0x1400;
+    constexpr u64 JmpRelOff = 0x1480;
+    constexpr u64 RelrOff = 0x1500;
+    constexpr u64 InitArrOff = 0x1580;
+    constexpr u64 FiniArrOff = 0x1590;
+    constexpr u64 GotOff = 0x2000;
+    constexpr u64 EhFrameOff = 0x2200;
+    constexpr u64 EhFrameHdrOff = 0x2300;
+
+    std::vector<u8> image(ImageSize, 0);
+    const auto put = [&](u64 off, const auto& value) {
+        std::memcpy(image.data() + off, &value, sizeof(value));
+    };
+
+    put(TextOff + 0x00, u32{0x14000008});
+    put(TextOff + 0x04, static_cast<u32>(Mod0Off));
+    put(TextOff + 0x20, u32{0xd2800020});
+    put(TextOff + 0x24, u32{0xd65f03c0});
+    put(TextOff + 0x40, u32{0xd2800040});
+    put(TextOff + 0x44, u32{0xd65f03c0});
+    put(TextOff + 0x60, u32{0xd2800060});
+    put(TextOff + 0x64, u32{0xd65f03c0});
+    put(TextOff + 0x80, u32{0xd2800080});
+    put(TextOff + 0x84, u32{0xd65f03c0});
+    put(TextOff + 0xa0, u32{0xd28000a0});
+    put(TextOff + 0xa4, u32{0xd65f03c0});
+    put(TextOff + 0xc0, u32{0xd28000c0});
+    put(TextOff + 0xc4, u32{0xd65f03c0});
+    put(TextOff + 0xe0, u32{0xd28000e0});
+    put(TextOff + 0xe4, u32{0xd65f03c0});
+    put(TextOff + 0x140, u32{0xd2800100});
+    put(TextOff + 0x144, u32{0xd65f03c0});
+
+    put(Mod0Off + 0, u32{0x30444F4D});
+    put(Mod0Off + 4, static_cast<s32>(DynOff - Mod0Off));
+    put(Mod0Off + 8, static_cast<s32>(0x2800 - Mod0Off));
+    put(Mod0Off + 12, static_cast<s32>(0x3000 - Mod0Off));
+    put(Mod0Off + 16, static_cast<s32>(EhFrameHdrOff - Mod0Off));
+    put(Mod0Off + 20, static_cast<s32>((EhFrameHdrOff + 0x20) - Mod0Off));
+
+    const std::array<Elf::Elf64_Sym, 5> syms{{
+        {0, 0, 0, 0, 0, 0},
+        {1, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeFunc), 0, 1, 0x40, 8},
+        {2, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeFunc), 0, Elf::ElfShnUndef, 0x20, 8},
+        {3, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeObject), 0, 1, 0x60, 8},
+        {4, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeFunc), 0, 1, 0x1040, 8},
+    }};
+    for (std::size_t i = 0; i < syms.size(); ++i) {
+        put(SymOff + i * sizeof(Elf::Elf64_Sym), syms[i]);
+    }
+    put(HashOff + 0, u32{1});
+    put(HashOff + 4, static_cast<u32>(syms.size()));
+
+    const std::array<Elf::Elf64_Rela, 2> relas{{
+        {GotOff, Elf::Elf64RelInfo(0, Elf::ElfAArch64Relative), 0x60},
+        {GotOff + 8, Elf::Elf64RelInfo(0, Elf::ElfAArch64Relative), 0x1020},
+    }};
+    for (std::size_t i = 0; i < relas.size(); ++i) {
+        put(RelaOff + i * sizeof(Elf::Elf64_Rela), relas[i]);
+    }
+
+    put(GotOff + 0x10, u64{0x80});
+    const Elf::Elf64_Rela jmprel{GotOff + 0x10, Elf::Elf64RelInfo(1, Elf::ElfAArch64JumpSlot), 0};
+    put(JmpRelOff, jmprel);
+
+    put(GotOff + 0x20, u64{0xa0});
+    put(GotOff + 0x30, u64{0xc0});
+    const std::array<u64, 2> relr{GotOff + 0x20, (u64{1} << 2) | 1};
+    put(RelrOff + 0, relr[0]);
+    put(RelrOff + 8, relr[1]);
+
+    put(InitArrOff, u64{0xe0});
+    put(FiniArrOff, u64{0x140});
+
+    const std::array<Elf::Elf64_Dyn, 19> dyns{{
+        {Elf::ElfDtSymtab, {SymOff}},
+        {Elf::ElfDtSyment, {sizeof(Elf::Elf64_Sym)}},
+        {Elf::ElfDtStrtab, {StrOff}},
+        {Elf::ElfDtStrsz, {0x20}},
+        {Elf::ElfDtHash, {HashOff}},
+        {Elf::ElfDtRela, {RelaOff}},
+        {Elf::ElfDtRelasz, {sizeof(relas)}},
+        {Elf::ElfDtRelaent, {sizeof(Elf::Elf64_Rela)}},
+        {Elf::ElfDtJmpRel, {JmpRelOff}},
+        {Elf::ElfDtPltRelSz, {sizeof(jmprel)}},
+        {Elf::ElfDtPltRel, {Elf::ElfDtRela}},
+        {Elf::ElfDtRelr, {RelrOff}},
+        {Elf::ElfDtRelrsz, {sizeof(relr)}},
+        {Elf::ElfDtRelrent, {sizeof(u64)}},
+        {Elf::ElfDtInitArray, {InitArrOff}},
+        {Elf::ElfDtInitArraySz, {sizeof(u64)}},
+        {Elf::ElfDtFiniArray, {FiniArrOff}},
+        {Elf::ElfDtFiniArraySz, {sizeof(u64)}},
+        {Elf::ElfDtNull, {0}},
+    }};
+    for (std::size_t i = 0; i < dyns.size(); ++i) {
+        put(DynOff + i * sizeof(Elf::Elf64_Dyn), dyns[i]);
+    }
+
+    const u64 cie_off = EhFrameOff;
+    put(cie_off + 0, u32{16});
+    put(cie_off + 4, u32{0});
+    image[cie_off + 8] = 1;
+    image[cie_off + 9] = 'z';
+    image[cie_off + 10] = 'R';
+    image[cie_off + 11] = 0;
+    image[cie_off + 12] = 4;
+    image[cie_off + 13] = 0x78;
+    image[cie_off + 14] = 30;
+    image[cie_off + 15] = 1;
+    image[cie_off + 16] = 0x1b;
+
+    const u64 fde_off = EhFrameOff + 20;
+    put(fde_off + 0, u32{12});
+    put(fde_off + 4, static_cast<u32>((fde_off + 4) - cie_off));
+    put(fde_off + 8, static_cast<s32>(0x140 - (fde_off + 8)));
+    put(fde_off + 12, u32{8});
+
+    image[EhFrameHdrOff + 0] = 1;
+    image[EhFrameHdrOff + 1] = 0x1b;
+    image[EhFrameHdrOff + 2] = 0x03;
+    image[EhFrameHdrOff + 3] = 0x3b;
+    put(EhFrameHdrOff + 4, static_cast<s32>(cie_off - (EhFrameHdrOff + 4)));
+    put(EhFrameHdrOff + 8, u32{1});
+    put(EhFrameHdrOff + 12, static_cast<s32>(0x140 - EhFrameHdrOff));
+    put(EhFrameHdrOff + 16, static_cast<s32>(fde_off - EhFrameHdrOff));
+
+    const auto meta = Core::ExtractScarletNxModuleMetadata(image, TextOff, TextSize);
+    REQUIRE(meta.has_mod0);
+    CHECK(meta.functions == std::vector<u64>{0x40, 0xe0, 0x140});
+    CHECK(meta.relptrs == std::vector<u64>{0x60, 0x80, 0xa0, 0xc0});
+    REQUIRE(meta.fdes.size() == 1);
+    CHECK(meta.fdes[0].start == 0x140);
+    CHECK(meta.fdes[0].size == 8);
+
+    std::vector<snx_fde_range> fdes;
+    fdes.reserve(meta.fdes.size());
+    for (const auto& fde : meta.fdes) {
+        fdes.push_back({fde.start, fde.size});
+    }
+    snx_code_image desc{};
+    desc.base = Base;
+    desc.image = image.data();
+    desc.image_size = image.size();
+    desc.text_off = TextOff;
+    desc.text_size = TextSize;
+    desc.functions = meta.functions.data();
+    desc.function_count = meta.functions.size();
+    desc.relptrs = meta.relptrs.data();
+    desc.relptr_count = meta.relptrs.size();
+    desc.fdes = fdes.data();
+    desc.fde_count = fdes.size();
+    desc.flags = SNX_CODE_IMAGE_NO_JIT;
+
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_images(compiler.get(), &desc, 1, nullptr, 0), &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+
+    for (const u64 offset : {u64{0x00}, u64{0x20}, u64{0x40}, u64{0x60}, u64{0x80}, u64{0xa0},
+                             u64{0xc0}, u64{0xe0}, u64{0x140}}) {
+        CAPTURE(offset);
+        CHECK(snx_recompiled_function(module.get(), Base + offset) != nullptr);
+    }
+
+    const auto gnu_hash_only = [&] {
+        std::vector<u8> gnu_img(0x1000, 0);
+        const auto put_g = [&](u64 off, const auto& value) {
+            std::memcpy(gnu_img.data() + off, &value, sizeof(value));
+        };
+        put_g(4, u32{0x100});
+        put_g(0x100, u32{0x30444F4D});
+        put_g(0x104, s32{0x300});
+        put_g(0x110, s32{0});
+        put_g(0x114, s32{0});
+
+        const std::array<Elf::Elf64_Sym, 3> gsyms{{
+            {0, 0, 0, 0, 0, 0},
+            {1, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeFunc), 0, 1, 0x20, 8},
+            {2, Elf::ElfStInfo(Elf::ElfBindGlobal, Elf::ElfTypeFunc), 0, 1, 0x40, 8},
+        }};
+        for (std::size_t i = 0; i < gsyms.size(); ++i) {
+            put_g(0x500 + i * sizeof(Elf::Elf64_Sym), gsyms[i]);
+        }
+        put_g(0x600 + 0, u32{2});
+        put_g(0x600 + 4, u32{1});
+        put_g(0x600 + 8, u32{1});
+        put_g(0x600 + 12, u32{0});
+        put_g(0x600 + 16, u64{0});
+        put_g(0x600 + 24, u32{1});
+        put_g(0x600 + 28, u32{0});
+        put_g(0x600 + 32, u32{0});
+        put_g(0x600 + 36, u32{1});
+
+        const std::array<Elf::Elf64_Dyn, 4> gdyns{{
+            {Elf::ElfDtSymtab, {0x500}},
+            {Elf::ElfDtSyment, {sizeof(Elf::Elf64_Sym)}},
+            {static_cast<Elf::Elf64_Sxword>(0x6ffffef5), {0x600}},
+            {Elf::ElfDtNull, {0}},
+        }};
+        for (std::size_t i = 0; i < gdyns.size(); ++i) {
+            put_g(0x400 + i * sizeof(Elf::Elf64_Dyn), gdyns[i]);
+        }
+        return Core::ExtractScarletNxModuleMetadata(gnu_img, 0, 0x100);
+    }();
+    REQUIRE(gnu_hash_only.has_mod0);
+    CHECK(gnu_hash_only.functions == std::vector<u64>{0x20, 0x40});
+
+    const std::array<u8, 16> garbage{};
+    const auto empty_meta = Core::ExtractScarletNxModuleMetadata(garbage, 0, garbage.size());
+    CHECK_FALSE(empty_meta.has_mod0);
+    CHECK(empty_meta.functions.empty());
+    CHECK(empty_meta.relptrs.empty());
+    CHECK(empty_meta.fdes.empty());
+}
+
+TEST_CASE("ScarletNX AOT compiles separate units on multiple workers", "[scarletnx][aot]") {
+    constexpr u64 Entry = 0x10000;
+    constexpr std::size_t FunctionCount = 10000;
+    std::vector<u32> code(FunctionCount * 2);
+    std::vector<u64> hints(FunctionCount);
+    for (std::size_t i = 0; i < FunctionCount; ++i) {
+        code[2 * i] = 0xd2800540;
+        code[2 * i + 1] = 0xd65f03c0;
+        hints[i] = Entry + i * 8;
+    }
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    std::unordered_set<std::thread::id> workers;
+    snx_recompiler_set_jobs(compiler.get(), 2);
+    snx_recompiler_set_progress(
+        compiler.get(),
+        +[](void* user, unsigned long long done, unsigned long long, unsigned long long,
+            unsigned long long) {
+            if (done) {
+                static_cast<std::unordered_set<std::thread::id>*>(user)->insert(
+                    std::this_thread::get_id());
+            }
+        },
+        &workers);
+    const snx_code_range range{Entry, code.data(), code.size() * sizeof(u32)};
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_ranges(compiler.get(), &range, 1, hints.data(), hints.size()),
+        &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+    CHECK(snx_recompiled_functions(module.get()) == FunctionCount);
+    CHECK(workers.size() == 2);
+}
+
 TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "[scarletnx]") {
     constexpr u64 Entry = 0x10000;
     constexpr u64 Stop = Entry + 0x1000;
@@ -333,6 +798,9 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
         cpu.rt = &runtime;
         cpu.thread = &call;
         cpu.cntfrq = Common::WallClock::Switch2CNTFRQ;
+        cpu.fastmem_mask = SNX_FASTMEM_MASK;
+        cpu.fastmem_limit = SNX_FASTMEM_LIMIT;
+        cpu.fastmem_zero = 0;
         cpu.x[0] = address;
         cpu.x[3] = 3;
         cpu.x[5] = 8;
@@ -369,7 +837,7 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
     CHECK(snx_recompiled_function(module.get(), Entry) == nullptr);
 }
 
-TEST_CASE("ScarletNX matches Dynarmic's PAuth hints and authenticated returns", "[scarletnx][pauth]") {
+TEST_CASE("ScarletNX matches PAuth hints and authenticated returns", "[scarletnx][pauth]") {
     constexpr u64 Entry = 0x10000;
     constexpr u64 Return = Entry + 0x200;
     constexpr u32 UndefinedWord = 0x00001234;
@@ -525,7 +993,7 @@ TEST_CASE("ScarletNX keeps valid register PAuth operations as identities", "[sca
     expect_undefined(SNX_RECOMPILER_A64_MAX, 0xdac143de);
 }
 
-TEST_CASE("ScarletNX PACGA matches the Dynarmic identity model", "[scarletnx][pauth]") {
+TEST_CASE("ScarletNX PACGA matches the identity model", "[scarletnx][pauth]") {
     constexpr u64 Entry = 0x10000;
     constexpr u64 Return = Entry + 0x200;
     constexpr u64 Pointer = 0xfedcba9876543210;
@@ -603,6 +1071,96 @@ TEST_CASE("ScarletNX PACGA matches the Dynarmic identity model", "[scarletnx][pa
     expect_undefined(SNX_RECOMPILER_A64_MAX, 0x9ad13662);
 }
 
+TEST_CASE("ScarletNX decodes x86-64 cached stores", "[scarletnx][fastmem]") {
+    using Core::ScarletNxX64::DecodeStore;
+    using Core::ScarletNxX64::Store;
+    constexpr u64 Arena = 0x100000000ULL;
+    std::array<u64, 16> regs{};
+    regs[4] = Arena + 0x1000;
+    regs[12] = Arena + 0x1000;
+    regs[1] = 0x20;
+    Store store;
+    const auto decode = [&](std::initializer_list<u8> bytes, u64 fault) {
+        std::array<u8, 16> buffer{};
+        std::copy(bytes.begin(), bytes.end(), buffer.begin());
+        return DecodeStore(buffer.data(), regs, Arena, fault, 4096, store);
+    };
+
+    REQUIRE(decode({0x4d, 0x89, 0x04, 0x0c}, 0x1020));
+    CHECK(store.address == 0x1020);
+    CHECK(store.size == 8);
+    CHECK(store.length == 4);
+    CHECK(store.source == Store::Source::Register);
+    CHECK(store.index == 8);
+
+    REQUIRE(decode({0xf3, 0x41, 0x0f, 0x7f, 0x44, 0x0c, 0xf0}, 0x1010));
+    CHECK(store.size == 16);
+    CHECK(store.length == 7);
+    CHECK(store.source == Store::Source::Xmm);
+    CHECK(store.index == 0);
+
+    REQUIRE(decode({0x66, 0x0f, 0xd6, 0x04, 0x0c}, 0x1020));
+    CHECK(store.size == 8);
+    CHECK(store.length == 5);
+    CHECK(store.source == Store::Source::Xmm);
+
+    REQUIRE(decode({0x0f, 0x29, 0x04, 0x0c}, 0x1020));
+    CHECK(store.size == 16);
+    CHECK(store.source == Store::Source::Xmm);
+    CHECK(store.index == 0);
+
+    REQUIRE(decode({0x0f, 0x2b, 0x0c, 0x0c}, 0x1020));
+    CHECK(store.size == 16);
+    CHECK(store.source == Store::Source::Xmm);
+    CHECK(store.index == 1);
+
+    REQUIRE(decode({0x0f, 0x13, 0x44, 0x0c, 0xf0}, 0x1010));
+    CHECK(store.size == 8);
+    CHECK(store.length == 5);
+    CHECK(store.source_offset == 0);
+
+    REQUIRE(decode({0x0f, 0x17, 0x44, 0x0c, 0xf0}, 0x1010));
+    CHECK(store.size == 8);
+    CHECK(store.source_offset == 8);
+
+    REQUIRE(decode({0x66, 0x0f, 0xe7, 0x44, 0x0c, 0xf0}, 0x1010));
+    CHECK(store.size == 16);
+    CHECK(store.length == 6);
+
+    REQUIRE(decode({0x48, 0x0f, 0xc3, 0x04, 0x0c}, 0x1020));
+    CHECK(store.size == 8);
+    CHECK(store.length == 5);
+    CHECK(store.source == Store::Source::Register);
+    CHECK(store.index == 0);
+
+    REQUIRE(decode({0x48, 0xc7, 0x04, 0x0c, 0x78, 0x56, 0x34, 0x12}, 0x1020));
+    CHECK(store.size == 8);
+    CHECK(store.length == 8);
+    CHECK(store.source == Store::Source::Immediate);
+    CHECK(store.immediate == std::array<u8, 8>{0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0});
+
+    REQUIRE(decode({0x48, 0xc7, 0x04, 0x0c, 0xff, 0xff, 0xff, 0xff}, 0x1020));
+    CHECK(store.immediate == std::array<u8, 8>{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff});
+
+    REQUIRE(decode({0x66, 0xc7, 0x04, 0x0c, 0x34, 0x12}, 0x1020));
+    CHECK(store.size == 2);
+    CHECK(store.length == 6);
+    CHECK(store.immediate[0] == 0x34);
+    CHECK(store.immediate[1] == 0x12);
+
+    REQUIRE(decode({0xc6, 0x04, 0x0c, 0x7f}, 0x1020));
+    CHECK(store.size == 1);
+    CHECK(store.length == 4);
+    CHECK(store.immediate[0] == 0x7f);
+
+    CHECK_FALSE(decode({0x48, 0x89, 0x05, 0, 0, 0, 0}, 0x1020));
+    CHECK_FALSE(decode({0x4d, 0x89, 0x04, 0x0c}, 0x1024));
+    CHECK_FALSE(decode({0x88, 0x20}, 0x1000));
+    CHECK_FALSE(decode({0xc7, 0x0c, 0x0c, 0, 0, 0, 0}, 0x1020));
+    regs[4] = Arena + 0xff8;
+    CHECK_FALSE(decode({0x0f, 0x29, 0x04, 0x0c}, 0xff8));
+}
+
 TEST_CASE("ScarletNX classifies host faults before selecting a retry", "[scarletnx][fastmem]") {
     using Access = Core::ScarletNxAccess;
     CHECK(Core::X86PageAccess(0x5) == Access::Read);
@@ -669,6 +1227,107 @@ TEST_CASE("ScarletNX only retries data protection faults on cached backing", "[s
     fault.access = Core::ScarletNxAccess::Unknown;
     CHECK(fault.SelectAction({}) == ScarletNxFaultAction::NotDataProtectionFault);
 }
+
+#if defined(__linux__) && defined(ARCHITECTURE_x86_64)
+TEST_CASE("Fastmem fault classification waits for a protection transition",
+          "[scarletnx][fastmem][page_tracker]") {
+    using namespace std::chrono_literals;
+    constexpr u64 Address = 0x40000000;
+    constexpr size_t Page = Core::Memory::YUZU_PAGESIZE;
+    ScopedSystemTestContext environment;
+    Core::System system;
+    system.Initialize();
+    auto& kernel = system.Kernel();
+    Kernel::KThread bootstrap{kernel};
+    REQUIRE(Kernel::KThread::InitializeDummyThread(system, &bootstrap, nullptr).IsSuccess());
+    kernel.SetCurrentEmuThread(&bootstrap);
+    kernel.Initialize();
+    SCOPE_EXIT {
+        system.CoreTiming().ClearPendingEvents();
+        kernel.Shutdown();
+        kernel.SetCurrentEmuThread(nullptr);
+        kernel.UnregisterKernelObject(&bootstrap);
+    };
+    Kernel::KProcess process{kernel};
+    Kernel::KAutoObject::Create(&process);
+    SCOPE_EXIT { kernel.UnregisterKernelObject(&process); };
+    auto& process_table = process.GetPageTable();
+    auto& memory = process.GetMemory();
+    REQUIRE(process_table.Initialize(Kernel::Svc::CreateProcessFlag::AddressSpace64Bit, false,
+                                     false, false, Kernel::KMemoryManager::Pool::Application,
+                                     0x8000000, 0x1000, &kernel.GetSystemSystemResource(),
+                                     kernel.GetSystemResourceLimit(), memory, 0).IsSuccess());
+    SCOPE_EXIT { process_table.Finalize(); };
+    Kernel::Svc::CreateProcessParameter parameters{};
+    parameters.flags = Kernel::Svc::CreateProcessFlag::AddressSpace64Bit;
+    REQUIRE(process.Initialize(kernel, parameters, kernel.GetSystemResourceLimit(), false).IsSuccess());
+    SCOPE_EXIT { process.GetResourceLimit()->Close(kernel); };
+    memory.SetCurrentPageTable(process);
+    const bool tracker_enabled = GENERATE(false, true);
+    if (tracker_enabled) {
+        memory.EnablePageTracker();
+    }
+    auto& buffer = system.DeviceMemory().buffer;
+    REQUIRE(buffer.VirtualBasePointer());
+    auto& table = process_table.GetImpl();
+    table.fastmem_arena = buffer.VirtualBasePointer();
+    buffer.Map(Address, 0, Page, Common::MemoryPermission::Read | Common::MemoryPermission::Write,
+               false);
+    auto& entry = table.entries.GetAndFault(Address >> Core::Memory::YUZU_PAGEBITS);
+    entry.Store(false, Common::PageType::Memory, 1,
+                reinterpret_cast<uintptr_t>(buffer.BackingBasePointer()) - Address);
+    SCOPE_EXIT {
+        entry.Store(false, Common::PageType::Unmapped, 1, 0);
+        buffer.Unmap(Address, Page, false);
+        table.fastmem_arena = nullptr;
+    };
+    const u64 tracker = tracker_enabled ? memory.PageTracker().Register(Address, Page, false) : 0;
+    REQUIRE((!tracker_enabled || tracker != 0));
+    SCOPE_EXIT {
+        if (tracker) {
+            memory.PageTracker().Unregister(tracker);
+        }
+    };
+
+    ProtectionPause pause{.address = buffer.VirtualBasePointer() + Address};
+    std::thread writer{[&] {
+        protection_pause = &pause;
+        memory.RasterizerMarkRegionCached(Address, Page, true);
+        protection_pause = nullptr;
+    }};
+    const bool paused = pause.entered.try_acquire_for(5s);
+    if (!paused) {
+        pause.proceed.release();
+        writer.join();
+    }
+    REQUIRE(paused);
+    CHECK(entry.Type() == Common::PageType::Memory);
+    std::binary_semaphore started{0}, finished{0};
+    u64 observed{};
+    std::thread reader{[&] {
+        started.release();
+        observed = memory.ReadFastmemPageEntry(table, Address >> Core::Memory::YUZU_PAGEBITS);
+        finished.release();
+    }};
+    started.acquire();
+    const bool returned_while_protecting = finished.try_acquire_for(50ms);
+    pause.proceed.release();
+    writer.join();
+    reader.join();
+    CHECK_FALSE(returned_while_protecting);
+    CHECK(entry.Type() == Common::PageType::RasterizerCachedMemory);
+    const auto raw = std::bit_cast<Common::PageTable::PageEntryData::Data>(observed);
+    CHECK(static_cast<Common::PageType>(raw.type) == Common::PageType::RasterizerCachedMemory);
+    const Core::ScarletNxFault fault{
+        .access = Core::ScarletNxAccess::Write,
+        .exception = 1,
+        .protection_fault = true,
+        .page_type = static_cast<Common::PageType>(raw.type),
+        .backing = Common::PageTable::PageEntryData::ExtractPointer(raw, true),
+    };
+    CHECK(fault.SelectAction({}) == Core::ScarletNxFaultAction::InvalidateCache);
+}
+#endif
 
 TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidation epochs",
           "[scarletnx][dispatch-cache]") {
@@ -794,6 +1453,152 @@ TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidat
     REQUIRE(snx_recompiled_invalidate(third.get(), Entry, sizeof(u32), nullptr, nullptr) == 1);
     CHECK(lookup(Entry).entry == nullptr);
     CHECK(locked == 16);
+}
+
+TEST_CASE("ScarletNX clears only the requested shared dispatch range",
+          "[scarletnx][dispatch-cache]") {
+    Core::ScarletNxSharedDispatch table;
+    constexpr u64 Base = 0x40000;
+    REQUIRE(table.Initialize(Base, Base + 0x40));
+    const auto first = reinterpret_cast<Core::ScarletNxSharedDispatch::GuestFn>(0x1000);
+    const auto second = reinterpret_cast<Core::ScarletNxSharedDispatch::GuestFn>(0x2000);
+    table.Publish(Base, first);
+    table.Publish(Base + 0x10, second);
+    table.ClearRange(Base + 1, Base + 2);
+    RtAPI rt{};
+    snx_runtime_defaults(&rt);
+    rt.miss = +[](CPU* cpu, u64) {
+        cpu->pc = cpu->x[30];
+    };
+    CPU cpu{};
+    cpu.rt = &rt;
+    table.Bind(cpu);
+    CHECK(snx_lookup(&cpu, Base) == rt.miss);
+    CHECK(snx_lookup(&cpu, Base + 0x10) == second);
+    table.Publish(Base, first);
+    table.ClearRange(Base + 0x10, Base + 0x14);
+    CHECK(snx_lookup(&cpu, Base) == first);
+    CHECK(snx_lookup(&cpu, Base + 0x10) == rt.miss);
+}
+
+TEST_CASE("ScarletNX separate recompilers compile concurrently",
+          "[scarletnx][parallel]") {
+    constexpr size_t CompilerCount = 4;
+    constexpr size_t ModuleCount = 4;
+    constexpr u64 Base = 0x20000;
+    constexpr u64 Return = Base + 0x10000;
+    std::atomic<bool> passed{true};
+    std::vector<std::thread> workers;
+    workers.reserve(CompilerCount);
+    for (size_t compiler_index = 0; compiler_index < CompilerCount; ++compiler_index) {
+        workers.emplace_back([&, compiler_index] {
+            std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+                snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+            if (!compiler) {
+                passed.store(false);
+                return;
+            }
+            snx_recompiler_set_jobs(compiler.get(), 1);
+            snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+            snx_recompiler_set_local_links(compiler.get(), 1);
+            RtAPI runtime{};
+            snx_runtime_defaults(&runtime);
+            runtime.svc = +[](CPU*, u32) {};
+            runtime.undef = +[](CPU* cpu, u64, u32) {
+                cpu->x[0] = 0;
+            };
+            runtime.brk = runtime.undef;
+            for (size_t module_index = 0; module_index < ModuleCount; ++module_index) {
+                const u32 value = static_cast<u32>(compiler_index * ModuleCount + module_index + 1);
+                const u64 entry = Base + value * 0x20;
+                const std::array<u32, 2> code{0xd2800000 | (value << 5), 0xd65f03c0};
+                const snx_code_range range{entry, code.data(), sizeof(code)};
+                std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+                    snx_recompile_from(compiler.get(), &range, 1, &entry, 1, code.size(), nullptr,
+                                       nullptr),
+                    &snx_recompiled_free};
+                if (!module) {
+                    passed.store(false);
+                    return;
+                }
+                CPU cpu{};
+                cpu.rt = &runtime;
+                cpu.x[30] = Return;
+                if (snx_recompiled_bind(module.get(), &cpu) != 0) {
+                    passed.store(false);
+                    return;
+                }
+                snx_recompiled_call(module.get(), &cpu, entry);
+                if (cpu.x[0] != value || cpu.pc != Return) {
+                    passed.store(false);
+                    return;
+                }
+            }
+        });
+    }
+    for (auto& worker : workers) {
+        worker.join();
+    }
+    CHECK(passed.load());
+}
+
+TEST_CASE("ScarletNX partial invalidation keeps unaffected dispatch entries",
+          "[scarletnx][dispatch-cache]") {
+    constexpr u64 Entry = 0x10000;
+    constexpr u64 Other = Entry + 0x40;
+    constexpr u64 Return = Entry + 0x1000;
+    std::array<u32, 2 + 16 + 2> code{};
+    code[0] = 0xd2800020;
+    code[1] = 0xd65f03c0;
+    code[18] = 0xd2800040;
+    code[19] = 0xd65f03c0;
+    const snx_code_range range{Entry, code.data(), code.size() * sizeof(u32)};
+    const std::array<u64, 2> hints{Entry, Other};
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    snx_recompiler_set_optimization(compiler.get(), '0');
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_from(compiler.get(), &range, 1, hints.data(), hints.size(), code.size(),
+                           nullptr, nullptr),
+        &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+    REQUIRE(snx_recompiled_function(module.get(), Entry));
+    REQUIRE(snx_recompiled_function(module.get(), Other));
+
+    Core::ScarletNxSharedDispatch table;
+    REQUIRE(table.Initialize(Entry, Other + 8));
+    table.PublishModule(module.get());
+    RtAPI runtime{};
+    snx_runtime_defaults(&runtime);
+    runtime.svc = +[](CPU*, u32) {};
+    runtime.undef = +[](CPU* cpu, u64, u32) {
+        cpu->x[0] = 0;
+    };
+    runtime.brk = runtime.undef;
+    CPU cpu{};
+    cpu.rt = &runtime;
+    cpu.x[30] = Return;
+    table.Bind(cpu);
+    CHECK(snx_lookup(&cpu, Entry) == snx_recompiled_function(module.get(), Entry));
+    CHECK(snx_lookup(&cpu, Other) == snx_recompiled_function(module.get(), Other));
+
+    const auto retired = snx_recompiled_invalidate(
+        module.get(), Other, sizeof(u32),
+        [](void* context, u64 start, u64 end) {
+            static_cast<Core::ScarletNxSharedDispatch*>(context)->ClearRange(start, end);
+        },
+        &table);
+    CHECK(retired == 1);
+    table.PublishModule(module.get());
+    CHECK(snx_lookup(&cpu, Entry) == snx_recompiled_function(module.get(), Entry));
+    CHECK(snx_lookup(&cpu, Other) == runtime.miss);
+    snx_lookup(&cpu, Entry)(&cpu, Entry);
+    CHECK(cpu.x[0] == 1);
+    CHECK(cpu.pc == Return);
 }
 
 TEST_CASE("ScarletNX shares NVN entries across modules and drops invalidated windows",
@@ -943,13 +1748,6 @@ TEST_CASE("ScarletNX links direct calls within a batch and retires a changed cal
     CHECK(snx_lookup(&cpu, callee) == snx_recompiled_function(other.get(), callee));
 }
 
-TEST_CASE("ScarletNX requires fastmem without reactive flushing", "[scarletnx][cpu-backend]") {
-    using Core::ScarletNxProcess;
-    CHECK(ScarletNxProcess::MemoryModeFallback(false, false) == "requires fastmem");
-    CHECK(ScarletNxProcess::MemoryModeFallback(false, true) == "requires fastmem");
-    CHECK(ScarletNxProcess::MemoryModeFallback(true, true) == "requires Reactive Flushing disabled");
-    CHECK(ScarletNxProcess::MemoryModeFallback(true, false).empty());
-}
 
 TEST_CASE("ScarletNX accepts only bounded decimal JIT budgets", "[scarletnx][jit-budget]") {
     using Core::ParseScarletNxJitBudget;
@@ -1111,6 +1909,15 @@ TEST_CASE("ScarletNX profiles cold compilation and native cache reuse", "[scarle
           counters[SNX_PROFILE_CACHE_READ].ns + counters[SNX_PROFILE_CACHE_IMAGE_LOAD].ns);
     CHECK(counters[SNX_PROFILE_CACHE_IMAGE_LOAD].ns >=
           counters[SNX_PROFILE_IMAGE_WRITE].ns + counters[SNX_PROFILE_DLOPEN].ns);
+
+    REQUIRE(snx_recompiler_set_cache(compiler.get(), nullptr) == 0);
+    counters = {};
+    compile();
+    compile();
+    CHECK(counters[SNX_PROFILE_CACHE_LOOKUP].calls == 0);
+    CHECK(counters[SNX_PROFILE_CACHE_READ].calls == 0);
+    CHECK(counters[SNX_PROFILE_CACHE_WRITE].calls == 0);
+    CHECK(counters[SNX_PROFILE_NATIVE_UNITS].successes == 2);
 
     counters = {};
     snx_recompiler_set_profile(compiler.get(), nullptr, nullptr);

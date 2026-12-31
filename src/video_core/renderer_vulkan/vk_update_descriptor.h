@@ -17,7 +17,7 @@
 #include <variant>
 #include <vector>
 #include "video_core/vulkan_common/vulkan_wrapper.h"
-#include "video_core/nx2_resource_trace.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/vk_frame_dump.h"
 
 namespace Vulkan {

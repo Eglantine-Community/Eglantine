@@ -18,11 +18,9 @@
 #include "common/fs/path_util.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
-#include "core/arm/dynarmic/arm_dynarmic.h"
-#include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
-#include "core/arm/dynarmic/jit_block_journal.h"
+#include "common/switches.h"
+#include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
-#include "core/det_mode.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scoped_resource_reservation.h"
 #include "core/hle/kernel/k_shared_memory.h"
@@ -31,12 +29,11 @@
 #include "core/hle/kernel/k_thread_queue.h"
 #include "core/hle/kernel/k_worker_task_manager.h"
 
-#include "core/arm/dynarmic/arm_dynarmic_32.h"
-#include "core/arm/dynarmic/arm_dynarmic_64.h"
 #ifdef HAS_NCE
 #include "core/arm/nce/arm_nce.h"
 #endif
 #ifdef HAS_SCARLETNX
+#include "core/arm/scarletnx/arm_scarletnx_32.h"
 #include "core/arm/scarletnx/arm_scarletnx_64.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
 #endif
@@ -122,26 +119,10 @@ public:
 };
 
 void GenerateRandom(std::span<u64> out_random) {
-    std::mt19937 rng(Core::Det::RngSeed().value_or(static_cast<u32>(std::time(nullptr))));
+    std::mt19937 rng(Settings::values.rng_seed_enabled ? Settings::values.rng_seed.GetValue()
+                                                       : static_cast<u32>(std::time(nullptr)));
     std::uniform_int_distribution<u64> distribution;
     std::generate(out_random.begin(), out_random.end(), [&] { return distribution(rng); });
-}
-
-bool CompileAheadEnabled() {
-    const char* const value = std::getenv("EDEN_NX2_JIT_AHEAD");
-    return value == nullptr || value[0] != '0';
-}
-
-std::filesystem::path JitJournalPath(u64 program_id, std::span<const u8> build_id) {
-    if (std::ranges::all_of(build_id, [](u8 byte) { return byte == 0; })) {
-        return {};
-    }
-    const char* const own_dir = std::getenv("EDEN_NX2_JIT_JOURNAL_DIR");
-    const auto dir = own_dir != nullptr && *own_dir != '\0'
-                         ? std::filesystem::path{own_dir}
-                         : Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "jit_blocks";
-    return dir / fmt::format("{:016x}.{:02x}.bin", program_id,
-                             fmt::join(build_id.first(16), ""));
 }
 
 }
@@ -187,10 +168,6 @@ void KProcess::Finalize(KernelCore& kernel) {
         m_resource_limit->Close(kernel);
     }
 
-    m_compile_ahead_closed.store(true);
-    while (m_compile_ahead_users.load() != 0) {
-        std::this_thread::yield();
-    }
     for (auto& interface : m_arm_interfaces) {
         interface.reset();
     }
@@ -1192,6 +1169,12 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
     ReprotectSegment(code_set.RODataSegment(), Svc::MemoryPermission::Read);
     ReprotectSegment(code_set.DataSegment(), Svc::MemoryPermission::ReadWrite);
 
+    if (Settings::values.scarletnx_aot.GetValue() && m_arm_interfaces[0]) {
+        const auto& code = code_set.CodeSegment();
+        m_arm_interfaces[0]->PrepareCode(GetInteger(base_addr), code_set.memory,
+                                         GetInteger(code.addr), code.size);
+    }
+
 #ifdef HAS_NCE
     const auto& patch = code_set.PatchSegment();
     const auto& post_patch = code_set.PostPatchSegment();
@@ -1214,18 +1197,6 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
 #endif
 }
 
-bool KProcess::CompileAhead(size_t core_index) {
-    m_compile_ahead_users.fetch_add(1);
-    SCOPE_EXIT {
-        m_compile_ahead_users.fetch_sub(1);
-    };
-    if (m_compile_ahead_closed.load()) {
-        return false;
-    }
-    Core::ArmInterface* const interface = m_arm_interfaces[core_index].get();
-    return interface != nullptr && interface->CompileAhead();
-}
-
 Result KProcess::InitializeInterfaces(KernelCore& kernel) {
     auto exclusive_monitor =
         Core::MakeExclusiveMonitor(this->GetMemory(), Core::Hardware::NUM_CPU_CORES);
@@ -1237,39 +1208,22 @@ Result KProcess::InitializeInterfaces(KernelCore& kernel) {
             interfaces[i] = std::make_unique<Core::ArmNce>(kernel.System(), true, i);
     } else
 #endif
+    {
 #ifdef HAS_SCARLETNX
-    if (Core::ScarletNxProcess::ShouldUse(kernel.System(), *this)) {
+        R_UNLESS(Core::ScarletNxProcess::CanRun(kernel.System(), *this), ResultOutOfResource);
         auto scarletnx = std::make_shared<Core::ScarletNxProcess>(kernel.System(), *this);
         for (auto& interface : interfaces) {
-            interface = std::make_unique<Core::ArmScarletNx64>(scarletnx);
+            if (this->Is64Bit()) {
+                interface = std::make_unique<Core::ArmScarletNx64>(scarletnx);
+            } else {
+                interface = std::make_unique<Core::ArmScarletNx32>(scarletnx);
+            }
         }
         LOG_INFO(Core_ARM, "Using ScarletNX for process {:016X} (native Sail)", m_program_id);
-    } else
+#else
+        LOG_CRITICAL(Core_ARM, "No CPU backend can run process {:016X}", m_program_id);
+        R_THROW(ResultOutOfResource);
 #endif
-    if (this->Is64Bit()) {
-        std::shared_ptr<Core::JitBlockJournal> journal;
-        if (kernel.IsMulticore() && this->IsApplication() && CompileAheadEnabled()) {
-            journal = std::make_shared<Core::JitBlockJournal>(
-                GetInteger(m_code_address), m_code_size,
-                [&system = kernel.System(), program_id = m_program_id] {
-                    return JitJournalPath(program_id, system.GetApplicationProcessBuildID());
-                });
-        }
-        for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
-            auto interface = std::make_unique<Core::ArmDynarmic64>(
-                kernel.System(), kernel.IsMulticore(), this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i, journal);
-            R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
-            interfaces[i] = std::move(interface);
-        }
-    } else {
-        for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
-            auto interface = std::make_unique<Core::ArmDynarmic32>(
-                kernel.System(), kernel.IsMulticore(), this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i);
-            R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
-            interfaces[i] = std::move(interface);
-        }
     }
     m_exclusive_monitor = std::move(exclusive_monitor);
     m_arm_interfaces = std::move(interfaces);

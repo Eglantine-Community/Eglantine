@@ -1,0 +1,256 @@
+diff --git a/src/common/cpu/recompiler/snx_recompiler.h b/src/common/cpu/recompiler/snx_recompiler.h
+--- a/src/common/cpu/recompiler/snx_recompiler.h
++++ b/src/common/cpu/recompiler/snx_recompiler.h
+@@ -194,6 +194,33 @@
+     size_t size;
+ };
+ 
++/* An unwind FDE range in a guest module image: module-relative byte offset and length */
++struct snx_fde_range {
++    uint64_t start;
++    uint64_t size;
++};
++
++/* Skip copying image bytes for the module's internal lazy JIT when the caller handles misses itself */
++#define SNX_CODE_IMAGE_NO_JIT 1u
++
++/* A full guest module image (.text + .rodata + .data) with optional discovery metadata.
++   image holds image_size bytes mapped at guest address base; executable instructions lie in
++   [text_off, text_off + text_size). functions, relptrs and fdes carry module-relative offsets. */
++struct snx_code_image {
++    uint64_t base;
++    const void* image;
++    size_t image_size;
++    uint64_t text_off;
++    size_t text_size;
++    const uint64_t* functions;
++    size_t function_count;
++    const uint64_t* relptrs;
++    size_t relptr_count;
++    const struct snx_fde_range* fdes;
++    size_t fde_count;
++    unsigned flags;
++};
++
+ struct snx_recompiled;
+ 
+ /* Recompiles the A64 code in buffer code (size bytes), as it will be found at guest address address, and loads the
+@@ -207,6 +234,12 @@
+ SNX_RECOMPILER_API struct snx_recompiled* snx_recompile_ranges(struct snx_recompiler* r,
+                                                                const struct snx_code_range* ranges, size_t range_count,
+                                                                const uint64_t* hints, size_t hint_count);
++/* The same for full guest module images with executable metadata (functions, relptrs, FDE ranges) and optional
++   absolute address hints. Providing the full image allows jump-table discovery in read-only data and module-wide
++   call-graph exploration across .text. */
++SNX_RECOMPILER_API struct snx_recompiled* snx_recompile_images(struct snx_recompiler* r,
++                                                               const struct snx_code_image* images, size_t image_count,
++                                                               const uint64_t* hints, size_t hint_count);
+ /* A just-in-time compiler's step: the functions at the hints, then the functions they call, breadth first, until about
+    limit instructions are found; a call target skip(context, address) says is compiled already is left to the dispatch
+    table. Only those functions are compiled, and the module's table covers just them. The ranges are where code may be
+diff --git a/src/common/cpu/recompiler/snx_recompiler.map b/src/common/cpu/recompiler/snx_recompiler.map
+--- a/src/common/cpu/recompiler/snx_recompiler.map
++++ b/src/common/cpu/recompiler/snx_recompiler.map
+@@ -6,6 +6,7 @@
+     snx_recompiler_*;
+     snx_recompile;
+     snx_recompile_ranges;
++    snx_recompile_images;
+     snx_recompile_from;
+     snx_recompile32;
+     snx_recompile32_ranges;
+diff --git a/src/common/cpu/recompiler/library.c b/src/common/cpu/recompiler/library.c
+--- a/src/common/cpu/recompiler/library.c
++++ b/src/common/cpu/recompiler/library.c
+@@ -1346,6 +1346,141 @@
+     return 0;
+ }
+ 
++static int keep_code_images(struct snx_recompiler* r, struct snx_recompiled* m,
++                            const struct snx_code_image* imgs, size_t count) {
++    size_t total = 0;
++    int need_views = 0;
++    for (size_t i = 0; i < count; ++i) {
++        if (!(imgs[i].flags & SNX_CODE_IMAGE_NO_JIT)) need_views = 1;
++    }
++    if (!need_views) return 0;
++    for (size_t i = 0; i < count; ++i) {
++        if (total > SIZE_MAX / 2 - 3 || imgs[i].image_size > SIZE_MAX / 2 - total - 3) {
++            fail(r, "the code images are too large");
++            return -1;
++        }
++        total += imgs[i].image_size + 3;
++    }
++    if (count > (SIZE_MAX / 2 - total) / sizeof(SnxCodeImage)) {
++        fail(r, "the code images are too large");
++        return -1;
++    }
++    if (r->live_code) total = 0;
++    if (init_code_update_lock(m)) {
++        fail(r, "cannot initialize the code update lock");
++        return -1;
++    }
++    atomic_init(&m->code_generation, 0);
++    m->views = (SnxCodeImage*)calloc(1, count * sizeof(SnxCodeImage) + total);
++    if (!m->views) {
++        destroy_code_update_lock(m);
++        fail(r, "out of memory for a copy of the code");
++        return -1;
++    }
++    unsigned char* bytes = (unsigned char*)(m->views + count);
++    size_t at = 0;
++    for (size_t i = 0; i < count; ++i) {
++        if (r->live_code)
++            m->views[i].image = (const unsigned char*)imgs[i].image;
++        else {
++            at += ((size_t)imgs[i].base - at) & 3;
++            memcpy(bytes + at, imgs[i].image, imgs[i].image_size);
++            m->views[i].image = bytes + at;
++            size_t first = (size_t)(4 - (imgs[i].base & 3)) & 3;
++            for (size_t off = first; off + 4 <= imgs[i].image_size; off += 4) {
++                uint32_t word;
++                memcpy(&word, bytes + at + off, sizeof(word));
++                atomic_init((_Atomic uint32_t*)(void*)(bytes + at + off), word);
++            }
++            at += imgs[i].image_size;
++        }
++        m->views[i].image_size = imgs[i].image_size;
++        m->views[i].base = imgs[i].base;
++        m->views[i].text_off = imgs[i].text_off;
++        m->views[i].text_size = imgs[i].text_size;
++        m->views[i].atomic_words = !r->live_code;
++        if (!r->live_code) m->views[i].generation = &m->code_generation;
++    }
++    m->view_count = count;
++    m->live_code = r->live_code;
++    return 0;
++}
++
++static SnxCodeImage* code_images(struct snx_recompiler* r, const struct snx_code_image* imgs, size_t count,
++                                 uint64_t* lo, uint64_t* hi, SnxFde** fde_storage) {
++    size_t total_fdes = 0;
++    *fde_storage = NULL;
++    if (!count || !imgs) {
++        fail(r, "no code images");
++        return NULL;
++    }
++    SnxCodeImage* views = (SnxCodeImage*)calloc(count, sizeof(*views));
++    if (!views) {
++        fail(r, "out of memory");
++        return NULL;
++    }
++    *lo = ~(uint64_t)0;
++    *hi = 0;
++    for (size_t i = 0; i < count; ++i) {
++        if (!imgs[i].image || !imgs[i].image_size || !imgs[i].text_size || (imgs[i].base & 3) ||
++            (imgs[i].text_off & 3) || (imgs[i].text_size & 3) || imgs[i].text_off > imgs[i].image_size ||
++            imgs[i].text_size > imgs[i].image_size - imgs[i].text_off ||
++            imgs[i].base > UINT64_MAX - imgs[i].image_size ||
++            (imgs[i].function_count && !imgs[i].functions) || (imgs[i].relptr_count && !imgs[i].relptrs) ||
++            (imgs[i].fde_count && !imgs[i].fdes) || (imgs[i].flags & ~SNX_CODE_IMAGE_NO_JIT)) {
++            fail(r, "code image %lu: invalid image layout or metadata", (unsigned long)i);
++            free(views);
++            return NULL;
++        }
++        if (imgs[i].fde_count > SIZE_MAX / sizeof(SnxFde) - total_fdes) {
++            fail(r, "too many FDE ranges");
++            free(views);
++            return NULL;
++        }
++        total_fdes += imgs[i].fde_count;
++        uint64_t text_lo = imgs[i].base + imgs[i].text_off;
++        uint64_t text_hi = text_lo + imgs[i].text_size;
++        if (text_lo < *lo) *lo = text_lo;
++        if (text_hi > *hi) *hi = text_hi;
++    }
++    if (*hi - *lo > MAX_CODE_SPAN) {
++        fail(r, "the code ranges span more than 1 GiB of guest addresses");
++        free(views);
++        return NULL;
++    }
++    SnxFde* fdes = total_fdes ? (SnxFde*)calloc(total_fdes, sizeof(*fdes)) : NULL;
++    if (total_fdes && !fdes) {
++        fail(r, "out of memory");
++        free(views);
++        return NULL;
++    }
++    size_t fde_at = 0;
++    for (size_t i = 0; i < count; ++i) {
++        views[i].image = (const unsigned char*)imgs[i].image;
++        views[i].image_size = imgs[i].image_size;
++        views[i].base = imgs[i].base;
++        views[i].text_off = imgs[i].text_off;
++        views[i].text_size = imgs[i].text_size;
++        views[i].functions = imgs[i].functions;
++        views[i].function_count = imgs[i].function_count;
++        views[i].relptrs = imgs[i].relptrs;
++        views[i].relptr_count = imgs[i].relptr_count;
++        if (imgs[i].fde_count) {
++            views[i].fde = fdes + fde_at;
++            for (size_t j = 0; j < imgs[i].fde_count; ++j) {
++                if (imgs[i].fdes[j].start <= imgs[i].image_size) {
++                    fdes[fde_at].start = imgs[i].fdes[j].start;
++                    fdes[fde_at].size = imgs[i].fdes[j].size;
++                    ++fde_at;
++                }
++            }
++            views[i].fde_count = (size_t)((fdes + fde_at) - views[i].fde);
++        }
++    }
++    *fde_storage = fdes;
++    return views;
++}
++
+ static int compare_compiled_function(const void* a, const void* b) {
+     const SnxCompiledFunction* x = (const SnxCompiledFunction*)a;
+     const SnxCompiledFunction* y = (const SnxCompiledFunction*)b;
+@@ -1509,6 +1644,49 @@
+     free(views);
+     report(r, "%lu functions, %lu instructions\n", (unsigned long)codegen.function_count,
+            (unsigned long)codegen.instruction_count);
++    return recompile(r, m, &codegen, 0);
++}
++
++struct snx_recompiled* snx_recompile_images(struct snx_recompiler* r, const struct snx_code_image* imgs,
++                                            size_t image_count, const uint64_t* hints, size_t hint_count) {
++    uint64_t lo, hi;
++    SnxFde* fde_storage = NULL;
++    r->error[0] = 0;
++    SnxCodeImage* views = code_images(r, imgs, image_count, &lo, &hi, &fde_storage);
++    if (!views) return NULL;
++    struct snx_recompiled* m = (struct snx_recompiled*)calloc(1, sizeof(*m));
++    if (!m) {
++        fail(r, "out of memory");
++        free(fde_storage);
++        free(views);
++        return NULL;
++    }
++    m->code_lo = lo;
++    m->code_hi = hi;
++    m->image_fd = -1;
++    m->opt = r->opt;
++    m->features = r->features;
++    if (keep_code_images(r, m, imgs, image_count)) {
++        free(fde_storage);
++        free(views);
++        free(m);
++        return NULL;
++    }
++    SnxCodegen codegen = {0};
++    if (snx_codegen_analyze(&codegen, views, image_count, hints, hint_count, !r->verbose, r->features)) {
++        fail(r, "function discovery failed in 0x%llx-0x%llx", (unsigned long long)lo, (unsigned long long)hi);
++        free(fde_storage);
++        free(views);
++        free(m->views);
++        destroy_code_update_lock(m);
++        free(m);
++        return NULL;
++    }
++    codegen.hook_direct_calls = r->hook_direct_calls;
++    free(fde_storage);
++    free(views);
++    report(r, "%lu functions, %lu instructions\n", (unsigned long)codegen.function_count,
++           (unsigned long)codegen.instruction_count);
+     return recompile(r, m, &codegen, 0);
+ }
+ 

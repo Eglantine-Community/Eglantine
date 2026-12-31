@@ -4,6 +4,7 @@
 #pragma once
 
 #include <memory>
+#include <vector>
 
 #include <QPalette>
 #include <QString>
@@ -22,12 +23,29 @@ class QmlTab : public Tab {
     Q_OBJECT
 
 public:
+    struct SearchItem {
+        QString title;
+        QString group;
+        QString description;
+        QString anchor;
+    };
+
     explicit QmlTab(std::shared_ptr<std::vector<Tab*>> group, QWidget* parent = nullptr);
     ~QmlTab() override;
+
+    [[nodiscard]] const std::vector<SearchItem>& SearchItems() const {
+        return search_items_;
+    }
+    [[nodiscard]] QQuickWidget* QuickView() const {
+        return view_.get();
+    }
 
 protected:
     void Expose(const QString& name, QObject* object);
     void LoadQml(const QUrl& source);
+    void AddSearchItem(QString title, QString group, QString description = {},
+                       QString anchor = {});
+    void ClearSearchItems();
     [[nodiscard]] QQuickWidget* View() const {
         return view_.get();
     }
@@ -44,6 +62,7 @@ private:
 
     SettingsTheme theme_;
     std::unique_ptr<QQuickWidget> view_;
+    std::vector<SearchItem> search_items_;
     QUrl source_;
     bool loaded_{};
 };

@@ -19,12 +19,13 @@
 
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 
+#include "common/core_pinning.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "video_core/gpu_logging/gpu_logging.h"
-#include "video_core/nx2_perf.h"
-#include "video_core/nx2_profile.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/end_renderpass_barriers.h"
 #include "video_core/renderer_vulkan/upload_batch.h"
 #include "video_core/renderer_vulkan/vk_command_pool.h"
@@ -95,7 +96,7 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
 
 bool Scheduler::DeferFlush() {
     static const s64 interval_us = [] {
-        const char* value = std::getenv("EDEN_NX2_FENCE_FLUSH_US");
+        const char* value = Common::Switch::Get("EDEN_NX2_FENCE_FLUSH_US");
         if (value != nullptr) {
             return static_cast<s64>(std::atoll(value));
         }
@@ -422,6 +423,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
     Common::SetCurrentThreadName("VulkanWorker");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
+    Common::PinCurrentThread(Common::PinnedRole::GuestCore);
 
     const auto TryPopQueue{[this](auto& work) -> bool {
         if (work_queue.empty()) {
@@ -482,7 +484,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
 
 void Scheduler::AllocateWorkerCommandBuffer() {
     static const bool reuse_compute_bindings = [] {
-        const char* value = std::getenv("EDEN_VK_COMPUTE_BIND_CACHE");
+        const char* value = Common::Switch::Get("EDEN_VK_COMPUTE_BIND_CACHE");
         return value == nullptr || value[0] != '0';
     }();
     current_cmdbuf = vk::CommandBuffer(command_pool->Commit(), device.GetDispatchLoader(),
@@ -690,7 +692,7 @@ std::unique_ptr<Scheduler::CommandChunk> Scheduler::TakeReserveChunk() {
 namespace {
 bool PassHoldEnabled() {
     static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_MESH_HOIST");
+        const char* value = Common::Switch::Get("EDEN_NX2_MESH_HOIST");
         return value == nullptr || value[0] != '0';
     }();
     return enabled;

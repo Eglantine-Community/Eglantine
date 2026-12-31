@@ -13,7 +13,7 @@
 - `src/core/hle/nvn/sdk_device_info.cpp`, `sdk_dlss_layout.cpp`,
   `sdk_impl_table.cpp` and headers
 - Shared ABI files under `src/video_core/nvn/`: `nvn_types.h`,
-  `nvn_enums.inc`, `nvn_functions.inc`, `nvn_signatures.inc`,
+  `nvn_functions.inc`, `.patch/xspe`,
   `guest_layouts.h`, `state_layouts.h`
 
 ## Behavior and risk
@@ -162,7 +162,7 @@ Vulkan device required.
 Getter/setter pairs are round-trip tested with defaults and distinct values.
 Recording and lifetime handlers check the recorded command, sink call, tag or
 state change; debug-label, no-op and NVX query handlers check the return value
-and that observable state is unchanged. No `[!shouldfail]` tests are recorded
+and that observable state is unchanged. No shouldfail tests are recorded
 for these handlers.
 
 ## Known gaps

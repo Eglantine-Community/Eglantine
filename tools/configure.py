@@ -106,8 +106,6 @@ def default_options(preset: str) -> list[Option]:
                "Build", True),
         Option("ENABLE_LTO", "Link-time optimization", "Enable IPO/LTO for release builds.",
                "Build", False),
-        Option("ENABLE_DEBUG_TOOLS", "Debugging tools",
-               "Build the Maxwell disassembler and SPIR-V translator.", "Build", False),
         Option("YUZU_CRASH_DUMPS", "Crash dumps", "Compile Minidump crash-dump support.",
                "Build", False),
         Option("ENABLE_UPDATE_CHECKER", "Update checker", "Enable the in-app update checker.",
@@ -137,8 +135,6 @@ def default_options(preset: str) -> list[Option]:
                   "Build the experimental ScarletNX AArch64 CPU backend.",
                   "Features", False)] if scarletnx_supported else []),
 
-        Option("ENABLE_OPENGL", "OpenGL backend", "Enable the OpenGL graphics backend.",
-               "Graphics & audio", not macos),
         Option("ENABLE_CUBEB", "cubeb audio", "Enable the cubeb audio backend.",
                "Graphics & audio", True),
         Option("ENABLE_LIBUSB", "libusb input", "Enable the libusb input backend.",

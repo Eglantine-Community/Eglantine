@@ -33,6 +33,30 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
     : QmlTab(nullptr, parent), hid_core{hid_core_} {
     setAccessibleName(tr("Advanced"));
     LoadConfiguration();
+    AddSearchItem(tr("Joy-Con Colors"), tr("Joycon Colors"),
+                  tr("Customize left and right Joy-Con body and button colors"));
+    const QString devices = tr("Emulated Devices");
+    AddSearchItem(tr("Emulated Keyboard"), devices);
+    AddSearchItem(tr("Emulated Mouse"), devices);
+    AddSearchItem(tr("Touchscreen"), devices);
+    AddSearchItem(tr("Debug Controller"), devices);
+    AddSearchItem(tr("Ring Controller"), devices);
+    AddSearchItem(tr("Infrared Camera"), devices);
+    const QString other = tr("Other");
+    AddSearchItem(tr("Emulate Analog with Keyboard Input"), other);
+    AddSearchItem(tr("Enable UDP controllers"), other);
+    AddSearchItem(tr("Controller navigation"), other);
+    AddSearchItem(tr("Enable direct JoyCon driver"), other);
+    AddSearchItem(tr("Enable direct Pro Controller driver"), other);
+    AddSearchItem(tr("Use random Amiibo ID"), other);
+    AddSearchItem(tr("Motion / Touch"), other);
+    const QString switch2 = tr("Switch 2 Controllers");
+    AddSearchItem(tr("Use Joy-Con 2 as a mouse"), switch2);
+    AddSearchItem(tr("Mouse input"), switch2);
+    AddSearchItem(tr("Mouse hand"), switch2);
+    AddSearchItem(tr("Mouse sensitivity"), switch2);
+    AddSearchItem(tr("Switch 2 Controllers"), switch2);
+
     Expose(QStringLiteral("page"), this);
     LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureInputAdvanced.qml")));
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS

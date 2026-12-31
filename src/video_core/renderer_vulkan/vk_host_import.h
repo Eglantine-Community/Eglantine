@@ -24,7 +24,7 @@
 #include "common/logging.h"
 #include "common/polyfill_thread.h"
 #include "common/thread.h"
-#include "video_core/nx2_gpu_side.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/vk_nx2_sync.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"

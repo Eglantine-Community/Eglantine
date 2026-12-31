@@ -32,7 +32,7 @@
 #include "common/thread_worker.h"
 #include "video_core/game_frame_size.h"
 #include "video_core/nvn_draw_probe.h"
-#include "video_core/nx2_debug_control.h"
+#include "video_core/nx2.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/sink.h"

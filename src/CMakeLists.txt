@@ -9,11 +9,6 @@
 
 include_directories(.)
 
-if((ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITECTURE_loongarch64) AND NOT YUZU_STATIC_ROOM)
-    add_subdirectory(dynarmic)
-    add_library(dynarmic::dynarmic ALIAS dynarmic)
-endif()
-
 set_property(DIRECTORY APPEND PROPERTY
     COMPILE_DEFINITIONS $<$<CONFIG:Debug>:_DEBUG> $<$<NOT:$<CONFIG:Debug>>:NDEBUG>)
 
@@ -182,6 +177,7 @@ if(ENABLE_QT)
     add_subdirectory(yuzu)
     if (WIN32 AND ENABLE_UPDATE_CHECKER)
         add_subdirectory(updater)
+        add_dependencies(yuzu eglantine-updater)
     endif()
 endif()
 

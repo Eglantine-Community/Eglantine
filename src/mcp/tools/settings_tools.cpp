@@ -15,15 +15,10 @@
 #include "mcp/context.h"
 #include "mcp/control.h"
 #include "mcp/host.h"
+#include "common/switches.h"
 #include "mcp/timeline.h"
 #include "mcp/tool_registry.h"
 #include "mcp/tools/tool_helpers.h"
-
-#ifdef _WIN32
-#include <stdlib.h>
-#else
-extern char** environ;
-#endif
 
 namespace Mcp {
 
@@ -248,29 +243,19 @@ ToolResult SetDeterminism(ToolContext& ctx, const json& args) {
 
 ToolResult EnvSwitches(ToolContext&, const json& args) {
     const std::string prefix = args.value("prefix", "EDEN_");
-    if (!prefix.starts_with("EDEN_")) {
-        return ToolResult::Error("prefix must start with EDEN_ (only the emulator's own "
-                                 "switches are listed)");
+    if (!prefix.starts_with("EDEN_") && !prefix.starts_with("EGLANTINE_")) {
+        return ToolResult::Error("prefix must start with EDEN_ or EGLANTINE_");
     }
     json vars = json::object();
-#ifdef _WIN32
-    char** env = _environ;
-#else
-    char** env = environ;
-#endif
-    for (; env != nullptr && *env != nullptr; ++env) {
-        const std::string_view entry{*env};
-        if (!entry.starts_with(prefix)) {
-            continue;
+    for (const auto& [name, value] : Common::Switch::Active()) {
+        if (name.starts_with(prefix)) {
+            vars[std::string{name}] = value;
         }
-        const auto eq = entry.find('=');
-        vars[std::string{entry.substr(0, eq)}] =
-            eq == std::string_view::npos ? "" : std::string{entry.substr(eq + 1)};
     }
     return ToolResult::Structured(json{
         {"variables", std::move(vars)},
         {"note", "Most EDEN_NX2_* switches are read once at first use: changing them needs a "
-                 "relaunch with the variable set (the GPU profiler is live: gpu_profile)."}});
+                 "relaunch with --set name=value (the GPU profiler is live: gpu_profile)."}});
 }
 
 }
@@ -335,7 +320,7 @@ void RegisterSettingsTools(ToolRegistry& registry) {
         .description = "Read or change the 16 debug knob bits (Settings::GetDebugKnobAt) that "
                        "experimental code paths can check, to A/B a change live. set / clear take "
                        "bit numbers, value replaces all. Changing needs writes. A set bit inverts "
-                       "the EDEN_NX2_* variable it belongs to (video_core/nx2_knobs.h): 0 "
+                       "the EDEN_NX2_* variable it belongs to (video_core/nx2.h): 0 "
                        "FRONT_BATCH, 1 FRAMES_AHEAD, 2 FENCE_BATCH, 3 INLINE_DEFER, 4 MACRO_COPY, "
                        "5 FLUSH_DRAWS=32, 6 FLUSH_DRAWS=512, 7 BANK_REUPLOAD off, 8 COND_MACRO off (default on), 9 BACK_WAIT (present waits for the back thread), 10 HOST_IMPORT (native 64 KiB banks read guest memory in place), 11 NAN_SAFE_MIN_MAX (on by default: saturate/clamp/FMNMX ignore NaN like the guest GPU; takes effect for pipelines built afterwards, reject_shaders and restore a program to rebuild it), 12 FRESH_BUFFERS (off by default: every bound uniform/storage/vertex/index range the GPU did not write is uploaded again from guest memory; slow, for stale-data bugs). "
                        "Bit 14 skips publishing Mario Kart World's 640x360 NV12 movie frames on "
@@ -369,10 +354,10 @@ void RegisterSettingsTools(ToolRegistry& registry) {
     });
     registry.Add(Tool{
         .name = "env_switches",
-        .title = "Environment switches",
-        .description = "The emulator's EDEN_* environment variables, i.e. which EDEN_NX2_* "
-                       "diagnostics and workarounds are on. prefix narrows the list and must start "
-                       "with EDEN_; other variables are never returned.",
+        .title = "Launch switches",
+        .description = "The launch switches in effect (--set, the switch file and the config "
+                       "file), i.e. which EDEN_NX2_* diagnostics and workarounds are on. prefix "
+                       "narrows the list and must start with EDEN_ or EGLANTINE_.",
         .input_schema = {{"type", "object"},
                          {"properties",
                           {{"prefix", {{"type", "string"}, {"pattern", "^EDEN_"}}}}},
