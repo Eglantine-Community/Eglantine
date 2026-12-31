@@ -1605,7 +1605,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     const CombinedImageReads& reads = pipe.combined_images;
     const bool images_read =
         graphics && pass_open && !rescaling && !diag_bindings && plan.images.empty() &&
-        plan.bindings.empty() && !Debug::Tracing() && (reads.count != 0 || ReadImageSet(layout));
+        plan.bindings.empty() && !Debug::Tracing() &&
+        (reads.count != 0 ||
+         (pipe.has_combined_images && !pipe.has_storage_images && ReadImageSet(layout)));
     const auto texture_at = [&](u32 id) -> const std::shared_ptr<Texture>& {
         return TextureOfId(id);
     };
