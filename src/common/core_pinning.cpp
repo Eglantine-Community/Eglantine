@@ -5,13 +5,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Adapted from https://github.com/zortos293/Lichii/commit/b04bdf269eed410d1fa985d434cee2e12dc17112
+// Adapted from https://github.com/zortos293/Lichii/commit/25f1beb3c9446c4de0f8f2c14dd4c2723cba4aeb
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <cerrno>
 #include <charconv>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include <fmt/ranges.h>
@@ -22,10 +32,8 @@
 #include "common/switches.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
-#include <fstream>
-#include <optional>
-#include <pthread.h>
 #include <sched.h>
+#include <unistd.h>
 #endif
 
 namespace Common {
@@ -136,6 +144,117 @@ GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processo
     return plan;
 }
 
+GpuThreadPinning PlanSplitCcdPinning(std::span<const LogicalProcessor> processors) {
+    std::map<u32, std::map<u32, std::vector<u32>>> ccds;
+    std::map<u32, u32> available;
+    for (const LogicalProcessor& processor : processors) {
+        const LogicalProcessor& first = processors.front();
+        if (processor.efficiency_class != first.efficiency_class || processor.cache_size == 0 ||
+            processor.cache_size != first.cache_size || processor.core >> 16 != first.core >> 16) {
+            return {};
+        }
+        ccds[processor.cache_domain][processor.core].push_back(processor.id);
+        ++available[processor.cache_domain];
+    }
+    if (std::ranges::any_of(processors, [&](const LogicalProcessor& processor) {
+            return available[processor.cache_domain] != processor.cache_processors;
+        })) {
+        return {};
+    }
+    if (ccds.size() != 2 || std::ranges::any_of(ccds, [](const auto& ccd) {
+            return ccd.second.size() != CoresPerSplitCcd;
+        })) {
+        return {};
+    }
+
+    GpuThreadPinning plan;
+    plan.performance_cores = 2 * CoresPerSplitCcd;
+    plan.domain_cores = CoresPerSplitCcd;
+    plan.render_core_dedicated = true;
+    const auto append = [](std::vector<u32>& to, const std::vector<u32>& ids) {
+        to.insert(to.end(), ids.begin(), ids.end());
+    };
+    std::size_t index = 0;
+    for (const auto& [core, ids] : ccds.begin()->second) {
+        append(index == 1   ? plan.front
+               : index == 2 ? plan.back
+               : index == 3 ? plan.render
+                            : plan.gpu_worker,
+               ids);
+        ++index;
+    }
+    for (const auto& [core, ids] : ccds.rbegin()->second) {
+        append(plan.guest, ids);
+        plan.guest_cores.push_back(ids);
+    }
+    return plan;
+}
+
+NvnThreadPinning PlanNvnThreadPinning(std::span<const LogicalProcessor> processors) {
+    if (processors.empty()) {
+        return {};
+    }
+    const u8 fastest =
+        std::ranges::max(processors, {}, &LogicalProcessor::efficiency_class).efficiency_class;
+    std::map<u32, std::map<u32, std::vector<u32>>> domains;
+    for (const LogicalProcessor& processor : processors) {
+        if (processor.efficiency_class == fastest) {
+            domains[processor.cache_domain][processor.core].push_back(processor.id);
+        }
+    }
+    const auto& cores =
+        std::ranges::max_element(domains, {}, [](const auto& domain) {
+            return domain.second.size();
+        })->second;
+    const auto& first = processors.front();
+    const bool full_twelve_thread_cache =
+        processors.size() == 12 && first.cache_size != 0 &&
+        std::ranges::all_of(processors, [&](const auto& cpu) {
+            return cpu.cache_processors == processors.size() &&
+                   cpu.cache_domain == first.cache_domain && cpu.cache_size == first.cache_size &&
+                   cpu.core >> 16 == first.core >> 16;
+        });
+    if (full_twelve_thread_cache && cores.size() == 4 && fastest == 1 &&
+        std::ranges::all_of(cores, [](const auto& core) { return core.second.size() == 2; })) {
+        NvnThreadPinning shared;
+        std::vector<u32> guests;
+        std::vector<u32> slow_cores;
+        for (const auto& cpu : processors) {
+            if (std::ranges::find(shared.replay, cpu.id) != shared.replay.end()) {
+                return {};
+            }
+            shared.replay.push_back(cpu.id);
+            if (cpu.efficiency_class == fastest) {
+                guests.push_back(cpu.id);
+            } else {
+                if (cores.contains(cpu.core) ||
+                    std::ranges::find(slow_cores, cpu.core) != slow_cores.end()) {
+                    return {};
+                }
+                slow_cores.push_back(cpu.core);
+            }
+        }
+        shared.encode = shared.replay;
+        shared.guest.assign(NvnGuestCoreThreads, guests);
+        return shared;
+    }
+    if (full_twelve_thread_cache && cores.size() == 8 &&
+        std::ranges::count_if(cores, [](const auto& core) { return core.second.size() == 2; }) == 4) {
+        return {};
+    }
+    if (cores.size() < NvnGuestCoreThreads + 2) {
+        return {};
+    }
+    NvnThreadPinning plan;
+    auto core = cores.begin();
+    for (std::size_t i = 0; i < NvnGuestCoreThreads; ++i) {
+        plan.guest.push_back((core++)->second);
+    }
+    plan.replay = (core++)->second;
+    plan.encode = core->second;
+    return plan;
+}
+
 std::vector<u32> ParseCpuList(std::string_view list) {
     std::vector<u32> cpus;
     while (!list.empty() && (list.back() == '\n' || list.back() == ' ')) {
@@ -165,6 +284,25 @@ std::vector<u32> ParseCpuList(std::string_view list) {
     return cpus;
 }
 
+std::optional<L3Cache> ReadL3Cache(const std::filesystem::path& cpu_directory) {
+    std::error_code error;
+    for (std::filesystem::directory_iterator cache{cpu_directory / "cache", error}, end;
+         !error && cache != end; cache.increment(error)) {
+        u32 level{};
+        u32 size{};
+        std::string list;
+        if (std::ifstream{cache->path() / "level"} >> level && level == 3 &&
+            std::ifstream{cache->path() / "shared_cpu_list"} >> list) {
+            const std::vector<u32> cpus = ParseCpuList(list);
+            if (!cpus.empty()) {
+                std::ifstream{cache->path() / "size"} >> size;
+                return L3Cache{cpus.front(), size, static_cast<u32>(cpus.size())};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 #if defined(__linux__) && !defined(__ANDROID__)
 namespace {
 
@@ -188,7 +326,7 @@ std::vector<LogicalProcessor> LinuxProcessors() {
     std::vector<LogicalProcessor> processors;
     cpu_set_t allowed;
     CPU_ZERO(&allowed);
-    if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+    if (sched_getaffinity(getpid(), sizeof(allowed), &allowed) != 0) {
         return processors;
     }
     const cpu_set_t atom = ReadCpuList("/sys/devices/cpu_atom/cpus");
@@ -218,12 +356,18 @@ std::vector<LogicalProcessor> LinuxProcessors() {
         } else if (atom_known && core_known && CPU_ISSET(cpu, &core)) {
             efficiency = 1;
         }
-        processors.push_back({static_cast<u32>(cpu), (*package << 16) | *core_id, efficiency, 0});
+        LogicalProcessor processor{static_cast<u32>(cpu), (*package << 16) | *core_id, efficiency};
+        if (const auto cache = ReadL3Cache("/sys/devices/system/cpu/cpu" + std::to_string(cpu))) {
+            processor.cache_domain = cache->domain;
+            processor.cache_size = cache->size;
+            processor.cache_processors = cache->processors;
+        }
+        processors.push_back(processor);
     }
     return processors;
 }
 
-void SetCurrentThreadAffinity(const std::vector<u32>& cpus) {
+cpu_set_t CpuSet(const std::vector<u32>& cpus) {
     cpu_set_t set;
     CPU_ZERO(&set);
     for (const u32 cpu : cpus) {
@@ -231,14 +375,70 @@ void SetCurrentThreadAffinity(const std::vector<u32>& cpus) {
             CPU_SET(static_cast<int>(cpu), &set);
         }
     }
-    if (const int error = pthread_setaffinity_np(pthread_self(), sizeof(set), &set); error != 0) {
-        LOG_WARNING(Common, "pthread_setaffinity_np failed: {}", std::strerror(error));
+    return set;
+}
+
+void SetThreadAffinity(pid_t tid, const std::vector<u32>& cpus) {
+    const cpu_set_t set = CpuSet(cpus);
+    if (sched_setaffinity(tid, sizeof(set), &set) != 0) {
+        LOG_WARNING(Common, "sched_setaffinity failed: {}", std::strerror(errno));
     }
+}
+
+void SetCurrentThreadAffinity(const std::vector<u32>& cpus) {
+    SetThreadAffinity(0, cpus);
+}
+
+const NvnThreadPinning& LinuxNvnPinningPlan() {
+    static const NvnThreadPinning plan = [] {
+        std::vector<LogicalProcessor> processors = LinuxProcessors();
+        std::erase_if(processors, [](const LogicalProcessor& processor) {
+            return processor.cache_processors == 0;
+        });
+        const NvnThreadPinning result = PlanNvnThreadPinning(processors);
+        if (result.guest.empty()) {
+            LOG_INFO(Common, "NVN thread pinning: no placement for this CPU");
+        } else {
+            LOG_INFO(Common, "NVN thread pinning: guest {} replay {} encode {} logical processors",
+                     fmt::join(result.guest, " "), fmt::join(result.replay, ","),
+                     fmt::join(result.encode, ","));
+        }
+        return result;
+    }();
+    return plan;
+}
+
+std::atomic<u32> placed_roles{};
+std::atomic<bool> nvn_threads_pinned{};
+std::atomic<bool> guest_cores_pinned{};
+std::mutex nvn_threads_mutex;
+std::array<pid_t, NvnPinnedThread::Slots> nvn_threads{};
+
+void PlaceNvnThread(pid_t tid, std::size_t slot) {
+    const auto& plan = LinuxNvnPinningPlan();
+    const auto& cpus = slot == NvnPinnedThread::Replay   ? plan.replay
+                       : slot == NvnPinnedThread::Encode ? plan.encode
+                                                         : plan.guest[slot];
+    SetThreadAffinity(tid, cpus);
 }
 
 const GpuThreadPinning& LinuxPinningPlan() {
     static const GpuThreadPinning plan = [] {
-        const GpuThreadPinning result = PlanGpuThreadPinning(LinuxProcessors());
+        std::vector<LogicalProcessor> processors = LinuxProcessors();
+        GpuThreadPinning result = PlanSplitCcdPinning(processors);
+        if (!result.guest_cores.empty()) {
+            LOG_INFO(Common,
+                     "GPU thread pinning: two CCDs of {} cores: front {} back {} render {} GPU "
+                     "workers {} guest {} logical processors",
+                     result.domain_cores, fmt::join(result.front, ","),
+                     fmt::join(result.back, ","), fmt::join(result.render, ","),
+                     fmt::join(result.gpu_worker, ","), fmt::join(result.guest_cores, " "));
+            return result;
+        }
+        for (LogicalProcessor& processor : processors) {
+            processor.cache_domain = 0;
+        }
+        result = PlanGpuThreadPinning(processors);
         if (result.front.empty() || result.back.empty()) {
             LOG_INFO(Common, "GPU thread pinning: no placement for this CPU");
         } else {
@@ -250,6 +450,56 @@ const GpuThreadPinning& LinuxPinningPlan() {
         return result;
     }();
     return plan;
+}
+
+const std::vector<u32>& RoleProcessors(PinnedRole role) {
+    const GpuThreadPinning& plan = LinuxPinningPlan();
+    return role == PinnedRole::GpuFront                                ? plan.front
+           : role == PinnedRole::GpuBack                               ? plan.back
+           : role == PinnedRole::GpuRender                             ? plan.render
+           : role == PinnedRole::GpuWorker && !plan.gpu_worker.empty() ? plan.gpu_worker
+                                                                       : plan.guest;
+}
+
+bool IsSingleThreadPin(const cpu_set_t& set) {
+    const auto matches = [&](const std::vector<u32>& cpus) {
+        const cpu_set_t pin = CpuSet(cpus);
+        return CPU_EQUAL(&pin, &set);
+    };
+    if (guest_cores_pinned && std::ranges::any_of(LinuxPinningPlan().guest_cores, matches)) {
+        return true;
+    }
+    if (!nvn_threads_pinned) {
+        return false;
+    }
+    const NvnThreadPinning& plan = LinuxNvnPinningPlan();
+    return std::ranges::any_of(plan.guest, matches) || matches(plan.replay) || matches(plan.encode);
+}
+
+void ReleaseGpuThreadPlacement() {
+    cpu_set_t process;
+    if (sched_getaffinity(getpid(), sizeof(process), &process) != 0) {
+        return;
+    }
+    std::vector<cpu_set_t> placed;
+    for (const PinnedRole role : {PinnedRole::GpuFront, PinnedRole::GpuBack, PinnedRole::GpuRender,
+                                  PinnedRole::GpuWorker, PinnedRole::GuestCore}) {
+        if ((placed_roles & (1U << static_cast<u32>(role))) != 0) {
+            placed.push_back(CpuSet(RoleProcessors(role)));
+        }
+    }
+    std::error_code error;
+    for (std::filesystem::directory_iterator task{"/proc/self/task", error}, end;
+         !error && task != end; task.increment(error)) {
+        const pid_t tid = std::atoi(task->path().filename().c_str());
+        cpu_set_t current;
+        if (sched_getaffinity(tid, sizeof(current), &current) == 0 &&
+            std::ranges::any_of(placed, [&](const cpu_set_t& set) {
+                return CPU_EQUAL(&set, &current);
+            })) {
+            sched_setaffinity(tid, sizeof(process), &process);
+        }
+    }
 }
 
 }
@@ -265,21 +515,85 @@ bool GpuThreadPinningEnabled() {
     return enabled;
 }
 
-void PinCurrentThread(PinnedRole role) {
+void PinCurrentThread(PinnedRole role, std::optional<std::size_t> guest_core) {
     if (!GpuThreadPinningEnabled()) {
         return;
     }
 #if defined(__linux__) && !defined(__ANDROID__)
-    const GpuThreadPinning& plan = LinuxPinningPlan();
-    const std::vector<u32>& cpus = role == PinnedRole::GpuFront    ? plan.front
-                                   : role == PinnedRole::GpuBack   ? plan.back
-                                   : role == PinnedRole::GpuRender ? plan.render
-                                                                   : plan.guest;
+    if (nvn_threads_pinned) {
+        ClearInheritedPin();
+        return;
+    }
+    const std::vector<std::vector<u32>>& guest_cores = LinuxPinningPlan().guest_cores;
+    if (role == PinnedRole::GuestCore && guest_core && *guest_core < guest_cores.size()) {
+        guest_cores_pinned = true;
+        SetCurrentThreadAffinity(guest_cores[*guest_core]);
+        return;
+    }
+    const std::vector<u32>& cpus = RoleProcessors(role);
     if (!cpus.empty()) {
+        placed_roles |= 1U << static_cast<u32>(role);
         SetCurrentThreadAffinity(cpus);
     }
 #else
     (void)role;
+    (void)guest_core;
+#endif
+}
+
+NvnPinnedThread::NvnPinnedThread(std::size_t slot_) : slot{slot_} {
+#if defined(__linux__) && !defined(__ANDROID__)
+    std::scoped_lock lock{nvn_threads_mutex};
+    if (slot < nvn_threads.size()) {
+        nvn_threads[slot] = gettid();
+        if (nvn_threads_pinned) {
+            PlaceNvnThread(nvn_threads[slot], slot);
+        }
+    }
+#endif
+}
+
+NvnPinnedThread::~NvnPinnedThread() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    std::scoped_lock lock{nvn_threads_mutex};
+    if (slot < nvn_threads.size() && nvn_threads[slot] == gettid()) {
+        nvn_threads[slot] = 0;
+        if (slot == Replay) {
+            nvn_threads_pinned = false;
+        }
+    }
+#endif
+}
+
+void ClearInheritedPin() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (!nvn_threads_pinned && !guest_cores_pinned) {
+        return;
+    }
+    std::scoped_lock lock{nvn_threads_mutex};
+    cpu_set_t current;
+    cpu_set_t process;
+    if (std::ranges::find(nvn_threads, gettid()) == nvn_threads.end() &&
+        sched_getaffinity(0, sizeof(current), &current) == 0 && IsSingleThreadPin(current) &&
+        sched_getaffinity(getpid(), sizeof(process), &process) == 0) {
+        sched_setaffinity(0, sizeof(process), &process);
+    }
+#endif
+}
+
+void PinNvnThreads() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (LinuxNvnPinningPlan().guest.empty()) {
+        return;
+    }
+    std::scoped_lock lock{nvn_threads_mutex};
+    nvn_threads_pinned = true;
+    ReleaseGpuThreadPlacement();
+    for (std::size_t slot = 0; slot < nvn_threads.size(); ++slot) {
+        if (nvn_threads[slot] != 0) {
+            PlaceNvnThread(nvn_threads[slot], slot);
+        }
+    }
 #endif
 }
 

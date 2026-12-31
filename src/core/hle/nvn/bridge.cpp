@@ -15,7 +15,9 @@
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/settings.h"
 #include "common/switches.h"
+#include "common/thread.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
@@ -809,6 +811,14 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
             std::memcpy(region.data() + Thunk::SlotOffset(index), guest_code.data(),
                         guest_code.size_bytes());
         }
+        if (direct_calls && !Core::SaveState::Enabled() &&
+            Settings::values.cpu_backend.GetValue() == Settings::CpuBackend::ScarletNx) {
+            for (u32 index = AllocatedSlots(); index < Thunk::ReturnSlot; ++index) {
+                const auto code = Thunk::DirectSlotWords(index);
+                slots[index].code = code;
+                std::memcpy(region.data() + Thunk::SlotOffset(index), code.data(), sizeof(code));
+            }
+        }
     }
     const size_t rewritten = RewriteSymbolValues(sdk.image, rewrites);
     const bool has_entry = rewrites.contains(BootstrapName) || rewrites.contains(ProcAddressName);
@@ -1440,6 +1450,7 @@ bool Bridge::WriteReports(u64 frames, bool final_report) {
 }
 
 void Bridge::ReporterLoop(std::stop_token token) {
+    Common::SetCurrentThreadName("NvnReporter");
     const auto interval = std::chrono::seconds{std::max(1u, config.report_interval_seconds)};
     while (!token.stop_requested()) {
         {

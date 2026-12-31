@@ -108,8 +108,23 @@ bool TryCompleteCachedStore(ScarletNxFaultScope& scope, ucontext_t& context, u64
     };
     ScarletNxX64::Store store;
     if (!ScarletNxX64::DecodeStore(code, regs, reinterpret_cast<uintptr_t>(scope.arena), fault_address,
-                                   Memory::YUZU_PAGESIZE, store)) {
+                                   Memory::YUZU_PAGESIZE, store, true)) {
         return false;
+    }
+    if (store.size > Memory::YUZU_PAGESIZE - (store.address & Memory::YUZU_PAGEMASK)) {
+        if (store.address >= scope.arena_size || store.size > scope.arena_size - store.address ||
+            !scope.memory->IsValidVirtualAddressRange(store.address, store.size)) {
+            return false;
+        }
+        const auto first = store.address >> Memory::YUZU_PAGEBITS;
+        const auto& fault_page = scope.page_table->entries[fault_address >> Memory::YUZU_PAGEBITS];
+        const auto& other_page = scope.page_table->entries[first + (store.address == fault_address)];
+        if (fault_page.Type() != Common::PageType::RasterizerCachedMemory ||
+            !Common::PageTable::PageEntryData::CanFastSpan(fault_page.Block(), other_page.Block()) ||
+            (other_page.Type() != Common::PageType::Memory &&
+             other_page.Type() != Common::PageType::RasterizerCachedMemory)) {
+            return false;
+        }
     }
     const void* data{};
     if (store.source == ScarletNxX64::Store::Source::Register) {
@@ -309,7 +324,8 @@ void FaultHandler(int sig, siginfo_t* info, void* raw_context) {
     ScarletNxFaultScope* const scope = g_fault_scope;
     const auto address = reinterpret_cast<uintptr_t>(info->si_addr);
     const auto guest_address = scope ? address - reinterpret_cast<uintptr_t>(scope->arena) : 0;
-    if (!scope || info->si_code <= 0 || guest_address >= scope->arena_size) {
+    if (!scope || info->si_code <= 0 ||
+        guest_address >= (std::max)(scope->arena_size, scope->guarded_size)) {
         ChainSignal(sig, info, raw_context);
         return;
     }
@@ -632,6 +648,13 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
 {
     InstallScarletNxFaultHandler();
 
+    const char* guard = Common::Switch::Get("EDEN_SCARLETNX_FASTMEM_GUARD");
+    if (process.Is64Bit() && (!guard || std::string_view{guard} != "0")) {
+        m_guard_mask = system.DeviceMemory().buffer.GuardMask();
+    }
+    LOG_INFO(Core_ARM, "ScarletNX fastmem address check: {}",
+             m_guard_mask != 0 ? "mask over a guarded reservation" : "mask and limit");
+
     const char* unit_cache = Common::Switch::Get("EDEN_SCARLETNX_UNIT_CACHE");
     const bool unit_cache_enabled = unit_cache && std::string_view{unit_cache} == "1";
     const char* disk_cache = Common::Switch::Get("EDEN_SCARLETNX_DISK_CACHE");
@@ -701,6 +724,7 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
         snx_recompiler_set_jobs(recompiler, 2);
         snx_recompiler_set_hook_direct_calls(recompiler, 1);
         snx_recompiler_set_local_links(recompiler, 1);
+        snx_recompiler_set_guarded_fastmem(recompiler, m_guard_mask != 0);
         snx_recompiler_set_prune_rtlib(recompiler, prune_rtlib);
         if (process.IsSwitch2()) {
             snx_recompiler_set_a64_target(recompiler, SNX_RECOMPILER_A64_MAX);

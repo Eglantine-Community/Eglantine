@@ -2744,7 +2744,7 @@ void EmitContext::DefineInputs(const IR::Program& program) {
     } else if (loads[IR::Attribute::BaseVertex]) {
         base_vertex = DefineInput(*this, U32[1], true, spv::BuiltIn::BaseVertex);
     }
-    if (loads[IR::Attribute::DrawID]) {
+    if (loads[IR::Attribute::DrawID] && !runtime_info.mesh_as_compute) {
         draw_index = DefineInput(*this, U32[1], true, spv::BuiltIn::DrawIndex);
     }
     if (loads[IR::Attribute::FrontFace]) {
@@ -2878,6 +2878,10 @@ void EmitContext::DefineMesh(const IR::Program& program) {
 
     if (as_compute) {
         return;
+    }
+    if (profile.has_broken_mesh_user_sgprs) {
+        mesh_num_workgroups = DefineVariable(*this, U32[3], spv::BuiltIn::NumWorkgroups,
+                                             spv::StorageClass::Input);
     }
 
     const Id vertex_count{Const(mesh_info.max_vertices)};

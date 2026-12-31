@@ -247,6 +247,7 @@ inline constexpr u64 Nx2AsyncReportSlots = u64{1} << 16;
 using Nx2AsyncReports = std::array<std::atomic<u32>, Nx2AsyncReportSlots>;
 extern Nx2AsyncReports g_nx2_async_reports_issued;
 extern Nx2AsyncReports g_nx2_async_reports_completed;
+extern std::atomic<u64> g_nx2_async_reports_pending;
 
 inline void Nx2ClearAsyncReports() {
     for (auto& count : g_nx2_async_reports_issued) {
@@ -255,6 +256,7 @@ inline void Nx2ClearAsyncReports() {
     for (auto& count : g_nx2_async_reports_completed) {
         count.store(0, std::memory_order_relaxed);
     }
+    g_nx2_async_reports_pending.store(0, std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline u64 Nx2AsyncReportSlot(u64 device_address) {
@@ -384,6 +386,16 @@ inline void Nx2ClearSemaphoreRegions() {
         g_nx2_semaphore_regions[i].store(0);
         Nx2ClearSemaphoreDirect(i);
     }
+}
+
+inline bool Nx2InSemaphoreFirstPage(u64 address) {
+    const u64 page = address & ~u64{0xfff};
+    for (const auto& region : g_nx2_semaphore_regions) {
+        if (region.load(std::memory_order_relaxed) == page) {
+            return true;
+        }
+    }
+    return false;
 }
 
 inline thread_local bool g_nx2_writing_mirror = false;
@@ -773,10 +785,10 @@ public:
     [[nodiscard]] std::string Describe(u64 device_address) const;
 
     void OnWrite(u64 device_address, u32 value) {
-        Note(device_address, value, Event::Written);
         if (count.load(std::memory_order_acquire) == 0) {
             return;
         }
+        Note(device_address, value, Event::Written);
         bool latched = false;
         {
             std::scoped_lock lk{mutex};

@@ -107,6 +107,28 @@ TEST_CASE("Repeated image deletion cannot reuse stale descriptor view IDs", "[de
     }
 }
 
+TEST_CASE("Descriptor view invalidation clears only matching bound views", "[descriptor_table]") {
+    DescriptorMemory memory;
+    VideoCommon::DescriptorTable<u64> table;
+    REQUIRE(table.Synchronize(0x1000, 127));
+    for (u32 index = 0; index < 16; ++index) {
+        REQUIRE(table.Read(memory, index).second);
+        table.bound_ids[index] = 100 + index;
+    }
+    const u64 generation = table.binding_generation;
+    const std::array<u32, 2> removed{105, 110};
+    table.InvalidateViews(removed);
+    CHECK(table.binding_generation != generation);
+    CHECK(table.bound_ids[5] == 0);
+    CHECK(table.bound_ids[10] == 0);
+    CHECK(table.bound_ids[4] == 104);
+    CHECK(table.bound_ids[11] == 111);
+    CHECK(table.Read(memory, 5).second);
+    CHECK(table.Read(memory, 10).second);
+    CHECK_FALSE(table.Read(memory, 4).second);
+    CHECK_FALSE(table.Read(memory, 11).second);
+}
+
 TEST_CASE("Descriptor limits clear exposed slots after shrink and growth", "[descriptor_table]") {
     struct AddressMemory {
         const u8* GetPointer(GPUVAddr) const {

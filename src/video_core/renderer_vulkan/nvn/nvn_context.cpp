@@ -16,6 +16,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include "common/core_pinning.h"
 #include "common/crash_diagnostics.h"
 #include "common/crash_record.h"
 #include "common/diag_request.h"
@@ -23,6 +24,7 @@
 #include "common/game_presets.h"
 #include "common/assert.h"
 #include "common/logging.h"
+#include "common/memory_detect.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/switches.h"
@@ -242,6 +244,13 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
         LOG_INFO(Render_Vulkan, "[nvn] device-local allocations: strict (EDEN_NX2_TRY_VMA_DEVICE_STRICT), "
                                 "over the budget they stay device-local, host memory last");
     }
+    if (options.host_import_limit == 0) {
+        options.allow_host_import = false;
+    } else if (options.host_import_limit) {
+        const auto& limits = device.GetPhysical().GetProperties().limits;
+        import_budget = std::make_shared<HostImportBudget>(*options.host_import_limit,
+                                                           limits.maxMemoryAllocationCount);
+    }
     importer.emplace(device, vma);
     if (device.IsBufferDeviceAddressSupported() && device.IsShaderInt64Supported()) {
         pool_usage = POOL_BUFFER_USAGE_ADDRESSABLE;
@@ -438,6 +447,7 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     segment_worker = std::make_unique<Common::ThreadWorker>(1, "NvnPassScan");
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
+        const Common::NvnPinnedThread pinned_thread{Common::NvnPinnedThread::Replay};
         RaiseReplayPriority();
         CommandStream stream{dld};
         ReplayMain();
@@ -851,10 +861,6 @@ Context::Impl::~Impl() {
     for (const auto& [serial, pool] : pools) {
         static_cast<void>(serial);
         if (pool) {
-            UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
-            for (Pool::SplitRun& run : pool->split_runs) {
-                UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
-            }
             FreeWarmRuns(pool->warm_runs);
         }
     }
@@ -863,11 +869,6 @@ Context::Impl::~Impl() {
     if (sparse_pages) {
         ASSERT_MSG(sparse_pages.use_count() == 1, "a sparse backing outlives the context");
         sparse_pages.reset();
-    }
-    for (const auto& chunk : import_chunks) {
-        if (chunk) {
-            UnpinImportedHost(chunk->pin_memory, chunk->pin_host, chunk->pin_size);
-        }
     }
     import_chunks.clear();
     import_chunk_index.Clear();
@@ -902,6 +903,7 @@ Context::Impl::~Impl() {
     staging_cache = {};
     large_staging_cache.Clear();
     download_cache = {};
+    large_download_cache.Clear();
     quad_indirect.reset();
     acceleration.reset();
     acceleration_failed = false;
@@ -1234,22 +1236,36 @@ void Context::Impl::Dispatch(Command& command) {
                                                         memory_pressure.budget, "ok");
             }
             impl.UpdateMemoryPolicy(memory_pressure);
-            if (impl.HostImportEnabled()) {
-                std::string probe_error;
-                VkResult probe_result = VK_SUCCESS;
-                if (!impl.importer->ProbeSharedMapping(impl.pool_usage, probe_error,
-                                                       probe_result) &&
-                    probe_result == VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR) {
-                    impl.host_import_disabled.store(true, std::memory_order_release);
-                    LOG_INFO(Render_Vulkan,
-                             "[nvn] host import rejected for shared guest RAM ({}, {}); "
-                             "disabling host import and backing CPU pools on demand",
-                             probe_error, static_cast<int>(probe_result));
-                }
-            }
             impl.draw_resources->OpenCache(c.title_id, c.build_id);
         }
+        void operator()(CmdProbeHostImport&) const {
+            if (!impl.HostImportEnabled()) {
+                return;
+            }
+            std::string probe_error;
+            VkResult probe_result = VK_SUCCESS;
+            if (!impl.importer->ProbeSharedMapping(impl.pool_usage, probe_error,
+                                                   probe_result) &&
+                probe_result == VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR) {
+                impl.host_import_disabled.store(true, std::memory_order_release);
+                LOG_INFO(Render_Vulkan,
+                         "[nvn] host import rejected for shared guest RAM ({}, {}); "
+                         "disabling host import and backing CPU pools on demand",
+                         probe_error, static_cast<int>(probe_result));
+            }
+            if (impl.importer->ImportsDmaBufs()) {
+                LOG_INFO(Render_Vulkan,
+                         "[nvn] the driver refuses host pointers to shared guest RAM; "
+                         "importing it as dma-bufs through /dev/udmabuf");
+            }
+        }
         void operator()(CmdPresent& c) const {
+            if (!impl.threads_pinned) {
+                impl.threads_pinned = true;
+                if (Common::GpuThreadPinningEnabled()) {
+                    Common::PinNvnThreads();
+                }
+            }
             impl.ProcessPresent(std::move(c));
         }
         void operator()(CmdMapVirtual& c) const {
@@ -1817,9 +1833,13 @@ vk::Buffer Context::Impl::AcquireStaging(u64 size) {
 }
 
 vk::Buffer Context::Impl::AcquireDownload(u64 size) {
-    const u64 alloc_size = (std::max)(size, u64{64} << 10);
-    const u64 max_reuse = (std::max)(size * 2, u64{1} << 20);
-    {
+    if (size > SmallDownloadLimit) {
+        std::scoped_lock lock{download_cache_mutex};
+        if (auto buffer = large_download_cache.Take(size)) {
+            return buffer;
+        }
+    } else {
+        const u64 max_reuse = (std::max)(size * 2, u64{1} << 20);
         std::scoped_lock lock{download_cache_mutex};
         size_t best = download_cache.size();
         u64 best_size = ~u64{0};
@@ -1837,7 +1857,8 @@ vk::Buffer Context::Impl::AcquireDownload(u64 size) {
             return std::move(download_cache[best]);
         }
     }
-    return CreateHostBuffer(alloc_size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+    return CreateHostBuffer(DownloadAllocationSize(size), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                            MemoryUsage::Download);
 }
 
 void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
@@ -1898,13 +1919,18 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
         }
     }
     mark(3);
-    if (gpu_complete && flight.download && !device_lost.load(std::memory_order_acquire) &&
-        flight.download.Mapped().size() <= (u64{16} << 20)) {
+    if (gpu_complete && flight.download && !device_lost.load(std::memory_order_acquire)) {
+        const u64 size = flight.download.Mapped().size();
+        std::vector<vk::Buffer> evicted;
         std::scoped_lock lock{download_cache_mutex};
-        for (auto& slot : download_cache) {
-            if (!slot) {
-                slot = std::move(flight.download);
-                break;
+        if (size > SmallDownloadLimit) {
+            large_download_cache.Put(std::move(flight.download), size, evicted);
+        } else {
+            for (auto& slot : download_cache) {
+                if (!slot) {
+                    slot = std::move(flight.download);
+                    break;
+                }
             }
         }
     }
@@ -2390,7 +2416,7 @@ Context::Context(const Device& device, Scheduler& scheduler, PresentManager& pre
           device, scheduler.submit_mutex,
           std::make_unique<PresentManagerTarget>(device, present_manager, render_window),
           ContextOptions{
-              .allow_host_import = !MemoryPolicy::AutoDisableHostImport(
+              .host_import_limit = MemoryPolicy::HostImportLimit(
 #ifdef __linux__
                   true,
 #else
@@ -2398,7 +2424,7 @@ Context::Context(const Device& device, Scheduler& scheduler, PresentManager& pre
 #endif
                   device.GetPhysical().GetProperties().deviceType ==
                       VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,
-                  HostImporter::QueryPhysicalMemory().total, device.GetMainHeapSize(),
+                  Common::GetMemInfo().TotalPhysicalMemory, device.GetMainHeapSize(),
                   Common::Switch::Get("EDEN_NX2_NVN_NO_HOST_IMPORT") != nullptr),
               .in_pass_queries = Settings::values.nvn_in_pass_queries.GetValue(),
               .shader_notify = &shader_notify,
@@ -2715,9 +2741,16 @@ void Context::SetTitleId(u64 title_id, const std::array<u8, 32>& build_id) {
 }
 
 void Context::SetGuestMemory(VC::GuestMemory* memory) {
+    Common::HostMemory* const backing = memory != nullptr ? memory->HostMemoryBacking() : nullptr;
+    if (impl->importer) {
+        impl->importer->SetGuestBacking(backing, !impl->import_budget);
+    }
     impl->guest.store(memory, std::memory_order_seq_cst);
     while (impl->background_guest_reads.load(std::memory_order_seq_cst) != 0) {
         std::this_thread::yield();
+    }
+    if (backing != nullptr) {
+        impl->Enqueue(CmdProbeHostImport{}, nullptr);
     }
 }
 
@@ -3181,16 +3214,20 @@ std::string Context::DescribeState() const {
     static constexpr std::array<const char*, std::variant_size_v<Command>> names{
         "pool",     "texture", "sampler", "program",  "destroy", "submit",
         "present",  "title",   "mapvirt", "cpuwrite", "texwrit", "flushtex",
-        "eventcpu", "holders", "sync",    "savestate"};
+        "eventcpu", "holders", "sync",    "savestate",
+        "importprobe"};
     text += fmt::format(" pool_ms(pointer/import/buffer)={}/{}/{} pool_MB={}",
                         impl->pool_ns_pointer.load() / 1'000'000,
                         impl->pool_ns_import.load() / 1'000'000,
                         impl->pool_ns_buffer.load() / 1'000'000,
                         impl->pool_bytes.load() >> 20);
-    text += fmt::format(" imports(n/ms/MB)={}/{}/{} pools_in_chunks={} import_fallbacks={} "
+    text += fmt::format(" imports(n/ms/MB)={}/{}/{} guest_windows={} pools_in_chunks={} "
+                        "import_fallbacks={} "
                         "backed_in_background={} raw_rebuilds={}",
                         impl->chunk_imports.load(), impl->chunk_import_ns.load() / 1'000'000,
-                        impl->chunk_import_bytes.load() >> 20, impl->pools_in_chunks.load(),
+                        impl->chunk_import_bytes.load() >> 20,
+                        impl->importer ? impl->importer->GuestWindowsImported() : 0,
+                        impl->pools_in_chunks.load(),
                         impl->pool_import_fallbacks.load(), impl->pools_backed_background.load(),
                         impl->stats.raw_global_rebuilds.load());
     {

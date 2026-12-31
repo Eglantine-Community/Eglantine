@@ -268,7 +268,8 @@ const TextureSlot& DrawContext::LookupTexture(u32 id) const {
     }
     TextureSlot& slot = texture_slots[id % texture_slots.size()];
     u64 serial{};
-    if (slot.Serves(id, texture_snapshot_generation, submission->texture_pool_snapshot, serial)) {
+    if (slot.Serves(id, texture_snapshot_generation, submission->texture_pool_snapshot, serial,
+                    texture_slots_cleaned_epoch == impl.texture_epoch)) {
         return slot;
     }
     if (serial == 0) {
@@ -1176,7 +1177,8 @@ bool DrawContext::ReadImageSet(const VC::DescriptorLayout& layout) {
     return !image_words.empty();
 }
 
-bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics) {
+bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics,
+                                   size_t mesh_buffers) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::BuildDescriptors};
     plan.graphics = graphics;
     plan.flight = &host->HostFlight();
@@ -1192,15 +1194,12 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         if (!depth_attachment || impl.device.ApiVersion() < VK_API_VERSION_1_3 ||
             depth_target.alias || !depth_attachment->host.depth ||
             depth_attachment->samples != VK_SAMPLE_COUNT_1_BIT || depth_attachment->levels != 1 ||
-            depth_attachment->layers != 1 || layout.stores_raw_global_memory) {
+            depth_attachment->layers != 1 || !pipe.descriptors_read_only) {
             return false;
         }
         const auto state = MakeDynamicFixedState(fixed);
         return !state.depth_write_enable &&
-               !state.WritesStencil(stencil[0].write_mask, stencil[1].write_mask) &&
-               std::ranges::none_of(layout.bindings, [](const VC::DescriptorBinding& binding) {
-                   return binding.is_written;
-               });
+               !state.WritesStencil(stencil[0].write_mask, stencil[1].write_mask);
     };
     if (pass_open && pass_read_only_depth && can_read_depth()) {
         plan.read_only_depth = true;
@@ -1210,6 +1209,14 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     scratch_images.clear();
     scratch_views.clear();
     scratch_template_ok = pipe.update_template != VK_NULL_HANDLE;
+    if (mesh_buffers != 0) {
+        size_t total = mesh_buffers;
+        for (const VC::DescriptorBinding& binding : layout.bindings) {
+            total += binding.count;
+        }
+        scratch_writes.reserve(layout.bindings.size() + mesh_buffers);
+        scratch_buffers.reserve(total);
+    }
     prof_zero_size = false;
     std::array<VkDescriptorBufferInfo, BIND_STAGES> driver_bank{};
     alignas(64) std::array<u8, DRIVER_BANK_SIZE> bank;
@@ -1636,7 +1643,6 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     for (const VC::DescriptorBinding& binding : pending) {
         const u32 stage = static_cast<u32>(binding.stage);
         const u32 count = binding.count;
-        scratch_template_ok &= count >= 1;
         switch (binding.kind) {
         case VC::DescriptorKind::UniformBuffer: {
             for (u32 i = 0; i < count; ++i) {
@@ -2376,7 +2382,6 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                         texture_at, sampler_at,
                         [&](const Storage* storage) { return IsBoundTarget(storage); });
     }
-    scratch_template_ok &= !layout.bindings.empty();
     if (scratch_template_ok) {
         scratch_template_ok = pipe.shared_layout->descriptor_scratch.counts ==
                               std::array{scratch_buffers.size(), scratch_images.size(),
@@ -3449,7 +3454,9 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
     static_assert(Rescale::PUSH_WORDS == 6);
     PassBoundState::PushWords pushed;
     pushed.words = plan.rescale_words.Get();
-    if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS && targets_scaled) {
+    const bool graphics_constants = bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS ||
+                                    (pipe.push_constant_stages & VK_SHADER_STAGE_VERTEX_BIT) != 0;
+    if (graphics_constants && targets_scaled) {
         pushed.down_factor = target_scale.DownFactor();
     }
     if (pipe.descriptors.UsesPushConstants() && pipe.layout &&
@@ -3458,7 +3465,7 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
     } else if (pipe.descriptors.UsesPushConstants() && pipe.layout) {
         using namespace Shader::Backend::SPIRV;
         const VkShaderStageFlags stage_flags = pipe.push_constant_stages;
-        if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+        if (graphics_constants) {
             struct ScalingConstants {
                 std::array<u32, Rescale::PUSH_WORDS> words;
                 f32 down_factor;

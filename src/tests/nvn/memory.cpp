@@ -29,6 +29,7 @@
 #include "common/game_presets.h"
 #include "common/host_memory.h"
 #include "common/literals.h"
+#include "common/memory_detect.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "video_core/nvn/guest_layouts.h"
@@ -552,6 +553,18 @@ private:
     std::vector<std::atomic<u32>> table;
     Common::HostMemory backing;
 };
+
+void UseGuest(Nvn::Context::Impl& impl, PagedMemory& memory) {
+    if (impl.importer) {
+        impl.importer->SetGuestBacking(memory.HostMemoryBacking(), !impl.import_budget);
+        std::string error;
+        VkResult result = VK_SUCCESS;
+        if (!impl.importer->ProbeSharedMapping(impl.pool_usage, error, result)) {
+            WARN("[nvn] shared guest memory import: " << error);
+        }
+    }
+    impl.guest.store(&memory);
+}
 
 template <typename T>
 void Push(std::vector<u64>& list, VC::Op op, const T& payload, u16 flags = 0) {
@@ -1142,6 +1155,49 @@ struct Rig {
     u8* readback{};
     u64 seq{0};
 };
+
+TEST_CASE("NVN mirror writes retain gaps and merge later overlaps across two pools",
+          "[nvn][mirror][mirror-writes]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Rig rig{*vulkan, false};
+    constexpr size_t word_count = 4096;
+    constexpr u32 untouched = 0xCDCDCDCD;
+    std::array<std::vector<u32>, 2> expected;
+    const std::array<u8*, 2> memory{rig.readback, rig.texture_bytes};
+    constexpr std::array<u64, 2> addresses{Rig::BUFFER_POOL_VA, Rig::TEXTURE_POOL_VA};
+    for (size_t pool = 0; pool < memory.size(); ++pool) {
+        expected[pool].assign(word_count, untouched);
+        std::memcpy(memory[pool], expected[pool].data(), word_count * sizeof(u32));
+    }
+    for (u32 round = 0; round < 2; ++round) {
+        std::vector<u64> list;
+        const auto report = [&](size_t pool, size_t index, u32 value) {
+            Push(list, VC::Op::ReportValue,
+                 VC::ReportValuePayload{.address = addresses[pool] + index * sizeof(u32),
+                                        .value = value});
+            expected[pool][index] = value;
+        };
+        for (u32 i = 0; i < word_count; i += 4) {
+            report(0, i, i + round);
+            report(1, i + 1, i + 10 + round);
+        }
+        report(0, 1, 0x11111111);
+        report(0, 3, 0x33333333);
+        report(0, 2, 0x22222222);
+        report(1, 5, 0x55555555);
+        report(1, 6, 0x66666666);
+        report(1, 7, 0x77777777);
+        report(0, word_count - 1, 0xFFFFFFFF);
+        Run(rig.context, rig.seq, std::move(list));
+        REQUIRE(rig.context.Stats().ops_failed == 0);
+        for (size_t pool = 0; pool < memory.size(); ++pool) {
+            CHECK(std::memcmp(memory[pool], expected[pool].data(), word_count * sizeof(u32)) == 0);
+        }
+    }
+}
 
 bool AllTexels(const std::vector<u8>& texels, u8 r, u8 g, u8 b, u8 a) {
     for (size_t i = 0; i + 3 < texels.size(); i += 4) {
@@ -7566,6 +7622,184 @@ TEST_CASE("nvn memory: lazy STORAGE_BIT and format-list upgrade preserves conten
     }
 }
 
+TEST_CASE("NVN host import limits keep unused pools pending and fall back to mirrors",
+          "[nvn][memory][host-import-budget]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 base = 0x5000'0000;
+    FakeMemory memory;
+    memory.Add(base, 8_MiB, 65536);
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.host_import_limit = 2_MiB});
+    impl.guest.store(&memory);
+    for (u64 serial = 1; serial <= 4; ++serial) {
+        impl.CreatePoolNow({.serial = serial,
+                            .guest_address = base + (serial - 1) * 2_MiB,
+                            .size = 2_MiB,
+                            .flags = POOL_CPU_CACHED});
+    }
+    REQUIRE_FALSE(impl.CanPreloadImports());
+    REQUIRE(impl.import_budget);
+    for (u64 serial = 1; serial <= 4; ++serial) {
+        CHECK(impl.pools.at(serial)->pending.load());
+        CHECK_FALSE(impl.PrepareGuestVisibleBacking(*impl.pools.at(serial)));
+        CHECK(impl.pools.at(serial)->pending.load());
+    }
+    if (!impl.HostImportEnabled() || impl.importer->Alignment() > 65536 ||
+        impl.importer->Alignment() <= 1) {
+        SKIP("Vulkan host import unavailable or unsuitable alignment");
+    }
+    if (Common::GetAvailablePhysicalMemory() < 832_MiB) {
+        SKIP("insufficient memory for a demand import");
+    }
+    impl.EnsureBacking(*impl.pools.at(1));
+    REQUIRE(impl.pools.at(1)->backing == Nvn::Pool::Backing::Imported);
+    CHECK(impl.import_budget->Remaining() == 0);
+    CHECK_FALSE(impl.pools.at(1)->chunk);
+    CHECK(impl.OverlapsImportedGuestRange(base + 1_MiB, 1));
+    CHECK_FALSE(impl.OverlapsImportedGuestRange(base + 2_MiB, 1));
+    impl.EnsureBacking(*impl.pools.at(2));
+    REQUIRE(impl.pools.at(2)->backing == Nvn::Pool::Backing::Mirror);
+    impl.pools.at(1)->last_use_seq = 5;
+    impl.DestroyNow(1);
+    impl.completed_seq = 4;
+    impl.RetireCompleted();
+    CHECK(impl.OverlapsImportedGuestRange(base, 1));
+    CHECK(impl.import_budget->Remaining() == 0);
+    impl.completed_seq = 5;
+    impl.RetireCompleted();
+    CHECK_FALSE(impl.OverlapsImportedGuestRange(base, 1));
+    CHECK(impl.import_budget->Remaining() == 2_MiB);
+
+    constexpr u64 odd = base + 8_MiB;
+    memory.Add(odd, 128_KiB, 65536);
+    impl.CreatePoolNow({.serial = 5,
+                        .guest_address = odd + 1,
+                        .size = 64_KiB,
+                        .flags = POOL_CPU_CACHED});
+    impl.EnsureBacking(*impl.pools.at(5));
+    CHECK(impl.stats.host_import_failures.load() == 1);
+    CHECK(impl.pools.at(5)->backing == Nvn::Pool::Backing::Mirror);
+    CHECK_FALSE(impl.OverlapsImportedGuestRange(odd, 128_KiB));
+    CHECK(impl.import_budget->Remaining() == 2_MiB);
+
+    constexpr u64 split = base + 9_MiB;
+    memory.Add(split, 64_KiB, 65536);
+    memory.Add(split + 64_KiB, 64_KiB, 65536);
+    impl.raw_split_import = true;
+    impl.CreatePoolNow({.serial = 6,
+                        .guest_address = split,
+                        .size = 128_KiB,
+                        .flags = POOL_CPU_CACHED});
+    impl.EnsureBacking(*impl.pools.at(6));
+    CHECK(impl.pools.at(6)->backing == Nvn::Pool::Backing::Mirror);
+    CHECK(impl.pools.at(6)->split_runs.empty());
+    CHECK(impl.import_budget->Remaining() == 2_MiB);
+    impl.PrepareRawPointer(base + 4_MiB);
+    CHECK(impl.pools.at(3)->backing == Nvn::Pool::Backing::Imported);
+    CHECK(impl.import_budget->Remaining() == 0);
+    impl.PrepareRawPointer(base + 6_MiB);
+    CHECK(impl.pools.at(4)->backing == Nvn::Pool::Backing::Mirror);
+    CHECK(impl.pools.at(4)->raw_mirror_enabled);
+    CHECK(impl.import_budget->Remaining() == 0);
+}
+
+#ifdef __linux__
+TEST_CASE("NVN imported backing stays mapped until the last GPU use retires",
+          "[nvn][memory][host-import-budget][import-retirement]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 base = 0x6000'0000;
+    constexpr size_t size = 2_MiB;
+    PagedMemory memory{base, size / PagedMemory::PAGE, size};
+    memory.Map(base, 0, size);
+    auto& backing = *memory.HostMemoryBacking();
+    const auto clear = [&] {
+        backing.BackingBasePointer()[0] = 42;
+        backing.MarkDirty(0, 64_KiB);
+        backing.ClearBackingRegion(0, 64_KiB, 0);
+        return backing.IsBackingHole(0, 64_KiB);
+    };
+    if (!clear()) {
+        SKIP("the host cannot punch holes in guest RAM");
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.host_import_limit = size});
+    impl.guest.store(&memory);
+    if (!impl.HostImportEnabled() || Common::GetAvailablePhysicalMemory() < 832_MiB) {
+        SKIP("guest memory import unavailable");
+    }
+    std::string error;
+    VkResult result{};
+    if (!impl.importer->ProbeSharedMapping(impl.pool_usage, error, result)) {
+        SKIP(error);
+    }
+    impl.CreatePoolNow({.serial = 1,
+                        .guest_address = base,
+                        .size = size,
+                        .flags = POOL_CPU_CACHED});
+    impl.EnsureBacking(*impl.pools.at(1));
+    REQUIRE(impl.pools.at(1)->backing == Nvn::Pool::Backing::Imported);
+    CHECK_FALSE(clear());
+    impl.pools.at(1)->last_use_seq = 3;
+    impl.DestroyNow(1);
+    impl.completed_seq = 2;
+    impl.RetireCompleted();
+    CHECK_FALSE(clear());
+    impl.completed_seq = 3;
+    impl.RetireCompleted();
+    CHECK(clear());
+}
+
+TEST_CASE("NVN buffer copies check overlap across imported physical aliases",
+          "[nvn][memory][host-import-budget][import-alias]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 base = 0x6000'0000;
+    constexpr u64 size = 2_MiB;
+    PagedMemory memory{base, 2 * size / PagedMemory::PAGE, size};
+    memory.Map(base, 0, size);
+    memory.Map(base + size, 0, size);
+    REQUIRE(memory.Pointer(base) == memory.Pointer(base + size));
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                         {.host_import_limit = 2 * size});
+    context.SetGuestMemory(&memory);
+    for (u64 i = 0; i < 2; ++i) {
+        context.CreatePool({.serial = i + 1,
+                            .guest_address = base + i * size,
+                            .size = size,
+                            .flags = POOL_CPU_CACHED});
+    }
+    u64 seq = 0;
+    const auto copy = [&](u64 src, u64 dst) {
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyBufferToBuffer,
+             VC::CopyBufferToBufferPayload{.src = base + src,
+                                           .dst = base + size + dst,
+                                           .size = 4_KiB});
+        Run(context, seq, std::move(list));
+    };
+    copy(0, 4_KiB);
+    if (context.Stats().pools_imported != 2) {
+        SKIP("both host buffers must be imported");
+    }
+    REQUIRE(context.Stats().ops_unsupported == 0);
+    copy(0, 4);
+    copy(4, 0);
+    copy(4, 4);
+    CHECK(context.Stats().ops_unsupported == 3);
+    copy(4_KiB, 0);
+    CHECK(context.Stats().ops_unsupported == 3);
+    CHECK(context.Stats().ops_failed == 0);
+}
+#endif
+
 TEST_CASE("nvn memory: early backing leaves GPU-only pools and later guest writes alone",
           "[nvn][memory][pool]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -7900,7 +8134,7 @@ TEST_CASE("nvn memory: split pools share the imported blocks of the guest memory
     map_split(VA + 4 * RUN, 4_MiB - RUN);
     Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
                             {.background_backing = false});
-    impl.guest.store(&memory);
+    UseGuest(impl, memory);
     if (!impl.HostImportEnabled()) {
         SKIP("requires host memory import");
     }
@@ -7978,7 +8212,7 @@ TEST_CASE("nvn memory: a pool with displaced middle pages is not one host range"
     memory.Map(VA + RUN, 512_KiB, RUN);
     Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
                             {.background_backing = false});
-    impl.guest.store(&memory);
+    UseGuest(impl, memory);
     std::vector<u8> expected(3 * RUN);
     for (size_t i = 0; i < expected.size(); ++i) {
         expected[i] = static_cast<u8>(i * 31 + i / 4096);
@@ -8016,7 +8250,7 @@ TEST_CASE("nvn memory: importing a split pool leaves the backing lock free",
     memory.Map(VA, 64_KiB, 32_KiB);
     memory.Map(VA + 32_KiB, 0, 32_KiB);
     Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {});
-    impl.guest.store(&memory);
+    UseGuest(impl, memory);
     if (!impl.HostImportEnabled()) {
         SKIP("requires host memory import");
     }
@@ -8058,7 +8292,7 @@ TEST_CASE("nvn memory: the raw table stays whole while pools are backed, used an
     constexpr u64 BACKING = 64_MiB;
     PagedMemory memory{VA, SLOTS * SLOT / PagedMemory::PAGE, BACKING};
     Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {});
-    impl.guest.store(&memory);
+    UseGuest(impl, memory);
     if (!impl.HostImportEnabled()) {
         SKIP("requires host memory import");
     }

@@ -361,6 +361,16 @@ GPU address == guest VA, so a buffer address resolves to `(pool, offset)` by ran
 | `CPU_NO_ACCESS` | **DeviceLocal** buffer (one `vkCreateBuffer` + VMA, about a millisecond). Its guest storage's current contents are uploaded at the pool's first use (the game may still fill the storage after creating the pool): by `EnsureBacking`, or for all pools at once when the raw global table is built (`UploadWholePools`: one staging buffer and one submission for many pools; all-zero chunks are written with `vkCmdFillBuffer`, buffers do not start zeroed). |
 | Virtual (`0x200`) | none: a table of mapped ranges (`MapVirtual`), see "Virtual pools" |
 
+RADV refuses `VK_EXT_external_memory_host` for shared mappings (`VK_ERROR_INVALID_EXTERNAL_HANDLE`),
+and guest RAM is a shared memfd. When the probe fails that way on Linux, `HostImporter` turns the memfd
+range into a dma-buf through `/dev/udmabuf` and imports it with `VK_EXT_external_memory_dma_buf`, so
+these pools stay zero-copy. This needs read and write access to `/dev/udmabuf`; without it they use the
+mirror as before. The kernel walks every imported dma-buf on each submit, so these imports share 64 MiB
+windows of the memfd (`HostImporter::AcquireGuestWindow`) and buffers bind at an offset inside one. A
+window pins its whole range against hole punching, because a punched page would leave the dma-buf
+pointing at the old page. It lives until its last buffer or chunk is gone. Runs with an import budget or
+little free memory import exact ranges instead.
+
 Why a pool is one host mapping or not: the guest's pages map to the host through the physical page
 (`DeviceMemory` backing is one host mapping, guest physical = backing offset), so guest memory is
 one host run exactly where its physical pages are consecutive. The kernel allocates a page group
@@ -3161,7 +3171,11 @@ each cache exact:
 - **Core placement.** On Windows hybrid CPUs with at least six performance cores, the last
   performance core is reserved for the replay thread (`Common::ReserveReplayCore`). Threads
   that asked for performance cores move to the others, and `NvnEncode` runs on the efficiency
-  cores. `EDEN_NX2_REPLAY_CORE=0` turns it off.
+  cores. `EDEN_NX2_REPLAY_CORE=0` turns it off. On Linux, `pin_gpu_threads` gives the six guest
+  cores, `NvnReplay` and `NvnEncode` one physical core each (`Common::PinNvnThreads`). It runs at
+  the first replayed present: Linux threads inherit the affinity of the thread that starts them, so
+  pinning when `NvnReplay` starts put about 60 pipeline and decode workers on its core. Threads that
+  start later lose the inherited pin in `Common::SetCurrentThreadName`.
 - **Pipeline backlog.** When more compiles wait than there are `NvnPipelineAsync` workers, up to
   four background `NvnPipelineHelper` threads (half the hardware threads less the workers) take
   jobs from the same queue (`PipelineCache::Impl::HelpAsyncBacklog`). They have no queue order of
@@ -3203,7 +3217,9 @@ each cache exact:
   `NvnExpand` helpers expand the command lists of one submission together, and the results are joined
   in list order, so the replay sees the same stream as with one thread. The caller always takes part
   and returns only when every helper has finished. `EDEN_NX2_NVN_EXPAND_HELPERS` (0 to 8) sets the
-  helper count; the default is a quarter of the hardware threads, at most three. Test: `[nvn-expand]`.
+  helper count; the default is a quarter of the hardware threads, at most three. The lists are split
+  into units of 16 calls, and the helpers join from 8 units up. With units of 64 calls they never
+  joined in Ocarina of Time's Hyrule Field, which has 12 or 13 units of 16. Test: `[nvn-expand]`.
 - **Recorder locks** are `Common::SlimSharedMutex`: an SRW lock on Windows, `std::shared_mutex`
   elsewhere.
 - **Guest side** (`recorder.cpp`): `Submission::{texture,sampler}_pool_snapshot` are `IdSnapshot`s

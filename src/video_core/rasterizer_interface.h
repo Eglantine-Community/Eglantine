@@ -78,6 +78,10 @@ public:
 
     virtual void ReleaseFences(bool force = true) = 0;
 
+    virtual void KickPendingFences() {
+        ReleaseFences(false);
+    }
+
     virtual void WaitAllFences([[maybe_unused]] std::stop_token stop) {
         ReleaseFences(true);
     }
@@ -109,6 +113,16 @@ public:
                                  VideoCommon::CacheType which = VideoCommon::CacheType::All) = 0;
 
     virtual RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) = 0;
+
+    [[nodiscard]] virtual bool MayHoldImagesOrReports([[maybe_unused]] DAddr addr,
+                                                      [[maybe_unused]] u64 size) {
+        return true;
+    }
+
+    [[nodiscard]] virtual bool HoldsQueries([[maybe_unused]] DAddr addr,
+                                            [[maybe_unused]] u64 size) {
+        return true;
+    }
 
     virtual void InvalidateRegion(DAddr addr, u64 size,
                                   VideoCommon::CacheType which = VideoCommon::CacheType::All) = 0;

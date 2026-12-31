@@ -30,6 +30,7 @@
 #include "common/memory_detect.h"
 #include "common/settings.h"
 #include "common/switches.h"
+#include "common/thread.h"
 #include "common/thread_worker.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -520,6 +521,7 @@ void Runtime::Release() {
 }
 
 void Runtime::HeartbeatLoop(std::stop_token token) {
+    Common::SetCurrentThreadName("NvnHeartbeat");
 #if defined(__GLIBC__)
     const auto ram = Common::GetMemInfo().TotalPhysicalMemory;
     const bool trim_heap = ram != 0 && ram <= (u64{16} << 30);

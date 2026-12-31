@@ -7839,7 +7839,7 @@
         "Photo viewer",
         "Pin Emulation Threads to 3D V-Cache CCD",
         "Pin GPU threads",
-        "Pins the GPU front, GPU back and GPU-adjacent worker threads to separate physical performance cores when the host topology allows it.",
+        "Pins the GPU front, GPU back and GPU-adjacent worker threads to separate physical performance cores when the host topology allows it. On Linux, NVN also gives each game core its own physical core.",
         "Player select",
         "Prevents a green title movie when asynchronous GPU emulation is enabled.",
         "Queue Target",
@@ -7904,7 +7904,7 @@
         "src/common/settings.h"
       ],
       "owners": [],
-      "source_hash": "e62760b3e0a564c7f65c69b1c64e9b70ccd666e58302df3474820bd8e5148235"
+      "source_hash": "1545450b47a0988db2349b558c88ef7d6d00f0798c0e067107ebde54c7b50d48"
     },
     "src/common/settings_common.cpp": {
       "summary": "Shared settings common definitions and settings metadata.",

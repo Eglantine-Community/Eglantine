@@ -19,10 +19,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/common_types.h"
+#include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "tests/nvn/vulkan_fixture.h"
+#include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_acceleration.h"
 #include "video_core/renderer_vulkan/nvn/nvn_alias_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_quad_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage_gpu.h"
@@ -320,6 +323,74 @@ void CheckMeshCase(VN::MeshIndirectGpu& gpu, GpuRig& rig, const MeshCase& test) 
             ReadBuffer(parameters, 0, test.parameters_offset);
         CHECK(AllBytes(parameters_head, 0x5A));
     }
+}
+
+TEST_CASE("NVN emulated indirect mesh draws preserve first and respect the draw count",
+          "[nvn][gpu-conversion][mesh-indirect][mesh_fallback]") {
+    using namespace Shader::Backend::SPIRV;
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    GpuRig rig{*vulkan};
+    VN::PipelineCache cache{rig.Device(), {.driver_cache_file = false, .preload = false}};
+    const auto* helpers = cache.GetMeshEmulationHelpers();
+    REQUIRE(helpers);
+    const auto& logical = rig.Device().GetLogical();
+    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4};
+    auto pool = logical.CreateDescriptorPool({
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = 1,
+        .poolSizeCount = 1,
+        .pPoolSizes = &size,
+    });
+    auto sets = pool.Allocate({
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = *pool,
+        .descriptorSetCount = 1,
+        .pSetLayouts = helpers->indirect_clamp_set_layout.address(),
+    });
+    auto source = rig.Storage(32, Vulkan::MemoryUsage::Upload);
+    auto result = rig.Storage(MESH_EMULATION_CLAMP_WORDS * sizeof(u32), Vulkan::MemoryUsage::Download);
+    auto bank = rig.Storage(VideoCommon::Nvn::DriverBankBytes, Vulkan::MemoryUsage::Download);
+    const std::array<VkBuffer, 4> buffers{*source, *result, *source, *bank};
+    for (u32 i = 0; i < buffers.size(); ++i) {
+        const VkDescriptorBufferInfo info{buffers[i], 0, VK_WHOLE_SIZE};
+        logical.UpdateDescriptorSets(VkWriteDescriptorSet{
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = sets[0],
+            .dstBinding = i,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .pBufferInfo = &info,
+        }, {});
+    }
+    constexpr u32 first_offset = VideoCommon::Nvn::DriverMeshFirstOffset;
+    const auto check = [&](u32 first, u32 count, u32 counted, u32 groups, u32 expected) {
+        CAPTURE(first, count, counted, groups);
+        WriteBuffer(source, 0, AsBytes({count, 0, groups, first}));
+        FillBuffer(result, 0xCD);
+        FillBuffer(bank, 0xA5);
+        const MeshEmulationIndirectConstants constants{
+            .max_groups = 8, .vertices_per_group = 3, .argument_word = 2,
+            .count_word = 0, .draw_index = 1, .counted = counted,
+            .first_word = first_offset / sizeof(u32)};
+        rig.Run([&](Vulkan::vk::CommandBuffer cmd) {
+            const VkDescriptorSet set = sets[0];
+            const VkPipelineLayout layout = *helpers->indirect_clamp_layout;
+            cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *helpers->indirect_clamp_pipeline);
+            cmd.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, std::span{&set, 1}, {});
+            cmd.PushConstants(layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
+            cmd.Dispatch(1, 1, 1);
+        });
+        CHECK(ReadBuffer(result, 0, MESH_EMULATION_CLAMP_WORDS * sizeof(u32)) ==
+              AsBytes({expected, 1, 1, expected * 3, 1, 0, 0}));
+        CHECK(ReadBuffer(bank, first_offset - 4, 12) == AsBytes({0xA5A5A5A5, first, 0xA5A5A5A5}));
+    };
+    check(17, 0, 0, 5, 5);
+    check(0, 2, 1, 7, 7);
+    check(9, 1, 1, 7, 0);
+    check(23, 2, 1, 20, 8);
 }
 
 TEST_CASE("NVN mesh indirect conversion matches the CPU reference", "[nvn][gpu-conversion][mesh-indirect]") {

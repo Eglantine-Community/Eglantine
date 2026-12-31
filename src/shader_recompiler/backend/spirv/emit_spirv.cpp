@@ -518,7 +518,7 @@ void SetupCapabilities(const Profile& profile, const Info& info, EmitContext& ct
         }
     }
     if (info.loads[IR::Attribute::BaseInstance] || info.loads[IR::Attribute::BaseVertex] ||
-        info.loads[IR::Attribute::DrawID] ||
+        (info.loads[IR::Attribute::DrawID] && !ctx.runtime_info.mesh_as_compute) ||
         (!profile.support_vertex_instance_id &&
          (info.loads[IR::Attribute::InstanceId] || info.loads[IR::Attribute::VertexId]))) {
         ctx.AddExtension("SPV_KHR_shader_draw_parameters");

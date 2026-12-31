@@ -14,8 +14,10 @@
 #include <map>
 #include <new>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -304,6 +306,9 @@ public:
         lookahead_submission = &submission;
         lookahead_list = list_index;
         pass_segments = upcoming_segments;
+        pass_cursor = upcoming_segments
+                            ? upcoming_segments->CursorOf(list_index, submission.lists[list_index])
+                            : PassSegmentCursor{};
     }
 
     Context::Impl& HostImpl() override {
@@ -465,8 +470,9 @@ public:
                                                  : std::span<const u64>{};
     }
     PassSegmentCursor HostPassSegments() override {
-        return pass_segments != nullptr ? pass_segments->CursorOf(lookahead_list, current_list)
-                                        : PassSegmentCursor{};
+        return next_record < current_list.size()
+                   ? pass_cursor.From(current_list.data() + next_record)
+                   : PassSegmentCursor{};
     }
     std::span<const std::vector<u64>> HostFollowingLists() override {
         if (lookahead_submission == nullptr) {
@@ -1118,6 +1124,7 @@ private:
     const VC::Submission* lookahead_submission{};
     size_t lookahead_list{0};
     const PassSegments* pass_segments{};
+    PassSegmentCursor pass_cursor;
     std::span<const u64> current_list;
     size_t next_record{0};
     bool finished{false};
@@ -1131,7 +1138,7 @@ private:
 
     u64 download_size{};
     std::vector<InFlight::Readback> readbacks;
-    std::unordered_set<Pool*> dirty_pool_set;
+    std::unordered_map<Pool*, u64> dirty_pool_ends;
     std::vector<std::shared_ptr<Storage>> linear_writebacks;
     std::unordered_set<Storage*> linear_writeback_set;
     std::shared_ptr<ShadowChunk> alias_scratch;
@@ -1287,7 +1294,7 @@ void Recorder::Abort() {
     }
     impl.ErasePendingPoolWritesForSeq(flight.seq);
     impl.MirrorInvalidateAll();
-    for (Pool* pool : dirty_pool_set) {
+    for (Pool* pool : std::views::keys(dirty_pool_ends)) {
         std::scoped_lock lock{pool->dirty_mutex};
         for (const Pool::Dirty& d : pool->gpu_dirty) {
             if (d.seq != flight.seq || pool->mirror_pages.empty() || d.begin >= pool->size) {
@@ -1312,6 +1319,7 @@ void Recorder::Abort() {
     linear_writebacks.clear();
     linear_writeback_set.clear();
     readbacks.clear();
+    dirty_pool_ends.clear();
 }
 
 void Recorder::MemoryBarrier(bool defer) {
@@ -2081,13 +2089,20 @@ void Recorder::NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_m
         }
         break;
     case Pool::Backing::Mirror: {
+        u64& highest_end = dirty_pool_ends[&pool];
+        const bool separate = highest_end != 0 && offset > highest_end;
         if (size != 0) {
             std::scoped_lock lock{pool.dirty_mutex};
             u64 lo = offset;
             u64 hi = offset + size;
-            size_t out = 0;
-            for (size_t i = 0; i < pool.gpu_dirty.size(); ++i) {
+            const bool first_write = highest_end == 0;
+            highest_end = (std::max)(highest_end, hi);
+            size_t out = separate ? pool.gpu_dirty.size() : 0;
+            for (size_t i = out; i < pool.gpu_dirty.size(); ++i) {
                 const Pool::Dirty& dirty = pool.gpu_dirty[i];
+                if (first_write && dirty.seq == flight.seq) {
+                    highest_end = (std::max)(highest_end, dirty.end);
+                }
                 if (dirty.seq == flight.seq && dirty.begin <= hi && lo <= dirty.end) {
                     lo = (std::min)(lo, dirty.begin);
                     hi = (std::max)(hi, dirty.end);
@@ -2145,15 +2160,14 @@ void Recorder::NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_m
                 pool.SetMirrorPageTrusted(static_cast<size_t>(page), false);
             }
         }
-        dirty_pool_set.insert(&pool);
         if (row_count == 0) {
             if (size == 0) {
                 break;
             }
             u64 merged_begin = offset;
             u64 merged_end = offset + size;
-            size_t out = 0;
-            for (size_t i = 0; i < readbacks.size(); ++i) {
+            size_t out = separate ? readbacks.size() : 0;
+            for (size_t i = out; i < readbacks.size(); ++i) {
                 const InFlight::Readback& existing = readbacks[i];
                 if (existing.pool.get() == &pool && existing.row_count == 0 &&
                     existing.pool_offset <= merged_end &&
@@ -2257,7 +2271,7 @@ void Recorder::WriteReadbacks() {
     host_barrier_needed = true;
     flight.readbacks = readbacks;
     flight.readback_order = ++impl.readback_order;
-    for (Pool* pool : dirty_pool_set) {
+    for (Pool* pool : std::views::keys(dirty_pool_ends)) {
         flight.dirty_pools.push_back(impl.pools.at(pool->serial));
     }
 }
@@ -7071,7 +7085,13 @@ void Recorder::CopyBufferToBuffer(const VC::CopyBufferToBufferPayload& p) {
         !ResolvePoolRange(p.dst, p.size, dst, dst_offset, "CopyBufferToBuffer")) {
         return;
     }
-    if (src == dst && src_offset < dst_offset + p.size && dst_offset < src_offset + p.size) {
+    const auto overlaps = [size = p.size](u64 a, u64 b) {
+        return a < b ? b - a < size : a - b < size;
+    };
+    if ((src == dst && overlaps(src_offset, dst_offset)) ||
+        (src->backing == Pool::Backing::Imported && dst->backing == Pool::Backing::Imported &&
+         overlaps(reinterpret_cast<uintptr_t>(src->host + src_offset),
+                  reinterpret_cast<uintptr_t>(dst->host + dst_offset)))) {
         Unsupported("CopyBufferToBuffer", "overlapping source and destination");
         return;
     }
@@ -8501,6 +8521,10 @@ bool Recorder::ResolveReportPairQuietly(u64 address, Pool*& pool_a, u64& offset_
                                         u64& offset_b) {
     const auto resolve = [&](u64 at, Pool*& pool, u64& offset) {
         if (!impl.ResolveBuffer(at, sizeof(u64), pool, offset)) {
+            return false;
+        }
+        if (impl.import_budget && pool->pending.load(std::memory_order_acquire) &&
+            (pool->flags & PoolFlag::CpuNoAccess) == 0) {
             return false;
         }
         impl.EnsureBacking(*pool);

@@ -76,15 +76,33 @@ to return unused heap pages to the OS about every ten seconds. The check
 runs on the NVN status thread. The Vulkan driver cache writer also keeps
 the header and payload in a single buffer to reduce peak memory during saves.
 
-On Linux hosts with at most 16 GiB of physical RAM and a discrete GPU with
-at least 7 GiB in its main memory heap, NVN defaults to Vulkan buffer copies
-instead of importing guest pages. This reduces the number of guest pages
-that must stay resident during loading, but can increase VRAM use and upload
-time. Other machines keep the existing host import behavior.
+On Linux, NVN limits guest memory imports on discrete GPUs with at least
+7 GiB in their main memory heap when the system has at most 16 GiB of RAM.
 
-Use `--set EDEN_NX2_NVN_NO_HOST_IMPORT=0` to allow imports on supported
-devices or `--set EDEN_NX2_NVN_NO_HOST_IMPORT=1` to disable them.
-Omit the switch to use automatic selection.
+- Below 14 GiB or when Linux cannot report total physical RAM, NVN uses
+  Vulkan buffer copies.
+- From 14 through 16 GiB, NVN can import a CPU-accessible pool on first
+  use if its guest pages form a contiguous host mapping. It can pin up to
+  128 MiB per pool and 512 MiB in total. The number of imports is capped
+  at 1,024 and at one quarter of the device's Vulkan memory allocation
+  limit, whichever is lower. NVN checks that the host has at
+  least 768 MiB available beyond the requested size before each import.
+  It skips speculative imports and falls back to buffer copies for other
+  pools. An import still in GPU use counts against the limit.
+- Other configurations keep the standard import behavior.
+
+On Linux with RADV, the NVN (VTX-HLE) path reads game memory directly through `/dev/udmabuf`. Without access to that device it keeps copies, and games run much slower. If the log says `host import rejected for shared guest RAM` and `/dev/udmabuf cannot be opened`, check the device with `ls -l /dev/udmabuf`. systemd normally gives access to the user logged in at the computer. Over SSH, or on a system without that rule, add your user to the group that owns the device (often `kvm`) and log in again. When it works, the log says `importing it as dma-bufs through /dev/udmabuf`.
+
+Use `--set EDEN_NX2_NVN_NO_HOST_IMPORT=0` to allow unrestricted imports
+on supported devices or `--set EDEN_NX2_NVN_NO_HOST_IMPORT=1` to disable
+imports. Omit the switch to use automatic selection. On a memory-constrained
+host, compare loading and swap use as well as scene frame rates.
+
+NVN reuses completed readback buffers when it copies writes from GPU mirrors
+back to game memory. Buffers above 16 MiB and up to 128 MiB use a separate
+cache that holds up to 256 MiB. Allocations in this range round up to 4 MiB
+boundaries so small changes in the amount written can reuse the same buffer.
+The game receives only the requested bytes.
 
 ## Resolution, upscaling, and frame generation
 
@@ -215,7 +233,8 @@ that ran a game thread with little CPU time was blocked in the emulator or pause
 `jit_compile` is the time spent translating game code when a core first needs it, and `jit_wait` is
 the time the other cores stood still for it, added up over the cores. `file_read` is the time game
 file reads took. `vram_alloc` and `vram_free` are the driver calls that allocate and free video
-memory; a call of 4 ms or more also gets a `slow memory call` line. `slow presentation call` names a
+memory; a call of 4 ms or more also gets a `slow memory call` line, which says how much of it was spent
+waiting for earlier frees. `slow presentation call` names a
 swapchain step of 50 ms or more. `slow completion` means the GPU result came at least 100 ms after
 the emulator began to wait for it; `slow release` means freeing a finished submission took 20 ms or
 more. Frees normally run on their own
@@ -263,7 +282,13 @@ time the replay thread took to watch game memory pages for writes. `repeat_check
 and buffer ranges of one draw in 64 when the draw before it was in the same render pass, and
 `repeat_same` how many of those the draw before it also used.
 
-When you enable `EDEN_NX2_FRAME_STATS`, the CSV includes CPU timings in microseconds
+Launch with `--set EDEN_NX2_FRAME_STATS=1` for detailed NVN timing summaries in
+the log. Use `--set EDEN_NX2_FRAME_STATS=/absolute/path/frames.csv` to also
+write a row per present. Choose the path before boot and make sure the parent
+directory exists. The recorder truncates an existing file at that path.
+Leave the switch off for throughput comparisons because the extra timers add work.
+
+The CSV includes CPU timings in microseconds
 for graphics pipeline selection (`draw_pipeline`), descriptor building (`descriptors`),
 pass preparation (`prepare_pass`) and recording mirror write-back (`mirror_writeback`).
 The `encode_wait` column measures waits for the Vulkan recording worker and
@@ -350,6 +375,12 @@ game leaves, places large buffers and compressed textures in system memory when 
 fit, and pauses optional shader preparation while memory is short. Larger cards are not affected,
 even when other programs use part of their memory. To try them on a larger card, set
 `EDEN_NX2_VRAM_LIMIT_MIB`, for example to `6144`.
+
+When system RAM runs low, NVN can release shader translations prepared in the
+background that no pipeline has used. It waits 240 presents after the last preparation
+request and checks at most 128 translations every 15 presents. Pending pipeline builds
+take priority. If a later draw needs a discarded translation, NVN prepares it again.
+Compiled shaders stay cached.
 
 On AMD's proprietary Vulkan driver, Mario Kart World on the NVN (VTX-HLE) path keeps native
 mesh shaders in Auto mode and uses sparse residency for eligible terrain maps and texture

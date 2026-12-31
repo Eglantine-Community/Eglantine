@@ -82,8 +82,8 @@ struct TextureSlot {
     std::shared_ptr<Texture> texture;
 
     [[nodiscard]] bool Serves(u32 requested, u64 generation, const VC::IdSnapshot& ids,
-                              u64& missing_serial) {
-        const bool live = requested == id && texture && texture->live;
+                              u64& missing_serial, bool slots_known_live = false) {
+        const bool live = requested == id && texture && (slots_known_live || texture->live);
         if (live && snapshot == generation) {
             return true;
         }
@@ -348,8 +348,17 @@ struct BufferRef {
     return true;
 }
 
+struct MeshDraw {
+    u32 groups{};
+    BufferRef arguments;
+    BufferRef count;
+    u32 draw_index{};
+};
+
 struct PreparedDraw {
     GraphicsPipeline* pipeline{};
+    BufferRef mesh_draw_args;
+    u32 mesh_vertex_count{};
     u32 host_topology{};
     bool quad_list{};
     bool quad_strip{};
@@ -428,7 +437,7 @@ public:
     }
 
     bool PrepareDraw(u32 mode, u32 element_count, const IndexRange* index, PreparedDraw& out,
-                     HostIndex& host_index);
+                     HostIndex& host_index, const MeshDraw* mesh_draw = nullptr);
 
     bool BindDescriptors(PipelineBase& pipeline, VkPipelineBindPoint bind_point);
 
@@ -570,6 +579,11 @@ private:
     void DrawIndexed(const VC::DrawIndexedPayload& p);
     void DrawMeshTasks(const VC::DrawMeshTasksPayload& p);
     void DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p);
+    void DrawEmulatedMesh(const PreparedDraw& prepared);
+    bool PrepareEmulatedMesh(GraphicsPipeline& graphics, DrawPlan& plan, const MeshDraw& draw,
+                             PreparedDraw& prepared);
+    std::shared_ptr<ShadowChunk> mesh_scratch;
+    const ShadowChunk* mesh_scratch_kept{};
     void SetProgram(const VC::BindProgramPayload& p);
 
     struct Shadow {
@@ -799,7 +813,8 @@ private:
     void NoteCameraMotion(u32 mode);
     void ApplyDynamicState(const GraphicsPipeline& pipeline);
 
-    bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics);
+    bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics,
+                          size_t mesh_buffers = 0);
     bool PrepareOutsidePass(DrawPlan& plan);
     struct DescriptorStamp {
         const GraphicsPipeline* pipeline{};

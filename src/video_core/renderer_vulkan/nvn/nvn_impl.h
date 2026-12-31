@@ -151,6 +151,7 @@ struct Pool {
     std::atomic<bool> pending{false};
     std::atomic<bool> released{false};
     bool upload_pending{false};
+    HostImportReservation import_reservation;
     std::shared_ptr<ImportedChunk> chunk;
     ImportedBuffer imported;
     vk::Buffer buffer;
@@ -266,16 +267,10 @@ struct Pool {
         std::shared_ptr<ImportedChunk> window;
         ImportedBuffer imported;
         u64 device_address{};
-        Common::HostMemory* pin_memory{};
-        const void* pin_host{};
-        u64 pin_size{};
     };
     std::vector<SplitRun> split_runs;
     std::vector<SplitRun> warm_runs;
     u64 warm_offset{};
-    Common::HostMemory* pin_memory{};
-    const void* pin_host{};
-    u64 pin_size{};
     [[nodiscard]] const SplitRun* FindSplitRun(u64 offset, u64 range_size) const noexcept {
         if (range_size == 0) {
             return nullptr;
@@ -725,6 +720,7 @@ struct CmdSetTitle {
     u64 title_id;
     std::array<u8, 32> build_id{};
 };
+struct CmdProbeHostImport {};
 struct CmdMapVirtual {
     u64 pool_serial;
     std::vector<VC::VirtualMapping> mappings;
@@ -768,7 +764,8 @@ struct CmdSaveStateJob {
 using Command = std::variant<CmdCreatePool, CmdCreateTexture, CmdCreateSampler, CmdCreateProgram,
                              CmdDestroy, CmdSubmit, CmdPresent, CmdSetTitle, CmdMapVirtual,
                              CmdCpuWrite, CmdTextureWritten, CmdFlushTexture, CmdEventCpu,
-                             CmdTextureHolders, CmdRestoreCompletedSync, CmdSaveStateJob>;
+                             CmdTextureHolders, CmdRestoreCompletedSync, CmdSaveStateJob,
+                             CmdProbeHostImport>;
 
 struct QueueState {
     vk::Semaphore timeline;
@@ -865,10 +862,14 @@ struct Context::Impl {
     std::optional<VkExtent2D> upscaler_fsr_extent;
     std::optional<VkExtent2D> final_fsr_extent;
     std::optional<HostImporter> importer;
+    std::shared_ptr<HostImportBudget> import_budget;
     std::atomic<bool> host_import_disabled{false};
     [[nodiscard]] bool HostImportEnabled() const noexcept {
         return options.allow_host_import && importer && importer->Available() &&
                !host_import_disabled.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] bool CanPreloadImports() const noexcept {
+        return !import_budget && HostImportEnabled();
     }
     bool dlss_depth_missing_logged{};
     struct GameDlssTarget {
@@ -1192,12 +1193,14 @@ struct Context::Impl {
     [[nodiscard]] vk::Buffer AcquireStaging(u64 size);
     std::mutex download_cache_mutex;
     std::array<vk::Buffer, 6> download_cache;
+    LargeStagingCache<vk::Buffer> large_download_cache;
     [[nodiscard]] vk::Buffer AcquireDownload(u64 size);
 
     VkBufferUsageFlags pool_usage{POOL_BUFFER_USAGE};
 
     bool mario_kart_world{};
     bool replay_core_reserved{};
+    bool threads_pinned{};
     std::atomic<bool> limited_vram{};
     std::atomic<u64> pool_mirror_budget{~u64{0}};
     bool storage_cache_budget_auto{};
@@ -1837,9 +1840,7 @@ struct Context::Impl {
     };
     bool UploadPoolRanges(std::span<const PoolUpload> ranges, bool in_use);
     VkResult ImportPoolBuffer(Pool& pool, u8* host, std::string& error);
-    void PinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size,
-                         const void* range_host, u64 range_size);
-    void UnpinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size);
+    void PinImportedHost(std::optional<ImportedHostPin>& pin, const void* host, u64 size);
     void CreateTextureNow(const VC::TextureDesc& desc);
     [[nodiscard]] std::shared_ptr<Texture> BuildTexture(const VC::TextureDesc& desc);
     [[nodiscard]] std::shared_ptr<Texture> TargetAlias(const Texture& texture,

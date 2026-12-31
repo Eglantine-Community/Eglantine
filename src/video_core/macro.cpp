@@ -1363,6 +1363,8 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                     auto& memory = maxwell3d.GetMemoryManager();
                     const u32 ram = maxwell3d.GetRegisterValue(DataRamAddress);
                     const size_t read_bytes = size_t{std::min<u32>(value, 0x1000)} * 4;
+                    VideoCommon::GpuSplit::Get().LandAcquiredReleases(
+                        maxwell3d.Rasterizer(), memory, source, read_bytes);
                     if (VideoCommon::Nx2Profile::Enabled()) {
                         VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::DmaReadBytes, read_bytes);
                         for (GPUVAddr page = source & ~GPUVAddr{0xfff}; page < source + read_bytes; page += 0x1000) {

@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <source_location>
 #include <thread>
 #include <utility>
 #include <queue>
@@ -29,6 +30,7 @@
 #include "video_core/gpu_split.h"
 #include "video_core/nx2_gpu_side.h"
 #include "video_core/renderer_vulkan/fragment_barrier_state.h"
+#include "video_core/renderer_vulkan/vk_buffer_arena.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -56,6 +58,17 @@ public:
 
     explicit Scheduler(const Device& device, StateTracker& state_tracker);
     ~Scheduler();
+
+    void JoinRecorders(std::source_location site = std::source_location::current()) const {
+        VideoCommon::GpuSplit::JoinRender(site);
+        if (buffer_arena) {
+            BufferArena::PlayPending();
+        }
+    }
+
+    [[nodiscard]] bool BufferArenaEnabled() const {
+        return buffer_arena;
+    }
 
     u64 Flush(VkSemaphore signal_semaphore = {}, VkSemaphore wait_semaphore = {});
 
@@ -97,6 +110,7 @@ public:
     void FlushDeferredClear();
 
     void RequestOutsideRenderPassOperationContext() {
+        JoinRecorders();
         if (!state.renderpass && deferred_clear.framebuffer == nullptr) {
             return;
         }
@@ -104,14 +118,17 @@ public:
     }
 
     void DeferFragmentBarrier() {
+        JoinRecorders();
         fragment_barrier.Defer(state.renderpass != VK_NULL_HANDLE);
     }
 
     bool HasFragmentBarrier() const {
+        JoinRecorders();
         return fragment_barrier.Pending();
     }
 
     void NoteRenderPassStores() {
+        JoinRecorders();
         render_pass_has_stores = true;
         storage_writes_unordered = true;
     }
@@ -121,26 +138,32 @@ public:
     }
 
     bool StorageWritesUnordered() const {
+        JoinRecorders();
         return storage_writes_unordered;
     }
 
     void NoteStorageWritesOrdered() {
+        JoinRecorders();
         storage_writes_unordered = false;
     }
 
     void NoteDepthStencilWrite() {
+        JoinRecorders();
         render_pass_depth_written = true;
     }
 
     [[nodiscard]] bool RenderPassWroteDepthStencil() const {
+        JoinRecorders();
         return render_pass_depth_written;
     }
 
     bool RenderPassHasStores() const {
+        JoinRecorders();
         return render_pass_has_stores;
     }
 
     void NoteComputeWrites() {
+        JoinRecorders();
         compute_writes_pending = true;
     }
 
@@ -153,6 +176,7 @@ public:
     }
 
     bool IsRenderPassActive() const {
+        JoinRecorders();
         return state.renderpass != VK_NULL_HANDLE;
     }
 
@@ -169,6 +193,7 @@ public:
     }
 
     bool UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
+        JoinRecorders();
         if (state.graphics_pipeline == pipeline && !state.needs_state_enable_refresh) [[likely]] {
             return false;
         }
@@ -183,6 +208,7 @@ public:
     }
 
     bool UpdateRescaling(bool is_rescaling) {
+        JoinRecorders();
         if (state.rescaling_defined && is_rescaling == state.is_rescaling) [[likely]] {
             return false;
         }
@@ -192,6 +218,7 @@ public:
     }
 
     bool UpdateDescriptorBufferChunk(u32 descriptor_chunk) {
+        JoinRecorders();
         if (state.descriptor_buffer_bound && descriptor_chunk == state.descriptor_buffer_chunk)
             [[likely]] {
             return false;
@@ -202,6 +229,7 @@ public:
     }
 
     void InvalidateDescriptorBuffer() {
+        JoinRecorders();
         state.descriptor_buffer_bound = false;
         state.rescaling_defined = false;
     }
@@ -224,10 +252,13 @@ public:
 
     template <typename T>
         requires std::is_invocable_v<T, vk::CommandBuffer, vk::CommandBuffer>
-    void RecordWithUploadBuffer(T&& command) {
+    void RecordWithUploadBuffer(T&& command,
+                                std::source_location location = std::source_location::current()) {
+        JoinRecorders();
         commands_pending = true;
         if (VideoCommon::GpuSplit::check_owner) [[unlikely]] {
             VideoCommon::GpuSplit::CheckOwner("Scheduler::Record");
+            BufferArena::CheckRecord("Scheduler::RecordWithUploadBuffer", location);
         }
         if (uploads_pending) {
             FlushUploads();
@@ -244,6 +275,7 @@ public:
     }
 
     [[nodiscard]] bool CanHoistUpload() const {
+        JoinRecorders();
         return pass_held && state.renderpass != VK_NULL_HANDLE &&
                deferred_clear.framebuffer == nullptr;
     }
@@ -253,9 +285,14 @@ public:
     }
 
     [[nodiscard]] bool CanRecordBeforeRenderPass(VkFramebuffer framebuffer) const {
+        JoinRecorders();
         return pass_held && state.renderpass != VK_NULL_HANDLE &&
                state.framebuffer == framebuffer && !render_pass_has_stores &&
                deferred_clear.framebuffer == nullptr;
+    }
+
+    [[nodiscard]] bool HasActiveRenderPassNoJoin() const noexcept {
+        return state.renderpass != VK_NULL_HANDLE;
     }
 
     enum class PrePassStage : u32 {
@@ -282,6 +319,7 @@ public:
     template <typename T>
         requires std::is_invocable_v<T, vk::CommandBuffer>
     void RecordBeforeRenderPass(PrePassStage stage, T&& c) {
+        JoinRecorders();
         auto& chunks = pre_pass_chunks[static_cast<size_t>(stage)];
         if (chunks.empty() || !chunks.back()->Record<true>(c)) {
             chunks.push_back(TakeReserveChunk());
@@ -291,12 +329,14 @@ public:
 
     template <typename T>
         requires std::is_invocable_v<T, vk::CommandBuffer>
-    void Record(T&& c) {
+    void Record(T&& c, std::source_location location = std::source_location::current()) {
+        JoinRecorders();
         commands_pending = true;
         static constexpr bool direct_command = true;
         if (direct_command) {
             if (VideoCommon::GpuSplit::check_owner) [[unlikely]] {
                 VideoCommon::GpuSplit::CheckOwner("Scheduler::Record");
+                BufferArena::CheckRecord("Scheduler::Record", location);
             }
             if (uploads_pending) {
                 FlushUploads();
@@ -315,19 +355,23 @@ public:
         this->RecordWithUploadBuffer(
             [command = std::move(c)](vk::CommandBuffer cmdbuf, vk::CommandBuffer) {
                 command(cmdbuf);
-            });
+            },
+            location);
     }
 
     template <typename T>
         requires std::is_invocable_v<T, vk::CommandBuffer>
-    void RecordState(T&& command) {
+    void RecordState(T&& command,
+                     std::source_location location = std::source_location::current()) {
+        JoinRecorders();
         commands_pending = true;
         if (!VideoCommon::Nx2GpuSide::On(VideoCommon::Nx2GpuSide::Opt::CopyBatch)) {
-            Record(std::forward<T>(command));
+            Record(std::forward<T>(command), location);
             return;
         }
         if (VideoCommon::GpuSplit::check_owner) {
             VideoCommon::GpuSplit::CheckOwner("Scheduler::RecordState");
+            BufferArena::CheckRecord("Scheduler::RecordState", location);
         }
         if (!chunk->Record<true>(command)) {
             if (pass_held && HoldFullPassChunk()) {
@@ -355,7 +399,12 @@ public:
     }
 
     [[nodiscard]] u64 RecordingEpoch() const noexcept {
+        JoinRecorders();
         return recording_epoch;
+    }
+
+    [[nodiscard]] u64 RecordingChunk() const noexcept {
+        return recording_chunk;
     }
 
     [[nodiscard]] bool IsFree(u64 tick) const noexcept {
@@ -524,6 +573,7 @@ private:
 
     const Device& device;
     StateTracker& state_tracker;
+    const bool buffer_arena;
 
     std::unique_ptr<MasterSemaphore> master_semaphore;
 
@@ -555,6 +605,7 @@ private:
 
     State state;
     u64 recording_epoch = 0;
+    u64 recording_chunk = 0;
     u32 draws_since_submit = 0;
 
     u32 num_renderpass_images = 0;

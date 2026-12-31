@@ -383,43 +383,20 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         }
         const bool reuse_prefetch = use.creates_mirror && mirror->prefetch && !allow_create;
         if (use.creates_mirror) {
-            if (!mirror->storage) {
-                if (mirror->ubo_dynamic) {
-                    continue;
-                }
-                if (mirror->write_epoch) {
-                    const u64 present = impl.stats.presents.load(std::memory_order_relaxed);
-                    if (present != mirror->ubo_thrash_present) {
-                        const u64 ep = mirror->write_epoch->load(std::memory_order_acquire);
-                        if (mirror->ubo_thrash_present != ~u64{0} &&
-                            ep - mirror->ubo_thrash_epoch > 64) {
-                            if (++mirror->ubo_thrash_streak >= 4) {
-                                mirror->ubo_dynamic = true;
-                                if (mirror->wanted) {
-                                    mirror->wanted->InvalidateAll();
-                                }
-                                mirror->wanted_dirty = false;
-                                mirror->ubo_thrash_present = present;
-                                mirror->ubo_thrash_epoch = ep;
-                                LOG_INFO(
-                                    Render_Vulkan,
-                                    "[nvn] pool {:#x}: dynamic UBO writes detected, keeping in host memory",
-                                    use.pool->address);
-                                continue;
-                            }
-                        } else {
-                            mirror->ubo_thrash_streak = 0;
-                        }
-                        mirror->ubo_thrash_present = present;
-                        mirror->ubo_thrash_epoch = ep;
-                    }
-                }
+            if (!mirror->storage && mirror->ubo_dynamic) {
+                continue;
+            }
+            if (mirror->DetectDynamicUniform(impl.stats.presents.load(std::memory_order_relaxed))) {
+                LOG_INFO(Render_Vulkan,
+                         "[nvn] pool {:#x}: dynamic UBO writes detected, keeping in host memory",
+                         use.pool->address);
+                continue;
             }
             if (!reuse_prefetch) {
                 impl.MirrorMarkPrefetch(*use.pool, use.offset, use.size);
             }
         }
-        if (!allow_create) {
+        if (!allow_create || (mirror->ubo_dynamic && !mirror->storage)) {
             const bool current = impl.MirrorCurrent(*use.pool, use.offset, use.size);
             if (reuse_prefetch) {
                 mirror->MarkWanted(use.pool->size, use.offset, use.size, current);

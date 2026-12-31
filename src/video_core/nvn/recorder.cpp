@@ -2350,7 +2350,15 @@ void Recorder::Impl::AddBufferSpan(u64 begin, u64 end, u64 serial) {
         const u64 first_chunk = begin >> BUFFER_SPAN_CHUNK_SHIFT;
         const u64 last_chunk = (end - 1) >> BUFFER_SPAN_CHUNK_SHIFT;
         for (u64 chunk = first_chunk; chunk <= last_chunk; ++chunk) {
-            shard.chunks[chunk].push_back(BufferSpan{begin, end, serial});
+            auto& spans = shard.chunks[chunk];
+            if (chunk == first_chunk) {
+                const size_t slot = SpanSlot(serial);
+                if (slot >= shard.first_positions.size()) {
+                    shard.first_positions.resize(slot + 1);
+                }
+                shard.first_positions[slot] = spans.size();
+            }
+            spans.push_back(BufferSpan{begin, end, serial});
         }
     }
 }
@@ -2372,12 +2380,22 @@ void Recorder::Impl::RemoveBufferSpan(u64 begin, u64 end, u64 serial) {
                 continue;
             }
             std::vector<BufferSpan>& spans = it->second;
-            const auto span = std::ranges::find(spans.rbegin(), spans.rend(), serial,
-                                                &BufferSpan::serial);
-            if (span != spans.rend()) {
-                *span = spans.back();
-                spans.pop_back();
+            const size_t slot = SpanSlot(serial);
+            size_t position = slot < shard.first_positions.size() ? shard.first_positions[slot]
+                                                                 : spans.size();
+            if (position >= spans.size() || spans[position].serial != serial) {
+                const auto found = std::ranges::find(spans.rbegin(), spans.rend(), serial,
+                                                     &BufferSpan::serial);
+                if (found == spans.rend()) {
+                    continue;
+                }
+                position = static_cast<size_t>(std::prev(found.base()) - spans.begin());
             }
+            spans[position] = spans.back();
+            if ((spans[position].begin >> BUFFER_SPAN_CHUNK_SHIFT) == chunk) {
+                shard.first_positions[SpanSlot(spans[position].serial)] = position;
+            }
+            spans.pop_back();
         }
     }
 }
@@ -2695,8 +2713,8 @@ void Recorder::EventSignal(u64 event_va, u32 mode, u32 value) {
         return;
     }
     static const bool timeline = [] {
-        const char* const value = Common::Switch::Get("EDEN_NX2_NVN_TIMELINE");
-        return value != nullptr && value[0] != '\0' && value[0] != '0';
+        const char* const setting = Common::Switch::Get("EDEN_NX2_NVN_TIMELINE");
+        return setting != nullptr && setting[0] != '\0' && setting[0] != '0';
     }();
     using Clock = std::chrono::steady_clock;
     std::array<Clock::time_point, 5> times{};

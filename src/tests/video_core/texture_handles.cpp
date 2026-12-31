@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <array>
+#include <cstring>
 #include <initializer_list>
 #include <map>
 #include <optional>
@@ -159,6 +160,21 @@ struct HandleTestMemory {
         } else {
             return static_cast<T>(word(address));
         }
+    }
+};
+
+struct SnapshotMemory {
+    std::array<u8, 0x4000> bytes{};
+
+    template <typename T>
+    T Read(GPUVAddr address) const {
+        T value{};
+        std::memcpy(&value, bytes.data() + address, sizeof(value));
+        return value;
+    }
+
+    const u8* GetPointer(GPUVAddr address) const {
+        return bytes.data() + address;
     }
 };
 
@@ -759,6 +775,59 @@ TEST_CASE("Handle tables are read for every element at once", "[video_core][text
         CHECK(VideoCommon::EvaluateTextureHandle(info, 0, memory, cbuf_address, 0, element) ==
               0x100 + element);
     }
+}
+
+TEST_CASE("Handle program snapshots validate their cbuf and memory reads",
+          "[video_core][texture_handles]") {
+    constexpr GPUVAddr cbuf = 0x100;
+    SnapshotMemory memory;
+    const u64 storage_base = 0x1800;
+    std::memcpy(memory.bytes.data() + cbuf + 0x10, &storage_base, sizeof(storage_base));
+    const u32 stride = 0x60;
+    std::memcpy(memory.bytes.data() + cbuf + 0x20, &stride, sizeof(stride));
+    const u32 handle0 = 0x1234;
+    const u32 handle1 = 0x5678;
+    std::memcpy(memory.bytes.data() + storage_base + 0x10, &handle0, sizeof(handle0));
+    std::memcpy(memory.bytes.data() + storage_base + 0x10 + stride, &handle1, sizeof(handle1));
+    Shader::Info info;
+    info.storage_buffers_descriptors.push_back(
+        {.cbuf_index = 0, .cbuf_offset = 0x10, .count = 1, .is_written = false});
+    using Op = Shader::HandleOp;
+    info.handle_programs.push_back({static_cast<u32>(Op::Index), static_cast<u32>(Op::Cbuf), 0U,
+                                    0x20U, static_cast<u32>(Op::Mul),
+                                    static_cast<u32>(Op::Immediate), 0x10U,
+                                    static_cast<u32>(Op::Add), static_cast<u32>(Op::Storage), 0U});
+    const auto cbuf_address = [&](u32 index) -> GPUVAddr { return index == 0 ? cbuf : 0; };
+    const auto snapshot = VideoCommon::RecordHandleProgram(info, 0, memory, cbuf_address, 0, 1);
+    REQUIRE(snapshot.valid);
+    CHECK(snapshot.value == handle1);
+    CHECK_FALSE(snapshot.cbufs.empty());
+    REQUIRE_FALSE(snapshot.memory.empty());
+    for (const auto& dependency : snapshot.memory) {
+        CHECK(dependency.pointer != nullptr);
+    }
+    CHECK(VideoCommon::HandleProgramSnapshotMatches(snapshot, memory, cbuf_address));
+    CHECK_FALSE(VideoCommon::HandleProgramSnapshotMatches(
+        VideoCommon::HandleProgramSnapshot{}, memory, cbuf_address));
+
+    const u32 changed_handle = 0x9999;
+    std::memcpy(memory.bytes.data() + storage_base + 0x10 + stride, &changed_handle,
+                sizeof(changed_handle));
+    CHECK_FALSE(VideoCommon::HandleProgramSnapshotMatches(snapshot, memory, cbuf_address));
+    const u32 restored_handle = handle1;
+    std::memcpy(memory.bytes.data() + storage_base + 0x10 + stride, &restored_handle,
+                sizeof(restored_handle));
+    CHECK(VideoCommon::HandleProgramSnapshotMatches(snapshot, memory, cbuf_address));
+
+    const u32 changed_stride = 0x30;
+    std::memcpy(memory.bytes.data() + cbuf + 0x20, &changed_stride, sizeof(changed_stride));
+    CHECK_FALSE(VideoCommon::HandleProgramSnapshotMatches(snapshot, memory, cbuf_address));
+    const u32 restored_stride = stride;
+    std::memcpy(memory.bytes.data() + cbuf + 0x20, &restored_stride, sizeof(restored_stride));
+    CHECK(VideoCommon::HandleProgramSnapshotMatches(snapshot, memory, cbuf_address));
+
+    const auto shifted_cbuf = [](u32 index) -> GPUVAddr { return index == 0 ? 0x200 : 0; };
+    CHECK_FALSE(VideoCommon::HandleProgramSnapshotMatches(snapshot, memory, shifted_cbuf));
 }
 
 TEST_CASE("Handle tables read storage buffers past binding 31 from their own base",

@@ -32,7 +32,7 @@ def read_ini(path):
 
 
 class ConfigTest(unittest.TestCase):
-    def make_config(self, source_text, variant, frame_limit):
+    def make_config(self, source_text, variant, frame_limit, resolution=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -41,9 +41,20 @@ class ConfigTest(unittest.TestCase):
         profile = root / "profile"
         profile.mkdir()
         destination = root / "trial.ini"
-        benchmark.isolated_config(source, destination, profile, variant, None,
+        benchmark.isolated_config(source, destination, profile, variant, resolution,
                                   frame_limit=frame_limit)
         return read_ini(destination)
+
+    def test_resolution_overrides_the_nvn_render_target_only_for_the_trial(self):
+        source = "[Renderer]\nresolution_setup=3\nnx2_render_target=2\n"
+        variant = {"gpu": "hle", "ini": {"Renderer": {"nx2_render_target": 4}}}
+        explicit = self.make_config(source, variant, "unlocked", "0.5x")
+        self.assertEqual(explicit.getint("Renderer", "resolution_setup"), 1)
+        self.assertEqual(explicit.getint("Renderer", "nx2_render_target"), 0)
+        self.assertFalse(explicit.getboolean("Renderer", r"nx2_render_target\default"))
+        inherited = self.make_config(source, variant, "unlocked")
+        self.assertEqual(inherited.getint("Renderer", "nx2_render_target"), 4)
+        self.assertEqual(inherited.getint("Renderer", "resolution_setup"), 3)
 
     def test_unlocked_is_default_and_overrides_ini_and_variant_vsync(self):
         config = self.make_config(
@@ -353,7 +364,7 @@ class SuiteStopTest(unittest.TestCase):
         data = root / "data"
         data.mkdir()
         args = SimpleNamespace(
-            binary=binary, background=True, clear_shader_cache=False, config=None,
+            binary=binary, background=True, cache_dir=None, clear_shader_cache=False, config=None,
             resolution=None, output=root / "out", scratch_dir=scratch, data_dir=data,
             load_dir=None, video_fps=30, overlay_layout=benchmark.OVERLAY_DEFAULT,
             overlay_corner="top-left", progress=False, hold=False, hold_minutes=20,

@@ -363,6 +363,24 @@ P-cores and leave the remaining P-core and E-cores for guest and worker threads.
 four performance cores, uniform four-core SMT CPUs, or missing topology information leave thread
 affinity unchanged.
 
+On NVN (VTX-HLE) on Linux, the first frame switches to a placement based on the shared L3 cache.
+If eight performance cores share a cache, each of the six game threads, replay and encoding gets a
+separate physical core. On a hybrid CPU with four two-thread performance cores and four single-thread
+efficiency cores sharing one L3, all six game threads share the eight performance threads. Replay and
+encoding can use all twelve logical processors. This hybrid plan requires the full cache domain and
+known core types. With no matching NVN plan, the earlier placement stays in effect.
+Workers that start later receive the same placement. The log line `NVN thread pinning` shows the masks.
+
+On Linux, a CPU with two L3 caches of six cores each, such as a Ryzen 9 5900X, gets a plan of its own, for
+the emulated GPU and NVN alike. Each game core gets a physical core behind the second cache. The GPU front,
+back and render threads and their workers stay behind the first one. On NVN the replay and encode threads
+are not pinned there. The plan needs one package, equal caches and access to all twelve cores, and has only
+been checked with simulated processors in this project. The log line starts with
+`GPU thread pinning: two CCDs`.
+
+The plans use only the CPUs the process may run on, for example under `taskset`. If too few are left, a plan
+is skipped.
+
 `EDEN_NX2_PIN_GPU_THREADS=1` enables the same placement for a single run and
 `EDEN_NX2_PIN_GPU_THREADS=0` disables it, overriding the setting. The environment override is read once
 when the first GPU thread starts.

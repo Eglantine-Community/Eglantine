@@ -1136,6 +1136,7 @@ Shader::Profile MakeProfile(const Device& device) {
         .max_subgroup_size = device.GetMaxSubgroupSize(),
         .has_broken_robust =
             device.IsNvidia() && device.GetNvidiaArch() <= NvidiaArchitecture::Arch_Pascal,
+        .has_broken_mesh_user_sgprs = device.HasBrokenMeshUserSgprs(),
         .min_ssbo_alignment = device.GetStorageBufferAlignment(),
         .max_user_clip_distances = device.GetMaxUserClipDistances(),
         .support_raw_global_memory = RawGlobalMemorySupported(device)};
@@ -1204,9 +1205,10 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
     const bool dynamic_alpha_to_coverage =
         params.dynamic_alpha_to_coverage && device.SupportsDynamicState3AlphaToCoverageEnable();
 
+    const bool emulated_mesh = params.emulated_mesh_topology.has_value();
     const bool dynamic_vertex_input =
-        !params.mesh && params.vertex_input == VertexInputMode::Dynamic;
-    if (!dynamic_vertex_input && !params.mesh) {
+        !params.mesh && !emulated_mesh && params.vertex_input == VertexInputMode::Dynamic;
+    if (!dynamic_vertex_input && !params.mesh && !emulated_mesh) {
         VertexInput layout;
         BuildVertexInput(device, state, params.attributes_read, 0, layout, issues);
         for (u32 i = 0; i < layout.attribute_count; ++i) {
@@ -1249,7 +1251,8 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         out.vertex_input.pNext = &out.divisor;
     }
 
-    VkPrimitiveTopology topology = ToVkTopology(state.topology);
+    VkPrimitiveTopology topology =
+        emulated_mesh ? *params.emulated_mesh_topology : ToVkTopology(state.topology);
     if (topology == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM) {
         issues.push_back(fmt::format("topology: unknown NVNdrawPrimitive {}", state.topology));
         topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -1271,10 +1274,12 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         .flags = 0,
         .topology = topology,
         .primitiveRestartEnable =
-            (state.primitive_restart != 0 && restart_supported) || device.IsMoltenVK() ? VK_TRUE
-                                                                                       : VK_FALSE,
+            !emulated_mesh &&
+                    ((state.primitive_restart != 0 && restart_supported) || device.IsMoltenVK())
+                ? VK_TRUE
+                : VK_FALSE,
     };
-    if (state.primitive_restart != 0 && !restart_supported) {
+    if (!emulated_mesh && state.primitive_restart != 0 && !restart_supported) {
         issues.push_back("primitive restart: not supported for this topology on the device");
     }
     u32 patch_points = state.patch_vertices;
@@ -1540,8 +1545,8 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         .flags = 0,
         .stageCount = static_cast<u32>(params.stages.size()),
         .pStages = params.stages.data(),
-        .pVertexInputState = params.mesh ? nullptr : &out.vertex_input,
-        .pInputAssemblyState = params.mesh ? nullptr : &out.input_assembly,
+        .pVertexInputState = (params.mesh && !emulated_mesh) ? nullptr : &out.vertex_input,
+        .pInputAssemblyState = (params.mesh && !emulated_mesh) ? nullptr : &out.input_assembly,
         .pTessellationState = params.has_tessellation ? &out.tessellation : nullptr,
         .pViewportState = &out.viewport,
         .pRasterizationState = &out.rasterization,

@@ -7950,6 +7950,68 @@ TEST_CASE("NVN draw: large texture tables follow every change of their handles",
     CHECK(stats.ops_unsupported == 0);
 }
 
+TEST_CASE("NVN texture lookups survive slot collisions and texture retirement",
+          "[nvn][texture-tables][descriptor-access]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Rig = TextureTableRig;
+    Rig rig{*vulkan};
+    constexpr u32 collision = 4097;
+    std::vector<u64> ids(collision + 1, 0);
+    ids[1] = 1000;
+    ids[collision] = 1001;
+    const auto draw = [&](u64 seq, u32 id, u32 red) {
+        std::vector<u64> list;
+        VC::ClearTexturePayload clear{};
+        clear.texture = {.serial = ids[id]};
+        clear.region = {0, 0, 0, 16, 16, 1};
+        clear.layer_count = 1;
+        const std::array<float, 4> color{red / 255.0f, 0.0f, 0.0f, 1.0f};
+        std::memcpy(clear.color, color.data(), sizeof(color));
+        Push(list, VC::Op::ClearTexture, clear, {}, 0xF);
+        Rig::Begin(list);
+        const u32 handle = Rig::HandleOf(id);
+        for (u32 t = 0; t < Rig::TABLES; ++t) {
+            std::memcpy(rig.data + Rig::OffsetOf(t), &handle, sizeof(handle));
+        }
+        Rig::Uniform(list, Rig::TABLE_SLOT, 0, Rig::TABLE_SIZE);
+        rig.Draw(list, 0, {});
+        rig.Draw(list, 1, {});
+        PushEnd(list);
+        rig.Submit(seq, std::move(list), ids);
+        REQUIRE(rig.context.Stats().ops_failed == 0);
+        for (u32 index = 0; index < 2; ++index) {
+            for (u32 t = 0; t < Rig::TABLES; ++t) {
+                CAPTURE(seq, id, index, t);
+                const u32 word = WordAt(rig.data, Rig::OUTPUT_OFFSET + index * 256 + t * 4);
+                CHECK(std::lround(std::bit_cast<float>(word) * 255.0f) == red);
+            }
+        }
+    };
+    draw(1, 1, 32);
+    draw(2, collision, 64);
+    draw(3, 1, 96);
+    rig.context.Destroy(1001);
+    std::erase(rig.retained, 1001);
+    ids[collision] = 0;
+    draw(4, 1, 128);
+    rig.context.Destroy(1000);
+    VC::TextureDesc replacement{};
+    replacement.serial = 1000;
+    replacement.target = 1;
+    replacement.format = 0x25;
+    replacement.width = replacement.height = 16;
+    replacement.depth = replacement.levels = 1;
+    replacement.pool_serial = 2;
+    replacement.pool_offset = 40 * 64_KiB;
+    rig.context.CreateTexture(replacement);
+    draw(5, 1, 160);
+    ids[1] = 1002;
+    draw(6, 1, 192);
+}
+
 TEST_CASE("NVN draw: replay cost of draws with large texture tables", "[.table-bench]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
@@ -8074,6 +8136,123 @@ struct DrawContextTest {
     DrawContext& draw;
 };
 
+}
+
+TEST_CASE("NVN pool mirror: sustained uniform writes switch to host reads before storage promotion",
+          "[nvn][compute][dynamic-mirror]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, true);
+    rig.context.CreateProgram(
+        MakeProgram(PROGRAM, FillProgramBase(0x20, 100), {.uniform = 1, .storage = 1}));
+    constexpr u64 UNIFORM = 0x5000;
+    constexpr u64 ADDRESS = VERTEX_POOL_VA + UNIFORM;
+    rig.CpuSetVertex(UNIFORM, F32_ONE_64TH);
+    rig.CpuSetVertex(UNIFORM + 16, F32_ONE_64TH);
+    const auto bind = [](std::vector<u64>& list) {
+        VertexMirrorRig::BindUniform(list, UNIFORM, 256);
+    };
+    if (!rig.WarmUp(PROGRAM_UNIFORM_XY, 1, 2, 2, bind)) {
+        SKIP("uniform mirrors unavailable");
+    }
+    Vulkan::Nvn::DrawContextTest test{rig.context};
+    Vulkan::Nvn::Pool* pool{};
+    u64 offset{};
+    REQUIRE(test.impl.ResolveBuffer(ADDRESS, 256, pool, offset));
+    REQUIRE(pool->vram_mirror);
+    const auto& mirror = *pool->vram_mirror;
+    REQUIRE_FALSE(mirror.storage);
+    for (u32 frame = 1; frame <= 4; ++frame) {
+        CAPTURE(frame);
+        rig.context.Present({.seq = ++rig.seq, .queue = 0});
+        rig.CpuSetVertex(UNIFORM, frame % 2 == 0 ? F32_ONE_64TH : F32_FIVE);
+        REQUIRE(rig.Draw(PROGRAM_UNIFORM_XY, 1, 2, bind) == (frame % 2 == 0 ? 2 : 0));
+        CHECK(mirror.ubo_dynamic == (frame == 4));
+    }
+    const u64 copied = rig.context.Stats().vram_copy_in_bytes;
+    rig.CpuSetVertex(UNIFORM, F32_FIVE);
+    CHECK(rig.Draw(PROGRAM_UNIFORM_XY, 1, 2, bind) == 0);
+    rig.CpuSetVertex(UNIFORM, F32_ONE_64TH);
+    CHECK(rig.Draw(PROGRAM_UNIFORM_XY, 1, 2, bind) == 2);
+    CHECK(rig.context.Stats().vram_copy_in_bytes == copied);
+    rig.CpuSetVertex(UNIFORM, F32_FIVE);
+    const auto fill = [](std::vector<u64>& list) {
+        Dispatch(list, PROGRAM, ADDRESS, 16, 1);
+        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x21});
+    };
+    CHECK(rig.Draw(PROGRAM_UNIFORM_XY, 1, 2, bind, fill) == 2);
+    CHECK(mirror.storage);
+    CHECK(WordAt(rig.vertex, UNIFORM) == 100);
+    CHECK(WordAt(rig.vertex, UNIFORM + 16) == F32_ONE_64TH);
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
+}
+
+TEST_CASE("NVN pool mirror: dynamic reads keep host writes until storage promotion",
+          "[nvn][compute][dynamic-mirror]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const bool by_barriers = GENERATE(false, true);
+    CAPTURE(by_barriers);
+    ShadowRig rig(*vulkan, Vulkan::Nvn::ContextOptions{
+                                .background_backing = false,
+                                .early_submit = false,
+                                .pool_mirror = 1,
+                                .dispatch_order_by_barriers = by_barriers,
+                            });
+    std::vector<u64> first;
+    Dispatch(first, PROGRAM, STORAGE_VA, 4096, 1);
+    rig.Run(1, std::move(first));
+    if (!rig.Imported()) {
+        SKIP("the pool is not imported on this device");
+    }
+    constexpr u64 SOURCE = VERTEX_POOL_VA + 0x1000;
+    rig.memory.Add(VERTEX_POOL_VA, 64_KiB);
+    rig.context.CreatePool({.serial = 2, .guest_address = VERTEX_POOL_VA, .size = 64_KiB,
+                            .flags = POOL_CPU_CACHED});
+    rig.Run(2, {});
+    Vulkan::Nvn::DrawContextTest test{rig.context};
+    Vulkan::Nvn::Pool* pool{};
+    u64 offset{};
+    REQUIRE(test.impl.ResolveBuffer(SOURCE, 4096, pool, offset));
+    test.impl.EnsureBacking(*pool);
+    REQUIRE(pool->backing == Vulkan::Nvn::Pool::Backing::Imported);
+    auto* const mirror = test.impl.VramMirror(*pool, true, false);
+    REQUIRE(mirror);
+    REQUIRE_FALSE(mirror->storage);
+    const auto copy = [&](u64 seq, std::vector<u64> list, u32 expected) {
+        BindCompute2(list, PROGRAM_COPY, SOURCE, STORAGE_VA, 4096);
+        Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 1, .y = 1, .z = 1});
+        PushEnd(list);
+        rig.context.Submit(MakeSubmission(seq, std::move(list), {1, 2, PROGRAM, PROGRAM_COPY}));
+        REQUIRE(rig.context.Wait(seq, 60s));
+        REQUIRE(WordAt(rig.data, 0x1000) == expected);
+    };
+    copy(3, {}, 1);
+    REQUIRE(test.impl.MirrorCurrent(*pool, offset, 4096));
+    mirror->ubo_dynamic = true;
+    const auto initial = rig.context.Stats();
+    copy(4, {}, 1);
+    CHECK(rig.context.Stats().vram_bindings_host == initial.vram_bindings_host);
+    const u32 word = 42;
+    rig.memory.CpuWrite(SOURCE, &word, sizeof(word));
+    copy(5, {}, word + 1);
+    copy(6, {}, word + 1);
+    CHECK_FALSE(test.impl.MirrorCurrent(*pool, offset, 4096));
+    CHECK(rig.context.Stats().vram_copy_in_bytes == initial.vram_copy_in_bytes);
+    CHECK(rig.context.Stats().vram_bindings_host == initial.vram_bindings_host + 2);
+    std::vector<u64> ordered;
+    Dispatch(ordered, PROGRAM, SOURCE, 4096, 1);
+    Push(ordered, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x21});
+    copy(7, std::move(ordered), 101);
+    CHECK(mirror->storage);
+    CHECK(rig.context.Stats().vram_copy_in_bytes == initial.vram_copy_in_bytes + 4096);
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
 }
 
 TEST_CASE("NVN draw: a pipeline whose texture handle is in uniform memory is built ahead",

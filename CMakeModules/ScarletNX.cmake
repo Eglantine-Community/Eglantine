@@ -59,7 +59,8 @@ set(snx_patches
     sail-local-links.patch
     sail-prune-dlopen.patch
     sail-loader-auto.patch
-    sail-fastmem-regs.patch)
+    sail-fastmem-regs.patch
+    sail-fastmem-guard.patch)
 if (LINUX AND NOT ANDROID)
     list(APPEND snx_patches native-targets.patch)
 endif()

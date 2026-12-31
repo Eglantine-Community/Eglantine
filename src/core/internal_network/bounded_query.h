@@ -56,15 +56,15 @@ private:
         if (state->running) {
             return;
         }
-        std::thread{[state = state] {
-            auto result = state->query();
+        std::thread{[shared = state] {
+            auto result = shared->query();
             {
-                std::scoped_lock lock{state->mutex};
-                state->last = std::move(result);
-                state->running = false;
-                ++state->finished;
+                std::scoped_lock lock{shared->mutex};
+                shared->last = std::move(result);
+                shared->running = false;
+                ++shared->finished;
             }
-            state->done.notify_all();
+            shared->done.notify_all();
         }}.detach();
         state->running = true;
     }

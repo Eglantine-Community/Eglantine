@@ -65,6 +65,18 @@ struct GpuSplitTestAccess {
         split.consumed.store(position, std::memory_order_release);
     }
 
+    static GpuSplit::FencedHold PostWrite(GpuSplit& split, u64 position) {
+        const bool previous = GpuSplit::on_back_thread;
+        GpuSplit::on_back_thread = true;
+        SCOPE_EXIT { GpuSplit::on_back_thread = previous; };
+        split.back_entry_start = position;
+        return split.TrackFencedWrite();
+    }
+
+    static void Seal(GpuSplit& split, u64 position) {
+        split.SealFencedEntries(position);
+    }
+
     static u64 Word(const GpuSplit& split, u64 position) {
         return split.ring[position & GpuSplit::RingMask];
     }
@@ -291,13 +303,12 @@ void InstallMacro(Maxwell3D& engine, std::span<const std::array<u32, 3>> instruc
     engine.GetNativeMacroPositions()[0] = 0;
 }
 
-void ExecuteSplit(VideoCommon::GpuSplit& split) {
+void ExecuteSplit(VideoCommon::GpuSplit& split, u64 position = 0) {
     const bool saved = VideoCommon::GpuSplit::OnBackThread();
     VideoCommon::GpuSplitTestAccess::SetBackThread(true);
     SCOPE_EXIT {
         VideoCommon::GpuSplitTestAccess::SetBackThread(saved);
     };
-    u64 position = 0;
     while (position < VideoCommon::GpuSplitTestAccess::End(split)) {
         position = VideoCommon::GpuSplitTestAccess::Execute(
             split, position, VideoCommon::GpuSplitTestAccess::End(split));
@@ -1239,6 +1250,33 @@ TEST_CASE("Maxwell3D state method runs finish a deferred draw before changing it
     f.Compare();
 }
 
+TEST_CASE("GpuSplit replays two-word state runs as state blocks",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    f.system.Initialize();
+    const u32 method = MAXWELL3D_REG_INDEX(global_base_instance_index);
+    REQUIRE_FALSE(f.slow.execution_mask[method]);
+    REQUIRE_FALSE(f.slow.execution_mask[method + 1]);
+    const std::array<u32, 2> arguments{9, 10};
+    f.slow.CallMethod(f.system, method, arguments[0], true);
+    f.slow.CallMethod(f.system, method + 1, arguments[1], true);
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    split.StateMethodRun(&f.fast, method, arguments.data(),
+                         static_cast<u32>(arguments.size()),
+                         VideoCommon::GpuSplit::Effect::None);
+    REQUIRE(Access::End(split) == 4);
+    REQUIRE((Access::Word(split, 2) >> 32) == arguments.size());
+    REQUIRE(((Access::Word(split, 2) >> 8) & 0xffff) == method);
+    u64 position{};
+    while (position < Access::End(split)) {
+        position = Access::Execute(split, position, Access::End(split));
+    }
+    REQUIRE(position == Access::End(split));
+    f.Compare();
+}
+
 TEST_CASE("GpuSplit CB batching respects device remaps within GPU big pages",
           "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
     using Access = VideoCommon::GpuSplitTestAccess;
@@ -1704,6 +1742,43 @@ TEST_CASE("Split front native macro fast paths match back execution across shado
     }
 }
 
+TEST_CASE("Split front macro DMA extends both borrowed and copied argument lists",
+          "[video_core][maxwell_fast_method][native_macro_front][mme_dma]") {
+    constexpr u32 Source = 0x1000'0000;
+    const std::array<std::array<u32, 3>, 3> code{
+        MacroFifoEmit(Tegra::MmeDma::ReadFifoed, false),
+        MacroFifoEmit(MacroTarget, true),
+        MacroFifoEmit(MacroOutput, false),
+    };
+    Fixture f;
+    KeplerGpuMapping mapping{f, Source, 0x10000, 0x10000};
+    InstallMacro(f.slow, code);
+    InstallMacro(f.fast, code);
+    f.Call(Tegra::MmeDma::AddressHigh, 0, true);
+    f.Call(Tegra::MmeDma::AddressLow, Source, true);
+    VideoCommon::GpuSplit split;
+    VideoCommon::GpuSplitTestAccess::Initialize(split, f.system);
+    for (u32 i = 0; i < 6; ++i) {
+        CAPTURE(i);
+        const std::array<u32, 2> data{0x1234 + i, 0xabcd - i};
+        f.memory.WriteBlockUnsafe(Source, data.data(), sizeof(data));
+        const u64 position = VideoCommon::GpuSplitTestAccess::End(split);
+        constexpr u32 count = 2;
+        if (i % 3 == 0) {
+            f.fast.FrontCallMethod(f.system, split, MacroMethod, count, true);
+        } else {
+            f.fast.FrontCallMultiMethod(f.system, split, MacroMethod, &count, 1, 1, i % 3 == 1);
+        }
+        ExecuteSplit(split, position);
+        f.slow.CallMethod(f.system, MacroMethod, count, true);
+        REQUIRE_FALSE(f.fast.GetNativeMacroEngine().native_execution_failed);
+        REQUIRE_FALSE(f.slow.GetNativeMacroEngine().native_execution_failed);
+        REQUIRE(f.fast.regs.reg_array[MacroTarget] == data[0]);
+        REQUIRE(f.fast.regs.reg_array[MacroOutput] == data[1]);
+        f.Compare();
+    }
+}
+
 TEST_CASE("Split front native macro clears fast skip when shadow RAM control changes",
           "[video_core][maxwell_fast_method][native_macro_front]") {
     using Access = VideoCommon::GpuSplitTestAccess;
@@ -2029,6 +2104,30 @@ TEST_CASE("Maxwell3D fast method dispatch cost", "[.][maxwell_fast_method_bench]
                                          << " ns as a run (unmapped buffer)");
 }
 
+TEST_CASE("GpuSplit waits for all holds on the earliest acquired release",
+          "[video_core][nx2_render_follower][split_acquires]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    VideoCommon::GpuSplit split;
+    auto packet = Access::PostWrite(split, 10);
+    auto callback = Access::PostWrite(split, 10);
+    auto later = Access::PostWrite(split, 20);
+    split.NoteAcquiredRelease(split.EntryTag(20));
+    Access::Seal(split, 30);
+    CHECK_FALSE(split.AcquiredReleasesLanded());
+    later.Release();
+    packet.Release();
+    CHECK_FALSE(split.AcquiredReleasesLanded());
+    auto transferred = std::move(callback);
+    CHECK_FALSE(callback);
+    CHECK_FALSE(split.AcquiredReleasesLanded());
+    transferred.Release();
+    CHECK(split.AcquiredReleasesLanded());
+    split.NoteAcquiredRelease(split.EntryTag(30));
+    CHECK_FALSE(split.AcquiredReleasesLanded());
+    Access::Seal(split, 31);
+    CHECK(split.AcquiredReleasesLanded());
+}
+
 TEST_CASE("GpuSplit settles queued semaphore, mirror and syncpoint state",
           "[video_core][maxwell_fast_method][split_acquires]") {
     using Access = VideoCommon::GpuSplitTestAccess;
@@ -2040,7 +2139,7 @@ TEST_CASE("GpuSplit settles queued semaphore, mirror and syncpoint state",
     GpuSplit split;
     Access::Initialize(split, f.system, 10);
     Access::SetConsumed(split, 0);
-    constexpr u64 device = (u64{1} << 40) | 0x1000;
+    constexpr u64 device = (u64{1} << 35) | 0x1000;
     constexpr GPUVAddr gpu = 0x100000;
     split.NoteSemaphoreWrite(device, 7, true);
     auto queued = split.QueuedSemaphoreWriteAt(device);
@@ -2087,6 +2186,130 @@ TEST_CASE("GpuSplit settles queued semaphore, mirror and syncpoint state",
     CHECK_FALSE(settled->release);
     f.memory.SetNativeSyncpointShim(0);
     Tegra::Nx2ClearAsyncReports();
+}
+
+TEST_CASE("Split tracks placed memory writes and semaphore lower bounds",
+          "[video_core][maxwell_fast_method][gpu_split_dependencies]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    using VideoCommon::GpuSplit;
+    Fixture f;
+    f.system.Initialize();
+    Kernel::KProcess process{f.system.Kernel()};
+    SCOPE_EXIT {
+        f.system.Kernel().UnregisterKernelObject(&process);
+    };
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(20, 12);
+    constexpr GPUVAddr gpu_address = 0x100000;
+    constexpr DAddr device_address = 0x10000;
+    auto* backing = f.physical.GetPointerFromRaw<u8>(0x10000);
+    table.entries.GetAndFault(0x4000 >> 12)
+        .Store(false, Common::PageType::Memory, 1,
+               reinterpret_cast<uintptr_t>(backing) - 0x4000);
+    process.GetMemory().SetCurrentPageTable(process);
+    const auto asid = f.device_memory.RegisterProcess(&process.GetMemory());
+    f.device_memory.BindInterface(&f.rasterizer);
+    SCOPE_EXIT {
+        f.device_memory.Unmap(device_address, 0x1000);
+        f.device_memory.UnregisterProcess(asid);
+    };
+    f.device_memory.Map(device_address, 0x4000, 0x1000, asid);
+    f.memory.BindRasterizer(&f.rasterizer);
+    f.memory.Map(gpu_address, device_address, 0x1000, Tegra::PTEKind::PITCH, false);
+    constexpr GPUVAddr word = gpu_address + 0x40;
+    constexpr GPUVAddr other = gpu_address + 0x140;
+    Tegra::Nx2ClearAsyncReports();
+    GpuSplit split;
+    Access::Initialize(split, f.system);
+    split.Defer([] {}, GpuSplit::Effect::None, GpuSplit::FastDrawNeutral);
+    split.NoteWrite(f.memory, word, 4);
+    const u64 noted = Access::End(split);
+    split.NoteCacheWrite();
+    CHECK(split.MemoryWritesTarget(f.memory, word, 4) == noted);
+    CHECK(split.MemoryWritesTarget(f.memory, other, 4) == 0);
+    CHECK(split.LastUnplacedWrite() == 0);
+    split.Defer([] {}, GpuSplit::Effect::None, GpuSplit::FastDrawNeutral);
+    split.NoteWrite(f.memory, word, 4);
+    const u64 rewritten = Access::End(split);
+    split.NoteWriteAt(f.memory, word, 4, noted);
+    CHECK(split.MemoryWritesTarget(f.memory, word, 4) == rewritten);
+    split.NoteUnplacedWrite();
+    CHECK(split.LastUnplacedWrite() == Access::End(split));
+    CHECK(split.MemoryWritesTarget(f.memory, other, 4) == Access::End(split));
+    split.NoteSemaphoreWrite(device_address + 0x40, 5, true, true);
+    const auto queued = split.QueuedSemaphoreWriteAt(device_address + 0x40);
+    REQUIRE(queued.has_value());
+    CHECK(queued->known);
+    CHECK(queued->at_least);
+    CHECK(queued->payload == 5);
+    Tegra::Nx2ClearAsyncReports();
+}
+
+TEST_CASE("MemoryManager: GpuToCpuSpan and ReadBlockUnsafe follow page mappings",
+          "[video_core][memory_manager]") {
+    Fixture f;
+    f.system.Initialize();
+    Kernel::KProcess process{f.system.Kernel()};
+    SCOPE_EXIT {
+        f.system.Kernel().UnregisterKernelObject(&process);
+    };
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(20, 12);
+    constexpr GPUVAddr gpu_address = 0x100000;
+    constexpr DAddr device_address = 0x10000;
+    constexpr u64 page = 0x1000;
+    for (u64 i = 0; i < 3; ++i) {
+        auto* backing = f.physical.GetPointerFromRaw<u8>(0x10000 + i * 0x4000);
+        table.entries.GetAndFault((0x4000 >> 12) + i)
+            .Store(false, Common::PageType::Memory, 1,
+                   reinterpret_cast<uintptr_t>(backing) - (0x4000 + i * page));
+    }
+    process.GetMemory().SetCurrentPageTable(process);
+    const auto asid = f.device_memory.RegisterProcess(&process.GetMemory());
+    f.device_memory.BindInterface(&f.rasterizer);
+    SCOPE_EXIT {
+        f.device_memory.Unmap(device_address, 3 * page);
+        f.device_memory.UnregisterProcess(asid);
+    };
+    f.device_memory.Map(device_address, 0x4000, 3 * page, asid);
+    f.memory.BindRasterizer(&f.rasterizer);
+    f.memory.Map(gpu_address, device_address, 2 * page, Tegra::PTEKind::PITCH, false);
+
+    for (u64 i = 0; i < 3 * page; ++i) {
+        auto* ptr = f.device_memory.GetPointer<u8>(device_address + i);
+        REQUIRE(ptr != nullptr);
+        *ptr = static_cast<u8>((i * 7 + 3) & 0xff);
+    }
+    const auto [device, step] = f.memory.GpuToCpuSpan(gpu_address + page - 8, 2 * page);
+    REQUIRE(device.has_value());
+    CHECK(*device == device_address + page - 8);
+    CHECK(step == 8);
+    const auto [next_device, next_step] =
+        f.memory.GpuToCpuSpan(gpu_address + page, 2 * page);
+    REQUIRE(next_device.has_value());
+    CHECK(*next_device == device_address + page);
+    CHECK(next_step == page);
+
+    std::array<u8, 2 * page> data{};
+    f.memory.ReadBlockUnsafe(gpu_address, data.data(), data.size());
+    for (u64 i = 0; i < data.size(); ++i) {
+        REQUIRE(data[i] == static_cast<u8>((i * 7 + 3) & 0xff));
+    }
+
+    f.memory.Map(gpu_address + page, device_address + 2 * page, page, Tegra::PTEKind::PITCH,
+                 false);
+    const auto [remapped, remapped_step] =
+        f.memory.GpuToCpuSpan(gpu_address + page, 2 * page);
+    REQUIRE(remapped.has_value());
+    CHECK(*remapped == device_address + 2 * page);
+    CHECK(remapped_step == page);
+    f.memory.ReadBlockUnsafe(gpu_address, data.data(), data.size());
+    for (u64 i = page; i < data.size(); ++i) {
+        const u64 source = i - page;
+        REQUIRE(data[i] == static_cast<u8>(((source + page) * 7 + 3) & 0xff));
+    }
+    f.memory.Unmap(gpu_address, 2 * page);
+    CHECK_FALSE(f.memory.GpuToCpuSpan(gpu_address, page).first.has_value());
 }
 
 namespace {

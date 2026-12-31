@@ -28,7 +28,7 @@ struct Store {
 };
 
 inline bool DecodeStore(const u8* code, const std::array<u64, 16>& regs, u64 arena, u64 fault_address,
-                        std::size_t page_size, Store& result) {
+                        std::size_t page_size, Store& result, bool allow_cross_page = false) {
     if (code == nullptr || page_size == 0) {
         return false;
     }
@@ -49,6 +49,7 @@ inline bool DecodeStore(const u8* code, const std::array<u64, 16>& regs, u64 are
     }
     const u8 rex = (code[pos] & 0xf0) == 0x40 ? code[pos++] : 0;
     const u8 op = code[pos++];
+    bool unaligned_store = op == 0x89 || op == 0xc7;
     bool vector = false;
     bool immediate = false;
     bool immediate_sign_extend = false;
@@ -60,12 +61,16 @@ inline bool DecodeStore(const u8* code, const std::array<u64, 16>& regs, u64 are
         const u8 second = code[pos++];
         if (second == 0x7f && (rep == 0xf3 || operand_size == 0x66)) {
             size = 16;
+            unaligned_store = rep == 0xf3;
         } else if (second == 0x11 && (operand_size == 0 || operand_size == 0x66)) {
             size = rep == 0xf3 ? 4 : rep == 0xf2 ? 8 : 16;
+            unaligned_store = true;
         } else if (second == 0x7e && operand_size == 0x66 && rep == 0) {
             size = (rex & 8) != 0 ? 8 : 4;
+            unaligned_store = true;
         } else if (second == 0xd6 && operand_size == 0x66 && rep == 0) {
             size = 8;
+            unaligned_store = true;
         } else if ((second == 0x29 || second == 0x2b) &&
                    (operand_size == 0 || operand_size == 0x66) && rep == 0) {
             size = 16;
@@ -75,6 +80,7 @@ inline bool DecodeStore(const u8* code, const std::array<u64, 16>& regs, u64 are
                    rep == 0) {
             size = 8;
             source_offset = second == 0x17 ? 8 : 0;
+            unaligned_store = true;
         } else if (second == 0xc3 && operand_size == 0 && rep == 0) {
             vector = false;
             size = (rex & 8) != 0 ? 8 : 4;
@@ -146,7 +152,14 @@ inline bool DecodeStore(const u8* code, const std::array<u64, 16>& regs, u64 are
     }
     address += static_cast<u64>(static_cast<s64>(displacement));
     address -= arena;
-    if (address != fault_address || size > page_size - (address % page_size)) {
+    const auto remaining = page_size - address % page_size;
+    if (size > remaining) {
+        if (!allow_cross_page || !unaligned_store || size > page_size ||
+            (fault_address != address &&
+             (fault_address < address || fault_address - address != remaining))) {
+            return false;
+        }
+    } else if (address != fault_address) {
         return false;
     }
 

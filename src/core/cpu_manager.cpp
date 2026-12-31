@@ -17,6 +17,7 @@
 #include "core/core.h"
 #include "core/cpu_manager.h"
 #include "core/debugger/det_log.h"
+#include "core/hardware_properties.h"
 #include "core/hle/kernel/k_interrupt_manager.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_thread.h"
@@ -99,7 +100,9 @@ void CpuManager::RunThread(std::stop_token token, std::size_t core) {
     Common::SetCurrentThreadName(name.c_str());
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
-    Common::PinCurrentThread(Common::PinnedRole::GuestCore);
+    static_assert(Core::Hardware::NUM_CPU_CORES <= Common::NvnGuestCoreThreads);
+    const Common::NvnPinnedThread pinned_thread{core};
+    Common::PinCurrentThread(Common::PinnedRole::GuestCore, core);
     if (late_frame_watch) {
         late_frame_watch->RegisterCurrentThread(core);
     }

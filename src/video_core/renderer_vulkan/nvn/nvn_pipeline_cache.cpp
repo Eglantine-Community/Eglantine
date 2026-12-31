@@ -190,11 +190,18 @@ std::string MeshLimitExceeded(const Device& device, const Shader::IR::Program& p
     if (!task && program.stage != Shader::Stage::Mesh) {
         return {};
     }
+    const u32 threads = program.workgroup_size[0];
     if (!device.IsExtMeshShaderSupported()) {
-        return "task/mesh programs need VK_EXT_mesh_shader with task and mesh shaders";
+        const auto& limits = device.GetPhysical().GetProperties().limits;
+        const u32 max_threads =
+            (std::min)(limits.maxComputeWorkGroupInvocations, limits.maxComputeWorkGroupSize[0]);
+        if (threads > max_threads) {
+            return fmt::format("{} emulation compute workgroup of {} threads exceeds device's {}",
+                               task ? "task" : "mesh", threads, max_threads);
+        }
+        return {};
     }
     const VkPhysicalDeviceMeshShaderPropertiesEXT& limits = device.MeshShaderProperties();
-    const u32 threads = program.workgroup_size[0];
     const u32 payload = program.mesh.payload_words * static_cast<u32>(sizeof(u32));
     if (payload > limits.maxTaskPayloadSize) {
         return fmt::format("task payload of {} bytes exceeds maxTaskPayloadSize {}", payload,
@@ -271,6 +278,14 @@ ByteBuffer RuntimeKey(u32 nvn_stage, const Shader::RuntimeInfo& info,
     }
     buf.Add(info.dual_source_blend);
     buf.Add(info.strict_fp_contraction);
+    if (info.mesh_as_compute) {
+        buf.Add(info.mesh_as_compute);
+        buf.Add(info.mesh_output_binding);
+        buf.Add(info.mesh_task_payload_binding);
+        buf.Add(info.mesh_task_offsets_binding);
+        buf.Add(info.mesh_task_args_binding);
+        buf.Add(info.mesh_task_payload_stride);
+    }
     return buf;
 }
 
@@ -300,6 +315,7 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     buf.Add(profile.support_cooperative_hmma);
     buf.Add(profile.support_ray_query);
     buf.Add(profile.mesh_global_load_output_parameters);
+    buf.Add(profile.has_broken_mesh_user_sgprs);
     buf.Add(Shader::Profile::RAW_GLOBAL_TABLE_ADDRESS_OFFSET);
     buf.Add(Shader::Profile::RAW_GLOBAL_TABLE_ENTRY_SIZE);
     buf.Add(host.nvn_bindless_table);
@@ -669,18 +685,19 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
             part_workers.reset(new Common::ThreadWorker(part_threads, "NvnPipelineParts"));
             optimize_workers.reset(new Common::ThreadWorker(optimize_threads, "NvnPipelineOptimize",
                                                             {}, Common::ThreadPlacement::Background));
-            warm_worker_limit = std::clamp<size_t>(hardware_threads / 4, 1, 4);
-            light_warm_worker_limit = std::clamp<size_t>(hardware_threads / 2, 1, 8);
-            loading_warm_worker_limit = std::clamp<size_t>(hardware_threads * 3 / 4, 1, 12);
-            warm_workers.reset(new Common::ThreadWorker(loading_warm_worker_limit,
+            warm_limits = ProgramWarmup::WorkerLimits::ForDevice(hardware_threads,
+                                                                 device.IsNvidia(), options);
+            warm_workers.reset(new Common::ThreadWorker(warm_limits.loading,
                                                         "NvnPipelineWarm", {},
                                                         Common::ThreadPlacement::Background));
-            prompt_threads = warm_worker_limit > 2 ? 2 : 1;
+            prompt_threads = warm_limits.play > 2 ? 2 : 1;
             prompt_workers.reset(new Common::ThreadWorker(prompt_threads, "NvnComputePrompt"));
             StartLibraryPrograms();
-            LOG_INFO(Render_Vulkan, "[nvn] program warmup workers: {}, {} in light frames, {} while "
-                     "loading",
-                     warm_worker_limit, light_warm_worker_limit, loading_warm_worker_limit);
+            LOG_INFO(Render_Vulkan, "[nvn] program warmup workers: up to {} in play, {} in light "
+                     "frames, {} while loading{}",
+                     warm_limits.ForFrame(false, false, false), warm_limits.light,
+                     warm_limits.loading,
+                     warm_limits.defer_guesses ? " (paused while all requests hit the cache)" : "");
             LOG_INFO(Render_Vulkan,
                      "[nvn] nvn_pipeline_library on: graphics pipelines are fast-linked from "
                      "pipeline libraries when a draw needs them (cull, depth and stencil state {}), "
@@ -807,6 +824,8 @@ void PipelineCache::Impl::ClearShaders() {
     {
         std::scoped_lock lock{lowered_mutex};
         lowered.clear();
+        preparations.clear();
+        UpdateOldestPreparation();
         emitted_cache.clear();
         emitted_cache_bytes = 0;
     }
@@ -927,12 +946,17 @@ LoweredEntry PipelineCache::Impl::GetLowered(const StageProgram& program, u32 nv
     {
         std::scoped_lock lock{lowered_mutex};
         if (const auto it = lowered.find(program.hash); it != lowered.end()) {
+            if (!background && !it->second->requested) {
+                it->second->requested = true;
+                ForgetPreparation(*it->second);
+            }
             if (it->second->result.program) {
                 return it->second->result;
             }
             job = it->second;
         } else {
             job = std::make_shared<Lowering>();
+            job->requested = !background;
             lowered.emplace(program.hash, job);
         }
     }
@@ -942,6 +966,16 @@ LoweredEntry PipelineCache::Impl::GetLowered(const StageProgram& program, u32 nv
         job->result = std::move(entry);
         if (background) {
             ++stat_prepared;
+            const auto& result = job->result;
+            if (!job->requested && result.program && result.program->error.empty() && result.c1) {
+                const auto it = lowered.find(program.hash);
+                if (it != lowered.end() && it->second == job) {
+                    const u64 present = present_counter.load(std::memory_order_relaxed);
+                    job->preparation =
+                        preparations.insert(preparations.end(), {program.hash, present});
+                    UpdateOldestPreparation();
+                }
+            }
         }
     });
     return job->result;
@@ -1170,7 +1204,9 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
                    "enables them)");
             return false;
         }
-        lowered_programs[stage] = GetLowered(source, stage);
+        lowered_programs[stage] = stage == STAGE_COMPUTE && in.library_compute
+                                      ? *in.library_compute
+                                      : GetLowered(source, stage);
         const auto& lowered_program = lowered_programs[stage].program;
         if (!lowered_program || !lowered_program->error.empty()) {
             if (lowered_program && lowered_program->failed_instruction != ~0U) {
@@ -1258,6 +1294,30 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
                               !programs[STAGE_GEOMETRY].is_geometry_passthrough;
     const auto& evaluation = lowered_programs[STAGE_TESS_EVAL].program;
     const auto* tessellation = evaluation ? &evaluation->control.tessellation : nullptr;
+    const bool emulate_mesh =
+        !is_compute && in.programs[STAGE_MESH] != nullptr && !device.IsExtMeshShaderSupported();
+    Shader::Profile guest_warp_profile = translation_profile;
+    if (emulate_mesh) {
+        const Shader::MeshInfo& mesh_info = programs[STAGE_MESH].mesh;
+        auto& emulation = out.mesh_emulation;
+        emulation.has_task = in.programs[STAGE_TASK] != nullptr;
+        emulation.output_binding = Disk::MESH_EMULATION_BASE_BINDING;
+        if (emulation.has_task) {
+            emulation.payload_binding = emulation.output_binding + 1;
+            emulation.offsets_binding = emulation.output_binding + 2;
+            emulation.args_binding = emulation.output_binding + 3;
+            emulation.payload_stride = (std::max)({programs[STAGE_TASK].mesh.payload_words,
+                                                   mesh_info.payload_words, u32{2}});
+        }
+        emulation.block_words = Shader::Backend::SPIRV::MeshEmulationBlockWords(mesh_info);
+        emulation.max_primitives = mesh_info.max_primitives;
+        emulation.primitive_vertices = mesh_info.PrimitiveVertices();
+        emulation.topology = mesh_info.topology;
+        guest_warp_profile.max_subgroup_size = GuestWarpSize;
+        if (translation_profile.support_vote) {
+            guest_warp_profile.warp_size_potentially_larger_than_guest = false;
+        }
+    }
     Shader::Backend::Bindings bindings;
     StageOutputs previous;
     previous.stores.mask.set();
@@ -1268,6 +1328,36 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
             MakeRuntimeInfo(stage, program, previous, in.translation, has_geometry, tessellation,
                             !is_compute && in.programs[STAGE_TASK] != nullptr);
         runtime_info.force_early_z = ForceEarlyFragmentTests(stage, *source.control);
+        const bool emulated_mesh_stage =
+            emulate_mesh && (stage == STAGE_TASK || stage == STAGE_MESH);
+        const std::array<u32, 3> workgroup_size =
+            emulated_mesh_stage ? std::array<u32, 3>{program.workgroup_size[0], 1, 1}
+                                : program.workgroup_size;
+        const Shader::Profile& stage_profile =
+            emulated_mesh_stage && program.info.UsesWarpOps() &&
+                    device.CanRequireGuestWarpForCompute(workgroup_size)
+                ? guest_warp_profile
+                : translation_profile;
+        if (emulated_mesh_stage) {
+            const auto& emulation = out.mesh_emulation;
+            runtime_info.mesh_as_compute = true;
+            runtime_info.mesh_output_binding = emulation.output_binding;
+            if (emulation.has_task) {
+                runtime_info.mesh_task_payload_binding = emulation.payload_binding;
+                runtime_info.mesh_task_offsets_binding = emulation.offsets_binding;
+                runtime_info.mesh_task_args_binding = emulation.args_binding;
+                runtime_info.mesh_task_payload_stride = emulation.payload_stride;
+            }
+            if (stage == STAGE_MESH) {
+                out.mesh_emulation.vertex_spirv = Shader::Backend::SPIRV::EmitMeshEmulationVertex(
+                    translation_profile, program.mesh, emulation.output_binding,
+                    emulation.has_task ? emulation.args_binding : ~0U,
+                    runtime_info.convert_depth_mode && !translation_profile.support_native_ndc,
+                    std::bit_cast<float>(in.translation->point_size_bits));
+            }
+        } else if (emulate_mesh && stage == STAGE_FRAGMENT) {
+            runtime_info.mesh_as_compute = true;
+        }
         auto runtime = RuntimeKey(stage, runtime_info, bindings, in.extra_key, mesh_registers);
         const bool emits_vertices =
             stage == STAGE_GEOMETRY && !(program.is_geometry_passthrough &&
@@ -1320,9 +1410,9 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         VC::DescriptorLayout layout;
         try {
             if (is_compute && program.info.uses_ray_traversal) {
-                const auto& compute = lowered_programs[stage].program->control.compute;
-                if (compute.end_offset > Shader::RayTraversalTable::Offset ||
-                    compute.acceleration_count > Shader::RayTraversalTable::MaxBindings) {
+                const auto& compute_layout = lowered_programs[stage].program->control.compute;
+                if (compute_layout.end_offset > Shader::RayTraversalTable::Offset ||
+                    compute_layout.acceleration_count > Shader::RayTraversalTable::MaxBindings) {
                     reject(source.hash, stage, "layout", "ray traversal bindings exceed driver bank");
                     return false;
                 }
@@ -1368,7 +1458,7 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
             return false;
         }
         if (const auto error =
-                TryEmitSPIRV(translation_profile, runtime_info, program, bindings, spirv)) {
+                TryEmitSPIRV(stage_profile, runtime_info, program, bindings, spirv)) {
             std::string_view kind = "Exception";
             switch (error->kind) {
             case EmitError::Kind::NotImplemented:
@@ -1420,6 +1510,12 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
                 std::fclose(file);
             }
         }
+        if (emulate_mesh && layout.binding_count > Disk::MESH_EMULATION_BASE_BINDING) {
+            reject(source.hash, stage, "limits",
+                   fmt::format("{} bindings leave no room for the compute mesh fallback",
+                               layout.binding_count));
+            return false;
+        }
         if (bindings.unified != layout.binding_count) {
             ++stat_failures;
             NoteRow(fmt::format("layout: binding count mismatch (emit {} vs layout {})",
@@ -1469,8 +1565,8 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
                 }
             }
         }
-        if (is_compute) {
-            record->workgroup_size = program.workgroup_size;
+        if (is_compute || emulated_mesh_stage) {
+            record->workgroup_size = workgroup_size;
             record->shared_memory_size = program.shared_memory_size;
         }
         record->spirv = std::move(spirv);
@@ -2262,6 +2358,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
             return stage.hash == 0 || (stage.control != nullptr && stage.code != nullptr);
         });
         if (!GplEnabled() || !complete ||
+            (request.stages[STAGE_MESH].hash != 0 && !device.IsExtMeshShaderSupported()) ||
             (request.stages[STAGE_VERTEX].hash == 0 && request.stages[STAGE_MESH].hash == 0)) {
             return nullptr;
         }
@@ -2300,8 +2397,10 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
     TranslationKey translation_key;
     TranslateOutput fresh;
     bool reused = false;
+    const bool emulate_mesh =
+        request.stages[STAGE_MESH].hash != 0 && !device.IsExtMeshShaderSupported();
     const auto translate_start = std::chrono::steady_clock::now();
-    if (GplEnabled()) {
+    if (GplEnabled() && !emulate_mesh) {
         translation_key.hashes = key.hashes;
         translation_key.state = translation_state;
         translation_key.try_switch_hash = key.try_switch_hash;
@@ -2347,7 +2446,8 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
                           : ready->probe   ? Assembly::ProbeReady
                                            : Assembly::LinkReady;
     auto pipeline = AssembleGraphics(request.state, request.targets, stages, gpl_set, mode,
-                                     ready != nullptr ? &ready->missing_parts : nullptr);
+                                     ready != nullptr ? &ready->missing_parts : nullptr,
+                                     emulate_mesh ? &fresh.mesh_emulation : nullptr);
     const auto create_end = std::chrono::steady_clock::now();
     if (ready != nullptr) {
         ready->parts_ready = pipeline != nullptr;
@@ -2405,7 +2505,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
     NoteCompileTime(fmt::format("{} vs {:016x} fs {:016x}", compile_kind, key.hashes[0],
                                 key.hashes[STAGE_FRAGMENT]),
                     key.hash, start, create_start - translate_start, create_end - create_start);
-    if (DiskEnabled()) {
+    if (DiskEnabled() && (!emulate_mesh || key.try_switch_hash == 0)) {
         Disk::GraphicsPipelineRecord record;
         for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
             if (stages[stage] != nullptr) {
@@ -2417,6 +2517,9 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
         record.targets = request.targets;
         record.push_constant_size = pipeline->push_constant_size;
         record.viewport_count = pipeline->viewport_count;
+        if (emulate_mesh) {
+            record.emulated_mesh = std::move(fresh.mesh_emulation);
+        }
         PostGraphicsRecord(record);
         ++new_since_vk_write;
         MaybeWriteVkCache();
@@ -2851,6 +2954,10 @@ VkRenderPass PipelineCache::GetRenderPass(const RenderPassKey& key, bool read_on
 
 const Shader::Profile& PipelineCache::Profile() const noexcept {
     return impl->profile;
+}
+
+const MeshEmulationHelpers* PipelineCache::GetMeshEmulationHelpers() {
+    return impl->GetMeshEmulationHelpers();
 }
 
 VertexInputMode PipelineCache::VertexInput() const noexcept {

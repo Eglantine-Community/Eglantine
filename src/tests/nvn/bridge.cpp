@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -32,6 +33,8 @@
 
 #include "common/common_funcs.h"
 #include "common/game_ids.h"
+#include "common/scope_exit.h"
+#include "common/settings.h"
 #include "common/switches.h"
 #include "core/core.h"
 #include "core/file_sys/vfs/vfs_vector.h"
@@ -43,6 +46,7 @@
 #include "core/hle/nvn/dynsym.h"
 #include "core/hle/nvn/thunk_encoding.h"
 #include "core/loader/nso.h"
+#include "core/savestate/enabled.h"
 #include "tests/nvn/hle_rig.h"
 #include "tests/temp_path.h"
 
@@ -941,6 +945,96 @@ TEST_CASE("NVN bridge: HLE GetProcAddress resolves names from x1", "[nvn][bridge
     REQUIRE(fx.bridge->GetSlotKind(own) == SlotKind::HleProcAddress);
 }
 
+TEST_CASE("NVN lazy HLE calls keep their slot numbers and return through the guest link register",
+          "[nvn][bridge][nvn-direct]") {
+    constexpr std::array<std::string_view, 4> names{
+        "nvnBufferInitialize", "nvnCommandBufferBindTexturesDeferred", "nvnQueueFinish",
+        "nvnBootstrapLoader"};
+    enum class Mode { Direct, Disabled, Census, Threads, Saves, OtherBackend };
+    const auto mode = GENERATE(Mode::Direct, Mode::Disabled, Mode::Census, Mode::Threads,
+                               Mode::Saves, Mode::OtherBackend);
+    const Config config{.census = mode == Mode::Census,
+                        .hle = true,
+                        .thread_dump = mode == Mode::Threads,
+                        .direct_calls = mode != Mode::Disabled};
+    const bool previous_saves = Core::SaveState::Enabled();
+    const auto previous_backend = Settings::values.cpu_backend.GetValue();
+    SCOPE_EXIT {
+        Core::SaveState::Detail::g_enabled = previous_saves;
+        Settings::values.cpu_backend.SetValue(previous_backend);
+    };
+    Core::SaveState::Detail::g_enabled = mode == Mode::Saves;
+    Settings::values.cpu_backend.SetValue(mode == Mode::OtherBackend ? Settings::CpuBackend::Dynarmic
+                                                                      : Settings::CpuBackend::ScarletNx);
+    CAPTURE(mode);
+    BridgeFixture fx{config, "lazy-direct", {}};
+    fx.bridge->SetFunctionNames(names);
+    fx.bridge->SetBackendProbe(&BackendAvailable);
+    for (u32 id = 0; id < 3; ++id) {
+        fx.bridge->RegisterHle(id, &IncrementBody);
+    }
+    const auto prepare = [&] {
+        fx.image = MakeSdkImage(BridgeFixture::DefaultSymbols());
+        fx.hooks = fx.bridge->PrepareSdk({fx.image, SyntheticRegionOffset, LoadBase, "synthetic"});
+        fx.bridge->Activate(&fx.owner, RegionBase, TitleId);
+    };
+    prepare();
+    const u32 first = fx.bridge->AllocatedSlots();
+    REQUIRE(first == fx.hooks);
+    REQUIRE(first == 4);
+    const u32 bootstrap = FindSlot(*fx.bridge, "nvnBootstrapLoader");
+    const auto check_code = [&](u32 slot, const std::array<u32, 4>& expected) {
+        std::array<u32, 4> words{};
+        std::memcpy(words.data(), fx.image.data() + SyntheticRegionOffset + Thunk::SlotOffset(slot),
+                    sizeof(words));
+        CHECK(words == expected);
+        CHECK(fx.bridge->SlotCode(slot) == words);
+    };
+    check_code(bootstrap, Thunk::SlotWords(bootstrap));
+    check_code(Thunk::ReturnSlot, Thunk::SlotWords(Thunk::ReturnSlot));
+    const auto resolve = [&](u32 id) {
+        fx.port.PutString(NamePointer, std::string{names[id]});
+        fx.port.ctx.r[0] = NamePointer;
+        REQUIRE(fx.Call(bootstrap));
+        return fx.port.ctx.r[0];
+    };
+    for (u32 id : {1u, 0u, 2u}) {
+        const u32 slot = fx.bridge->AllocatedSlots();
+        REQUIRE(fx.bridge->GetSlotKind(slot) == SlotKind::Free);
+        check_code(slot, mode == Mode::Direct ? Thunk::DirectSlotWords(slot) : Thunk::SlotWords(slot));
+        const u64 address = resolve(id);
+        REQUIRE(address == RegionBase + Thunk::SlotOffset(slot));
+        REQUIRE(resolve(id) == address);
+        REQUIRE(fx.bridge->AllocatedSlots() == slot + 1);
+        const u32 svc = Thunk::SvcBase + slot;
+        Context ctx{};
+        ctx.pc = address;
+        CHECK_FALSE(fx.bridge->TryDispatchDirect(fx.system, &fx.owner, svc, ctx));
+        ctx.pc += sizeof(u32);
+        CHECK_FALSE(fx.bridge->TryDispatchDirect(fx.system, nullptr, svc, ctx));
+        if (mode == Mode::Direct && id != 2) {
+            REQUIRE(fx.bridge->TryDispatchDirect(fx.system, &fx.owner, svc, ctx));
+            CHECK(ctx.r[0] == 1000);
+        } else {
+            if (config.CountCalls() || !config.direct_calls || id == 2) {
+                CHECK_FALSE(fx.bridge->TryDispatchDirect(fx.system, &fx.owner, svc, ctx));
+            }
+            fx.port.ctx.r[0] = 3;
+            REQUIRE(fx.Call(slot));
+            CHECK(fx.port.ctx.r[0] == 1003);
+            CHECK(fx.port.ctx.pc == fx.port.ctx.lr);
+        }
+    }
+    const auto saved = fx.bridge->CaptureSaveState();
+    prepare();
+    REQUIRE(fx.bridge->AllocatedSlots() == first);
+    REQUIRE(fx.bridge->CheckFreshSaveState(saved.next_slot, saved.slots, saved.binding_queues).empty());
+    REQUIRE(fx.bridge->RestoreSaveState(&fx.system, saved.next_slot, saved.slots));
+    CHECK(resolve(0) == RegionBase + Thunk::SlotOffset(first + 1));
+    CHECK(resolve(1) == RegionBase + Thunk::SlotOffset(first));
+    CHECK(fx.bridge->AllocatedSlots() == saved.next_slot);
+}
+
 TEST_CASE("NVN bridge: HLE without a Vulkan backend installs nothing", "[nvn][bridge]") {
     Config config;
     config.hle = true;
@@ -1021,6 +1115,49 @@ TEST_CASE("NVN bridge: sdk module layout includes the thunk region only when ena
     REQUIRE(layout("sdk") == 0x8003000ULL + Thunk::RegionBytes);
     SetEnvironment("EDEN_NX2_NVN_HLE", "");
     REQUIRE(layout("sdk") == 0x8003000ULL);
+}
+
+TEST_CASE("The module loader decodes compressed text directly into the image",
+          "[nvn][bridge][nso-staging]") {
+    Core::System system;
+    Kernel::KProcess process{system.Kernel()};
+    Loader::NSOHeader header{};
+    header.magic = Common::MakeMagic('N', 'S', 'O', '0');
+    header.flags = 1;
+    constexpr std::array<u8, 5> values{0x40, 0x01, 0x02, 0x03, 0x04};
+    constexpr u32 rodata = sizeof(header) + values.size();
+    header.segments[0] = {sizeof(header), 0, 4, {}};
+    header.segments[1] = {rodata, 0x1000, 4, {}};
+    header.segments[2] = {rodata + 4, 0x2000, 4, {}};
+    header.segments_compressed_size = {5, 4, 4};
+    const auto layout = [&](size_t length) {
+        std::vector<u8> bytes(rodata + length);
+        std::memcpy(bytes.data(), &header, sizeof(header));
+        std::memcpy(bytes.data() + sizeof(header), values.data(), values.size());
+        FileSys::VectorVfsFile file{bytes, "test"};
+        return Loader::AppLoader_NSO::LoadModule(process, system, file, 0, false, false);
+    };
+    CHECK(layout(8) == 0x3000);
+    CHECK_FALSE(layout(7));
+    header.segments[0].size = 3;
+    CHECK_FALSE(layout(8));
+    header.segments[0].size = 4;
+    header.segments[1].location = 0x2001;
+    CHECK_FALSE(layout(8));
+    header.segments[1].location = 0x1000;
+    header.segments_compressed_size[1] = 3;
+    CHECK_FALSE(layout(8));
+    header.segments_compressed_size[1] = 4;
+    header.segments[2].size = 0;
+    header.segments_compressed_size[2] = 0;
+    CHECK(layout(4) == 0x2000);
+    header.segments[2].bss_size = 0x2010;
+    CHECK(layout(4) == 0x5000);
+    header.segments[2].bss_size = 0xFFFFFFFF;
+    CHECK_FALSE(layout(4));
+    header.segments[2].bss_size = 0;
+    header.segments_compressed_size[0] = 0xFFFFFFFF;
+    CHECK_FALSE(layout(4));
 }
 
 TEST_CASE("NVN bridge: a standalone bootstrap reserves and uses its thunk region",
@@ -1310,6 +1447,44 @@ public:
 
     Submission submitted{};
 };
+
+TEST_CASE("NVN program binds can use direct dispatch after a scalar reference miss",
+          "[nvn][bridge][nvn-direct]") {
+    constexpr std::array<std::string_view, 2> names{"nvnCommandBufferBindProgram",
+                                                     "nvnBootstrapLoader"};
+    const bool enabled = GENERATE(true, false);
+    BridgeFixture fx{Config{.hle = true, .direct_calls = enabled}, "bind-program", {}};
+    fx.bridge->SetFunctionNames(names);
+    fx.bridge->SetBackendProbe(&BackendAvailable);
+    fx.bridge->RegisterHle(0, &IncrementBody,
+                           &Core::NvnHle::Hle::Registry::Record<ScalarCommand::BindProgram>);
+    fx.image = MakeSdkImage(BridgeFixture::DefaultSymbols());
+    fx.bridge->PrepareSdk({fx.image, SyntheticRegionOffset, LoadBase, "synthetic"});
+    fx.bridge->Activate(&fx.owner, RegionBase, TitleId);
+    fx.port.PutString(NamePointer, std::string{names[0]});
+    fx.port.ctx.r[0] = NamePointer;
+    REQUIRE(fx.Call(FindSlot(*fx.bridge, "nvnBootstrapLoader")));
+    const u64 address = fx.port.ctx.r[0];
+    REQUIRE(address >= RegionBase);
+    const u32 svc = Thunk::SvcBase + static_cast<u32>((address - RegionBase) / Thunk::SlotBytes);
+    ScalarMemory memory;
+    ScalarSink sink;
+    Recorder recorder{memory, sink};
+    constexpr u64 program = ScalarBuffer + 0x400;
+    REQUIRE(recorder.CommandBufferInitialize(ScalarBuffer));
+    REQUIRE(recorder.ProgramInitialize(program));
+    recorder.AddCommandMemory(ScalarBuffer, 0, 0, 4096);
+    recorder.BeginRecording(ScalarBuffer);
+    Context ctx{};
+    ctx.pc = address + sizeof(u32);
+    ctx.r[0] = ScalarBuffer;
+    REQUIRE(fx.bridge->TryDispatchScalar(&fx.owner, svc, ctx.pc, recorder, ctx.r[0], {0, 0}));
+    REQUIRE_FALSE(fx.bridge->TryDispatchScalar(&fx.owner, svc, ctx.pc, recorder, ctx.r[0],
+                                                {program, 2}));
+    CHECK(ctx.r[0] == ScalarBuffer);
+    CHECK(fx.bridge->TryDispatchDirect(fx.system, &fx.owner, svc, ctx) == enabled);
+    CHECK(ctx.r[0] == ScalarBuffer + (enabled ? 1000 : 0));
+}
 
 TEST_CASE("NVN scalar buffer queries re-read guest offsets and check both serials",
           "[nvn][nvn-scalar]") {
@@ -1862,6 +2037,77 @@ TEST_CASE("NVN guest binding queues preserve order, sizes and the direct SVC fal
     f.jit.SetRegister(1, 1);
     REQUIRE(f.jit.Run() == StockExit);
     CHECK(queued().count == 0);
+}
+
+TEST_CASE("NVN guest builder fields and image handles match their HLE handlers",
+          "[nvn][nvn-fields]") {
+    const auto* name = GENERATE(
+        "nvnBufferBuilderSetDefaults", "nvnBufferBuilderSetDevice", "nvnBufferBuilderSetStorage",
+        "nvnTextureBuilderSetDefaults", "nvnTextureBuilderSetDevice", "nvnTextureBuilderSetFlags",
+        "nvnTextureBuilderSetTarget", "nvnTextureBuilderSetWidth", "nvnTextureBuilderSetHeight",
+        "nvnTextureBuilderSetDepth", "nvnTextureBuilderSetLevels", "nvnTextureBuilderSetFormat",
+        "nvnTextureBuilderSetSamples", "nvnTextureBuilderSetSwizzle",
+        "nvnTextureBuilderSetDepthStencilMode", "nvnTextureBuilderSetStorage",
+        "nvnTextureViewSetDefaults", "nvnTextureViewSetLevels", "nvnTextureViewSetLayers",
+        "nvnTextureViewSetFormat", "nvnTextureViewSetSwizzle", "nvnTextureViewSetTarget",
+        "nvnDeviceGetImageHandle");
+    const bool census = GENERATE(false, true);
+    ScalarJit f{ScalarCommand::Viewport, census};
+    auto& fx = f.fx;
+    fx.bridge->SetFunctionNames(Core::NvnHle::FunctionNames());
+    Core::NvnHle::Hle::Registry registry{fx.bridge.get()};
+    Core::NvnHle::Hle::RegisterBufferFunctions(registry);
+    Core::NvnHle::Hle::RegisterTextureFunctions(registry);
+    Core::NvnHle::Hle::RegisterDeviceFunctions(registry);
+    const auto handler = registry.Find(name);
+    REQUIRE(handler);
+    fx.image = MakeSdkImage(BridgeFixture::DefaultSymbols());
+    fx.bridge->PrepareSdk({fx.image, SyntheticRegionOffset, LoadBase, "synthetic"});
+    fx.bridge->Activate(&fx.owner, RegionBase, TitleId);
+    fx.port.PutString(NamePointer, name);
+    fx.port.ctx.r[0] = NamePointer;
+    REQUIRE(fx.Call(FindSlot(*fx.bridge, "nvnBootstrapLoader")));
+    f.thunk = fx.port.ctx.r[0];
+    REQUIRE(f.thunk >= RegionBase);
+    const auto slot = static_cast<u32>((f.thunk - RegionBase) / Thunk::SlotBytes);
+    REQUIRE(slot < Thunk::ReturnSlot);
+    const u32 count = fx.bridge->SlotSpan(slot);
+    REQUIRE(count >= 1);
+    REQUIRE(slot + count <= Thunk::ReturnSlot);
+    if (census) {
+        CHECK(count == 1);
+        CHECK(fx.bridge->SlotCode(slot) == Thunk::SlotWords(slot));
+        return;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        const auto code = fx.bridge->SlotCode(slot + i);
+        const auto* mapped = fx.image.data() + SyntheticRegionOffset + Thunk::SlotOffset(slot + i);
+        REQUIRE(std::memcmp(mapped, code.data(), sizeof(code)) == 0);
+        f.guest_code.insert(f.guest_code.end(), code.begin(), code.end());
+    }
+    constexpr std::array<u64, 12> edges{0, 1, 2, 7, 8, 0xFF, 0x100, 0x10000, 0x7FFFFFFF,
+                                        0x80000000, 0xABCD123400000001, ~u64{0}};
+    std::mt19937_64 random{42};
+    for (size_t i = 0; i < edges.size() + 64; ++i) {
+        CAPTURE(name, i);
+        Context ctx{};
+        ctx.r[0] = ScalarBuffer + 0x400;
+        f.Start(1, f.thunk, ctx.r[0]);
+        for (size_t j = 1; j <= 4; ++j) {
+            ctx.r[j] = i < edges.size() ? edges[(i + j - 1) % edges.size()] : random();
+            f.jit.SetRegister(j, ctx.r[j]);
+        }
+        auto initial = f.memory.bytes;
+        std::generate_n(initial.begin() + 0x3F0, 128, [&] { return static_cast<u8>(random()); });
+        f.memory.bytes = initial;
+        Core::NvnHle::Hle::Runtime::Instance().Run(ctx, f.memory, f.recorder, handler);
+        const auto expected = f.memory.bytes;
+        f.memory.bytes = initial;
+        REQUIRE(f.jit.Run() == FinishExit);
+        CHECK(std::ranges::equal(f.memory.bytes, expected));
+        CHECK(f.jit.GetRegister(0) == ctx.r[0]);
+        CHECK(f.jit.GetRegister(30) == ScalarCaller + 4);
+    }
 }
 
 TEST_CASE("NVN packed state guest code matches its HLE setter", "[nvn][nvn-scalar]") {

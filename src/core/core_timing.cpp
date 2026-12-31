@@ -159,11 +159,21 @@ std::shared_ptr<EventType> CreateEvent(std::string name, TimedCallback&& callbac
 }
 
 struct CoreTiming::Event {
+    Event(s64 time_, u64 fifo_order_, const std::shared_ptr<EventType>& type_,
+          s64 reschedule_time_, heap_t::handle_type handle_ = heap_t::handle_type{})
+        : time{time_}, fifo_order{fifo_order_}, type{type_}, reschedule_time{reschedule_time_},
+          handle{handle_}, identity{type_.get()} {}
+
+    [[nodiscard]] bool Matches(const std::shared_ptr<EventType>& target) const {
+        return identity == target.get() && !type.expired();
+    }
+
     s64 time;
     u64 fifo_order;
     std::weak_ptr<EventType> type;
     s64 reschedule_time;
     heap_t::handle_type handle{};
+    const EventType* identity;
 
     friend bool operator>(const Event& left, const Event& right) {
         return std::tie(left.time, left.fifo_order) > std::tie(right.time, right.fifo_order);
@@ -314,6 +324,46 @@ void CoreTiming::ScheduleEvent(std::chrono::nanoseconds ns_into_future,
     event.Set();
 }
 
+void CoreTiming::RescheduleOneShotAt(std::chrono::nanoseconds deadline,
+                                     const std::shared_ptr<EventType>& event_type) {
+    bool should_wake;
+    {
+        std::scoped_lock lock{basic_lock};
+        should_wake = event_queue.empty() || deadline.count() < event_queue.top().time ||
+                      wait_set.load(std::memory_order_relaxed);
+
+        std::optional<heap_t::handle_type> existing;
+        std::vector<heap_t::handle_type> duplicates;
+        for (const Event& queued : event_queue) {
+            if (!queued.Matches(event_type)) {
+                continue;
+            }
+            if (existing) {
+                duplicates.push_back(queued.handle);
+            } else {
+                existing = queued.handle;
+            }
+        }
+
+        ++event_type->sequence_number;
+        for (const auto& handle : duplicates) {
+            event_queue.erase(handle);
+        }
+
+        Event replacement{deadline.count(), event_fifo_id++, event_type, 0};
+        if (existing) {
+            replacement.handle = *existing;
+            event_queue.update(*existing, std::move(replacement));
+        } else {
+            const auto handle = event_queue.emplace(std::move(replacement));
+            (*handle).handle = handle;
+        }
+    }
+    if (should_wake) {
+        event.Set();
+    }
+}
+
 void CoreTiming::ScheduleLoopingEvent(std::chrono::nanoseconds start_time,
                                       std::chrono::nanoseconds resched_time,
                                       const std::shared_ptr<EventType>& event_type,
@@ -338,7 +388,7 @@ void CoreTiming::UnscheduleEvent(const std::shared_ptr<EventType>& event_type,
         std::vector<heap_t::handle_type> to_remove;
         for (auto itr = event_queue.begin(); itr != event_queue.end(); itr++) {
             const Event& e = *itr;
-            if (e.type.lock().get() == event_type.get()) {
+            if (e.Matches(event_type)) {
                 to_remove.push_back(itr->handle);
             }
         }
@@ -374,10 +424,14 @@ u64 CoreTiming::GetGPUTicks() const {
 }
 
 std::optional<s64> CoreTiming::Advance() {
-    return AdvanceEvents().next;
+    return AdvanceEventsImpl(false).next;
 }
 
 CoreTiming::NextEvents CoreTiming::AdvanceEvents() {
+    return AdvanceEventsImpl(true);
+}
+
+CoreTiming::NextEvents CoreTiming::AdvanceEventsImpl(bool find_one_shot) {
     if (IsStopRequested()) {
         return {};
     }
@@ -386,6 +440,9 @@ CoreTiming::NextEvents CoreTiming::AdvanceEvents() {
     global_timer = GetGlobalTimeNs().count();
 
     while (!event_queue.empty() && event_queue.top().time <= global_timer) {
+        if (IsStopRequested()) {
+            return {};
+        }
         const Event& evt = event_queue.top();
 
         if (const auto event_type{evt.type.lock()}) {
@@ -428,18 +485,23 @@ CoreTiming::NextEvents CoreTiming::AdvanceEvents() {
                     next_time = SaturatingAdd(resumed, next_schedule_time);
                 }
 
-                event_queue.update(evt.handle, Event{next_time, event_fifo_id++, evt.type,
+                event_queue.update(evt.handle, Event{next_time, event_fifo_id++, event_type,
                                                      next_schedule_time, evt.handle});
             }
+        } else {
+            event_queue.pop();
         }
 
         global_timer = GetGlobalTimeNs().count();
     }
 
-    if (event_queue.empty()) {
+    if (IsStopRequested() || event_queue.empty()) {
         return {};
     }
     NextEvents next{.next = event_queue.top().time, .one_shot = std::nullopt};
+    if (!find_one_shot) {
+        return next;
+    }
     for (const Event& e : event_queue) {
         if (e.reschedule_time == 0 && (!next.one_shot || e.time < *next.one_shot)) {
             next.one_shot = e.time;

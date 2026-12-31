@@ -68,6 +68,7 @@
 #include "core/memory.h"
 #include "core/memory/page_tracker.h"
 #include "tests/core/system_test_context.h"
+#include "tests/require_fastmem.h"
 
 #if defined(__linux__) && defined(ARCHITECTURE_x86_64)
 extern "C" {
@@ -83,6 +84,15 @@ void* __wrap_mmap(void* address, size_t size, int prot, int flags, int fd, off_t
 }
 
 namespace {
+
+RtAPI GuardTestRuntime() {
+    RtAPI runtime{};
+    snx_runtime_defaults(&runtime);
+    runtime.svc = +[](CPU*, u32) {};
+    runtime.undef = +[](CPU* cpu, u64, u32) { cpu->x[2] = ~u64{0}; };
+    runtime.brk = runtime.undef;
+    return runtime;
+}
 
 enum class ImageFaultKind { InvalidDescriptor, DeniedExec, DeniedFileMap, ObserveFileMap };
 struct ImageFault {
@@ -793,6 +803,53 @@ TEST_CASE("ScarletNX decodes x86-64 cached stores", "[scarletnx][fastmem]") {
     CHECK_FALSE(decode({0x0f, 0x29, 0x04, 0x0c}, 0xff8));
 }
 
+TEST_CASE("ScarletNX identifies unaligned stores faulting on the next page",
+          "[scarletnx][fastmem]") {
+    using Core::ScarletNxX64::DecodeStore;
+    using Core::ScarletNxX64::Store;
+    constexpr u64 Arena = 0x100000000ULL;
+    constexpr std::array<u8, 5> code{0x48, 0x89, 0x7c, 0x35, 0x00};
+    std::array<u64, 16> regs{};
+    regs[5] = Arena;
+    Store store;
+    for (u64 bytes = 1; bytes < 8; ++bytes) {
+        regs[6] = 0x2000 - bytes;
+        CHECK_FALSE(DecodeStore(code.data(), regs, Arena, regs[6], 4096, store));
+        REQUIRE(DecodeStore(code.data(), regs, Arena, regs[6], 4096, store, true));
+        CHECK(store.address == regs[6]);
+        CHECK_FALSE(DecodeStore(code.data(), regs, Arena, 0x2000, 4096, store));
+        REQUIRE(DecodeStore(code.data(), regs, Arena, 0x2000, 4096, store, true));
+        CHECK(store.address == regs[6]);
+        CHECK(store.index == 7);
+        CHECK(store.size == 8);
+        CHECK(store.length == code.size());
+        CHECK_FALSE(DecodeStore(code.data(), regs, Arena, 0x2001, 4096, store, true));
+    }
+    regs[6] = 0x1ff8;
+    CHECK_FALSE(DecodeStore(code.data(), regs, Arena, 0x2000, 4096, store, true));
+    constexpr std::array<u8, 7> movdqu{0xf3, 0x45, 0x0f, 0x7f, 0x74, 0x35, 0x00};
+    constexpr std::array<u8, 6> movups{0x45, 0x0f, 0x11, 0x74, 0x35, 0x00};
+    constexpr std::array<u8, 6> movaps{0x45, 0x0f, 0x29, 0x74, 0x35, 0x00};
+    regs[13] = Arena;
+    REQUIRE(DecodeStore(movdqu.data(), regs, Arena, 0x2000, 4096, store, true));
+    CHECK(store.source == Store::Source::Xmm);
+    CHECK(store.index == 14);
+    CHECK(store.address == 0x1ff8);
+    CHECK(store.size == 16);
+    CHECK(store.length == movdqu.size());
+    CHECK(DecodeStore(movups.data(), regs, Arena, 0x2000, 4096, store, true));
+    CHECK_FALSE(DecodeStore(movaps.data(), regs, Arena, 0x2000, 4096, store, true));
+    constexpr std::array<u8, 6> movq{0x66, 0x47, 0x0f, 0xd6, 0x34, 0x06};
+    regs[14] = Arena;
+    regs[8] = 0x1ffc;
+    REQUIRE(DecodeStore(movq.data(), regs, Arena, 0x2000, 4096, store, true));
+    CHECK(store.source == Store::Source::Xmm);
+    CHECK(store.index == 14);
+    CHECK(store.address == 0x1ffc);
+    CHECK(store.size == 8);
+    CHECK(store.length == movq.size());
+}
+
 TEST_CASE("ScarletNX classifies host faults before selecting a retry", "[scarletnx][fastmem]") {
     using Access = Core::ScarletNxAccess;
     CHECK(Core::X86PageAccess(0x5) == Access::Read);
@@ -861,6 +918,194 @@ TEST_CASE("ScarletNX only retries data protection faults on cached backing", "[s
 }
 
 #if defined(__linux__) && defined(ARCHITECTURE_x86_64)
+TEST_CASE("ScarletNX guarded fastmem confines every access kind with the mask alone",
+          "[scarletnx][fastmem][guard]") {
+    constexpr u64 Entry = 0x10000;
+    constexpr u64 Stop = Entry + 0x1000;
+    constexpr size_t Window = 0x1000;
+    constexpr u64 Wild = 0xfedcba9876543000ULL;
+    constexpr std::array<u32, 2> template_code{0, 0xd65f03c0};
+    struct Case {
+        const char* name;
+        u32 instruction;
+        bool store;
+    };
+    const auto test = GENERATE(Case{"ldr x2, [x0]", 0xf9400002, false},
+                               Case{"ldr x2, [x0, #0x40]", 0xf9402002, false},
+                               Case{"ldr x2, [x0, x5]", 0xf8656802, false},
+                               Case{"ldp x2, x3, [x0, #0x10]", 0xa9410c02, false},
+                               Case{"ldr q0, [x0]", 0x3dc00000, false},
+                               Case{"ld2 {v5.2d, v6.2d}, [x0]", 0x4c408c05, false},
+                               Case{"ldxr x2, [x0]", 0xc85f7c02, false},
+                               Case{"str x1, [x0]", 0xf9000001, true},
+                               Case{"stp x1, x1, [x0, #0x10]", 0xa9010401, true},
+                               Case{"str q1, [x0]", 0x3d800001, true},
+                               Case{"ldadd x1, x4, [x0]", 0xf8210004, true},
+                               Case{"swp x1, x4, [x0]", 0xf8218004, true},
+                               Case{"cas x4, x1, [x0]", 0xc8a47c01, true},
+                               Case{"dc zva, x0", 0xd50b7420, true});
+    CAPTURE(test.name);
+    auto code = template_code;
+    code[0] = test.instruction;
+
+    const auto run = [&](bool guarded, u64 address, u64 limit) {
+        std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+            snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+        REQUIRE(compiler);
+        snx_recompiler_set_jobs(compiler.get(), 1);
+        snx_recompiler_set_guarded_fastmem(compiler.get(), guarded);
+        REQUIRE(snx_recompiler_set_a64_target(compiler.get(), SNX_RECOMPILER_A64_MAX) == 0);
+        const snx_code_range range{Entry, code.data(), sizeof(code)};
+        std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+            snx_recompile_from(compiler.get(), &range, 1, &Entry, 1, code.size(), nullptr, nullptr),
+            &snx_recompiled_free};
+        INFO(snx_recompiler_error(compiler.get()));
+        REQUIRE(module);
+        RtAPI runtime = GuardTestRuntime();
+        std::vector<u64> memory(2 * Window / sizeof(u64));
+        for (size_t i = 0; i < memory.size(); ++i) {
+            memory[i] = 0x1111'0000'0000'0000ULL + i;
+        }
+        CPU cpu{};
+        cpu.mem = reinterpret_cast<u8*>(memory.data());
+        cpu.rt = &runtime;
+        cpu.fastmem_mask = Window - 1;
+        cpu.fastmem_limit = limit;
+        cpu.x[0] = address;
+        cpu.x[1] = 0x5a5a;
+        cpu.x[4] = 0x1111'0000'0000'0000ULL + (address & (Window - 1)) / sizeof(u64);
+        cpu.x[5] = 0x20;
+        cpu.x[30] = Stop;
+        cpu.v[1].d[0] = 0x5a5a;
+        cpu.v[1].d[1] = 0xa5a5;
+        REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
+        snx_recompiled_call(module.get(), &cpu, Entry);
+        CHECK(cpu.pc == Stop);
+        memory.insert(memory.end(), {cpu.x[2], cpu.x[3], cpu.x[4], cpu.v[0].d[0], cpu.v[0].d[1],
+                                     cpu.v[5].d[0], cpu.v[5].d[1], cpu.v[6].d[0], cpu.v[6].d[1]});
+        return memory;
+    };
+
+    constexpr u64 Offset = 0x240;
+    const auto expected = run(false, Offset, Window);
+    CHECK(run(true, Offset, 0) == expected);
+    CHECK(run(true, Wild + Offset, 0) == expected);
+    CHECK(run(false, Offset, 0) != expected);
+}
+
+TEST_CASE("ScarletNX guarded and checked fastmem never share a cached module",
+          "[scarletnx][fastmem][guard]") {
+    auto cache_path = (std::filesystem::temp_directory_path() / "scarletnx-guard-XXXXXX").string();
+    const auto cleanup = [](const char* path) {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    };
+    const std::unique_ptr<const char, decltype(cleanup)> cache{mkdtemp(cache_path.data()), cleanup};
+    REQUIRE(cache);
+    constexpr u64 Entry = 0x10000;
+    constexpr std::array<u32, 2> code{0xf9400002, 0xd65f03c0};
+    unsigned hits{};
+    const auto load = [&](bool guarded) {
+        std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+            snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+        REQUIRE(compiler);
+        snx_recompiler_set_jobs(compiler.get(), 1);
+        snx_recompiler_set_unit_cache(compiler.get(), 1);
+        snx_recompiler_set_guarded_fastmem(compiler.get(), guarded);
+        REQUIRE(snx_recompiler_set_cache(compiler.get(), cache.get()) == 0);
+        snx_recompiler_set_profile(
+            compiler.get(),
+            +[](void* context, snx_profile_stage stage, uint64_t, uint64_t, int success) {
+                *static_cast<unsigned*>(context) += stage == SNX_PROFILE_CACHE_LOOKUP && success;
+            },
+            &hits);
+        const snx_code_range range{Entry, code.data(), sizeof(code)};
+        std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+            snx_recompile_from(compiler.get(), &range, 1, &Entry, 1, code.size(), nullptr, nullptr),
+            &snx_recompiled_free};
+        INFO(snx_recompiler_error(compiler.get()));
+        REQUIRE(module);
+        std::array<u64, 2> memory{7, 42};
+        CPU cpu{};
+        RtAPI runtime = GuardTestRuntime();
+        cpu.mem = reinterpret_cast<u8*>(memory.data());
+        cpu.rt = &runtime;
+        cpu.fastmem_mask = 0xf;
+        cpu.x[0] = 8;
+        cpu.x[30] = Entry + 0x1000;
+        REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
+        snx_recompiled_call(module.get(), &cpu, Entry);
+        return cpu.x[2];
+    };
+    CHECK(load(false) == 7);
+    CHECK(load(true) == 42);
+    CHECK(hits == 0);
+    CHECK(load(false) == 7);
+    CHECK(load(true) == 42);
+    CHECK(hits == 2);
+}
+
+TEST_CASE("ScarletNX guarded fastmem reports a wild access at its own address",
+          "[scarletnx][fastmem][guard]") {
+    constexpr u64 Entry = 0x10000;
+    constexpr std::array<u32, 2> code{0xf9000001, 0xd65f03c0};
+    Common::HostMemory buffer(size_t{4} << 20, Core::ScarletNxProcess::ArenaSize, 46);
+    Tests::RequireFastmem(buffer);
+    const u64 mask = buffer.GuardMask();
+    if (mask == 0) {
+        SKIP("The host cannot reserve the guard");
+    }
+    buffer.Unmap(0, buffer.VirtualSize(), false);
+
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_guarded_fastmem(compiler.get(), 1);
+    const snx_code_range range{Entry, code.data(), sizeof(code)};
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_from(compiler.get(), &range, 1, &Entry, 1, code.size(), nullptr, nullptr),
+        &snx_recompiled_free};
+    REQUIRE(module);
+
+    const u64 address = GENERATE_COPY(u64{0}, Core::ScarletNxProcess::ArenaSize - 8,
+                                      Core::ScarletNxProcess::ArenaSize,
+                                      Core::ScarletNxProcess::ArenaSize + 0x1234, mask - 3,
+                                      u64{0x3f800000deadULL}, ~u64{0}, u64{0xffff800000001000ULL});
+    CAPTURE(address);
+    const pid_t child = fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        Core::InstallScarletNxFaultHandler();
+        Common::PageTable table;
+        static Core::ScarletNxFaultScope scope;
+        scope.page_table = &table;
+        scope.arena = buffer.VirtualBasePointer();
+        scope.arena_size = buffer.VirtualSize();
+        scope.guarded_size = mask + 1 + Core::Memory::YUZU_PAGESIZE;
+        if (sigsetjmp(scope.env, 1) != 0) {
+            _exit(scope.fault.address == (address & mask) && scope.fault.IsWrite() ? 0 : 2);
+        }
+        RtAPI runtime = GuardTestRuntime();
+        CPU cpu{};
+        cpu.mem = scope.arena;
+        cpu.rt = &runtime;
+        cpu.fastmem_mask = mask;
+        cpu.x[0] = address;
+        cpu.x[30] = Entry + 0x1000;
+        Core::SetScarletNxFaultScope(&scope);
+        if (snx_recompiled_bind(module.get(), &cpu) != 0) {
+            _exit(3);
+        }
+        snx_recompiled_call(module.get(), &cpu, Entry);
+        _exit(1);
+    }
+    int status{};
+    REQUIRE(waitpid(child, &status, 0) == child);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+}
+
 TEST_CASE("Fastmem fault classification waits for a protection transition",
           "[scarletnx][fastmem][page_tracker]") {
     using namespace std::chrono_literals;

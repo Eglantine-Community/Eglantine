@@ -233,6 +233,29 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     }
 
     RescalingPushConstant rescaling;
+    const auto bind_compute_buffers = [&] {
+        boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> deferred_uniforms;
+        const bool capture_deferred = buffer_cache.runtime.HasRenderUniformPool() &&
+                                      buffer_cache.runtime.RenderInlineBase() != nullptr;
+        if (capture_deferred) {
+            buffer_cache.SetDeferredUniformsOut(&deferred_uniforms, true);
+        }
+        buffer_cache.UpdateComputeBuffers();
+        buffer_cache.BindHostComputeBuffers();
+        if (capture_deferred) {
+            buffer_cache.SetDeferredUniformsOut(nullptr, false);
+            if (!deferred_uniforms.empty()) {
+                const u64 ring_end = buffer_cache.runtime.InlineRingWritePos();
+                buffer_cache.runtime.ResolveDeferredUniforms(
+                    buffer_cache.ChannelId() | (size_t{1} << 62), deferred_uniforms,
+                    std::span<DescriptorUpdateEntry>{guest_descriptor_queue.UpdateDataMutable(),
+                                                     num_descriptor_entries},
+                    uses_descriptor_buffer, buffer_cache.DeviceMemory(),
+                    buffer_cache.runtime.RenderInlineSpan());
+                buffer_cache.runtime.ReleaseRenderInline(ring_end);
+            }
+        }
+    };
     if (has_image_resources) {
         texture_cache.SynchronizeDescriptors(true);
 
@@ -385,8 +408,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
             std::ranges::for_each(info.image_buffer_descriptors, add_buffer);
         }
 
-        buffer_cache.UpdateComputeBuffers();
-        buffer_cache.BindHostComputeBuffers();
+        bind_compute_buffers();
         if (buffer_cache.any_buffer_uploaded) {
             buffer_cache.runtime.PostCopyBarrier();
             buffer_cache.any_buffer_uploaded = false;
@@ -401,8 +423,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
             written_images.clear();
         }
         buffer_cache.UnbindComputeTextureBuffers();
-        buffer_cache.UpdateComputeBuffers();
-        buffer_cache.BindHostComputeBuffers();
+        bind_compute_buffers();
         if (buffer_cache.any_buffer_uploaded) {
             buffer_cache.runtime.PostCopyBarrier();
             buffer_cache.any_buffer_uploaded = false;

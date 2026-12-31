@@ -22,6 +22,7 @@
 #include <windows.h>
 #elif defined(__linux__)
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/uio.h>
 #include <unistd.h>
 #endif
@@ -44,6 +45,62 @@ TEST_CASE("HostMemory: Initialize and deinitialize", "[common]") {
         REQUIRE(mem.BackingBasePointer() != nullptr);
     }
 }
+
+#if defined(__linux__) && defined(ARCHITECTURE_x86_64)
+TEST_CASE("HostMemory: a guard reserves the whole mask and stays inaccessible",
+          "[common][host-memory]") {
+    constexpr u32 GuardBits = 42;
+    constexpr size_t Window = size_t{1} << GuardBits;
+    constexpr size_t Page = 0x1000;
+    const auto readable = [](u8* address) {
+        u8 value{};
+        iovec local{&value, 1};
+        iovec remote{address, 1};
+        return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == 1;
+    };
+    const auto owned = [](u8* address) {
+        void* const probe = mmap(address, Page, PROT_NONE,
+                                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        if (probe == MAP_FAILED) {
+            return errno == EEXIST;
+        }
+        munmap(probe, Page);
+        return false;
+    };
+
+    CHECK(HostMemory(BACKING_SIZE, VIRTUAL_SIZE).GuardMask() == 0);
+    CHECK(HostMemory(BACKING_SIZE, VIRTUAL_SIZE, 38).GuardMask() == 0);
+    {
+        HostMemory fallback(BACKING_SIZE, VIRTUAL_SIZE, 50);
+        CHECK(fallback.GuardMask() == 0);
+        Tests::RequireFastmem(fallback);
+    }
+
+    u8* base{};
+    {
+        HostMemory source(BACKING_SIZE, VIRTUAL_SIZE, GuardBits);
+        Tests::RequireFastmem(source);
+        REQUIRE(source.GuardMask() == Window - 1);
+        HostMemory mem(std::move(source));
+        REQUIRE(mem.GuardMask() == Window - 1);
+        base = mem.VirtualBasePointer();
+        for (const size_t offset : {VIRTUAL_SIZE, VIRTUAL_SIZE + Page, VIRTUAL_SIZE + 2_MiB,
+                                    Window / 2, Window - Page, Window}) {
+            CAPTURE(offset);
+            CHECK(owned(base + offset));
+            CHECK_FALSE(readable(base + offset));
+        }
+        mem.Unmap(0, VIRTUAL_SIZE, HEAP);
+        CHECK_FALSE(readable(base));
+        mem.Map(VIRTUAL_SIZE - Page, 0, Page, PERMS, HEAP);
+        base[VIRTUAL_SIZE - 1] = 0x5a;
+        CHECK(mem.BackingBasePointer()[Page - 1] == 0x5a);
+        CHECK_FALSE(readable(base + VIRTUAL_SIZE));
+    }
+    CHECK_FALSE(owned(base + Window / 2));
+    CHECK_FALSE(owned(base + Window));
+}
+#endif
 
 #ifdef _WIN32
 TEST_CASE("HostMemory: moved fallback releases the Windows reservation", "[common][host-memory]") {
@@ -333,6 +390,41 @@ TEST_CASE("HostMemory: backing is views of BackingViewSize back to back; ranges 
 #endif
 
 #ifdef __linux__
+TEST_CASE("HostMemory: clearing a granule respects overlapping and repeated pins",
+          "[common][host-memory][backing-pins]") {
+    HostMemory memory(1_MiB, 64_MiB);
+    u8* const base = memory.BackingBasePointer();
+    REQUIRE(base != nullptr);
+    const auto clear = [&] {
+        for (size_t i = 0; i < 3; ++i) {
+            base[i * 64_KiB] = 7;
+        }
+        memory.MarkDirty(0, 192_KiB);
+        memory.ClearBackingRegion(0, 192_KiB, 0);
+    };
+    clear();
+    if (!memory.IsBackingHole(0, 192_KiB)) {
+        SKIP("host backing does not support punching holes");
+    }
+    REQUIRE(memory.PinHostRange(base + 60_KiB, 8_KiB));
+    REQUIRE(memory.PinHostRange(base + 64_KiB, 64_KiB));
+    REQUIRE(memory.PinHostRange(base + 64_KiB, 64_KiB));
+    clear();
+    CHECK_FALSE(memory.IsBackingHole(0, 64_KiB));
+    CHECK_FALSE(memory.IsBackingHole(64_KiB, 64_KiB));
+    CHECK(memory.IsBackingHole(128_KiB, 64_KiB));
+    CHECK(base[0] == 0);
+    CHECK(base[64_KiB] == 0);
+    memory.UnpinHostRange(base + 60_KiB, 8_KiB);
+    memory.UnpinHostRange(base + 64_KiB, 64_KiB);
+    clear();
+    CHECK(memory.IsBackingHole(0, 64_KiB));
+    CHECK_FALSE(memory.IsBackingHole(64_KiB, 64_KiB));
+    memory.UnpinHostRange(base + 64_KiB, 64_KiB);
+    clear();
+    CHECK(memory.IsBackingHole(0, 192_KiB));
+}
+
 TEST_CASE("HostMemory: pinned host ranges are not punched", "[common]") {
     constexpr size_t BackingSize = 1_MiB;
     constexpr size_t VirtualSize = 64_MiB;

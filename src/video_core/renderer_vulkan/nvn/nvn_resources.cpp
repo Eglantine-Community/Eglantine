@@ -18,6 +18,7 @@
 #include "common/cityhash.h"
 #include "common/diag_request.h"
 #include "common/host_memory.h"
+#include "common/memory_detect.h"
 #include "common/scope_exit.h"
 
 #include "common/frame_stats.h"
@@ -170,35 +171,11 @@ void Context::Impl::CountHostRuns(u64 address, u64 size, u64& runs, u64& first_b
     }
 }
 
-void Context::Impl::PinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size,
-                                    const void* range_host, u64 range_size) {
-    if (memory != nullptr || host != nullptr || size != 0 || range_host == nullptr ||
-        range_size == 0) {
-        return;
-    }
-    VC::GuestMemory* const guest_memory = guest.load(std::memory_order_acquire);
-    Common::HostMemory* const backing = guest_memory ? guest_memory->HostMemoryBacking() : nullptr;
-    if (backing != nullptr && backing->PinHostRange(range_host, range_size)) {
-        memory = backing;
-        host = range_host;
-        size = range_size;
-    }
-}
-
-void Context::Impl::UnpinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size) {
-    if (memory != nullptr && host != nullptr && size != 0) {
-        memory->UnpinHostRange(host, size);
-    }
-    memory = nullptr;
-    host = nullptr;
-    size = 0;
-}
-
-HostWindow::~HostWindow() {
-    address_buffer = {};
-    memory = {};
-    if (pin_memory != nullptr) {
-        pin_memory->UnpinHostRange(pin_host, pin_size);
+void Context::Impl::PinImportedHost(std::optional<ImportedHostPin>& pin, const void* host,
+                                    u64 size) {
+    VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
+    if (Common::HostMemory* const backing = memory ? memory->HostMemoryBacking() : nullptr) {
+        pin.emplace(*backing, host, size);
     }
 }
 
@@ -227,9 +204,8 @@ std::shared_ptr<ImportedChunk> Context::Impl::AcquireHostWindow(u8* host, u64 si
     if (range.empty() || !importer->IsAligned(range.data(), range.size())) {
         return nullptr;
     }
-    auto window = std::make_shared<HostWindow>();
-    PinImportedHost(window->pin_memory, window->pin_host, window->pin_size, range.data(),
-                    range.size());
+    auto window = std::make_shared<ImportedChunk>();
+    PinImportedHost(window->pin, range.data(), range.size());
     std::string error;
     VkResult result = VK_ERROR_UNKNOWN;
     try {
@@ -296,7 +272,7 @@ void Context::Impl::PrepareHostWindows(u64 address, u64 size) {
     SCOPE_EXIT {
         background_guest_reads.fetch_sub(1, std::memory_order_seq_cst);
     };
-    if (guest.load(std::memory_order_seq_cst) == nullptr || !importer || !HostImportEnabled() ||
+    if (guest.load(std::memory_order_seq_cst) == nullptr || !importer || !CanPreloadImports() ||
         !raw_split_import.load(std::memory_order_relaxed) || GuestPointer(address, size)) {
         return;
     }
@@ -308,7 +284,7 @@ void Context::Impl::PrepareHostWindows(u64 address, u64 size) {
 
 void Context::Impl::RequestHostWindows(const VC::PoolDesc& desc) {
     if (!options.background_backing || desc.size == 0 || desc.guest_address == 0 ||
-        (desc.flags & (PoolFlag::Virtual | PoolFlag::CpuNoAccess)) != 0 || !HostImportEnabled() ||
+        (desc.flags & (PoolFlag::Virtual | PoolFlag::CpuNoAccess)) != 0 || !CanPreloadImports() ||
         DeferDirectPoolBacking(desc.flags, desc.size, true)) {
         return;
     }
@@ -333,11 +309,6 @@ bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
     }
     std::vector<Pool::SplitRun> runs;
     runs.reserve(found.size());
-    const auto unpin_runs = [&]() {
-        for (Pool::SplitRun& run : runs) {
-            UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
-        }
-    };
     try {
         for (const HostRun& at : found) {
             Pool::SplitRun& run = runs.emplace_back();
@@ -355,23 +326,20 @@ bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
                 run.window.reset();
             }
             if (!importer->IsAligned(at.host, at.size)) {
-                unpin_runs();
                 error = fmt::format("run at +{:#x} ({:#x} bytes) is not aligned to {:#x}",
                                     at.offset, at.size, importer->Alignment());
                 return false;
             }
-            PinImportedHost(run.pin_memory, run.pin_host, run.pin_size, at.host, at.size);
+            PinImportedHost(run.imported.pin, at.host, at.size);
             const VkResult result =
                 importer->Import(at.host, at.size, pool_usage, run.imported, run_error);
             if (result != VK_SUCCESS) {
-                unpin_runs();
                 error = fmt::format("run at +{:#x} ({:#x} bytes): {} ({})", at.offset, at.size,
                                     run_error, static_cast<int>(result));
                 return false;
             }
         }
     } catch (const vk::Exception& exception) {
-        unpin_runs();
         error = exception.what();
         return false;
     }
@@ -398,6 +366,9 @@ void Context::Impl::NoteImportedGuestRange(u64 begin, u64 size) {
 }
 
 bool Context::Impl::OverlapsImportedGuestRange(u64 begin, u64 size) const {
+    if (import_budget) {
+        return import_budget->Overlaps(begin, size);
+    }
     if (size == 0 || !has_imported_guest_ranges.load(std::memory_order_acquire)) {
         return false;
     }
@@ -537,7 +508,7 @@ void Context::Impl::CreatePoolNow(const VC::PoolDesc& desc) {
         return;
     }
     const bool is_virtual = (desc.flags & PoolFlag::Virtual) != 0;
-    const bool host_import_available = HostImportEnabled();
+    const bool host_import_available = CanPreloadImports();
     const auto in_chunk = [&] {
         const u8* const host = (desc.flags & PoolFlag::CpuNoAccess) != 0
                                    ? nullptr
@@ -660,11 +631,11 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
     const auto per_pool_import = [&]() {
         pool_import_fallbacks.fetch_add(1, std::memory_order_relaxed);
         const auto t = std::chrono::steady_clock::now();
-        PinImportedHost(pool.pin_memory, pool.pin_host, pool.pin_size, host, size);
+        PinImportedHost(pool.imported.pin, host, size);
         const VkResult result =
             importer->Import(host, size, pool_usage, pool.imported, error);
         if (result != VK_SUCCESS) {
-            UnpinImportedHost(pool.pin_memory, pool.pin_host, pool.pin_size);
+            pool.imported.pin.reset();
         }
         chunk_imports.fetch_add(1, std::memory_order_relaxed);
         chunk_import_ns.fetch_add(
@@ -673,12 +644,12 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
                                  .count()),
             std::memory_order_relaxed);
         chunk_import_bytes.fetch_add(size, std::memory_order_relaxed);
-        if (result == VK_SUCCESS) {
+        if (result == VK_SUCCESS && !import_budget) {
             NoteImportedGuestRange(address, size);
         }
         return result;
     };
-    if (!guest.load(std::memory_order_acquire) ||
+    if (import_budget || !guest.load(std::memory_order_acquire) ||
         (reinterpret_cast<uintptr_t>(host) - address) % importer->Alignment() != 0) {
         return per_pool_import();
     }
@@ -693,8 +664,7 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
         const auto t = std::chrono::steady_clock::now();
         auto imported = std::make_shared<ImportedChunk>();
         HostImporter::ImportTiming timing{};
-        PinImportedHost(imported->pin_memory, imported->pin_host, imported->pin_size,
-                        window->host, window->size);
+        PinImportedHost(imported->pin, window->host, window->size);
         const VkResult result = importer->ImportChunk(window->host, window->size, pool_usage,
                                                       *imported, error, &timing);
         const u64 ns = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -714,7 +684,6 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
                      timing.alloc_ns / 1e6, static_cast<int>(result));
         }
         if (result != VK_SUCCESS) {
-            UnpinImportedHost(imported->pin_memory, imported->pin_host, imported->pin_size);
             return per_pool_import();
         }
         chunk = std::move(imported);
@@ -809,7 +778,7 @@ void Context::Impl::EnsureBacking(Pool& pool) {
 }
 
 bool Context::Impl::PrepareGuestVisibleBacking(Pool& pool) {
-    if ((pool.flags & PoolFlag::CpuNoAccess) != 0 || !HostImportEnabled() ||
+    if ((pool.flags & PoolFlag::CpuNoAccess) != 0 || !CanPreloadImports() ||
         !pool.pending.load(std::memory_order_acquire)) {
         return false;
     }
@@ -818,9 +787,7 @@ bool Context::Impl::PrepareGuestVisibleBacking(Pool& pool) {
 }
 
 void Context::Impl::FreeWarmRuns(std::vector<Pool::SplitRun>& runs) {
-    for (Pool::SplitRun& run : runs) {
-        run.imported = {};
-        UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+    for (const Pool::SplitRun& run : runs) {
         warm_bytes.fetch_sub(run.size, std::memory_order_relaxed);
     }
     runs.clear();
@@ -845,7 +812,7 @@ bool Context::Impl::WarmPoolSlice(Pool& pool) {
                !pool.released.load(std::memory_order_relaxed);
     };
     VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
-    if (memory == nullptr || pool.warm_offset >= pool.size || !wanted() || !HostImportEnabled()) {
+    if (memory == nullptr || pool.warm_offset >= pool.size || !wanted() || !CanPreloadImports()) {
         return false;
     }
     const u64 begin = pool.warm_offset;
@@ -872,7 +839,7 @@ bool Context::Impl::WarmPoolSlice(Pool& pool) {
         return false;
     }
     Pool::SplitRun run{.offset = begin, .size = size};
-    PinImportedHost(run.pin_memory, run.pin_host, run.pin_size, host, size);
+    PinImportedHost(run.imported.pin, host, size);
     std::string error;
     VkResult result = VK_ERROR_UNKNOWN;
     try {
@@ -881,7 +848,6 @@ bool Context::Impl::WarmPoolSlice(Pool& pool) {
         error = exception.what();
     }
     if (result != VK_SUCCESS) {
-        UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
         LOG_DEBUG(Render_Vulkan, "[nvn] warming pool {:#x} at +{:#x} failed: {}", pool.address,
                   begin, error);
         return false;
@@ -970,7 +936,7 @@ void Context::Impl::BackingMain() {
                 pool->released.load(std::memory_order_relaxed)) {
                 return true;
             }
-            if (DeferDirectPoolBacking(pool->flags, pool->size, HostImportEnabled())) {
+            if (DeferDirectPoolBacking(pool->flags, pool->size, CanPreloadImports())) {
                 return true;
             }
             const u8* host = (pool->flags & PoolFlag::CpuNoAccess)
@@ -981,7 +947,7 @@ void Context::Impl::BackingMain() {
         if (skip()) {
             continue;
         }
-        if (!(pool->flags & PoolFlag::CpuNoAccess) && HostImportEnabled()) {
+        if (!(pool->flags & PoolFlag::CpuNoAccess) && CanPreloadImports()) {
             u8* const host = const_cast<u8*>(GuestPointer(pool->address, pool->size));
             if (const auto window = (host && !InImportedChunk(host, pool->size))
                                         ? ImportWindow(pool->address, pool->size, host)
@@ -1027,6 +993,9 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
         if (!pool_ref.chunk || pool_ref.raw_wanted || import_chunks.size() != chunks_before) {
             RawMemoryChanged();
         }
+        if (pool_ref.backing != Pool::Backing::Imported) {
+            pool_ref.import_reservation.Release();
+        }
         pool_ref.pending.store(false, std::memory_order_release);
         RetireWarmRuns(pool_ref);
         const u64 total = since(pool_begin);
@@ -1057,7 +1026,10 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
             pool->host = host;
             std::string import_error = "not attempted";
             VkResult import_result = VK_NOT_READY;
-            if (host && HostImportEnabled()) {
+            if (host && HostImportEnabled() &&
+                (!import_budget ||
+                 pool->import_reservation.TryReserve(import_budget, desc.guest_address, desc.size,
+                                                     Common::GetAvailablePhysicalMemory()))) {
                 t = Clock::now();
                 import_result = ImportPoolBuffer(*pool, host, import_error);
                 ns_import = since(t);
@@ -1087,7 +1059,7 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
             if (host == nullptr) {
                 CountHostRuns(desc.guest_address, desc.size, runs, first_break);
                 if (raw_split_import.load(std::memory_order_relaxed)) {
-                    if (HostImportEnabled()) {
+                    if (CanPreloadImports()) {
                         const auto split_begin = Clock::now();
                         if (ImportSplitRuns(*pool, split_error)) {
                             pool->backing = Pool::Backing::Mirror;
@@ -1798,10 +1770,6 @@ void Context::Impl::DestroyNow(u64 serial) {
             std::scoped_lock backing_lock{backing_mutex};
             pool->released.store(true, std::memory_order_relaxed);
             RetireWarmRuns(*pool);
-            UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
-            for (Pool::SplitRun& run : pool->split_runs) {
-                UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
-            }
         }
         if (!pool->split_runs.empty()) {
             split_alias_generation.fetch_add(1, std::memory_order_release);
@@ -1922,7 +1890,7 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
         const Common::FrameStats::Scope wait{Common::FrameStats::Cause::BackingWait};
         backing_lock.lock();
     }
-    const bool host_import_available = HostImportEnabled();
+    const bool host_import_available = CanPreloadImports();
     const auto defer = [host_import_available](const Pool& pool) {
         return DeferDirectPoolBacking(pool.flags, pool.size, host_import_available);
     };

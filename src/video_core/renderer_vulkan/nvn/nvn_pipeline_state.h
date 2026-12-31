@@ -170,6 +170,7 @@ struct GraphicsPipelineParams {
     u32 color_outputs_written{};
     bool has_tessellation{};
     bool mesh{};
+    std::optional<VkPrimitiveTopology> emulated_mesh_topology{};
     VertexInputMode vertex_input{VertexInputMode::Static};
     bool dynamic_fixed{};
     bool dynamic_blend{};
