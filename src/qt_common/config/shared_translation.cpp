@@ -76,7 +76,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Controls the game's maximum rendering speed, but it's up to each game if it runs "
               "faster or not.\n200% for a 30 FPS game is 60 FPS, and for a "
               "60 FPS game it will be 120 FPS.\nDisabling it means unlocking the framerate to the "
-              "maximum your PC can reach."));
+              "maximum your device can reach."));
 
     INSERT(Settings, turbo_speed_limit, tr("Turbo Speed"),
            tr("When the Turbo Speed hotkey is pressed, the speed will be limited to this "
@@ -457,7 +457,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
 
 
     INSERT(UISettings, select_user_on_boot, tr("Prompt for user profile on boot"),
-           tr("Useful if multiple people use the same PC."));
+           tr("Useful if multiple people use the same device."));
     INSERT(UISettings, start_in_home_menu, tr("Start in Home Menu"),
            tr("Opens the firmware Home Menu in fullscreen when the emulator starts.\n"
               "Needs installed firmware and keys; without them the game list opens instead."));

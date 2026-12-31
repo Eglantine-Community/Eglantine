@@ -16,6 +16,7 @@ add_executable(tests
     cloud/lock.cpp
     cloud/profiles.cpp
     cloud/sync.cpp
+    cloud/webdav.cpp
     audio_core/renderer_hold.cpp
     audio_core/sink_restore.cpp
     common/test_shader_cache_isolation.cpp

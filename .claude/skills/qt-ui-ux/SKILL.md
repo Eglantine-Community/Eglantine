@@ -61,6 +61,8 @@ Current repository facts:
   shared theme, not all-caps labels or hardcoded HTML styling. Use sentence case
   for new labels and headings. Put secondary explanation in helper text or a
   tooltip rather than stretching the layout.
+- Refer to the user's machine as a **device**, not a PC or computer. Laptops,
+  desktops, handhelds, Steam Deck and Android all run Eglantine.
 
 ## Qt layouts and widgets
 

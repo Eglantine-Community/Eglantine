@@ -20,10 +20,12 @@
 #include "common/logging.h"
 #include "core/cloud/manager.h"
 #include "yuzu/configuration/cloud_backup_dialog.h"
+#include "yuzu/configuration/cloud_setup_wizard.h"
 
 namespace fs = std::filesystem;
 
-ConfigureCloud::ConfigureCloud(QWidget* parent) : QWidget(parent) {
+ConfigureCloud::ConfigureCloud(Core::System& system_, QWidget* parent)
+    : QWidget(parent), system{system_} {
     const fs::path config_path =
         Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "cloud" / "profiles.json";
     manager = std::make_unique<Core::Cloud::Manager>(config_path);
@@ -35,12 +37,14 @@ ConfigureCloud::ConfigureCloud(QWidget* parent) : QWidget(parent) {
     list->setSelectionMode(QAbstractItemView::SingleSelection);
     list->setContextMenuPolicy(Qt::CustomContextMenu);
 
+    setup_button = new QPushButton(this);
     add_button = new QPushButton(this);
     remove_button = new QPushButton(this);
     hint = new QLabel(this);
     hint->setWordWrap(true);
 
     auto* buttons = new QVBoxLayout;
+    buttons->addWidget(setup_button);
     buttons->addWidget(add_button);
     buttons->addWidget(remove_button);
     buttons->addStretch();
@@ -53,6 +57,7 @@ ConfigureCloud::ConfigureCloud(QWidget* parent) : QWidget(parent) {
     layout->addLayout(top, 1);
     layout->addWidget(hint);
 
+    connect(setup_button, &QPushButton::clicked, this, &ConfigureCloud::OpenSetupWizard);
     connect(add_button, &QPushButton::clicked, this, &ConfigureCloud::AddBackup);
     connect(remove_button, &QPushButton::clicked, this, &ConfigureCloud::RemoveSelected);
     connect(list, &QListWidget::itemSelectionChanged, this, &ConfigureCloud::UpdateControls);
@@ -73,13 +78,23 @@ void ConfigureCloud::changeEvent(QEvent* event) {
 
 void ConfigureCloud::RetranslateUI() {
     setAccessibleName(tr("Cloud"));
+    setup_button->setText(tr("Set up cloud saves…"));
     add_button->setText(tr("Add location…"));
     remove_button->setText(tr("Remove"));
     hint->setText(
-        tr("Backup locations are this device's own saves, not shared profiles: nobody plays from "
-           "them and no lock is taken. Right-click one to edit it, or to turn on automatic "
-           "backups when a game closes."));
+        tr("Set up cloud saves walks through sharing a Switch profile or adding backup "
+           "locations. Backup locations are this device's own saves: nobody plays from them and "
+           "no lock is taken. Right-click one to edit it, or to turn on automatic backups when a "
+           "game closes."));
     Refresh();
+}
+
+void ConfigureCloud::OpenSetupWizard() {
+    CloudSetupWizard wizard{system, *manager, this};
+    if (wizard.exec() == QDialog::Accepted) {
+        Refresh();
+        emit CloudConfigurationChanged();
+    }
 }
 
 void ConfigureCloud::Refresh() {

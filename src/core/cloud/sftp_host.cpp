@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -92,6 +94,25 @@ int ConnectWithTimeout(SocketHandle socket, const sockaddr* address, SockLen len
     return result;
 }
 
+
+int KnownHostKeyType(int key_type) {
+    switch (key_type) {
+    case LIBSSH2_HOSTKEY_TYPE_RSA:
+        return LIBSSH2_KNOWNHOST_KEY_SSHRSA;
+    case LIBSSH2_HOSTKEY_TYPE_DSS:
+        return LIBSSH2_KNOWNHOST_KEY_SSHDSS;
+    case LIBSSH2_HOSTKEY_TYPE_ECDSA_256:
+        return LIBSSH2_KNOWNHOST_KEY_ECDSA_256;
+    case LIBSSH2_HOSTKEY_TYPE_ECDSA_384:
+        return LIBSSH2_KNOWNHOST_KEY_ECDSA_384;
+    case LIBSSH2_HOSTKEY_TYPE_ECDSA_521:
+        return LIBSSH2_KNOWNHOST_KEY_ECDSA_521;
+    case LIBSSH2_HOSTKEY_TYPE_ED25519:
+        return LIBSSH2_KNOWNHOST_KEY_ED25519;
+    default:
+        return 0;
+    }
+}
 
 void SetIoTimeouts(SocketHandle socket) {
     timeval timeout{};
@@ -270,7 +291,18 @@ std::unique_ptr<SftpHost> SftpHost::Connect(const ProviderConfig& config,
         error = "server sent no host key";
         return nullptr;
     }
+    const int known_key_type = KnownHostKeyType(key_type);
+    if (known_key_type == 0) {
+        error = "server sent an unsupported host key type";
+        return nullptr;
+    }
+    const int known_type = LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_RAW |
+                           known_key_type;
 
+    std::error_code ec;
+    if (!known_hosts.parent_path().empty()) {
+        std::filesystem::create_directories(known_hosts.parent_path(), ec);
+    }
     LIBSSH2_KNOWNHOSTS* known = libssh2_knownhost_init(host->impl->session);
     if (known == nullptr) {
         error = "cannot read known hosts";
@@ -281,8 +313,7 @@ std::unique_ptr<SftpHost> SftpHost::Connect(const ProviderConfig& config,
 
     libssh2_knownhost* stored = nullptr;
     const int check = libssh2_knownhost_checkp(
-        known, host->impl->host.c_str(), host->impl->port, key, key_length,
-        LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_RAW, &stored);
+        known, host->impl->host.c_str(), host->impl->port, key, key_length, known_type, &stored);
     if (check == LIBSSH2_KNOWNHOST_CHECK_MISMATCH) {
         libssh2_knownhost_free(known);
         error = "the host key of " + host->impl->host +
@@ -290,11 +321,19 @@ std::unique_ptr<SftpHost> SftpHost::Connect(const ProviderConfig& config,
         return nullptr;
     }
     if (check == LIBSSH2_KNOWNHOST_CHECK_NOTFOUND) {
-        libssh2_knownhost_addc(known, host->impl->host.c_str(), nullptr, key, key_length, nullptr,
-                               0, LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_RAW,
-                               nullptr);
-        libssh2_knownhost_writefile(known, known_hosts.string().c_str(),
-                                    LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+        const int added = libssh2_knownhost_addc(
+            known, host->impl->host.c_str(), nullptr, key, key_length, nullptr, 0, known_type,
+            nullptr);
+        const int written = added == 0
+                                ? libssh2_knownhost_writefile(
+                                      known, known_hosts.string().c_str(),
+                                      LIBSSH2_KNOWNHOST_FILE_OPENSSH)
+                                : added;
+        if (written != 0) {
+            libssh2_knownhost_free(known);
+            error = "cannot remember the host key of " + host->impl->host;
+            return nullptr;
+        }
         LOG_INFO(Frontend, "sftp: remembered the host key of {}", host->impl->host);
     }
     libssh2_knownhost_free(known);

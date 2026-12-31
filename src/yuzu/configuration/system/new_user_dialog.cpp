@@ -545,7 +545,7 @@ void NewUserDialog::UpdateCloudState() {
         ui->username->setReadOnly(true);
         ui->uuid->setText(ReversedUuidText(profile.account_uuid));
         ui->label_3->setText(
-            tr("Shared profile: the ID comes from the folder so every PC uses the same saves."));
+            tr("Shared profile: the ID comes from the folder so every device uses the same saves."));
         provider->SetStatus(
             tr("This folder already holds the shared profile \"%1\". You will join it.")
                 .arg(QString::fromStdString(profile.name)));
@@ -569,7 +569,7 @@ void NewUserDialog::UpdateCloudState() {
         ui->username->setReadOnly(false);
         ui->uuid->setText(ReversedUuidText(*pending_account_uuid));
         ui->label_3->setText(
-            tr("Shared profile: this ID will be stored in the folder for every PC to use."));
+            tr("Shared profile: this ID will be stored in the folder for every device to use."));
         provider->SetStatus(tr("A new shared profile will be created in this folder. Friends join "
                                "it by picking the same folder."));
         const QString name = ui->username->text().trimmed();

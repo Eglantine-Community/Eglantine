@@ -68,7 +68,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
       audio_tab{std::make_unique<ConfigureAudio>(system_, nullptr, *builder, this)},
       cpu_tab{std::make_unique<ConfigureCpu>(system_, nullptr, *builder, this)},
       debug_tab_tab{std::make_unique<ConfigureDebugTab>(system_, this)},
-      cloud_tab{std::make_unique<ConfigureCloud>(this)},
+      cloud_tab{std::make_unique<ConfigureCloud>(system_, this)},
       filesystem_tab{std::make_unique<ConfigureFilesystem>(this)},
       general_tab{std::make_unique<ConfigureGeneral>(system_, nullptr, *builder, this)},
       graphics_advanced_tab{
@@ -153,6 +153,8 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                 emit LaunchExperimentalBuildRequested(install_dir);
                 accept();
             });
+    connect(cloud_tab.get(), &ConfigureCloud::CloudConfigurationChanged, this,
+            [this] { profile_tab->SetConfiguration(); });
     connect(ui->selectorList, &QListWidget::currentRowChanged, ui->categoryStack,
             &QStackedWidget::setCurrentIndex);
 

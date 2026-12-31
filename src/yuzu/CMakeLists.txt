@@ -46,6 +46,8 @@ add_executable(yuzu
     configuration/cloud_backup_dialog.h
     configuration/cloud_provider_form.cpp
     configuration/cloud_provider_form.h
+    configuration/cloud_setup_wizard.cpp
+    configuration/cloud_setup_wizard.h
     configuration/configure_cloud.cpp
     configuration/configure_cloud.h
     configuration/configure_applets.cpp
@@ -645,6 +647,35 @@ if (YUZU_QT_UI_TESTS)
     add_test(NAME qml-tab-ui-tests COMMAND qml-tab-ui-tests)
     set_tests_properties(qml-tab-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(qml-tab-ui-tests)
+    add_executable(cloud-setup-wizard-ui-tests
+        tests/cloud_setup_wizard_ui.cpp
+        tests/cloud_setup_wizard_ui.h
+        tests/vma_impl.cpp
+        libqt_common.cpp
+        configuration/configuration_shared.cpp
+        configuration/configuration_shared.h
+        configuration/cloud_setup_wizard.cpp
+        configuration/cloud_setup_wizard.h
+        configuration/cloud_provider_form.cpp
+        configuration/cloud_provider_form.h
+        configuration/configure_cloud.cpp
+        configuration/configure_cloud.h
+        configuration/cloud_backup_dialog.cpp
+        configuration/cloud_backup_dialog.h
+        configuration/profile_images.cpp
+        configuration/profile_images.h
+        yuzu.qrc
+    )
+    target_link_libraries(cloud-setup-wizard-ui-tests PRIVATE
+        common core input_common video_core frontend_common qt_common
+        Opus::opus nlohmann_json::nlohmann_json GPUOpen::VulkanMemoryAllocator ${PLATFORM_LIBRARIES}
+        Qt6::Widgets Qt6::Test Threads::Threads)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(cloud-setup-wizard-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME cloud-setup-wizard-ui-tests COMMAND cloud-setup-wizard-ui-tests)
+    set_tests_properties(cloud-setup-wizard-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    create_target_directory_groups(cloud-setup-wizard-ui-tests)
     if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         target_compile_options(qt-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
@@ -657,6 +688,11 @@ if (YUZU_QT_UI_TESTS)
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
         target_compile_options(qml-tab-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+        target_compile_options(cloud-setup-wizard-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>

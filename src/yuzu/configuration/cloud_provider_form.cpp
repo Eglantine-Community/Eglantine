@@ -17,7 +17,9 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
+#include <QUrl>
 #include <QVBoxLayout>
 
 using Core::Cloud::ProviderAuth;
@@ -248,28 +250,66 @@ void CloudProviderForm::BuildSftpPage() {
 
 void CloudProviderForm::BuildWebdavPage() {
     auto* page = new QWidget(this);
-    auto* layout = new QFormLayout(page);
+    dav_layout = new QFormLayout(page);
+
+    dav_preset = new QComboBox(page);
+    dav_preset->setObjectName(QStringLiteral("davPreset"));
+    dav_preset->addItem(tr("Nextcloud"));
+    dav_preset->addItem(tr("Custom WebDAV"));
 
     dav_name = new QLineEdit(page);
+    dav_name->setObjectName(QStringLiteral("davName"));
     dav_name->setPlaceholderText(tr("Nextcloud"));
+
+    dav_server = new QLineEdit(page);
+    dav_server->setObjectName(QStringLiteral("davServer"));
+    dav_server->setPlaceholderText(QStringLiteral("https://cloud.example.com"));
+
+    dav_folder = new QLineEdit(page);
+    dav_folder->setObjectName(QStringLiteral("davFolder"));
+    dav_folder->setPlaceholderText(QStringLiteral("eglantine/saves"));
+
     dav_url = new QLineEdit(page);
-    dav_url->setPlaceholderText(QStringLiteral("https://cloud.example.com/remote.php/dav/files/me"));
+    dav_url->setObjectName(QStringLiteral("davUrl"));
+    dav_url->setPlaceholderText(
+        QStringLiteral("https://cloud.example.com/remote.php/dav/files/me/eglantine/saves"));
+
     dav_user = new QLineEdit(page);
+    dav_user->setObjectName(QStringLiteral("davUser"));
     dav_password = MakeSecret(page);
+    dav_password->setObjectName(QStringLiteral("davPassword"));
     dav_insecure = new QCheckBox(tr("Allow insecure server connection"), page);
 
-    layout->addRow(tr("Name"), dav_name);
-    layout->addRow(tr("URL"), dav_url);
-    layout->addRow(tr("Username"), dav_user);
-    layout->addRow(tr("Password"), dav_password);
-    layout->addRow(QString(), dav_insecure);
+    dav_layout->addRow(tr("Preset"), dav_preset);
+    dav_layout->addRow(tr("Name"), dav_name);
+    dav_layout->addRow(tr("Server"), dav_server);
+    dav_layout->addRow(tr("Folder"), dav_folder);
+    dav_layout->addRow(tr("URL (including folder)"), dav_url);
+    dav_layout->addRow(tr("Username"), dav_user);
+    dav_layout->addRow(tr("Password"), dav_password);
+    dav_layout->addRow(QString(), dav_insecure);
 
-    for (QLineEdit* edit : {dav_name, dav_url, dav_user, dav_password}) {
+    connect(dav_preset, &QComboBox::currentIndexChanged, this, [this] {
+        UpdateWebdavPreset();
+        emit Changed();
+    });
+    for (QLineEdit* edit : {dav_name, dav_url, dav_server, dav_folder, dav_user, dav_password}) {
         connect(edit, &QLineEdit::textChanged, this, &CloudProviderForm::Changed);
     }
     connect(dav_insecure, &QCheckBox::toggled, this, &CloudProviderForm::Changed);
 
+    UpdateWebdavPreset();
     AddPage(page);
+}
+
+void CloudProviderForm::UpdateWebdavPreset() {
+    if (dav_layout == nullptr || dav_preset == nullptr) {
+        return;
+    }
+    const bool nextcloud = dav_preset->currentIndex() == 0;
+    dav_layout->setRowVisible(dav_server, nextcloud);
+    dav_layout->setRowVisible(dav_folder, nextcloud);
+    dav_layout->setRowVisible(dav_url, !nextcloud);
 }
 
 void CloudProviderForm::BuildSmbPage() {
@@ -325,13 +365,13 @@ void CloudProviderForm::AddPage(QWidget* page) {
 }
 
 void CloudProviderForm::UpdatePage() {
-    const int index = kind_combo->currentIndex();
+    const int kind = static_cast<int>(Kind());
     for (std::size_t i = 0; i < pages.size(); ++i) {
-        pages[i]->setVisible(static_cast<int>(i) == index);
+        pages[i]->setVisible(static_cast<int>(i) == kind);
     }
 
-    if (index >= 0 && index < static_cast<int>(pages.size())) {
-        if (QLayout* layout = pages[static_cast<size_t>(index)]->layout(); layout != nullptr) {
+    if (kind >= 0 && kind < static_cast<int>(pages.size())) {
+        if (QLayout* layout = pages[static_cast<size_t>(kind)]->layout(); layout != nullptr) {
             layout->activate();
         }
     }
@@ -380,7 +420,39 @@ void CloudProviderForm::UseSystemSshKey() {
 }
 
 Core::Cloud::ProviderKind CloudProviderForm::Kind() const {
-    return static_cast<ProviderKind>(kind_combo->currentData().toInt());
+    const int data = kind_combo->currentData().toInt();
+    if (data < static_cast<int>(ProviderKind::Folder) ||
+        data > static_cast<int>(ProviderKind::Smb)) {
+        return ProviderKind::Folder;
+    }
+    return static_cast<ProviderKind>(data);
+}
+
+void CloudProviderForm::SetKind(ProviderKind kind) {
+    const int index = kind_combo->findData(static_cast<int>(kind));
+    if (index >= 0) {
+        kind_combo->setCurrentIndex(index);
+    }
+}
+
+void CloudProviderForm::SetAllowedKinds(const std::vector<ProviderKind>& kinds) {
+    if (kinds.empty()) {
+        return;
+    }
+    const ProviderKind current = Kind();
+    {
+        const QSignalBlocker blocker{kind_combo};
+        kind_combo->clear();
+        for (const ProviderKind kind : kinds) {
+            kind_combo->addItem(QString::fromUtf8(Core::Cloud::ProviderDisplayName(kind)),
+                                static_cast<int>(kind));
+        }
+        const int restored = kind_combo->findData(static_cast<int>(current));
+        kind_combo->setCurrentIndex(restored >= 0 ? restored : 0);
+    }
+    UpdatePage();
+    UpdatePortForKind();
+    emit Changed();
 }
 
 bool CloudProviderForm::IsLocalFolder() const {
@@ -440,14 +512,40 @@ ProviderConfig CloudProviderForm::Config() const {
             config.password = sftp_password->text().toStdString();
         }
         break;
-    case ProviderKind::Webdav:
+    case ProviderKind::Webdav: {
+        const bool nextcloud = dav_preset->currentIndex() == 0;
         config.name = dav_name->text().trimmed().toStdString();
-        config.url = dav_url->text().trimmed().toStdString();
+        if (nextcloud) {
+            QString server = dav_server->text().trimmed();
+            if (!server.contains(QStringLiteral("://"))) {
+                server.prepend(QStringLiteral("https://"));
+            }
+            while (server.endsWith(QLatin1Char('/'))) {
+                server.chop(1);
+            }
+            QStringList folder_parts;
+            for (const QString& part : dav_folder->text().trimmed().split(
+                     QLatin1Char('/'), Qt::SkipEmptyParts)) {
+                folder_parts.push_back(QString::fromLatin1(QUrl::toPercentEncoding(part)));
+            }
+            QString url = server + QStringLiteral("/remote.php/dav/files/") +
+                          QString::fromLatin1(QUrl::toPercentEncoding(dav_user->text()));
+            if (!folder_parts.isEmpty()) {
+                url += QLatin1Char('/') + folder_parts.join(QLatin1Char('/'));
+            }
+            config.url = url.toStdString();
+            if (config.name.empty()) {
+                config.name = "Nextcloud";
+            }
+        } else {
+            config.url = dav_url->text().trimmed().toStdString();
+        }
         config.username = dav_user->text().toStdString();
         config.password = dav_password->text().toStdString();
         config.auth = config.username.empty() ? ProviderAuth::Anonymous : ProviderAuth::Password;
         config.allow_insecure = dav_insecure->isChecked();
         break;
+    }
     case ProviderKind::Smb:
         config.name = smb_name->text().trimmed().toStdString();
         config.url = smb_url->text().trimmed().toStdString();
@@ -517,13 +615,39 @@ void CloudProviderForm::SetConfig(const ProviderConfig& config) {
                                          ? tr("Paste an OpenSSH or PEM private key")
                                          : kept_key_hint);
         break;
-    case ProviderKind::Webdav:
+    case ProviderKind::Webdav: {
         dav_name->setText(QString::fromStdString(config.name));
-        dav_url->setText(QString::fromStdString(config.url));
         dav_user->setText(QString::fromStdString(config.username));
         dav_password->setText(QString::fromStdString(config.password));
         dav_insecure->setChecked(config.allow_insecure);
+        const QString url = QString::fromStdString(config.url);
+        const QString marker = QStringLiteral("/remote.php/dav/files/");
+        const int marker_index = url.indexOf(marker);
+        bool nextcloud = false;
+        if (marker_index >= 0) {
+            const QString rest = url.mid(marker_index + marker.size()).section(QLatin1Char('?'), 0, 0);
+            const int slash = rest.indexOf(QLatin1Char('/'));
+            const QString encoded_user = slash < 0 ? rest : rest.left(slash);
+            const QString folder = slash < 0 ? QString{} : rest.mid(slash + 1);
+            if (!encoded_user.isEmpty()) {
+                nextcloud = true;
+                dav_server->setText(url.left(marker_index));
+                dav_folder->setText(
+                    QUrl::fromPercentEncoding(folder.toUtf8()));
+                if (config.username.empty()) {
+                    dav_user->setText(QUrl::fromPercentEncoding(encoded_user.toUtf8()));
+                }
+            }
+        }
+        if (nextcloud) {
+            dav_preset->setCurrentIndex(0);
+        } else {
+            dav_preset->setCurrentIndex(1);
+            dav_url->setText(url);
+        }
+        UpdateWebdavPreset();
         break;
+    }
     case ProviderKind::Smb:
         smb_name->setText(QString::fromStdString(config.name));
         smb_url->setText(QString::fromStdString(config.url));
@@ -583,6 +707,18 @@ bool CloudProviderForm::IsReady(QString* reason) const {
         }
         return true;
     case ProviderKind::Webdav:
+        if (dav_preset->currentIndex() == 0) {
+            if (dav_server->text().trimmed().isEmpty()) {
+                return fail(tr("Enter your Nextcloud server address."));
+            }
+            if (dav_user->text().trimmed().isEmpty()) {
+                return fail(tr("Enter your Nextcloud username."));
+            }
+            if (dav_password->text().isEmpty()) {
+                return fail(tr("Enter your Nextcloud password or app password."));
+            }
+            return true;
+        }
         if (dav_url->text().trimmed().isEmpty()) {
             return fail(tr("Enter the WebDAV URL, including the folder path."));
         }
