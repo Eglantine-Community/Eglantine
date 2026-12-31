@@ -139,7 +139,7 @@
 
 (defenum "SpeedMode" "Standard" "Turbo" "Slow")
 
-(defenum "FrameGenType" "Lsfg" "Fsr3")
+(defenum "FrameGenType" "Lsfg" "Fsr3" "ApexNr")
 
 (defenum "GraphicsPath" "Hle" "Emulated")
 
@@ -709,7 +709,7 @@ FXAA can produce a more stable picture in lower resolutions."
   :category "Renderer"
   :specialization ("Default")
   :save t
-  :runtime-modifiable nil)
+  :runtime-modifiable t)
 
 (defswitchable "frame_gen_type" :type "FrameGenType"
   :text "Frame Generation Type"
@@ -717,7 +717,7 @@ FXAA can produce a more stable picture in lower resolutions."
   :category "Renderer"
   :specialization ("Default")
   :save t
-  :runtime-modifiable nil
+  :runtime-modifiable t
   :paired "frame_gen")
 
 (defswitchable "frame_gen_multiplier" :type "u32"
@@ -728,7 +728,7 @@ FXAA can produce a more stable picture in lower resolutions."
   :category "Renderer"
   :specialization ("Countable")
   :save t
-  :runtime-modifiable nil
+  :runtime-modifiable t
   :paired "frame_gen")
 
 (defswitchable "frame_gen_target_rate" :type "u32"
@@ -748,7 +748,7 @@ FXAA can produce a more stable picture in lower resolutions."
   :category "Renderer"
   :specialization ("Default")
   :save t
-  :runtime-modifiable nil
+  :runtime-modifiable t
   :paired "frame_gen")
 
 (defswitchable "frame_gen_flow_scale" :type "u32"
@@ -770,13 +770,16 @@ FXAA can produce a more stable picture in lower resolutions."
   :category "Renderer"
   :specialization ("Countable")
   :save t
-  :runtime-modifiable nil
+  :runtime-modifiable t
   :paired "frame_gen")
 
 (defswitchable "frame_gen_dump_flow" :type "bool"
   :text "Dump Optical Flow"
   :default nil
-  :category "Renderer")
+  :category "Renderer"
+  :specialization ("Default")
+  :save t
+  :runtime-modifiable t)
 
 (defswitchable "use_asynchronous_gpu_emulation" :type "bool"
   :text "Use asynchronous GPU emulation"

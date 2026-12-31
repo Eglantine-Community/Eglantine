@@ -169,7 +169,17 @@ PresentManager::PresentManager(const vk::Instance& instance_,
             .flags = VK_FENCE_CREATE_SIGNALED_BIT,
         });
         frame.storage_capable = storage_supported;
-        free_queue.push_back(&frame);
+    }
+
+    const size_t real_count = image_count - reserved_frame_count;
+    for (u32 i = 0; i < frames.size(); ++i) {
+        Frame& frame = frames[i];
+        if (i >= real_count) {
+            frame.generated_pool = true;
+            generated_queue.push_back(&frame);
+        } else {
+            free_queue.push_back(&frame);
+        }
     }
 
     if (Settings::values.async_presentation.GetValue()) {
@@ -195,22 +205,27 @@ Frame* PresentManager::GetRenderFrame() {
 
 Frame* PresentManager::TryGetRenderFrame() {
     std::unique_lock lock{free_mutex};
-    if (free_queue.empty()) {
-        return nullptr;
-    }
-
-    for (auto it = free_queue.begin(); it != free_queue.end(); ++it) {
+    for (auto it = generated_queue.begin(); it != generated_queue.end(); ++it) {
         Frame* frame = *it;
         const VkResult status = frame->present_done.GetStatus();
         if (status == VK_NOT_READY) {
             continue;
         }
         CheckPresentationResult(status, "query frame fence", *frame);
-        free_queue.erase(it);
+        generated_queue.erase(it);
         CheckPresentationResult(frame->present_done.TryReset(), "reset frame fence", *frame);
         return frame;
     }
     return nullptr;
+}
+
+void PresentManager::ReturnToPoolLocked(Frame* frame) {
+    if (frame->generated_pool) {
+        generated_queue.push_front(frame);
+    } else {
+        free_queue.push_back(frame);
+        free_cv.notify_one();
+    }
 }
 
 void PresentManager::Present(Frame* frame) {
@@ -224,7 +239,8 @@ void PresentManager::Present(Frame* frame) {
     } else {
         scheduler.WaitWorker();
         CopyToSwapchain(frame);
-        free_queue.push_back(frame);
+        std::scoped_lock lock{free_mutex};
+        ReturnToPoolLocked(frame);
     }
 }
 
@@ -237,8 +253,7 @@ void PresentManager::PresentSubmitted(Frame* frame) {
     } else {
         CopyToSwapchain(frame);
         std::scoped_lock lock{free_mutex};
-        free_queue.push_back(frame);
-        free_cv.notify_one();
+        ReturnToPoolLocked(frame);
     }
 }
 
@@ -259,12 +274,11 @@ void PresentManager::ReturnFrame(Frame* frame) {
         void(device.GetGraphicsQueue().Submit(submit_info, *frame->present_done));
     }
     std::scoped_lock lock{free_mutex};
-    free_queue.push_back(frame);
-    free_cv.notify_one();
+    ReturnToPoolLocked(frame);
 }
 
 size_t PresentManager::MaxExtraFrames() const {
-    return image_count - 1;
+    return reserved_frame_count;
 }
 
 bool PresentManager::NeedsStorage(const Frame* frame, bool required) const {
@@ -579,8 +593,7 @@ void PresentManager::PresentThread(std::stop_token token) {
             }
 
             std::scoped_lock fl{free_mutex};
-            free_queue.push_back(frame);
-            free_cv.notify_one();
+            ReturnToPoolLocked(frame);
         }
     }
 }
@@ -595,13 +608,12 @@ VkResult PresentManager::RecreateSwapchain(Frame* frame) {
 
 void PresentManager::SetImageCount() {
 #ifdef HAS_LSFG
-    const size_t generations = Settings::FrameGenMaxGenerations();
-    const size_t queued_composites = Settings::values.frame_gen_queue_target.GetValue() + 1;
-    image_count =
-        std::clamp<size_t>((generations + 1) * queued_composites, swapchain.GetImageCount(),
-                           MAX_FRAMES_IN_FLIGHT);
+    image_count = MAX_FRAMES_IN_FLIGHT;
+    reserved_frame_count =
+        std::min<size_t>(Settings::MAX_FRAME_GEN_MULTIPLIER - 1, image_count - 1);
 #else
     image_count = std::min<size_t>(swapchain.GetImageCount(), MAX_FRAMES_IN_FLIGHT);
+    reserved_frame_count = 0;
 #endif
     swapchain_image_count = swapchain.GetImageCount();
     swapchain_image_format = swapchain.GetImageFormat();

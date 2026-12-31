@@ -7988,7 +7988,7 @@
         "src/common/settings.h"
       ],
       "owners": [],
-      "source_hash": "6840ec9dad6828a95778d64925496aebc3cd11e374962395de41be8ec5aca2ef"
+      "source_hash": "182371670901983d16fdccf4e931c5bf15484fd12c551adfaf17c2460aeba996"
     },
     "src/common/settings_common.cpp": {
       "summary": "Shared settings common definitions and settings metadata.",
@@ -8153,6 +8153,7 @@
         "AMD FidelityFX Super Resolution 1, softer sharpening",
         "AMD FSR",
         "American English",
+        "Apex NR (neural rendering)",
         "Area",
         "Australia",
         "Auto",
@@ -8336,12 +8337,13 @@
         "src/qt_common/config/shared_translation.h"
       ],
       "owners": [],
-      "source_hash": "c6bafdaafa75b3aaebfd210afe52c0bf0610604f9328065e5e0e4bbc2632a4ec"
+      "source_hash": "bb01bbd8aa29464669fae5b89f1b904ac84d8a50d48f804741e1ad630ee0e736"
     },
     "src/qt_common/config/shared_translation.h": {
       "summary": "shared translation shared Qt frontend declarations.",
       "keywords": [
         "Accurate",
+        "Apex NR",
         "Area",
         "B-Spline",
         "Bicubic",
@@ -8375,7 +8377,7 @@
         "src/qt_common/config/shared_translation.cpp"
       ],
       "owners": [],
-      "source_hash": "9e42fd25e9403c1ce247ddbe5fb49a54bb784b5db49af52644d08d159a6f104b"
+      "source_hash": "4e47de867ff88746afe5fc636146d693505147dedf334344b234533eb0535778"
     },
     "src/qt_common/config/ui_tables.lisp": {
       "summary": "ui tables frontend definitions and metadata.",

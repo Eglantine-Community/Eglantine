@@ -19,6 +19,7 @@ namespace Common::FS {
 enum class EdenPath {
     EdenDir,
     AmiiboDir,
+    ApexNrDir,
     CacheDir,
     ConfigDir,
     CrashDumpsDir,

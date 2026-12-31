@@ -14,6 +14,7 @@
 #define PORTABLE_DIR "user"
 
 #define AMIIBO_DIR "amiibo"
+#define APEX_NR_DIR "apex-nr"
 #define CACHE_DIR "cache"
 #define CONFIG_DIR "config"
 #define CRASH_DUMPS_DIR "crash_dumps"
