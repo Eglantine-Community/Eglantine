@@ -70,6 +70,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 #include "video_core/renderer_vulkan/nvn/nvn_present_chain.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
+#include "video_core/renderer_vulkan/nvn/nvn_release_queue.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse_writes.h"
 #include "video_core/renderer_vulkan/nvn/nvn_memory_policy.h"
@@ -1197,6 +1198,7 @@ struct Context::Impl {
     std::unique_ptr<Common::ThreadWorker> segment_worker;
     [[nodiscard]] PassSegmentsHold ScanAhead(const VC::Submission& submission);
     std::thread complete_thread;
+    std::unique_ptr<ReleaseQueue> release_queue;
     void ReleaseFlight(InFlight& flight, bool gpu_complete);
     std::thread loss_report_thread;
 

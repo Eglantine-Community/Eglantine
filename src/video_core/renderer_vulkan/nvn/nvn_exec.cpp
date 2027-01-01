@@ -3453,6 +3453,7 @@ void Recorder::UploadStorage(Storage& s) {
             if (exception.GetResult() != VK_ERROR_OUT_OF_DEVICE_MEMORY) {
                 throw;
             }
+            impl.release_queue->Drain();
             if (gpu_levels != 0) {
                 s.force_upload = true;
             } else if (std::exchange(s.contents_valid, false)) {

@@ -1115,6 +1115,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
                                     MemoryPolicy::RetryDelay(s.image_retries);
             ++s.image_retries;
             ClearRecycledImages();
+            release_queue->Drain();
             trim_next_present = 0;
         } else {
             s.image_failed = true;
@@ -2439,6 +2440,9 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     if (current_pressure.excess != 0) {
         stats.storage_trim_pressure_passes.fetch_add(1, std::memory_order_relaxed);
         RetireCompleted();
+        if (current_pressure.hard) {
+            release_queue->Drain();
+        }
         memory = device.GetDeviceMemoryPressure(vma);
         current_pressure = pressure(*memory);
         trim_device_excess = current_pressure.excess;

@@ -338,6 +338,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_pool_mirror.h
     renderer_vulkan/nvn/nvn_present_chain.cpp
     renderer_vulkan/nvn/nvn_present_chain.h
+    renderer_vulkan/nvn/nvn_release_queue.h
     renderer_vulkan/nvn/nvn_rescale.h
     renderer_vulkan/nvn/nvn_sampler_aniso.h
     renderer_vulkan/nvn/nvn_screenshot.cpp

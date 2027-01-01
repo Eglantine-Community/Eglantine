@@ -8,9 +8,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -445,6 +447,7 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     }
     draw_resources = std::make_unique<DrawResources>(*this);
     segment_worker = std::make_unique<Common::ThreadWorker>(1, "NvnPassScan");
+    release_queue = std::make_unique<ReleaseQueue>();
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
         const Common::NvnPinnedThread pinned_thread{Common::NvnPinnedThread::Replay};
@@ -819,6 +822,7 @@ Context::Impl::~Impl() {
     if (complete_thread.joinable()) {
         complete_thread.join();
     }
+    release_queue.reset();
     if (screenshot_thread.joinable()) {
         screenshot_thread.join();
     }
@@ -1862,6 +1866,8 @@ vk::Buffer Context::Impl::AcquireDownload(u64 size) {
 }
 
 void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
+    std::vector<ReleaseQueue::Item> dying;
+    std::vector<vk::Buffer> surplus;
     const bool timeline = Debug::Timeline();
     const size_t kept = flight.keepalive.size();
     const size_t touched = flight.touched.size();
@@ -1882,7 +1888,6 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
     mark(0);
     if (gpu_complete && !flight.staging.empty() &&
         !device_lost.load(std::memory_order_acquire)) {
-        std::vector<vk::Buffer> evicted;
         std::scoped_lock lock{staging_cache_mutex};
         auto free = staging_cache.begin();
         for (auto& buffer : flight.staging) {
@@ -1894,10 +1899,11 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
                     *free++ = std::move(buffer);
                 }
             } else if (buf_size > STAGING_CHUNK) {
-                large_staging_cache.Put(std::move(buffer), buf_size, evicted);
+                large_staging_cache.Put(std::move(buffer), buf_size, surplus);
             }
         }
     }
+    std::ranges::move(flight.staging, std::back_inserter(surplus));
     flight.staging.clear();
     mark(1);
     if (!flight.arena.empty()) {
@@ -1921,10 +1927,9 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
     mark(3);
     if (gpu_complete && flight.download && !device_lost.load(std::memory_order_acquire)) {
         const u64 size = flight.download.Mapped().size();
-        std::vector<vk::Buffer> evicted;
         std::scoped_lock lock{download_cache_mutex};
         if (size > SmallDownloadLimit) {
-            large_download_cache.Put(std::move(flight.download), size, evicted);
+            large_download_cache.Put(std::move(flight.download), size, surplus);
         } else {
             for (auto& slot : download_cache) {
                 if (!slot) {
@@ -1934,11 +1939,26 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
             }
         }
     }
-    flight.download.reset();
+    surplus.push_back(std::move(flight.download));
+    for (vk::Buffer& buffer : surplus) {
+        if (buffer) {
+            const u64 bytes = buffer.Mapped().size();
+            dying.push_back({std::make_shared<vk::Buffer>(std::move(buffer)), bytes});
+        }
+    }
     mark(4);
+    for (std::shared_ptr<void>& object : flight.keepalive) {
+        if (object.use_count() == 1) {
+            dying.push_back({std::move(object)});
+        }
+        object.reset();
+    }
     flight.keepalive.clear();
     mark(5);
-    flight.touched.clear();
+    ReleaseQueue::TakeLast(flight.touched, dying,
+                           [](const Storage& storage) { return storage.vram_bytes; });
+    release_queue->Push(dying);
+    dying.clear();
     mark(6);
     if (timeline) {
         const auto us = [&](size_t index) {
@@ -2639,6 +2659,7 @@ bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string
             stopping = impl->stopping;
             enqueued = impl->commands_enqueued.load(std::memory_order_acquire);
         }
+        const size_t releases = impl->release_queue->Pending();
         const u64 dispatched = impl->commands_dispatched.load(std::memory_order_acquire);
         size_t backing = 0;
         size_t backing_active = 0;
@@ -2651,7 +2672,7 @@ bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string
             reason = "the replay is stopping";
             return false;
         }
-        if (queued == 0 && flights == 0 && backing == 0 && backing_active == 0 &&
+        if (queued == 0 && flights == 0 && releases == 0 && backing == 0 && backing_active == 0 &&
             dispatched >= enqueued) {
             if (impl->device_lost.load(std::memory_order_acquire)) {
                 reason = "the Vulkan device was lost";
@@ -2668,10 +2689,12 @@ bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string
             reason = fmt::format(
                 "the replay did not get idle: {} commands queued, {} enqueued but not dispatched, "
                 "{} submissions/presents in flight (a stream may wait for an event the paused "
-                "guest would signal), {} queue-finish requests, {} pools waiting for backing, "
-                "{} backing active (replay stage {}, seq {}, completed {})",
-                queued, enqueued - (std::min)(enqueued, dispatched), flights, finish_requests,
-                backing, backing_active, impl->replay_stage.load(std::memory_order_relaxed),
+                "guest would signal), {} objects being destroyed, {} queue-finish requests, "
+                "{} pools waiting for backing, {} backing active (replay stage {}, seq {}, "
+                "completed {})",
+                queued, enqueued - (std::min)(enqueued, dispatched), flights, releases,
+                finish_requests, backing, backing_active,
+                impl->replay_stage.load(std::memory_order_relaxed),
                 impl->replay_seq.load(std::memory_order_relaxed),
                 impl->completed_seq.load(std::memory_order_acquire));
             return false;

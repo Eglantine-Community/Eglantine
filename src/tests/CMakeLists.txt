@@ -307,6 +307,7 @@ add_executable(tests
     nvn/raw_global.cpp
     nvn/recorder.cpp
     nvn/standin_upgrade.cpp
+    nvn/release_queue.cpp
     nvn/rescale.cpp
     nvn/depth_resample.cpp
     nvn/screenshot.cpp

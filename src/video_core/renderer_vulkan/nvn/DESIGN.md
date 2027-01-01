@@ -37,7 +37,8 @@ exposes it through `NvnSink()`. The core never sees the Vulkan types.
 | caller (guest) | `Sink` calls only enqueue a command and, for `Submit`/`Present`, an `InFlight` entry (both under one mutex, so global order is preserved). |
 | `NvnReplay` | Owns every host object (pools, textures, queue state, sync table). Processes guest commands in order, builds command buffers and submits to `device.GetGraphicsQueue()` holding `scheduler.submit_mutex` (as `PresentManager` does). |
 | `NvnEncode` | Records batches of Vulkan commands in order on behalf of replay, ends non-present command buffers and runs deferred queue submissions in the same order. Also releases replayed `Submission` objects. |
-| `NvnComplete` | Takes `InFlight` entries in seq order, waits for the timeline value, writes mirror ranges back, recycles resources, calls the completion callback in seq order and then publishes `completed_seq` for `Wait`. |
+| `NvnComplete` | Takes `InFlight` entries in seq order, waits for the timeline value, writes mirror ranges back, recycles resources, hands objects that die with the flight to `NvnRelease`, calls the completion callback in seq order and then publishes `completed_seq` for `Wait`. |
+| `NvnRelease` | Destroys the objects whose last reference a finished flight held, and staging and download buffers the caches do not keep, in the order the flights finished. Destroying an image can take long, so completion does not wait for it. References that are not the last are dropped on `NvnComplete`. At most 256 MiB of images and buffers wait here; what does not fit is destroyed on `NvnComplete`. The queue is drained under hard memory pressure, after an allocation failed for lack of memory, at teardown, and by `WaitIdleForSaveState`. |
 
 `Sink::Wait(seq)` waits for `completed_seq >= seq`, i.e. for the callback of `seq` to have returned.
 The workers take no guest locks. On the guest side, up to three `NvnExpand` helpers assist the submitting

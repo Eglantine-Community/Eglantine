@@ -72,6 +72,7 @@ Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
   A Vulkan sample also checks the initial X8D24 texture contents.
 - `src/tests/nvn/memory_policy.cpp`: `[nvn][nvn-memory-policy]` low video memory rules.
 - `src/tests/nvn/standin_upgrade.cpp`: `[nvn][standin-upgrade]` BC7 upgrade pacing.
+- `src/tests/nvn/release_queue.cpp`: `[nvn][release-queue]` order, last references and byte limit of the `NvnRelease` thread.
 - `src/tests/nvn/astc_bc.cpp`: `[nvn]` and `[nvn][nvn-bc-mips]` GPU ASTC
   stand-in, BC format rules, block edges, mip tails, encoding/decoding on GPU,
   smart BC classifier, BC4/BC5 swizzles and optional encoder base SPIR-V case.
