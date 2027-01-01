@@ -892,20 +892,54 @@ successful template in the same pass when its pipeline, flight, target,
 image and buffer dependencies still match. Read-only depth passes also
 recheck the current depth and stencil write state.
 
-When only uniform bindings change, replay resolves the changed slots
-against the current imported pool or uploaded snapshot. It updates the
-buffer ranges, checks mirrors, registers the new reads and binds the
-resulting descriptors. Both paths check pending counter reports against
-the final buffer ranges, including the new vertex and index reads. A change
-of backing, an overlapping inline write or ordered report, a required
-mirror upload or a failed image check takes the full preparation path.
-An in-pass sample report queues its copy on the GPU instead of writing its
-target immediately. Its pool-write bookkeeping is therefore issued when the
-query batch resolves, not when the report command is recorded, so the prepared
-graphics descriptors stay current across the report. The `patched_descriptors`
-counter counts completed patches separately from identical draws in
-`repeated_descriptors`. Use `[nvn][uniform-patch]` for the GPU sample-count
-test and `[nvn][image-set]` for layout eligibility.
+When only uniform or read-only storage bindings change, replay resolves the
+changed slots against the current imported pool, another imported pool when a
+uniform moved, or an uploaded snapshot. It updates the buffer ranges, checks
+mirrors, registers the new reads and binds the resulting descriptors. Both
+paths check pending counter reports against the final buffer ranges, including
+the new vertex and index reads. A change of backing, an overlapping inline write
+or ordered report, a required mirror upload or a failed image check takes the
+full preparation path. An in-pass sample report queues its copy on the GPU
+instead of writing its target immediately. Its pending pool write, condition
+prefetch invalidation and uniform-snapshot note are recorded when the report
+is queued so mirror copies and other bypasses still see the hazard, while its
+pool-write bookkeeping and descriptor invalidation are issued when the query
+batch resolves. The prepared graphics descriptors therefore stay current until
+the report actually writes pool memory. The `patched_descriptors` counter counts
+completed patches separately from identical draws in `repeated_descriptors`.
+Use `[nvn][uniform-patch]` for the GPU sample-count tests and `[nvn][image-set]`
+for layout eligibility.
+
+#### Consecutive draw batches
+
+Replay watches the next record after a direct draw. When it is another direct
+draw of the same kind with the same topology and, for indexed draws, the same
+index buffer and type, replay can defer the vkCmdDraw call and collect the
+arguments. If the next draw also keeps the same pass, pipeline, descriptor
+template, vertex streams, index binding, dynamic state and render condition,
+its prepared arguments join the same batch. Flushing allocates an arena buffer
+and records one vkCmdDrawIndirect or vkCmdDrawIndexedIndirect; a single deferred
+draw is emitted as the ordinary direct call. Any state record, report, pass
+end, segment end or incompatible draw flushes the batch first. A batch under
+conditional rendering owns one conditional begin and end, with the recorder's
+gated-draw and uncounted-draw counters advanced once per member. The path is
+off for tracing, debug capture, GPU profiling, cost split, bindless or raw
+global layouts and devices without multiDrawIndirect. The `draw_batches` and
+`batched_draws` counters report multi-draw calls and their draws separately.
+
+On Field the adjacent-draw census found about 134 same-state transitions per
+present in runs of roughly 26 draws; the probe before adding lookahead and
+conditional batching measured 5-7 multi-draw calls covering 106-111 draws per
+present, and also showed that most other deferred draws were single draws later
+flushed at the next state record. The lookahead hint now defers only the start
+of a matching run. Use `[nvn][draw][multi-draw]` for direct, indexed and
+conditional batches.
+
+On the RTX 4060 Laptop (NVIDIA 620.73.04, Linux) the final batch build measured
+55.32 steady presents/s on Field against 54.77 for the build before batching
+(+1.0%, one trial each); replay draw time fell 9538 to 9488 us, descriptors
+3169 to 3150 us, passes 130.1 to 128.6 and barriers 613.2 to 609.5, while GPU
+busy time stayed 13.77 ms.
 
 #### Graphics pass dependencies
 

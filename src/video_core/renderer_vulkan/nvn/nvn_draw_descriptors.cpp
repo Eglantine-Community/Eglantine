@@ -3000,6 +3000,7 @@ void DrawContext::KeepDescriptors(const GraphicsPipeline& active, const DrawPlan
                 {binding.texture->serial, storage.view_epoch, storage.host.format});
         }
         changed_uniforms.fill(0);
+        changed_storage.fill(0);
         kept_ranges = descriptor_ranges;
     }
 }
@@ -3015,8 +3016,21 @@ DrawContext::DescriptorReuse DrawContext::ReuseDescriptors(const GraphicsPipelin
     }
     auto stamp = CurrentDescriptorStamp(active);
     const bool uniforms_changed = stamp.uniform_gen != kept_descriptors.uniform_gen;
+    bool storage_changed = false;
+    for (size_t stage = 0; stage < BIND_STAGES; ++stage) {
+        if (stamp.storage_gen[stage] == kept_descriptors.storage_gen[stage]) {
+            continue;
+        }
+        storage_changed = true;
+        if (stage >= VC::ShaderStageCount || changed_storage[stage] == 0 ||
+            (changed_storage[stage] & ~active.uniform_patches.storage_mask[stage]) != 0) {
+            return DescriptorReuse::Rebuild;
+        }
+    }
     stamp.uniform_gen = kept_descriptors.uniform_gen;
+    stamp.storage_gen = kept_descriptors.storage_gen;
     if (stamp != kept_descriptors || (uniforms_changed && active.uniform_patches.slots.empty()) ||
+        (storage_changed && active.uniform_patches.storage_slots.empty()) ||
         kept_views.size() != plan.bindings.size() || kept_ranges > plan.ranges.size()) {
         return DescriptorReuse::Rebuild;
     }
@@ -3046,7 +3060,9 @@ DrawContext::DescriptorReuse DrawContext::ReuseDescriptors(const GraphicsPipelin
     if (!valid) {
         return DescriptorReuse::Rebuild;
     }
-    return uniforms_changed ? PatchUniforms(active, plan, snapshot_binds) : DescriptorReuse::Repeat;
+    return (uniforms_changed || storage_changed)
+               ? PatchUniforms(active, plan, snapshot_binds)
+               : DescriptorReuse::Repeat;
 }
 
 DrawContext::DescriptorReuse DrawContext::PatchUniforms(const GraphicsPipeline& active,
@@ -3067,16 +3083,38 @@ DrawContext::DescriptorReuse DrawContext::PatchUniforms(const GraphicsPipeline& 
             return DescriptorReuse::Rebuild;
         }
         descriptors_kept = false;
-        const auto ref = ReuseUniform(binding, cached, plan.flight->seq);
+        BufferRef ref = ReuseUniform(binding, cached, plan.flight->seq);
+        bool rebound = false;
         if (!ref.buffer) {
-            return DescriptorReuse::Rebuild;
+            const u64 size = (std::min)(binding.size, MAX_UNIFORM_RANGE);
+            if (usnap.Active() || size == 0 || binding.address > ~u64{0} - size ||
+                !ResolveBuffer(binding.address, size, false, ref, ShadowPolicy::Defer) ||
+                !ref.pool || ref.direct_imported ||
+                ref.pool->backing != Pool::Backing::Imported || ref.offset % 256 != 0 ||
+                ref.pool->pending.load(std::memory_order_acquire) || ref.pool->upload_pending) {
+                return DescriptorReuse::Rebuild;
+            }
+            impl.NoteUse(*ref.pool, plan.flight->seq);
+            rebound = true;
         }
         const auto use = std::ranges::find(ranges, info, &DrawPlan::RangeUse::info_index);
         if (ref.pool) {
-            if (use == ranges.end() || use->pool != ref.pool || use->direct_imported ||
+            if (use == ranges.end() || use->direct_imported ||
                 use->shadowable != impl.ubo_mirror ||
                 HasOverlappingShadow(*ref.pool, ref.pool_offset, ref.pool_offset + ref.range)) {
                 return DescriptorReuse::Rebuild;
+            }
+            if (rebound) {
+                use->pool = ref.pool;
+                cached = {
+                    .ref = ref,
+                    .pool_gen = kept_descriptors.pool_gen,
+                    .mapping_gen = kept_descriptors.mapping_gen,
+                    .alias_gen = kept_descriptors.alias_gen,
+                    .address = binding.address,
+                    .binding_size = binding.size,
+                    .snapshot_index = UniformSnapshotView::npos,
+                };
             }
             use->offset = ref.pool_offset;
             use->size = ref.range;
@@ -3089,6 +3127,71 @@ DrawContext::DescriptorReuse DrawContext::PatchUniforms(const GraphicsPipeline& 
         }
         scratch_buffers[info] = {ref.buffer, ref.offset, ref.range};
         patched = true;
+    }
+    const bool storage_changed = std::ranges::any_of(changed_storage,
+                                                      [](u32 mask) { return mask != 0; });
+    if (storage_changed) {
+        const u64 storage_alignment = (std::max<u64>)(impl.device.GetStorageBufferAlignment(), 4);
+        for (const auto& [stage, slot, info] : active.uniform_patches.storage_slots) {
+            if ((changed_storage[stage] & (1u << slot)) == 0) {
+                continue;
+            }
+            const BufferBinding& raw = stages[stage].storage[slot];
+            if (!raw.address || raw.size == 0 || info >= scratch_buffers.size() ||
+                InlineUpdatePending(raw.address, raw.size) || usnap.Active() ||
+                raw.address > ~u64{0} - (storage_alignment - 1)) {
+                return DescriptorReuse::Rebuild;
+            }
+            const BufferBinding binding = AlignStorageBinding(raw, storage_alignment);
+            if (!binding.address || !binding.size || binding.address > ~u64{0} - binding.size) {
+                return DescriptorReuse::Rebuild;
+            }
+            auto& cached = storage_cache[stage][slot];
+            if (!cached.BackingMatches(kept_descriptors.pool_gen, kept_descriptors.mapping_gen,
+                                       kept_descriptors.alias_gen)) {
+                return DescriptorReuse::Rebuild;
+            }
+            descriptors_kept = false;
+            BufferRef ref;
+            bool rebound = false;
+            if (!RebaseSlot(cached, binding.address, binding.size, ref)) {
+                if (!ResolveBuffer(binding.address, binding.size, false, ref, ShadowPolicy::Defer)) {
+                    return DescriptorReuse::Rebuild;
+                }
+                rebound = true;
+            }
+            if (!ref.pool || ref.direct_imported || ref.pool->backing != Pool::Backing::Imported ||
+                ref.offset % storage_alignment != 0 ||
+                ref.pool->pending.load(std::memory_order_acquire) || ref.pool->upload_pending) {
+                return DescriptorReuse::Rebuild;
+            }
+            impl.NoteUse(*ref.pool, plan.flight->seq);
+            const auto use = std::ranges::find(ranges, info, &DrawPlan::RangeUse::info_index);
+            const bool shadowable = impl.storage_mirror && impl.pool_mirror_mode != 0;
+            if (use == ranges.end() || use->write || use->direct_imported ||
+                use->shadowable != shadowable ||
+                HasOverlappingShadow(*ref.pool, ref.pool_offset, ref.pool_offset + ref.range)) {
+                return DescriptorReuse::Rebuild;
+            }
+            if (rebound) {
+                cached = {
+                    .ref = ref,
+                    .pool_gen = kept_descriptors.pool_gen,
+                    .mapping_gen = kept_descriptors.mapping_gen,
+                    .alias_gen = kept_descriptors.alias_gen,
+                    .address = binding.address,
+                    .binding_size = binding.size,
+                    .snapshot_index = UniformSnapshotView::npos,
+                };
+            }
+            use->pool = ref.pool;
+            use->offset = ref.pool_offset;
+            use->size = ref.range;
+            use->redirected = false;
+            use->shadow_index = NO_SHADOW;
+            scratch_buffers[info] = {ref.buffer, ref.offset, ref.range};
+            patched = true;
+        }
     }
     return patched ? DescriptorReuse::Patch : DescriptorReuse::Repeat;
 }

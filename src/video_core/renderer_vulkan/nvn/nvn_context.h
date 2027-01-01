@@ -190,6 +190,8 @@ struct ContextStats {
     u64 pipeline_state_reuses{};
     u64 repeated_descriptors{};
     u64 patched_descriptors{};
+    u64 draw_batches{};
+    u64 batched_draws{};
     u64 texels_flushed{};
     u64 ops_unsupported{};
     u64 ops_failed{};

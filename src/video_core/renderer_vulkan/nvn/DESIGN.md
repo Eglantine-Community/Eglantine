@@ -234,6 +234,25 @@ earlier buffer write only when a write overlaps its indirect arguments, count
 or index range; an unknown raw global write still conflicts. Virtual pools and
 unbounded ranges remain unknown and split conservatively.
 
+### Consecutive draw batches
+
+`DrawContext` can defer a successful direct `Draw` or `DrawIndexed` by one
+record. The recorder's lookahead marks the next record as a candidate when it
+is the same direct draw kind, topology and (for indexed draws) index buffer and
+type. Further consecutive draw records join only while the draw keeps the same
+pass, pipeline, descriptor template, vertex streams, index binding, dynamic
+state, fixed state and render condition. `FlushDrawBatch` emits one
+`vkCmdDrawIndirect` or `vkCmdDrawIndexedIndirect` from arena-resident commands
+for a run of two or more, or the ordinary direct call for one draw. Every
+non-draw record, pass end, segment end or incompatible prepared draw flushes
+first; an in-progress batch that would need a rebuild flushes before recording
+state. Conditional rendering opens at the first draw and closes at the flush,
+and `HostContinueRenderCondition` keeps the recorder's gated and uncounted draw
+counters per member. The path is disabled for tracing, capture, GPU profiling,
+cost split, bindless, raw global layouts and devices without multiDrawIndirect.
+`ContextStats` exposes `draw_batches` and `batched_draws`; the tests are
+`[nvn][draw][multi-draw]`.
+
 ### Dispatch ordering (`EDEN_NX2_TRY_DISPATCH_ORDER`)
 
 NVN does not order a dispatch after the shader writes of an earlier one: the game separates
@@ -1553,9 +1572,12 @@ condition without the CPU seeing the completion.
     and reset around ~700 draws) ended its pass ~8 times for a full batch (`render_pass_break:
     ResetCounter`, ~15 per gameplay frame).
   - Each report is a 16-byte GPU write, noted for uniform reads, the pending host write-back and the
-    uniform snapshots (`Recorder::NotePoolWrite`). An in-pass sample report is noted when
-    `ResolveCounterBatch` records the deferred copy, not when `ReportCounter` queues it; this keeps
-    prepared graphics descriptors current until the report actually writes pool memory. The
+    uniform snapshots (`Recorder::NotePoolWrite`). An in-pass sample report records its pending pool
+    write, condition-prefetch invalidation and uniform-snapshot note when `ReportCounter` queues it,
+    so private mirror copies and other bypasses see the hazard. Its full pool write, mirror
+    invalidation and descriptor invalidation are issued when `ResolveCounterBatch` records the
+    deferred copy, keeping prepared graphics descriptors current until the report actually writes
+    pool memory. The
     addresses of one pass are scattered, so no range can be merged. `DrawContext::written_words` (`WrittenWords`) skips a write whose words are
     already in the interval map; `ForgetGpuWrites` clears it with the map. `pending_small`
     (`SmallPendingWrites`) keeps small pending writes as word masks of 512-byte blocks instead of
