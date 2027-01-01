@@ -2759,9 +2759,15 @@ void DrawContext::FindAbsentShapes() {
     PrefetchUpcomingGraphics(last_mode, 0, 0);
 }
 
-u32 DrawContext::CountDraws() const {
+u32 DrawContext::CountDraws(const PassSegments* scan) const {
     u32 draws = 0;
+    size_t list = 0;
     for (std::span<const u64> records : submission->lists) {
+        if (scan != nullptr) {
+            const auto counted = scan->DrawsSoFar(list++, records);
+            draws += counted.draws;
+            records = records.subspan(counted.words);
+        }
         while (!records.empty()) {
             const auto* header = reinterpret_cast<const VC::RecordHeader*>(records.data());
             const size_t words = header->size / sizeof(u64);
@@ -2801,7 +2807,7 @@ void DrawContext::HoldSceneStart(u64 frame, const PassSegments* scan) {
         return;
     }
     const auto counted = scan ? scan->DrawCount() : std::nullopt;
-    const u32 draws = counted ? *counted : CountDraws();
+    const u32 draws = counted ? *counted : CountDraws(scan);
     const bool may_hold = scene_start.MayHold(draws, frame);
     scene_start.NoteDraws(draws, frame);
     if (!may_hold || draws == 0) {
@@ -4344,6 +4350,9 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     }
 
     if (repeats && !RepeatedDrawStaysInPass(plan)) {
+        if (Common::FrameStats::Enabled()) {
+            CountRepeatRefusal(plan);
+        }
         repeats = false;
         descriptors_kept = false;
         const std::vector<DrawPlan::RangeUse> input_ranges(

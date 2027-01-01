@@ -954,11 +954,13 @@ void DrawContext::LogUnboundStorage(bool graphics, const PipelineBase& pipe,
 }
 
 const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
-                                           Shader::TextureType type, bool is_image) {
-    const u32 kind = static_cast<u32>(type) << 1 | (is_image ? 1u : 0u);
-    DescriptorView& slot = texture.descriptor;
-    if (slot.storage == &s && slot.kind == kind && slot.storage_format == s.host.format) {
-        return slot;
+                                           Shader::TextureType type, bool is_image,
+                                           bool wide_atomic) {
+    const u32 kind =
+        static_cast<u32>(type) << 1 | (is_image ? 1u : 0u) | (wide_atomic ? 0x100u : 0u);
+    if (const DescriptorView* const known =
+            texture.descriptors.FindKind(s, s.host.format, kind)) {
+        return *known;
     }
     const u32 level_base = texture.desc.view.set_levels ? texture.desc.view.base_level : 0;
     ViewKey key{};
@@ -1058,9 +1060,7 @@ const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
         compatible = compatible && !is_image && key.format == VK_FORMAT_UNDEFINED &&
                      s.standin_srgb_view;
     }
-    slot.view = VK_NULL_HANDLE;
-    slot.storage = &s;
-    slot.storage_format = s.host.format;
+    DescriptorView& slot = texture.descriptors.Replace(s, s.host.format);
     slot.kind = kind;
     slot.compatible = compatible;
     slot.anisotropy = compatible && ViewSupportsAnisotropy(key.format, key.type, key.levels);
@@ -1644,6 +1644,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     if (images_read) {
         image_set_hash = reads.count != 0 ? ImageSetMemo::ReadCombined(reads, stages, image_words)
                                           : ImageSetMemo::HashOf(image_words);
+        image_sets.Prefetch(image_set_hash);
         image_set = image_sets.Find(image_words, image_set_hash, CurrentImageSetStamp(),
                                     texture_at, sampler_at, blocked_target);
         if (image_set && !ImageSetMemo::Serve(*image_set, plan, scratch_images)) {
@@ -1832,9 +1833,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     const SinkSite site{stage, slot};
                     CachedBuffer* const slot_cache =
                         slot < uniform_cache[stage].size() ? &uniform_cache[stage][slot] : nullptr;
-                    const BufferBinding range =
-                        slot < stages[stage].uniform.size() ? stages[stage].uniform[slot]
-                                                            : BufferBinding{};
+                    static constexpr BufferBinding UNBOUND{};
+                    const BufferBinding& range =
+                        slot < stages[stage].uniform.size() ? stages[stage].uniform[slot] : UNBOUND;
                     if (!reuse_bindings || !slot_cache || !range.address || !range.size ||
                         InlineUpdatePending(range.address, range.size) ||
                         !reuse_uniform(range, *slot_cache)) {
@@ -2078,6 +2079,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                     bound = true;
                                     wanted = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                                     use_index = plan.UseImage(entry->scratch, wanted);
+                                    plan.images[use_index].scratch = true;
                                 } else {
                                     ++counters.feedback_unsupported;
                                     host->HostUnsupported(
@@ -2177,6 +2179,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 const VkImageLayout typed_layout =
                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                                 const u32 use_index = plan.UseImage(made->storage, typed_layout);
+                                plan.images[use_index].scratch = true;
                                 info.imageLayout = typed_layout;
                                 info.imageView = ImageSetMemo::PlaceholderView(*made->texture,
                                                                                typed_key);
@@ -2315,7 +2318,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     note(DescReason::TexelBuffer);
                 }
                 VkBufferView view = VK_NULL_HANDLE;
-                if (is_buffer && !gpu_write_ranges.empty() && TexelBufferGpuWritten(*texture)) {
+                if (is_buffer && !gpu_written_ranges.Empty() && TexelBufferGpuWritten(*texture)) {
                     BufferRef ref;
                     u64 bytes = 0;
                     u64 guest = 0;
@@ -2427,7 +2430,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                               std::array{scratch_buffers.size(), scratch_images.size(),
                                          scratch_views.size()};
     }
-    if (scratch_template_ok && scratch_views.empty() && !VideoCommon::PathDiff::Enabled()) {
+    if (scratch_template_ok && !VideoCommon::PathDiff::Enabled()) {
         return true;
     }
 
@@ -2597,69 +2600,15 @@ bool DrawContext::InlineUpdateOverlaps(const BufferRef& ref, u64 guest, u64 byte
 }
 
 bool DrawContext::GpuWritten(u64 begin, u64 bytes) const {
-    auto it = gpu_write_ranges.lower_bound(begin + bytes);
-    if (it == gpu_write_ranges.begin()) {
-        return false;
-    }
-    --it;
-    return it->second > begin;
+    return gpu_written_ranges.Overlaps(begin, begin + bytes);
 }
 
 void DrawContext::NoteGpuWrite(u64 guest, u64 bytes) {
-    u64 begin = guest;
-    u64 end = guest + bytes;
-    if (WordBlock::Fits(begin, end) && written_words.TestAndSet(begin, end)) {
-        return;
-    }
-    auto& recent = recent_gpu_writes[((guest >> 4) ^ (guest >> 14)) % RECENT_GPU_WRITES];
-    if (recent.first <= begin && end <= recent.second) {
-        return;
-    }
-    recent = {begin, end};
-    auto it = gpu_write_ranges.upper_bound(begin);
-    if (it != gpu_write_ranges.begin()) {
-        const auto previous = std::prev(it);
-        if (previous->second >= end) {
-            return;
-        }
-        if (previous->second >= begin) {
-            it = previous;
-        }
-    }
-    while (it != gpu_write_ranges.end() && it->first <= end) {
-        begin = (std::min)(begin, it->first);
-        end = (std::max)(end, it->second);
-        it = gpu_write_ranges.erase(it);
-    }
-    gpu_write_ranges.emplace(begin, end);
+    gpu_written_ranges.Note(guest, guest + bytes);
 }
 
 void DrawContext::ForgetGpuWrites(u64 guest, u64 bytes) {
-    if (gpu_write_ranges.empty() || bytes == 0) {
-        return;
-    }
-    recent_gpu_writes.fill({});
-    written_words.Clear();
-    const u64 end = guest + bytes;
-    auto it = gpu_write_ranges.upper_bound(guest);
-    if (it != gpu_write_ranges.begin()) {
-        const auto previous = std::prev(it);
-        if (previous->second > guest) {
-            it = previous;
-        }
-    }
-    while (it != gpu_write_ranges.end() && it->first < end) {
-        const u64 begin = it->first;
-        const u64 finish = it->second;
-        it = gpu_write_ranges.erase(it);
-        if (begin < guest) {
-            gpu_write_ranges.emplace(begin, guest);
-        }
-        if (finish > end) {
-            it = gpu_write_ranges.emplace(end, finish).first;
-            ++it;
-        }
-    }
+    gpu_written_ranges.Forget(guest, guest + bytes);
 }
 
 VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
@@ -3090,6 +3039,49 @@ bool DrawContext::RepeatedDrawStaysInPass(DrawPlan& plan) {
     return true;
 }
 
+void DrawContext::CountRepeatRefusal(const DrawPlan& plan) const {
+    const auto reason = [&] {
+        if (!pass_open || pass_read_only_depth) {
+            return RepeatRefusal::Other;
+        }
+        const u64 seq = host->HostFlight().seq;
+        RepeatRefusal found = RepeatRefusal::None;
+        for (const DrawPlan::ImageUse& use : plan.images) {
+            const Storage& s = *use.storage;
+            found = FirstRefusal(
+                found, WhyImageRefusesRepeat({
+                           .sample_only = use.sample_only,
+                           .is_storage_image = use.is_storage_image,
+                           .ready_scratch = use.scratch && ScratchStaysReady(s, use.layout),
+                           .layout_matches = s.current_layout == use.layout,
+                           .format_allowed = !s.pending_unrestricted_formats &&
+                                             !use.view_format_needs_unrestricted &&
+                                             (use.view_format == VK_FORMAT_UNDEFINED ||
+                                              s.FormatListAllows(use.view_format)),
+                           .used_in_flight = s.last_used_seq == seq,
+                           .contents_current = impl.StorageCurrent(s, seq),
+                       }));
+        }
+        for (const DrawPlan::RangeUse& use : std::span{plan.ranges}.subspan(kept_ranges)) {
+            if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported) {
+                found = FirstRefusal(found, RepeatRefusal::Mirror);
+            } else if (!shadows.empty() && use.pool->SharesGuestMemory() &&
+                       MayHaveShadow(*use.pool)) {
+                found = FirstRefusal(found, RepeatRefusal::Shadow);
+            }
+        }
+        return found == RepeatRefusal::None ? RepeatRefusal::Other : found;
+    }();
+    using Common::FrameStats::Counter;
+    static_assert(static_cast<u32>(Counter::RepeatRefusedOther) -
+                      static_cast<u32>(Counter::RepeatRefusedPlaceholder) ==
+                  static_cast<u32>(RepeatRefusal::Other));
+    Common::FrameStats::Count(
+        static_cast<Counter>(static_cast<u32>(Counter::RepeatRefusedPlaceholder) +
+                             static_cast<u32>(reason)),
+        1);
+}
+
 bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
     const Common::FrameStats::Scope timing{Common::FrameStats::Cause::PreparePass};
     Common::FrameStats::Count(Common::FrameStats::Counter::DrawImages, plan.images.size());
@@ -3169,6 +3161,11 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             !s.pending_unrestricted_formats && !use.view_format_needs_unrestricted &&
             (use.view_format == VK_FORMAT_UNDEFINED || s.FormatListAllows(use.view_format)) &&
             s.last_used_seq == seq && impl.StorageCurrent(s, seq)) {
+            s.last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
+            continue;
+        }
+        if (use.scratch && ScratchStaysReady(s, use.layout)) {
+            s.last_used_seq = seq;
             s.last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
             continue;
         }
@@ -3379,10 +3376,10 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             if (!use.write) {
                 continue;
             }
-            InvalidateInlineUniformCopies(*use.pool, use.offset, use.size);
             pass_buffer_writes = true;
             pass_shader_writes = true;
             if (use.redirected) {
+                InvalidateInlineUniformCopies(*use.pool, use.offset, use.size);
                 host->HostNoteShadowedWrite(*use.pool, use.offset, use.size);
             } else if (use.direct_imported) {
                 host->HostNoteDirectPoolWrite(*use.pool, use.offset, use.size);
@@ -3447,16 +3444,15 @@ void DrawContext::FinishImages(DrawPlan& plan) {
         }
         VkImageView view = VK_NULL_HANDLE;
         if (storage.image && key.format != VK_FORMAT_UNDEFINED) {
-            auto& cached = binding.texture->descriptor;
-            if (cached.storage == &storage && cached.storage_format == storage.host.format &&
-                cached.key == key) {
-                if (!cached.view || cached.epoch != storage.view_epoch) {
-                    cached.view = resources.GetView(*binding.texture, key);
-                    cached.epoch = storage.view_epoch;
-                }
-                view = cached.view;
+            DescriptorViews& known = binding.texture->descriptors;
+            const DescriptorView* const cached = known.FindKey(storage, storage.host.format, key);
+            if (cached && cached->view && cached->epoch == storage.view_epoch) {
+                view = cached->view;
             } else {
                 view = resources.GetView(*binding.texture, key);
+            }
+            if (cached) {
+                known.SetView(*cached, view, storage.view_epoch);
             }
         }
         if (view) {

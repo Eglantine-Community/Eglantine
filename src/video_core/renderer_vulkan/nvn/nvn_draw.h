@@ -207,7 +207,7 @@ public:
     virtual bool HostPrepareScaledTarget(Storage& native) = 0;
     virtual void HostMakeNativeCurrent(Storage& storage) = 0;
     virtual bool HostResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
-                                      std::string_view op, BufferRef* input = nullptr) = 0;
+                                      const std::string_view& op, BufferRef* input = nullptr) = 0;
     [[nodiscard]] virtual bool HostHasLinearWritebacks() const {
         return true;
     }
@@ -799,7 +799,7 @@ private:
     [[nodiscard]] bool LeavesOutDepthPass();
     [[nodiscard]] u64 ShadedDrawId(const RenderPassKey& targets, u32 mode) const;
     void FindAbsentShapes();
-    [[nodiscard]] u32 CountDraws() const;
+    [[nodiscard]] u32 CountDraws(const PassSegments* scan) const;
     [[nodiscard]] u32 MostDraws() const;
     void HoldSceneStart(u64 frame, const PassSegments* scan);
     void ReportBacklog(u64 frame);
@@ -844,6 +844,7 @@ private:
     void KeepDescriptors(const GraphicsPipeline& pipeline, const DrawPlan& plan,
                          size_t descriptor_ranges);
     [[nodiscard]] bool RepeatedDrawStaysInPass(DrawPlan& plan);
+    void CountRepeatRefusal(const DrawPlan& plan) const;
     [[nodiscard]] static u64 ViewEpochsOf(const DrawPlan& plan);
     DescriptorStamp kept_descriptors;
     u64 kept_view_epochs{};
@@ -1426,10 +1427,7 @@ private:
     std::vector<std::pair<BufferRef, u64>> storage_texel_writes;
     std::vector<std::pair<BufferRef, u64>> uniform_texel_reads;
     std::vector<std::pair<u64, u64>> storage_texel_written;
-    std::map<u64, u64> gpu_write_ranges;
-    static constexpr size_t RECENT_GPU_WRITES = 4096;
-    std::array<std::pair<u64, u64>, RECENT_GPU_WRITES> recent_gpu_writes{};
-    WrittenWords written_words;
+    GpuWrittenRanges gpu_written_ranges;
     u64 storage_texel_views_seq{~u64{0}};
     [[nodiscard]] VkBufferView PoolTexelBufferView(const Texture* texture, BufferRef& ref,
                                                    u64& bytes, u64& guest,

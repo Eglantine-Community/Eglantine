@@ -90,6 +90,57 @@ private:
     }
 };
 
+template <typename Image>
+[[nodiscard]] bool ScratchStaysReady(const Image& image, VkImageLayout wanted) {
+    return image.image && image.current_layout == wanted && image.contents_valid &&
+           !image.force_upload && !image.pending_unrestricted_formats && !image.sparse &&
+           image.scale_owner == nullptr && !NativeIsStale(image.scale_state) &&
+           image.linear_writeback_seq == 0;
+}
+
+enum class RepeatRefusal : u32 {
+    Placeholder,
+    ImageUse,
+    Layout,
+    LastUse,
+    Contents,
+    Mirror,
+    Shadow,
+    Other,
+    None,
+};
+
+struct RepeatedImage {
+    bool sample_only{};
+    bool is_storage_image{};
+    bool ready_scratch{};
+    bool layout_matches{};
+    bool format_allowed{};
+    bool used_in_flight{};
+    bool contents_current{};
+};
+
+[[nodiscard]] constexpr RepeatRefusal WhyImageRefusesRepeat(const RepeatedImage& image) noexcept {
+    if (image.is_storage_image) {
+        return RepeatRefusal::ImageUse;
+    }
+    if (!image.sample_only) {
+        return image.ready_scratch && image.format_allowed ? RepeatRefusal::Placeholder
+                                                           : RepeatRefusal::ImageUse;
+    }
+    return !image.layout_matches     ? RepeatRefusal::Layout
+           : !image.format_allowed   ? RepeatRefusal::Other
+           : !image.used_in_flight   ? RepeatRefusal::LastUse
+           : !image.contents_current ? RepeatRefusal::Contents
+                                     : RepeatRefusal::None;
+}
+
+[[nodiscard]] constexpr RepeatRefusal FirstRefusal(RepeatRefusal found,
+                                                   RepeatRefusal next) noexcept {
+    const bool replaceable = found == RepeatRefusal::None || found == RepeatRefusal::Placeholder;
+    return replaceable && next != RepeatRefusal::None ? next : found;
+}
+
 struct PassPushWords {
     std::array<u32, 6> words{};
     float down_factor{1.0f};

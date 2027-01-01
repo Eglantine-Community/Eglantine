@@ -3846,7 +3846,7 @@ void Context::Impl::SettlePendingPoolWrites() {
 }
 
 void Context::Impl::RebuildPendingPoolIndex() {
-    pending_index.Reset(pending_pool_writes.size());
+    pending_index.Reset();
     for (u32 index = 0; index < static_cast<u32>(pending_pool_writes.size()); ++index) {
         if (PendingLive(pending_pool_writes[index])) {
             IndexPendingPoolWrite(index, true);

@@ -721,7 +721,7 @@ std::shared_ptr<TextureViews> DrawResources::TakeViews(Texture& texture) {
     if (views && views->used_in_framebuffer) {
         ++framebuffer_views_epoch;
     }
-    texture.descriptor.view = VK_NULL_HANDLE;
+    texture.descriptors.DropViews();
     return views;
 }
 

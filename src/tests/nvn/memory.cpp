@@ -5553,7 +5553,8 @@ TEST_CASE("NVN image views share exact keys until the image or last texture reti
     REQUIRE(restored != VK_NULL_HANDLE);
     CHECK(restored != b);
     CHECK(restored == replacement);
-    primary.descriptor.view = replacement;
+    auto& kept = primary.descriptors.Replace(*primary.storage, primary.storage->host.format);
+    kept.view = replacement;
     const u64 before = resources.framebuffer_views_epoch;
     auto retired = resources.TakeViews(primary);
     REQUIRE(retired);
@@ -5564,7 +5565,7 @@ TEST_CASE("NVN image views share exact keys until the image or last texture reti
     CHECK(resources.GetView(alias, key) == restored);
     CHECK(resources.GetView(other, key) == c);
     CHECK(other.storage->view_epoch == unrelated);
-    CHECK(primary.descriptor.view == VK_NULL_HANDLE);
+    CHECK(kept.view == VK_NULL_HANDLE);
     CHECK(resources.GetView(primary, key) == replacement);
     auto last_alias = resources.TakeViews(alias);
     auto last_primary = resources.TakeViews(primary);

@@ -111,6 +111,7 @@ struct PassSegment {
     const u64* begin{};
     const u64* end{};
     u32 draws{};
+    u32 list_draws{};
     std::vector<VideoCommon::Nvn::BufferRange> ranges;
     std::vector<VertexRun> runs;
     std::atomic<const PassSegment*> next{};
@@ -198,6 +199,27 @@ public:
         return draw_count;
     }
 
+    struct CountedDraws {
+        u32 draws{};
+        size_t words{};
+    };
+
+    [[nodiscard]] CountedDraws DrawsSoFar(size_t list, std::span<const u64> records) const {
+        if (list >= lists.size() || lists[list].words.data() != records.data() ||
+            lists[list].words.size() != records.size()) {
+            return {};
+        }
+        const PassSegment* last = nullptr;
+        for (const PassSegment* segment = lists[list].first.load(std::memory_order_acquire);
+             segment != nullptr; segment = segment->next.load(std::memory_order_acquire)) {
+            last = segment;
+        }
+        if (last == nullptr) {
+            return {};
+        }
+        return {last->list_draws, static_cast<size_t>(last->end - records.data())};
+    }
+
     [[nodiscard]] std::optional<bool> ReportFollows(size_t list, std::span<const u64> records,
                                                     size_t from, u32 type) const {
         if (!Complete() || list >= lists.size() || lists[list].words.data() != records.data() ||
@@ -282,6 +304,7 @@ private:
         std::atomic<const PassSegment*>* link = &list.first;
         const u64* begin = list.words.data();
         u32 draws = 0;
+        u32 list_draws = 0;
         bool first_draw = true;
         std::vector<VC::BufferRange> ranges;
         repeats.Clear();
@@ -291,6 +314,7 @@ private:
                 segment.begin = begin;
                 segment.end = end;
                 segment.draws = draws;
+                segment.list_draws = list_draws;
                 segment.ranges = ranges;
                 MergeVertexRuns(ranges, sorted, segment.runs);
                 link->store(&segment, std::memory_order_release);
@@ -332,9 +356,11 @@ private:
                 if (!publish(before, reader.Cursor())) {
                     return false;
                 }
+                list_draws += IsDrawRecord(op) ? 1 : 0;
                 first_draw = true;
                 continue;
             }
+            list_draws += IsDrawRecord(op) ? 1 : 0;
             ForEachVertexRange(header, indices, [&](const VC::BufferRange& range) {
                 if (!repeats.Seen(range)) {
                     ranges.push_back(range);

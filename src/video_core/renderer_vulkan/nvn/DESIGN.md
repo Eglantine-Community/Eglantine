@@ -1565,8 +1565,9 @@ condition without the CPU seeing the completion.
     ResetCounter`, ~15 per gameplay frame).
   - Each report is a 16-byte GPU write, noted for uniform reads, the pending host write-back and the
     uniform snapshots (`Recorder::NotePoolWrite`). The addresses of one pass are scattered, so no
-    range can be merged. `DrawContext::written_words` (`WrittenWords`) skips a write whose words are
-    already in the interval map; `ForgetGpuWrites` clears it with the map. `pending_small`
+    range can be merged. `DrawContext::gpu_written_ranges` (`GpuWrittenRanges`) skips a write inside
+    the last interval it used or whose words (`WrittenWords`) are already in its interval map;
+    `ForgetGpuWrites` clears both with the map. `pending_small`
     (`SmallPendingWrites`) keeps small pending writes as word masks of 512-byte blocks instead of
     list entries, erased with their submission. `NoteHistory` skips pages already noted and is
     dropped when `ForgetEpoch` moves.

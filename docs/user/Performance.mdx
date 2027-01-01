@@ -260,6 +260,12 @@ divide them: `images_same_pass` were checked before in the same render pass and 
 `images_changed` changed since the last check, `images_new_set` belong to a set that the command buffer
 did not use before, and `images_written` belong to a set that the shader can also write.
 
+A draw that uses the same textures and buffers as the draw before it can skip most checks. The
+`repeat_refused_` columns count the draws that looked like such a repeat but were checked in full,
+once each by reason: `placeholder` (only because of a copy that stands in for a texture bound as
+another type), `image_use` (the shader can also write an image, or a copy is not ready), `layout`,
+`last_use` (first use in this command buffer), `contents`, `mirror`, `shadow` and `other`.
+
 `passes` counts render passes, and `pass_splits` counts the passes that ended because the next draw
 needed an upload, a copy or a layout change. `barriers`, `dispatches` and `uploads` count barriers
 recorded for the encode thread, compute dispatches and texture uploads. `pool_writes` counts GPU

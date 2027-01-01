@@ -134,15 +134,16 @@ public:
 
     [[nodiscard]] static VkImageView PlaceholderView(Texture& texture, const ViewKey& key) {
         const Storage& storage = *texture.storage;
-        DescriptorView& view = texture.descriptor;
-        if (view.storage != &storage || view.storage_format != storage.host.format ||
-            view.key != key) {
-            view = {.storage = &storage, .storage_format = storage.host.format, .key = key};
-        }
-        if (view.epoch != storage.view_epoch || storage.image_failed) {
+        const DescriptorView* const view =
+            texture.descriptors.FindKey(storage, storage.host.format, key);
+        if (view == nullptr) {
+            texture.descriptors.Replace(storage, storage.host.format).key = key;
             return VK_NULL_HANDLE;
         }
-        return view.view;
+        if (view->epoch != storage.view_epoch || storage.image_failed) {
+            return VK_NULL_HANDLE;
+        }
+        return view->view;
     }
 
     struct Set {
@@ -176,9 +177,23 @@ public:
             const auto& slot = reads.slots[i];
             const u32 handle = static_cast<u32>(stages[slot.stage].combined[slot.index]);
             const u32 shape = ImageSetWord::ShapeOf(slot.type, 1, slot.is_integer, false);
-            words[i] = {handle, 0, shape};
-            return words[i];
+            const ImageSetWord word{handle, 0, shape};
+            words[i] = word;
+            return word;
         });
+    }
+
+    void Prefetch(u64 hash) const {
+        if (sets.empty()) {
+            return;
+        }
+        const Set& set = sets[hash % SETS];
+        __builtin_prefetch(&set);
+        __builtin_prefetch(&set.words[0]);
+        __builtin_prefetch(&set.items[0]);
+        __builtin_prefetch(&set.infos[0]);
+        __builtin_prefetch(&set.images[0]);
+        __builtin_prefetch(&set.bindings[0]);
     }
 
     template <typename TextureAt, typename SamplerAt, typename IsTarget>

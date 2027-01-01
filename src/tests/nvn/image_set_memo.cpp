@@ -306,6 +306,62 @@ TEST_CASE("NVN image set memo rebuilds storage links when bindless images follow
     CHECK(plan.images.size() == 1);
 }
 
+TEST_CASE("NVN texture views: one texture keeps a view for each way it is read",
+          "[nvn][image-set]") {
+    using Vulkan::Nvn::DescriptorViews;
+    using Vulkan::Nvn::ViewKey;
+    constexpr auto format = VK_FORMAT_R8G8B8A8_UNORM;
+    const auto key_of = [](VkImageViewType type) {
+        return ViewKey{.format = format, .type = type, .levels = 1, .layers = 1};
+    };
+    const ViewKey flat = key_of(VK_IMAGE_VIEW_TYPE_2D);
+    const ViewKey array = key_of(VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+    const auto flat_view = std::bit_cast<VkImageView>(u64{0x11});
+    const auto array_view = std::bit_cast<VkImageView>(u64{0x22});
+    const Storage storage;
+    const Storage other;
+    DescriptorViews views;
+    const auto add = [&](const Storage& of, u32 kind, const ViewKey& key) {
+        REQUIRE_FALSE(views.FindKind(of, format, kind));
+        auto& slot = views.Replace(of, format);
+        slot.kind = kind;
+        slot.key = key;
+    };
+    add(storage, 4, flat);
+    add(storage, 6, array);
+    add(storage, 5, flat);
+    views.SetView(*views.FindKey(storage, format, flat), flat_view, 3);
+    views.SetView(*views.FindKey(storage, format, array), array_view, 3);
+
+    SECTION("each kind keeps its own view") {
+        CHECK(views.FindKind(storage, format, 4)->view == flat_view);
+        CHECK(views.FindKind(storage, format, 6)->view == array_view);
+        CHECK(views.FindKind(storage, format, 5)->view == flat_view);
+        CHECK(views.FindKind(storage, format, 6)->epoch == 3);
+    }
+    SECTION("another image or format forgets every kind") {
+        CHECK_FALSE(views.FindKind(other, format, 4));
+        CHECK_FALSE(views.FindKind(storage, VK_FORMAT_R8G8B8A8_SRGB, 4));
+        add(other, 4, flat);
+        CHECK_FALSE(views.FindKind(other, format, 4)->view);
+        CHECK_FALSE(views.FindKind(storage, format, 4));
+        CHECK_FALSE(views.FindKind(storage, format, 5));
+        CHECK_FALSE(views.FindKind(storage, format, 6));
+    }
+    SECTION("dropped views are gone for every kind") {
+        views.DropViews();
+        CHECK_FALSE(views.FindKind(storage, format, 4)->view);
+        CHECK_FALSE(views.FindKind(storage, format, 6)->view);
+    }
+    SECTION("more kinds than slots replace an old one") {
+        for (u32 kind = 8; kind < 8 + DescriptorViews::KINDS; ++kind) {
+            add(storage, kind, array);
+            CHECK_FALSE(views.FindKind(storage, format, kind)->view);
+        }
+        CHECK_FALSE(views.FindKind(storage, format, 4));
+    }
+}
+
 TEST_CASE("NVN image set memo restores the copy request for a typed placeholder",
           "[nvn][image-set]") {
     Fixture f;
@@ -320,8 +376,9 @@ TEST_CASE("NVN image set memo restores the copy request for a typed placeholder"
     auto scratch = Fixture::Make(0x700);
     scratch->storage->host.format = key.format;
     REQUIRE_FALSE(ImageSetMemo::PlaceholderView(*scratch, key));
-    scratch->descriptor.view = view;
-    scratch->descriptor.epoch = scratch->storage->view_epoch;
+    scratch->descriptors.SetView(
+        *scratch->descriptors.FindKey(*scratch->storage, key.format, key), view,
+        scratch->storage->view_epoch);
     REQUIRE(ImageSetMemo::PlaceholderView(*scratch, key) == view);
     const auto keep = [&](u32 layers) {
         DrawPlan plan;
@@ -405,13 +462,79 @@ TEST_CASE("NVN image set memo restores the copy request for a typed placeholder"
         reject();
     }
     SECTION("view replaced between draws") {
-        scratch->descriptor.view = std::bit_cast<VkImageView>(u64{0x124});
+        scratch->descriptors.SetView(
+            *scratch->descriptors.FindKey(*scratch->storage, key.format, key),
+            std::bit_cast<VkImageView>(u64{0x124}), scratch->storage->view_epoch);
         reject();
     }
     SECTION("scratch format changed") {
         scratch->storage->host.format = VK_FORMAT_R8G8B8A8_SRGB;
         reject();
     }
+}
+
+TEST_CASE("NVN image set memo serves one placeholder read as 2D and as 2D array in turn",
+          "[nvn][image-set]") {
+    using Vulkan::Nvn::ViewKey;
+    constexpr auto layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    constexpr auto format = VK_FORMAT_R8G8B8A8_UNORM;
+    struct Kind {
+        ViewKey key;
+        VkImageView view;
+        std::array<ImageSetWord, 1> words;
+    };
+    const auto kind_of = [&](VkImageViewType type, Shader::TextureType shader_type, u64 view) {
+        return Kind{{.format = format, .type = type, .levels = 1, .layers = 1},
+                    std::bit_cast<VkImageView>(view),
+                    {{{5 | 1u << 20, 0,
+                       ImageSetWord::ShapeOf(static_cast<u32>(shader_type), 1, false, false)}}}};
+    };
+    const std::array kinds{
+        kind_of(VK_IMAGE_VIEW_TYPE_2D, Shader::TextureType::Color2D, 0x11),
+        kind_of(VK_IMAGE_VIEW_TYPE_2D_ARRAY, Shader::TextureType::ColorArray2D, 0x22)};
+    Fixture f;
+    const auto source = f.textures[5]->storage;
+    const auto scratch = Fixture::Make(0x700);
+    scratch->storage->host.format = format;
+    for (const Kind& kind : kinds) {
+        REQUIRE_FALSE(ImageSetMemo::PlaceholderView(*scratch, kind.key));
+        scratch->descriptors.SetView(
+            *scratch->descriptors.FindKey(*scratch->storage, format, kind.key), kind.view,
+            scratch->storage->view_epoch);
+        DrawPlan plan;
+        plan.flight = &f.flight;
+        plan.feedback.push_back({source, scratch->storage, scratch, 0, 1, 0, 1, 1, false});
+        const auto index = plan.UseImage(scratch->storage, layout);
+        plan.BindImage(0, index, scratch.get(), kind.key, kind.key.type, false, true);
+        const std::array<VkDescriptorImageInfo, 1> infos{{{VK_NULL_HANDLE, kind.view, layout}}};
+        f.memo.Keep(kind.words, ImageSetMemo::HashOf(kind.words), f.stamp, plan, infos,
+                    f.TextureAt(), f.SamplerAt(), f.IsTarget());
+    }
+    const auto served = [&](const Kind& kind) -> VkImageView {
+        const auto* set = f.memo.Find(kind.words, ImageSetMemo::HashOf(kind.words), f.stamp,
+                                      f.TextureAt(), f.SamplerAt(), f.IsTarget());
+        REQUIRE(set != nullptr);
+        DrawPlan plan;
+        plan.flight = &f.flight;
+        std::vector<VkDescriptorImageInfo> infos;
+        if (!ImageSetMemo::Serve(*set, plan, infos)) {
+            return VK_NULL_HANDLE;
+        }
+        REQUIRE(infos.size() == 1);
+        return infos[0].imageView;
+    };
+    for (u32 turn = 0; turn < 3; ++turn) {
+        CHECK(served(kinds[0]) == kinds[0].view);
+        CHECK(served(kinds[1]) == kinds[1].view);
+    }
+    SECTION("a released view is not served for either kind") {
+        scratch->descriptors.DropViews();
+    }
+    SECTION("views of an older epoch are not served for either kind") {
+        ++scratch->storage->view_epoch;
+    }
+    CHECK_FALSE(served(kinds[0]));
+    CHECK_FALSE(served(kinds[1]));
 }
 
 TEST_CASE("NVN image set memo: a changed texture table entry is noticed", "[nvn]") {

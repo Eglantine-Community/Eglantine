@@ -466,7 +466,7 @@ public:
         MakeNativeCurrent(storage);
     }
     bool HostResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
-                              std::string_view op, BufferRef* input) override {
+                              const std::string_view& op, BufferRef* input) override {
         return ResolvePoolRange(address, size, pool, offset, op, false, false, input);
     }
     bool HostHasLinearWritebacks() const override {
@@ -909,7 +909,8 @@ private:
     [[nodiscard]] Texture* FindTexture(u64 serial) const;
     bool ResolveRef(const VC::TextureRef& ref, Storage*& storage, std::shared_ptr<Storage>& owner,
                     u32& level, u32& layer, std::string_view op, bool allow_slices = false);
-    bool ResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset, std::string_view op,
+    bool ResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
+                          const std::string_view& op,
                           bool flush_shadows = true, bool resolve_reports = true,
                           BufferRef* input = nullptr);
     bool GatherInput(u64 address, u64 size, BufferRef& input);
@@ -2463,8 +2464,8 @@ bool Recorder::GatherInput(u64 address, u64 size, BufferRef& input) {
 }
 
 bool Recorder::ResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
-                                std::string_view op, bool flush_shadows, bool resolve_reports,
-                                BufferRef* input) {
+                                const std::string_view& op, bool flush_shadows,
+                                bool resolve_reports, BufferRef* input) {
     if (!impl.ResolveBuffer(address, size, pool, offset)) {
         if (input && GatherInput(address, size, *input)) {
             return true;

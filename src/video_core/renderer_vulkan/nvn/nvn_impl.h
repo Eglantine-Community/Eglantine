@@ -541,6 +541,67 @@ struct DescriptorView {
     u64 epoch{};
     bool compatible{};
     bool anisotropy{};
+
+    [[nodiscard]] bool Describes(const Storage& other, VkFormat format) const noexcept {
+        return storage == &other && storage_format == format;
+    }
+};
+
+class DescriptorViews {
+public:
+    static constexpr size_t KINDS = 4;
+
+    [[nodiscard]] DescriptorView* FindKind(const Storage& storage, VkFormat format, u32 kind) {
+        return Find(storage, format, [&](const DescriptorView& slot) { return slot.kind == kind; });
+    }
+
+    [[nodiscard]] DescriptorView* FindKey(const Storage& storage, VkFormat format,
+                                          const ViewKey& key) {
+        return Find(storage, format, [&](const DescriptorView& slot) { return slot.key == key; });
+    }
+
+    [[nodiscard]] DescriptorView& Replace(const Storage& storage, VkFormat format) {
+        DescriptorView* free = nullptr;
+        for (DescriptorView& slot : slots) {
+            if (!slot.Describes(storage, format)) {
+                slot = {};
+                free = free ? free : &slot;
+            }
+        }
+        DescriptorView& slot = free ? *free : slots[next++ % KINDS];
+        slot = {.storage = &storage, .storage_format = format};
+        return slot;
+    }
+
+    void SetView(const DescriptorView& like, VkImageView view, u64 epoch) {
+        for (DescriptorView& slot : slots) {
+            if (slot.Describes(*like.storage, like.storage_format) && slot.key == like.key) {
+                slot.view = view;
+                slot.epoch = epoch;
+            }
+        }
+    }
+
+    void DropViews() {
+        for (DescriptorView& slot : slots) {
+            slot.view = VK_NULL_HANDLE;
+        }
+    }
+
+private:
+    template <typename Matches>
+    [[nodiscard]] DescriptorView* Find(const Storage& storage, VkFormat format,
+                                       Matches&& matches) {
+        for (DescriptorView& slot : slots) {
+            if (slot.Describes(storage, format) && matches(slot)) {
+                return &slot;
+            }
+        }
+        return nullptr;
+    }
+
+    std::array<DescriptorView, KINDS> slots;
+    u32 next{};
 };
 
 struct Texture {
@@ -549,7 +610,7 @@ struct Texture {
     mutable std::shared_ptr<TextureViews> views;
     u64 last_use_seq{0};
     bool live{true};
-    DescriptorView descriptor;
+    DescriptorViews descriptors;
     std::shared_ptr<Texture> scaled;
     HostFormat host;
     VC::TextureDesc desc{};
