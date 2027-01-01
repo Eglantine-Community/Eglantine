@@ -8343,7 +8343,7 @@ void Recorder::ReportCounter(const VC::ReportCounterPayload& p) {
         } else {
             FoldOcclusion();
             ResolveCounterBatchIfOverlapping(*pool, offset, sizeof(u64));
-            engine->CopyAccumulator(Cmd(), queue_index, destination, offset);
+            engine->CopyAccumulator(Cmd(), queue_index, destination, offset, flight.seq);
             wrote_memory = true;
         }
         engine->Stats().reports_samples.fetch_add(1, std::memory_order_relaxed);
@@ -8503,7 +8503,7 @@ void Recorder::ResetCounter(const VC::ResetCounterPayload& p) {
             engine->EndOcclusion(Cmd(), Counters(), *occlusion);
             occlusion.reset();
         }
-        engine->ResetAccumulator(Cmd(), queue_index);
+        engine->ResetAccumulator(Cmd(), queue_index, flight.seq);
         MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     }
     queue.uncounted_draws = 0;

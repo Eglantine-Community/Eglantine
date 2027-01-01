@@ -23,6 +23,7 @@ public:
     void CreateSampler(const SamplerDesc& desc) override;
     void CreateProgram(const ProgramDesc& desc) override;
     void Destroy(u64 serial) override;
+    void DestroyQueue(u32 queue) override;
     void Submit(Submission&& submission) override;
     void Present(const PresentRequest& request) override;
     bool Wait(u64 seq, std::chrono::nanoseconds timeout) override;

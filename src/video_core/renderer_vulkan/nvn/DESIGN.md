@@ -1492,6 +1492,18 @@ Counter data and predicates live in one device-local scratch buffer (`CounterEng
 dependency is ordered on the GPU: a report written by an earlier submission is visible to a later
 condition without the CPU seeing the completion.
 
+- **Accumulator slots.** Each live queue index has its own 64-bit accumulator slot
+  (`CounterEngine::MAX_QUEUES` slots of 16 bytes, assigned by a lookup in `CounterEngine`, never by
+  `queue % MAX_QUEUES`). A queue gets a slot on its first counter op; the slot is filled with zero
+  before that op unless the op is the queue's own reset. The renderer learns that a queue is gone
+  from `Sink::DestroyQueue` (delivered through `FlushDestroysLocked` and `CmdDestroyQueue`), which
+  becomes a `QueueDestroyItem` at the end of that queue's stream: the slot is released only after
+  all earlier submissions of the queue have been recorded, and is never re-assigned to the dead
+  queue. A new queue takes a free slot whose previous sequence has completed when one exists, and
+  waits for the oldest free slot's sequence (`wait_completed`) only when no completed free slot is
+  left. When every slot belongs to a live queue, the first overflow logs an error, counts
+  `accumulator_overflow`, drops the new queue's folds and reports zero for it, and never touches
+  another queue's slot.
 - `NVNcounterData` is `{ u64 counter; u64 timestamp; }`, 16 bytes. The recorder does not write
   report data at completion; the replay does.
 - `ReportCounter(TIMESTAMP | TIMESTAMP_TOP)`: counter field 0 (`vkCmdFillBuffer`); the time field

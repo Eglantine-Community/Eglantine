@@ -207,6 +207,26 @@ void RegisterDiagRequests() {
     });
 }
 
+class QueueDestroyItem final : public VideoCommon::Nvn::StreamItem {
+public:
+    QueueDestroyItem(Context::Impl& impl_, u32 queue_, u64 order_)
+        : impl{impl_}, queue{queue_}, order{order_} {}
+
+    Step Advance(bool) override {
+        impl.ReleaseQueueCounters(queue);
+        return {.done = true, .progressed = true};
+    }
+
+    [[nodiscard]] u64 Order() const override {
+        return order;
+    }
+
+private:
+    Context::Impl& impl;
+    u32 queue;
+    u64 order;
+};
+
 }
 
 Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
@@ -1189,6 +1209,9 @@ void Context::Impl::Dispatch(Command& command) {
         }
         void operator()(CmdDestroy& c) const {
             impl.DestroyNow(c.serial);
+        }
+        void operator()(CmdDestroyQueue& c) const {
+            impl.ProcessDestroyQueue(c.queue);
         }
         void operator()(CmdSubmit& c) const {
             impl.ProcessSubmit(std::move(c));
@@ -2489,6 +2512,23 @@ void Context::Destroy(u64 serial) {
     impl->Enqueue(CmdDestroy{serial}, nullptr);
 }
 
+void Context::DestroyQueue(u32 queue) {
+    impl->Enqueue(CmdDestroyQueue{queue}, nullptr);
+}
+
+void Context::Impl::ReleaseQueueCounters(u32 queue_index) {
+    if (counters_engine) {
+        counters_engine->ReleaseQueue(queue_index);
+    }
+}
+
+void Context::Impl::ProcessDestroyQueue(u32 queue_index) {
+    const u64 order = last_submit_seq.load(std::memory_order_acquire);
+    streams.Push(queue_index, std::make_unique<QueueDestroyItem>(*this, queue_index, order),
+                 VideoCommon::Nvn::StreamScheduler::Clock::now());
+    PumpStreams(false);
+}
+
 PassSegmentsHold Context::Impl::ScanAhead(const VC::Submission& submission) {
     if (!segment_worker || !Debug::Get().vertex_stage) {
         return {};
@@ -2928,6 +2968,7 @@ ContextStats Context::Stats() const {
         stats.counter_reports_unsupported = c.reports_unsupported_type.load(relaxed);
         stats.counter_reports_samples_uncounted = c.reports_samples_uncounted.load(relaxed);
         stats.counter_occlusion_folds = c.occlusion_folds.load(relaxed);
+        stats.counter_accumulator_overflow = c.accumulator_overflow.load(relaxed);
     }
     for (size_t r = 0; r < VTXCOV_REASONS; ++r) {
         stats.vtxcov_binds[r] =
@@ -3242,11 +3283,12 @@ std::string Context::DescribeState() const {
         text += fmt::format(" front(seq={} submitted={} sem={} value={})", front.seq,
                             front.submitted, front.semaphore != VK_NULL_HANDLE, front.value);
     }
-    static constexpr std::array<const char*, std::variant_size_v<Command>> names{
-        "pool",     "texture", "sampler", "program",  "destroy", "submit",
+    static constexpr auto names = std::to_array<const char*>({
+        "pool",     "texture", "sampler", "program",  "destroy", "destroy_queue", "submit",
         "present",  "title",   "mapvirt", "cpuwrite", "texwrit", "flushtex",
         "eventcpu", "holders", "sync",    "savestate",
-        "importprobe"};
+        "importprobe"});
+    static_assert(names.size() == std::variant_size_v<Command>);
     text += fmt::format(" pool_ms(pointer/import/buffer)={}/{}/{} pool_MB={}",
                         impl->pool_ns_pointer.load() / 1'000'000,
                         impl->pool_ns_import.load() / 1'000'000,

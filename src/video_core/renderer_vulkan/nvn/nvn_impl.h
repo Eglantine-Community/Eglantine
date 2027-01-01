@@ -725,6 +725,9 @@ struct CmdCreateProgram {
 struct CmdDestroy {
     u64 serial;
 };
+struct CmdDestroyQueue {
+    u32 queue;
+};
 struct CmdSubmit {
     VC::Submission submission;
     std::shared_ptr<InFlight> flight;
@@ -780,10 +783,10 @@ struct CmdSaveStateJob {
     std::shared_ptr<SaveStateJob> job;
 };
 using Command = std::variant<CmdCreatePool, CmdCreateTexture, CmdCreateSampler, CmdCreateProgram,
-                             CmdDestroy, CmdSubmit, CmdPresent, CmdSetTitle, CmdMapVirtual,
-                             CmdCpuWrite, CmdTextureWritten, CmdFlushTexture, CmdEventCpu,
-                             CmdTextureHolders, CmdRestoreCompletedSync, CmdSaveStateJob,
-                             CmdProbeHostImport>;
+                             CmdDestroy, CmdDestroyQueue, CmdSubmit, CmdPresent, CmdSetTitle,
+                             CmdMapVirtual, CmdCpuWrite, CmdTextureWritten, CmdFlushTexture,
+                             CmdEventCpu, CmdTextureHolders, CmdRestoreCompletedSync,
+                             CmdSaveStateJob, CmdProbeHostImport>;
 
 struct QueueState {
     vk::Semaphore timeline;
@@ -1895,6 +1898,8 @@ struct Context::Impl {
 
     void ProcessSubmit(CmdSubmit&& submit);
     void ProcessPresent(CmdPresent&& present);
+    void ProcessDestroyQueue(u32 queue_index);
+    void ReleaseQueueCounters(u32 queue_index);
     void PumpStreams(bool release_old);
     void NotifyEventCpuNow(const CmdEventCpu& command);
     void ExecutePresent(const VC::PresentRequest& request, InFlight& flight);

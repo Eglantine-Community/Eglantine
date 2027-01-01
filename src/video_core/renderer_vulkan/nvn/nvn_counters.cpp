@@ -266,6 +266,93 @@ void CounterEngine::WaitForSlot(u32 index) {
     stats.slot_wait_ns.fetch_add(static_cast<u64>(waited), std::memory_order_relaxed);
 }
 
+void CounterEngine::WaitForAccumulator(u32 index) {
+    const auto begin = std::chrono::steady_clock::now();
+    const u64 seq = accumulator_slots[index].seq;
+    if (wait_completed(seq)) {
+        slot_completed_seq = (std::max)(slot_completed_seq, seq);
+    } else {
+        LOG_WARNING(Render_Vulkan,
+                    "[nvn] counter accumulator slot {} is still used by seq {} after 2 s: "
+                    "reusing it",
+                    index, seq);
+    }
+    const auto waited = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now() - begin)
+                            .count();
+    stats.slot_waits.fetch_add(1, std::memory_order_relaxed);
+    stats.slot_wait_ns.fetch_add(static_cast<u64>(waited), std::memory_order_relaxed);
+}
+
+void CounterEngine::ZeroAccumulator(vk::CommandBuffer cmd, u32 slot_offset) {
+    Barrier(cmd, ALL_STAGES, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT);
+    cmd.FillBuffer(*scratch, slot_offset, ACCUMULATOR_STRIDE, 0);
+    Barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, ALL_STAGES, VK_ACCESS_TRANSFER_WRITE_BIT,
+            ALL_ACCESS);
+}
+
+std::optional<u32> CounterEngine::AcquireAccumulator(vk::CommandBuffer cmd, u32 queue, u64 seq,
+                                                     bool reset) {
+    for (u32 index = 0; index < MAX_QUEUES; ++index) {
+        AccumulatorSlot& slot = accumulator_slots[index];
+        if (slot.live && slot.queue == queue) {
+            slot.seq = (std::max)(slot.seq, seq);
+            return index * ACCUMULATOR_STRIDE;
+        }
+    }
+    u32 chosen = MAX_QUEUES;
+    u32 oldest = MAX_QUEUES;
+    u64 oldest_seq = ~u64{0};
+    for (u32 index = 0; index < MAX_QUEUES; ++index) {
+        const AccumulatorSlot& slot = accumulator_slots[index];
+        if (slot.live) {
+            continue;
+        }
+        if (slot.seq <= slot_completed_seq || slot.seq == seq) {
+            chosen = index;
+            break;
+        }
+        if (slot.seq < oldest_seq) {
+            oldest_seq = slot.seq;
+            oldest = index;
+        }
+    }
+    if (chosen == MAX_QUEUES) {
+        if (oldest == MAX_QUEUES) {
+            stats.accumulator_overflow.fetch_add(1, std::memory_order_relaxed);
+            if (!accumulator_overflow_logged) {
+                accumulator_overflow_logged = true;
+                LOG_ERROR(Render_Vulkan,
+                          "[nvn] all {} counter accumulator slots belong to live queues: samples "
+                          "for queue {} are not counted",
+                          MAX_QUEUES, queue);
+            }
+            return std::nullopt;
+        }
+        chosen = oldest;
+        WaitForAccumulator(chosen);
+    }
+    AccumulatorSlot& slot = accumulator_slots[chosen];
+    slot.live = true;
+    slot.queue = queue;
+    slot.seq = seq;
+    const u32 offset = chosen * ACCUMULATOR_STRIDE;
+    if (!reset) {
+        ZeroAccumulator(cmd, offset);
+    }
+    return offset;
+}
+
+void CounterEngine::ReleaseQueue(u32 queue) {
+    for (AccumulatorSlot& slot : accumulator_slots) {
+        if (slot.live && slot.queue == queue) {
+            slot.live = false;
+            return;
+        }
+    }
+}
+
 u32 CounterEngine::AllocateArea(u64 seq, u32 bytes) {
     ASSERT(bytes <= RESOLVE_RING_SIZE);
     return AREA_BASE + area_ring.Allocate(seq, bytes, [this](u64 old_seq, u32 old_begin) {
@@ -448,6 +535,10 @@ void CounterEngine::FoldOcclusion(vk::CommandBuffer cmd, CounterFlight& flight, 
                                   u32 queue, u64 seq) {
     const VkQueryPool pool = *flight.blocks[query.block].occlusion;
     cmd.EndQuery(pool, query.slot);
+    const std::optional<u32> accumulator = AcquireAccumulator(cmd, queue, seq, false);
+    if (!accumulator) {
+        return;
+    }
     const u32 slot_offset = AllocateSlot(seq);
     Barrier(cmd, ALL_STAGES, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
             VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -456,25 +547,34 @@ void CounterEngine::FoldOcclusion(vk::CommandBuffer cmd, CounterFlight& flight, 
     Barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-    Dispatch(cmd, slot_offset / 4, MODE_FOLD, (queue % MAX_QUEUES) * ACCUMULATOR_STRIDE / 4);
+    Dispatch(cmd, slot_offset / 4, MODE_FOLD, *accumulator / 4);
     Barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, ALL_STAGES,
             VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, ALL_ACCESS);
     stats.occlusion_folds.fetch_add(1, std::memory_order_relaxed);
 }
 
-void CounterEngine::ResetAccumulator(vk::CommandBuffer cmd, u32 queue) {
-    Barrier(cmd, ALL_STAGES, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
-            VK_ACCESS_TRANSFER_WRITE_BIT);
-    cmd.FillBuffer(*scratch, (queue % MAX_QUEUES) * ACCUMULATOR_STRIDE, ACCUMULATOR_STRIDE, 0);
-    Barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, ALL_STAGES, VK_ACCESS_TRANSFER_WRITE_BIT,
-            ALL_ACCESS);
+void CounterEngine::ResetAccumulator(vk::CommandBuffer cmd, u32 queue, u64 seq) {
+    const std::optional<u32> accumulator = AcquireAccumulator(cmd, queue, seq, true);
+    if (!accumulator) {
+        return;
+    }
+    ZeroAccumulator(cmd, *accumulator);
 }
 
 void CounterEngine::CopyAccumulator(vk::CommandBuffer cmd, u32 queue, VkBuffer dst,
-                                    u64 dst_offset) {
+                                    u64 dst_offset, u64 seq) {
+    const std::optional<u32> accumulator = AcquireAccumulator(cmd, queue, seq, false);
+    if (!accumulator) {
+        Barrier(cmd, ALL_STAGES, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+                VK_ACCESS_TRANSFER_WRITE_BIT);
+        cmd.FillBuffer(dst, dst_offset, sizeof(u64), 0);
+        Barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, ALL_STAGES, VK_ACCESS_TRANSFER_WRITE_BIT,
+                ALL_ACCESS);
+        return;
+    }
     Barrier(cmd, ALL_STAGES, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
             VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
-    const VkBufferCopy region{.srcOffset = (queue % MAX_QUEUES) * ACCUMULATOR_STRIDE,
+    const VkBufferCopy region{.srcOffset = *accumulator,
                               .dstOffset = dst_offset,
                               .size = sizeof(u64)};
     cmd.CopyBuffer(*scratch, dst, region);
@@ -485,6 +585,22 @@ void CounterEngine::CopyAccumulator(vk::CommandBuffer cmd, u32 queue, VkBuffer d
 void CounterEngine::ResolveBatch(vk::CommandBuffer cmd, CounterFlight& flight, CounterBatch& batch,
                                  u32 queue, u64 seq, bool trailing_barrier) {
     if (batch.Empty()) {
+        return;
+    }
+    const std::optional<u32> accumulator = AcquireAccumulator(cmd, queue, seq, false);
+    if (!accumulator) {
+        if (!batch.reports.empty()) {
+            Barrier(cmd, ALL_STAGES, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_ACCESS_TRANSFER_WRITE_BIT);
+            for (const CounterBatch::Report& report : batch.reports) {
+                cmd.FillBuffer(report.buffer, report.offset, sizeof(u64), 0);
+            }
+            if (trailing_barrier) {
+                Barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, ALL_STAGES,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, ALL_ACCESS);
+            }
+        }
+        batch.Clear();
         return;
     }
     ASSERT_MSG(batch.events.size() <= CounterBatch::MAX_EVENTS, "counter batch of {} events",
@@ -520,7 +636,7 @@ void CounterEngine::ResolveBatch(vk::CommandBuffer cmd, CounterFlight& flight, C
     }
     ResolveConstants constants{};
     constants.mode = MODE_RESOLVE;
-    constants.accumulator = (queue % MAX_QUEUES) * ACCUMULATOR_STRIDE / 4;
+    constants.accumulator = *accumulator / 4;
     cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
     cmd.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0, descriptor_sets[0],
                            {});

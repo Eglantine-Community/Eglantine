@@ -788,6 +788,7 @@ struct Recorder::Impl {
     void PruneReinitializedLocked();
     std::mutex destroy_mutex;
     std::vector<u64> destroy_queue;
+    std::vector<u32> queue_destroys;
 
     Common::SlimSharedMutex lists_mutex;
     std::map<u64, ListEntry> lists;

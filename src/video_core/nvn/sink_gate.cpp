@@ -64,6 +64,13 @@ void SinkGate::Destroy(u64 serial) {
     }
 }
 
+void SinkGate::DestroyQueue(u32 queue) {
+    std::shared_lock lock{mutex};
+    if (target != nullptr) {
+        target->DestroyQueue(queue);
+    }
+}
+
 void SinkGate::Submit(Submission&& submission) {
     std::shared_lock lock{mutex};
     if (target != nullptr) {

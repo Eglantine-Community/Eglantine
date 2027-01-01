@@ -271,11 +271,12 @@ struct CounterEngineStats {
     std::atomic<u64> reports_unsupported_type{};
     std::atomic<u64> resets{};
     std::atomic<u64> occlusion_folds{};
+    std::atomic<u64> accumulator_overflow{};
 };
 
 class CounterEngine {
 public:
-    static constexpr u32 MAX_QUEUES = 64;
+    static constexpr u32 MAX_QUEUES = 128;
     static constexpr u32 ACCUMULATOR_STRIDE = 16;
     static constexpr u32 SLOT_SIZE = 64;
     static constexpr u32 SLOT_COUNT = 32768;
@@ -336,10 +337,12 @@ public:
     void EndOcclusion(vk::CommandBuffer cmd, CounterFlight& flight, QueryRef query);
     void FoldOcclusion(vk::CommandBuffer cmd, CounterFlight& flight, QueryRef query, u32 queue,
                        u64 seq);
-    void ResetAccumulator(vk::CommandBuffer cmd, u32 queue);
-    void CopyAccumulator(vk::CommandBuffer cmd, u32 queue, VkBuffer dst, u64 dst_offset);
+    void ResetAccumulator(vk::CommandBuffer cmd, u32 queue, u64 seq);
+    void CopyAccumulator(vk::CommandBuffer cmd, u32 queue, VkBuffer dst, u64 dst_offset,
+                         u64 seq);
     void ResolveBatch(vk::CommandBuffer cmd, CounterFlight& flight, CounterBatch& batch, u32 queue,
                       u64 seq, bool trailing_barrier = true);
+    void ReleaseQueue(u32 queue);
 
     void WriteTimestamp(vk::CommandBuffer cmd, CounterFlight& flight, bool top_of_pipe,
                         TimestampReport report);
@@ -364,6 +367,15 @@ private:
     [[nodiscard]] std::optional<u64> ReadTicks(const CounterFlight& flight, QueryRef query) const;
     [[nodiscard]] s64 GpuNanoseconds(u64 ticks);
     [[nodiscard]] std::optional<u64> ReadReportTicks(const CounterFlight& flight, QueryRef query);
+    struct AccumulatorSlot {
+        bool live{};
+        u32 queue{};
+        u64 seq{};
+    };
+    [[nodiscard]] std::optional<u32> AcquireAccumulator(vk::CommandBuffer cmd, u32 queue, u64 seq,
+                                                        bool reset);
+    void ZeroAccumulator(vk::CommandBuffer cmd, u32 slot_offset);
+    void WaitForAccumulator(u32 index);
     void WaitForSlot(u32 index);
     void ReleaseBlocks(CounterFlight& flight);
     void CompleteReports(CounterFlight& flight, VideoCommon::Nvn::GuestMemory* memory,
@@ -393,6 +405,8 @@ private:
     u64 next_slot{0};
     std::vector<u64> slot_seq;
     u64 slot_completed_seq{0};
+    std::array<AccumulatorSlot, MAX_QUEUES> accumulator_slots{};
+    bool accumulator_overflow_logged{};
     std::vector<std::pair<VkBuffer, VkBufferCopy>> condition_copies;
     std::vector<VkBufferCopy> condition_regions;
     AreaRing area_ring{RESOLVE_RING_SIZE};

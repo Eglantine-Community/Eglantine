@@ -21,6 +21,7 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "video_core/nvn/guest_memory.h"
+#include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/nvn/timestamp_mode.h"
@@ -531,21 +532,21 @@ TEST_CASE("NVN indirect: occlusion samples accumulate across queries and render 
         auto query = engine.BeginOcclusion(cmd, flight);
         rig.DrawPass(cmd, 1);
         engine.FoldOcclusion(cmd, flight, query, QUEUE, 1);
-        engine.CopyAccumulator(cmd, QUEUE, *result, 0);
+        engine.CopyAccumulator(cmd, QUEUE, *result, 0, 1);
         query = engine.BeginOcclusion(cmd, flight);
         rig.DrawPass(cmd, 2);
         rig.DrawPass(cmd, 1);
         engine.FoldOcclusion(cmd, flight, query, QUEUE, 1);
-        engine.CopyAccumulator(cmd, QUEUE, *result, 16);
+        engine.CopyAccumulator(cmd, QUEUE, *result, 16, 1);
         query = engine.BeginOcclusion(cmd, flight);
         rig.DrawPass(cmd, 1);
         engine.EndOcclusion(cmd, flight, query);
-        engine.ResetAccumulator(cmd, QUEUE);
+        engine.ResetAccumulator(cmd, QUEUE, 1);
         query = engine.BeginOcclusion(cmd, flight);
         rig.DrawPass(cmd, 1);
         engine.FoldOcclusion(cmd, flight, query, QUEUE, 1);
-        engine.CopyAccumulator(cmd, QUEUE, *result, 32);
-        engine.CopyAccumulator(cmd, QUEUE + 1, *result, 48);
+        engine.CopyAccumulator(cmd, QUEUE, *result, 32, 1);
+        engine.CopyAccumulator(cmd, QUEUE + 1, *result, 48, 1);
     });
     result.Invalidate();
     const u8* data = result.Mapped().data();
@@ -560,6 +561,259 @@ TEST_CASE("NVN indirect: occlusion samples accumulate across queries and render 
     }
     CHECK(Get<u64>(data, 48) == 0);
     CHECK(engine.Stats().occlusion_folds.load() == 3);
+}
+
+TEST_CASE("NVN counters: queues 0 and 64 keep separate folded accumulators", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    EngineRig rig{*vulkan, true};
+    CounterEngine& engine = *rig.engine;
+    constexpr u32 QUEUE_A = 0;
+    constexpr u32 QUEUE_B = 64;
+    Vulkan::vk::Buffer result = rig.HostBuffer(
+        64, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Vulkan::MemoryUsage::Download);
+    CounterFlight flight;
+    rig.Immediate([&](Vulkan::vk::CommandBuffer cmd) {
+        cmd.FillBuffer(*result, 0, 64, 0);
+        auto query = engine.BeginOcclusion(cmd, flight);
+        rig.DrawPass(cmd, 1);
+        engine.FoldOcclusion(cmd, flight, query, QUEUE_A, 1);
+        query = engine.BeginOcclusion(cmd, flight);
+        rig.DrawPass(cmd, 2);
+        engine.FoldOcclusion(cmd, flight, query, QUEUE_B, 1);
+        query = engine.BeginOcclusion(cmd, flight);
+        rig.DrawPass(cmd, 1);
+        engine.FoldOcclusion(cmd, flight, query, QUEUE_A, 1);
+        query = engine.BeginOcclusion(cmd, flight);
+        rig.DrawPass(cmd, 3);
+        engine.FoldOcclusion(cmd, flight, query, QUEUE_B, 1);
+        engine.CopyAccumulator(cmd, QUEUE_A, *result, 0, 1);
+        engine.CopyAccumulator(cmd, QUEUE_B, *result, 16, 1);
+    });
+    result.Invalidate();
+    const u8* data = result.Mapped().data();
+    constexpr u64 DRAW = EngineRig::SAMPLES_PER_DRAW;
+    if (rig.PreciseOcclusion()) {
+        CHECK(Get<u64>(data, 0) == 2 * DRAW);
+        CHECK(Get<u64>(data, 16) == 5 * DRAW);
+    } else {
+        CHECK(Get<u64>(data, 0) > 0);
+        CHECK(Get<u64>(data, 16) > Get<u64>(data, 0));
+    }
+}
+
+TEST_CASE("NVN counters: queues 0 and 64 resolve separate batches", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    EngineRig rig{*vulkan, true};
+    CounterEngine& engine = *rig.engine;
+    if (!engine.InPassQueries()) {
+        SKIP("no host query reset: occlusion queries span whole render passes");
+    }
+    constexpr u32 QUEUE_A = 0;
+    constexpr u32 QUEUE_B = 64;
+    Vulkan::vk::Buffer result = rig.HostBuffer(
+        64, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Vulkan::MemoryUsage::Download);
+    CounterFlight flight;
+    Vulkan::Nvn::CounterBatch batch_a;
+    Vulkan::Nvn::CounterBatch batch_b;
+    const auto counted = [&](Vulkan::vk::CommandBuffer cmd, Vulkan::Nvn::CounterBatch& batch,
+                             u32 draws, u64 report_offset) {
+        const auto query = engine.BeginOcclusion(cmd, flight);
+        for (u32 i = 0; i < draws; ++i) {
+            cmd.Draw(3, 1, 0, 0);
+        }
+        engine.EndOcclusion(cmd, flight, query);
+        batch.AddQuery(query);
+        batch.AddReport(*result, report_offset, nullptr);
+    };
+    rig.Immediate([&](Vulkan::vk::CommandBuffer cmd) {
+        cmd.FillBuffer(*result, 0, 64, 0);
+        rig.BeginPass(cmd);
+        counted(cmd, batch_a, 1, 0);
+        counted(cmd, batch_b, 2, 8);
+        counted(cmd, batch_a, 1, 16);
+        counted(cmd, batch_b, 3, 24);
+        cmd.EndRenderPass();
+        engine.ResolveBatch(cmd, flight, batch_a, QUEUE_A, 1);
+        engine.ResolveBatch(cmd, flight, batch_b, QUEUE_B, 1);
+        engine.CopyAccumulator(cmd, QUEUE_A, *result, 32, 1);
+        engine.CopyAccumulator(cmd, QUEUE_B, *result, 40, 1);
+    });
+    result.Invalidate();
+    const u8* data = result.Mapped().data();
+    constexpr u64 DRAW = EngineRig::SAMPLES_PER_DRAW;
+    if (rig.PreciseOcclusion()) {
+        CHECK(Get<u64>(data, 0) == DRAW);
+        CHECK(Get<u64>(data, 8) == 2 * DRAW);
+        CHECK(Get<u64>(data, 16) == 2 * DRAW);
+        CHECK(Get<u64>(data, 24) == 5 * DRAW);
+        CHECK(Get<u64>(data, 32) == 2 * DRAW);
+        CHECK(Get<u64>(data, 40) == 5 * DRAW);
+    } else {
+        CHECK(Get<u64>(data, 0) > 0);
+        CHECK(Get<u64>(data, 8) > Get<u64>(data, 0));
+        CHECK(Get<u64>(data, 24) > Get<u64>(data, 16));
+        CHECK(Get<u64>(data, 40) > Get<u64>(data, 32));
+    }
+}
+
+TEST_CASE("NVN counters: a destroyed queue's slot is reused after its work completes", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    std::vector<u64> waits;
+    EngineRig rig{*vulkan, true, [&](u64 seq) {
+                      waits.push_back(seq);
+                      return true;
+                  }};
+    CounterEngine& engine = *rig.engine;
+    Vulkan::vk::Buffer result = rig.HostBuffer(
+        64, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Vulkan::MemoryUsage::Download);
+    CounterFlight flight;
+    constexpr u32 QUEUE = 7;
+    constexpr u64 FIRST_SEQ = 11;
+    constexpr u32 NEW_QUEUE = 200;
+    constexpr u64 NEW_SEQ = 12;
+    rig.Immediate([&](Vulkan::vk::CommandBuffer cmd) {
+        cmd.FillBuffer(*result, 0, 64, 0);
+        for (u32 queue = 0; queue < CounterEngine::MAX_QUEUES; ++queue) {
+            if (queue != QUEUE) {
+                engine.ResetAccumulator(cmd, queue, 1);
+            }
+        }
+        const auto query = engine.BeginOcclusion(cmd, flight);
+        rig.DrawPass(cmd, 3);
+        engine.FoldOcclusion(cmd, flight, query, QUEUE, FIRST_SEQ);
+        engine.CopyAccumulator(cmd, QUEUE, *result, 0, FIRST_SEQ);
+    });
+    engine.ReleaseQueue(QUEUE);
+    rig.Immediate([&](Vulkan::vk::CommandBuffer cmd) {
+        const auto query = engine.BeginOcclusion(cmd, flight);
+        rig.DrawPass(cmd, 1);
+        engine.FoldOcclusion(cmd, flight, query, NEW_QUEUE, NEW_SEQ);
+        engine.CopyAccumulator(cmd, NEW_QUEUE, *result, 16, NEW_SEQ);
+    });
+    result.Invalidate();
+    const u8* data = result.Mapped().data();
+    constexpr u64 DRAW = EngineRig::SAMPLES_PER_DRAW;
+    CHECK(waits == std::vector<u64>{FIRST_SEQ});
+    if (rig.PreciseOcclusion()) {
+        CHECK(Get<u64>(data, 0) == 3 * DRAW);
+        CHECK(Get<u64>(data, 16) == DRAW);
+    } else {
+        CHECK(Get<u64>(data, 0) > 0);
+        CHECK(Get<u64>(data, 16) > 0);
+        CHECK(Get<u64>(data, 16) < Get<u64>(data, 0));
+    }
+}
+
+TEST_CASE("NVN counters: exhausted accumulator slots drop new queues visibly", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    EngineRig rig{*vulkan, true};
+    CounterEngine& engine = *rig.engine;
+    Vulkan::vk::Buffer result = rig.HostBuffer(
+        64, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Vulkan::MemoryUsage::Download);
+    CounterFlight flight;
+    Vulkan::Nvn::CounterBatch overflow_batch;
+    constexpr u32 OVERFLOW_QUEUE = CounterEngine::MAX_QUEUES;
+    rig.Immediate([&](Vulkan::vk::CommandBuffer cmd) {
+        cmd.FillBuffer(*result, 0, 64, 0xEFEFEFEFu);
+        for (u32 queue = 0; queue < CounterEngine::MAX_QUEUES; ++queue) {
+            engine.ResetAccumulator(cmd, queue, 1);
+        }
+        const auto kept = engine.BeginOcclusion(cmd, flight);
+        rig.DrawPass(cmd, 1);
+        engine.FoldOcclusion(cmd, flight, kept, 0, 1);
+        const auto lost = engine.BeginOcclusion(cmd, flight);
+        rig.DrawPass(cmd, 2);
+        engine.FoldOcclusion(cmd, flight, lost, OVERFLOW_QUEUE, 1);
+        engine.CopyAccumulator(cmd, OVERFLOW_QUEUE, *result, 8, 1);
+        overflow_batch.AddReport(*result, 16, nullptr);
+        engine.ResolveBatch(cmd, flight, overflow_batch, OVERFLOW_QUEUE, 1);
+        engine.ResetAccumulator(cmd, OVERFLOW_QUEUE, 1);
+        engine.CopyAccumulator(cmd, 0, *result, 0, 1);
+    });
+    result.Invalidate();
+    const u8* data = result.Mapped().data();
+    constexpr u64 DRAW = EngineRig::SAMPLES_PER_DRAW;
+    CHECK(overflow_batch.Empty());
+    CHECK(Get<u64>(data, 8) == 0);
+    CHECK(Get<u64>(data, 16) == 0);
+    CHECK(Get<u64>(data, 24) == 0xEFEFEFEFEFEFEFEFull);
+    if (rig.PreciseOcclusion()) {
+        CHECK(Get<u64>(data, 0) == DRAW);
+    } else {
+        CHECK(Get<u64>(data, 0) > 0);
+    }
+    CHECK(engine.Stats().accumulator_overflow.load() > 0);
+}
+
+TEST_CASE("NVN counters: destroyed queues give their accumulator slots back", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 POOL_VA = 0x1000'0000;
+    constexpr u32 PARKED_QUEUE = 1;
+    FakeMemory memory;
+    std::memset(memory.Add(POOL_VA, 64_KiB), 0, 64_KiB);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                 {.allow_host_import = false, .parked_timeout = 60s});
+    context.SetGuestMemory(&memory);
+    context.CreatePool(
+        {.serial = 1, .guest_address = POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    u64 seq = 0;
+    const auto reset_samples = [](std::vector<u64>& list) {
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = CT::SamplesPassed});
+    };
+    const auto submit = [&](u32 queue, std::vector<u64> list) {
+        PushEnd(list);
+        context.Submit(MakeSubmission(++seq, queue, std::move(list)));
+    };
+
+    std::vector<u64> parked;
+    Push(parked, VC::Op::WaitEvent,
+         VC::WaitEventPayload{
+             .event_address = POOL_VA, .mode = VC::EVENT_WAIT_GEQUAL_WRAP, .value = 1});
+    reset_samples(parked);
+    submit(PARKED_QUEUE, std::move(parked));
+    context.DestroyQueue(PARKED_QUEUE);
+    std::vector<u64> signal;
+    Push(signal, VC::Op::SignalEvent,
+         VC::SignalEventPayload{
+             .event_address = POOL_VA, .mode = VC::EVENT_SIGNAL_WRITE, .value = 1});
+    submit(0, std::move(signal));
+    REQUIRE(context.Wait(seq, 20s));
+
+    u32 next_queue = PARKED_QUEUE + 1;
+    for (u32 i = 0; i < CounterEngine::MAX_QUEUES + 8; ++i) {
+        std::vector<u64> list;
+        reset_samples(list);
+        submit(next_queue, std::move(list));
+        context.DestroyQueue(next_queue++);
+    }
+    for (u32 i = 0; i < CounterEngine::MAX_QUEUES; ++i) {
+        std::vector<u64> list;
+        reset_samples(list);
+        submit(next_queue++, std::move(list));
+    }
+    REQUIRE(context.Wait(seq, 20s));
+    CHECK(context.Stats().counter_accumulator_overflow == 0);
+
+    std::vector<u64> list;
+    reset_samples(list);
+    submit(next_queue, std::move(list));
+    REQUIRE(context.Wait(seq, 20s));
+    CHECK(context.Stats().counter_accumulator_overflow == 1);
 }
 
 TEST_CASE("NVN indirect: a counter batch knows which report bytes are still to be written",
@@ -707,8 +961,8 @@ TEST_CASE("NVN indirect: in-pass occlusion queries resolve to cumulative reports
         report(32);
         cmd.EndRenderPass();
         engine.ResolveBatch(cmd, flight, batch, QUEUE, 1);
-        engine.CopyAccumulator(cmd, QUEUE, *result, 40);
-        engine.CopyAccumulator(cmd, QUEUE + 1, *result, 48);
+        engine.CopyAccumulator(cmd, QUEUE, *result, 40, 1);
+        engine.CopyAccumulator(cmd, QUEUE + 1, *result, 48, 1);
         rig.BeginPass(cmd);
         batch.AddReset();
         for (u32 i = 0; i < BIG; ++i) {
@@ -719,7 +973,7 @@ TEST_CASE("NVN indirect: in-pass occlusion queries resolve to cumulative reports
         engine.ResolveBatch(cmd, flight, batch, QUEUE, 1);
         batch.AddReset();
         engine.ResolveBatch(cmd, flight, batch, QUEUE, 1);
-        engine.CopyAccumulator(cmd, QUEUE, *result, 64);
+        engine.CopyAccumulator(cmd, QUEUE, *result, 64, 1);
     });
     result.Invalidate();
     const u8* data = result.Mapped().data();
@@ -765,7 +1019,7 @@ TEST_CASE("NVN indirect: a counter batch longer than one resolve dispatch keeps 
     Vulkan::Nvn::CounterBatch batch;
     rig.Immediate([&](Vulkan::vk::CommandBuffer cmd) {
         cmd.FillBuffer(*result, 0, ACCUMULATOR + 8, 0);
-        engine.ResetAccumulator(cmd, QUEUE);
+        engine.ResetAccumulator(cmd, QUEUE, 1);
         rig.BeginPass(cmd);
         for (u32 i = 0; i < DRAWS; ++i) {
             if (i == RESET_AFTER) {
@@ -779,7 +1033,7 @@ TEST_CASE("NVN indirect: a counter batch longer than one resolve dispatch keeps 
         }
         cmd.EndRenderPass();
         engine.ResolveBatch(cmd, flight, batch, QUEUE, 1);
-        engine.CopyAccumulator(cmd, QUEUE, *result, ACCUMULATOR);
+        engine.CopyAccumulator(cmd, QUEUE, *result, ACCUMULATOR, 1);
     });
     result.Invalidate();
     const u8* data = result.Mapped().data();
@@ -951,13 +1205,13 @@ TEST_CASE("NVN indirect: a render condition compares the 64-bit counters of a re
             16, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Vulkan::MemoryUsage::Download);
         CounterFlight flight;
         rig.Immediate([&](Vulkan::vk::CommandBuffer cmd) {
-            engine.ResetAccumulator(cmd, QUEUE);
+            engine.ResetAccumulator(cmd, QUEUE, 1);
             const u32 slot = engine.AllocateSlot(seq++);
             engine.RecordCondition(cmd, *pair, 0, *pair, 16, c.mode, slot);
             const auto query = engine.BeginOcclusion(cmd, flight);
             rig.DrawPass(cmd, 2, true, slot);
             engine.FoldOcclusion(cmd, flight, query, QUEUE, seq);
-            engine.CopyAccumulator(cmd, QUEUE, *result, 0);
+            engine.CopyAccumulator(cmd, QUEUE, *result, 0, 1);
         });
         result.Invalidate();
         const u64 samples = Get<u64>(result.Mapped().data(), 0);

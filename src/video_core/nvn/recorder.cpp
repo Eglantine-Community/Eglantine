@@ -277,6 +277,13 @@ void Recorder::Impl::Release(ObjectKind kind, u64 va, u64 serial) {
     case ObjectKind::Program:
         MarkFinalized(serial);
         break;
+    case ObjectKind::Queue:
+        if (const QueueObject* queue = queues.Get(serial)) {
+            std::lock_guard lock{destroy_mutex};
+            queue_destroys.push_back(queue->index);
+        }
+        FreeSimple(serial);
+        break;
     default:
         FreeSimple(serial);
         break;
@@ -477,13 +484,18 @@ void Recorder::Impl::RunRetire() {
 
 void Recorder::Impl::FlushDestroysLocked() {
     std::vector<u64> serials;
+    std::vector<u32> queue_indices;
     {
         std::lock_guard lock{destroy_mutex};
         serials.swap(destroy_queue);
+        queue_indices.swap(queue_destroys);
     }
     for (const u64 serial : serials) {
         sink.Destroy(serial);
         ++stats.retired_objects;
+    }
+    for (const u32 queue_index : queue_indices) {
+        sink.DestroyQueue(queue_index);
     }
 }
 

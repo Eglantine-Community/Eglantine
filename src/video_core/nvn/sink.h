@@ -229,6 +229,9 @@ public:
     virtual void CreateSampler(const SamplerDesc&) = 0;
     virtual void CreateProgram(const ProgramDesc&) = 0;
     virtual void Destroy(u64 serial) = 0;
+    virtual void DestroyQueue(u32 queue) {
+        static_cast<void>(queue);
+    }
     virtual void Submit(Submission&&) = 0;
     virtual void Present(const PresentRequest&) = 0;
     virtual bool Wait(u64 seq, std::chrono::nanoseconds timeout) = 0;

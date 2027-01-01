@@ -240,6 +240,7 @@ struct ContextStats {
     u64 counter_reports_unsupported{};
     u64 counter_reports_samples_uncounted{};
     u64 counter_occlusion_folds{};
+    u64 counter_accumulator_overflow{};
     u64 device_lost{};
     u64 dropped_after_device_loss{};
     u64 device_fault_lookups{};
@@ -263,6 +264,7 @@ public:
     void CreateSampler(const VideoCommon::Nvn::SamplerDesc& desc) override;
     void CreateProgram(const VideoCommon::Nvn::ProgramDesc& desc) override;
     void Destroy(u64 serial) override;
+    void DestroyQueue(u32 queue) override;
     void Submit(VideoCommon::Nvn::Submission&& submission) override;
     void Present(const VideoCommon::Nvn::PresentRequest& request) override;
     void MapVirtual(u64 pool_serial, std::vector<VideoCommon::Nvn::VirtualMapping>&& mappings) override;
