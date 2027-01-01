@@ -36,7 +36,7 @@ struct Nx2VideoReadyState {
     std::atomic<bool> room{true};
 
 private:
-    bool running{true};
+    bool running{};
 };
 
 }
