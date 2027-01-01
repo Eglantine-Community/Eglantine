@@ -273,6 +273,7 @@ bool Context::Impl::ReloadCpuNoAccessPoolsNow() {
     std::vector<PoolUpload> ranges;
     for (Pool* const pool : LoadedCpuNoAccessPools()) {
         ranges.push_back({pool, 0, pool->size});
+        InvalidateVirtualInputs(*pool, 0, pool->size);
     }
     return ranges.empty() || UploadPoolRanges(ranges, true);
 }
@@ -463,6 +464,7 @@ VC::GpuContentRestore Context::Impl::RestorePoolPagesNow(const VC::GpuContentHea
         std::memcpy(staging.Mapped().data() + used, run.bytes.data(), run.bytes.size());
         copies.push_back(
             {.srcOffset = used, .dstOffset = header.offset + run.offset, .size = run.bytes.size()});
+        InvalidateVirtualInputs(pool, header.offset + run.offset, run.bytes.size());
         used += run.bytes.size();
     }
     staging.Flush();

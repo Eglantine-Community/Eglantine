@@ -11018,12 +11018,6 @@ bool Context::Impl::GuestRewroteGpuImage(Storage& s, u64 begin, u64 end, const c
             how = " (page tracker)";
             return true;
         }
-        if (pool != nullptr && pool->takeover_track != 0 && memory != nullptr &&
-            s.takeover_lost_writes == pool->takeover_lost_writes &&
-            !memory->AnyWritten(pool->takeover_track, pool->address + s.pool_offset,
-                                (std::min)(s.layout.size, pool->size - s.pool_offset))) {
-            return false;
-        }
     }
     if (s.gpu_guest_sig_valid) {
         const std::optional<u64> now = GuestSignatureOf(*this, s);

@@ -1244,6 +1244,9 @@ std::optional<u64> Context::Impl::GuestSignature(const Pool& pool, u64 offset, u
         size,
         [&](u64 at, u64 count, u8* destination) {
             complete = complete && memory->Read(pool.address + offset + at, destination, count);
+            if (!complete) {
+                std::memset(destination, 0, count);
+            }
         },
         mario_kart_world);
     return complete ? std::optional<u64>{signature} : std::nullopt;

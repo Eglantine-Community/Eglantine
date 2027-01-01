@@ -10,6 +10,7 @@
 #include "shader_recompiler/frontend/ampere/control_flow.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
 #include "shader_recompiler/frontend/ampere/translate_program.h"
+#include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/opcodes.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/object_pool.h"
@@ -340,6 +341,27 @@ TEST_CASE("Ampere global compare-exchange keeps its comparator and new value",
         }
     }
     CHECK(exchanges == 1U);
+
+    for (const bool exchange : {false, true}) {
+        CAPTURE(exchange);
+        Shader::ObjectPool<Shader::IR::Inst> inst_pool;
+        Shader::IR::Block block{inst_pool};
+        Shader::IR::IREmitter ir{block};
+        if (exchange) {
+            static_cast<void>(ir.GlobalAtomicCompareExchange(ir.Imm64(u64{0x1000}), ir.Imm32(1), ir.Imm32(2)));
+        } else {
+            ir.WriteGlobal32(ir.Imm64(u64{0x1000}), ir.Imm32(1));
+        }
+        Shader::IR::Program stores;
+        stores.blocks = {&block};
+        stores.post_order_blocks = {&block};
+        stores.info.nvn_raw_global_memory = true;
+        stores.info.raw_global_store_alias = true;
+        ComputeLoweringEnv env;
+        Shader::Optimization::CollectShaderInfoPass(env, stores);
+        CHECK(stores.info.stores_raw_global_memory);
+        CHECK(stores.info.raw_global_store_alias == !exchange);
+    }
 
     for (const u32 mode : {0x001ee309U, 0x001ee009U, 0x081ee109U}) {
         CAPTURE(mode);

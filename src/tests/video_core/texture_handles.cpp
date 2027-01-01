@@ -379,15 +379,17 @@ TEST_CASE("NVN graphics preserves guarded material handles and rebases only gues
           "[video_core][texture_handles][material-gradient]") {
     enum class Form {
         BoundGradient, ImmediateGradient, Implicit2D, Implicit3D, UnrelatedGuard,
-        Implicit1D, Selected1D, SelectedGradient, MixedImmediate,
+        Implicit1D, Selected1D, SelectedGradient, MixedImmediate, MixedUniform,
     };
     const Form form = GENERATE(Form::BoundGradient, Form::ImmediateGradient, Form::Implicit2D,
                                Form::Implicit3D, Form::UnrelatedGuard, Form::Implicit1D,
-                               Form::Selected1D, Form::SelectedGradient, Form::MixedImmediate);
+                               Form::Selected1D, Form::SelectedGradient, Form::MixedImmediate,
+                               Form::MixedUniform);
     const bool ramp = form == Form::Implicit1D || form == Form::Selected1D;
     const bool selected_first = form == Form::Selected1D || form == Form::SelectedGradient ||
                                 form == Form::MixedImmediate;
-    const bool bound = form == Form::BoundGradient;
+    const bool mixed_uniform = form == Form::MixedUniform;
+    const bool bound = form == Form::BoundGradient || mixed_uniform;
     const bool volume = form == Form::Implicit3D || form == Form::UnrelatedGuard;
     const bool implicit = form == Form::Implicit2D || volume || ramp;
     const bool reversed = GENERATE(false, true);
@@ -396,6 +398,7 @@ TEST_CASE("NVN graphics preserves guarded material handles and rebases only gues
     shader.env.nvn_hle = true;
     const u32 bank = implicit && !ramp ? 4U : 17U;
     shader.env.cbuf_values[{bank, 4}] = 2;
+    shader.env.cbuf_values[{2, 0x168}] = 320;
     shader.env.cbuf_values[{2, 0x568}] = 288U << 20;
     shader.env.cbuf_values[{0, Shader::BINDLESS_DRIVER_TEXTURE_BASE}] = 64;
     shader.env.cbuf_values[{0, Shader::BINDLESS_DRIVER_SAMPLER_BASE}] = 32;
@@ -417,9 +420,11 @@ TEST_CASE("NVN graphics preserves guarded material handles and rebases only gues
     };
     Value handle;
     if (bound || selected_first) {
+        const Value other{mixed_uniform ? shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x168U}})
+                                        : Value{256U}};
         const Value texture = reversed && !bound
-                                  ? shader.Emit(Opcode::SelectU32, {outside, Value{256U}, id})
-                                  : shader.Emit(Opcode::SelectU32, {valid, id, Value{256U}});
+                                  ? shader.Emit(Opcode::SelectU32, {outside, other, id})
+                                  : shader.Emit(Opcode::SelectU32, {valid, id, other});
         const Value sampler = bound ? shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x568U}})
                                     : Value{(260U << 20) | (form == Form::MixedImmediate ? 1U : 0U)};
         handle = combine(texture, sampler);
@@ -456,7 +461,7 @@ TEST_CASE("NVN graphics preserves guarded material handles and rebases only gues
                              : ir.ImageGradient(handle, coords, derivatives, {}, {}, flags)).Inst();
     REQUIRE(sample.GetOpcode() == (implicit ? Opcode::BindlessImageSampleImplicitLod
                                             : Opcode::BindlessImageGradient));
-    shader.env.expected_handle = 2;
+    shader.env.expected_handle = mixed_uniform ? (288U << 20) | 320U : 2U;
     Shader::HostTranslateInfo host;
     host.nvn_bindless_table = true;
     Shader::Optimization::TexturePass(shader.env, shader.program, host);
@@ -464,7 +469,7 @@ TEST_CASE("NVN graphics preserves guarded material handles and rebases only gues
     REQUIRE(sample.GetOpcode() == (implicit ? Opcode::ImageSampleImplicitLod : Opcode::ImageGradient));
     const u32 descriptor{sample.Flags<IR::TextureInstInfo>().descriptor_index};
     REQUIRE(descriptor < shader.program.info.texture_descriptors.size());
-    if (form == Form::UnrelatedGuard || form == Form::MixedImmediate) {
+    if (form == Form::UnrelatedGuard || form == Form::MixedImmediate || mixed_uniform) {
         CHECK_FALSE(shader.program.info.texture_descriptors[descriptor].bindless);
         return;
     }

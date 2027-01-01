@@ -834,6 +834,8 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
 namespace {
 std::atomic<PFN_vkAllocateMemory> allocate_memory{};
 std::atomic<PFN_vkFreeMemory> free_memory{};
+std::atomic<PFN_vkGetImageMemoryRequirements2> image_requirements{};
+std::atomic<PFN_vkGetBufferMemoryRequirements2> buffer_requirements{};
 std::atomic<PFN_vkMapMemory> map_memory{};
 std::atomic<PFN_vkUnmapMemory> unmap_memory{};
 std::atomic<u64> memory_calls{};
@@ -1046,7 +1048,40 @@ private:
     bool started{};
 };
 
-std::optional<VkMemoryAllocateFlagsInfo> ReusableAllocation(const VkMemoryAllocateInfo& info) {
+bool NeedsOwnAllocation(VkDevice device, const VkMemoryDedicatedAllocateInfo& info) {
+    VkMemoryDedicatedRequirements dedicated{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS,
+    };
+    VkMemoryRequirements2 requirements{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2,
+        .pNext = &dedicated,
+    };
+    if (info.image != VK_NULL_HANDLE) {
+        const auto query = image_requirements.load(std::memory_order_relaxed);
+        if (query == nullptr) {
+            return true;
+        }
+        const VkImageMemoryRequirementsInfo2 image{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,
+            .image = info.image,
+        };
+        query(device, &image, &requirements);
+    } else if (info.buffer != VK_NULL_HANDLE) {
+        const auto query = buffer_requirements.load(std::memory_order_relaxed);
+        if (query == nullptr) {
+            return true;
+        }
+        const VkBufferMemoryRequirementsInfo2 buffer{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2,
+            .buffer = info.buffer,
+        };
+        query(device, &buffer, &requirements);
+    }
+    return dedicated.requiresDedicatedAllocation != VK_FALSE;
+}
+
+std::optional<VkMemoryAllocateFlagsInfo> ReusableAllocation(VkDevice device,
+                                                            const VkMemoryAllocateInfo& info) {
     VkMemoryAllocateFlagsInfo flags{
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
     };
@@ -1056,7 +1091,9 @@ std::optional<VkMemoryAllocateFlagsInfo> ReusableAllocation(const VkMemoryAlloca
             const auto& source = *reinterpret_cast<const VkMemoryAllocateFlagsInfo*>(next);
             flags.flags = source.flags;
             flags.deviceMask = source.deviceMask;
-        } else if (next->sType != VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO) {
+        } else if (next->sType != VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO ||
+                   NeedsOwnAllocation(
+                       device, *reinterpret_cast<const VkMemoryDedicatedAllocateInfo*>(next))) {
             return std::nullopt;
         }
     }
@@ -1076,7 +1113,7 @@ VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
     const auto allocate = allocate_memory.load(std::memory_order_relaxed);
     constexpr u64 MAX_WAITING_BYTES = u64{64} << 20;
     auto& releaser = MemoryReleaser::Get();
-    const auto flags = callbacks == nullptr ? ReusableAllocation(*info) : std::nullopt;
+    const auto flags = callbacks == nullptr ? ReusableAllocation(device, *info) : std::nullopt;
     const SpareMemory::Kind kind{
         .device = device,
         .type = info->memoryTypeIndex,
@@ -1154,6 +1191,12 @@ VmaAllocator Device::CreateAllocator(bool externally_synchronized) const {
     const auto unmap = reinterpret_cast<PFN_vkUnmapMemory>(
         dld.vkGetDeviceProcAddr(*logical, "vkUnmapMemory"));
     if (allocate != nullptr && release != nullptr && map != nullptr && unmap != nullptr) {
+        image_requirements.store(reinterpret_cast<PFN_vkGetImageMemoryRequirements2>(
+                                     dld.vkGetDeviceProcAddr(*logical, "vkGetImageMemoryRequirements2")),
+                                 std::memory_order_relaxed);
+        buffer_requirements.store(reinterpret_cast<PFN_vkGetBufferMemoryRequirements2>(
+                                      dld.vkGetDeviceProcAddr(*logical, "vkGetBufferMemoryRequirements2")),
+                                  std::memory_order_relaxed);
         allocate_memory.store(allocate, std::memory_order_relaxed);
         free_memory.store(release, std::memory_order_relaxed);
         functions.vkAllocateMemory = TimedAllocateMemory;

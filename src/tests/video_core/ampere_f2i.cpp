@@ -139,6 +139,21 @@ TEST_CASE("Ampere F2I to 16 bits takes every source, sign and rounding", "[video
         std::array{Instruction{{0x00017305, 0x00000001, 0x00201800U, 0}}, exit})));
 }
 
+TEST_CASE("Ampere F2I to 16 bits clamps a constant read through a handle", "[video_core][ampere]") {
+    const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
+    const Instruction ptr0{{0xff107624, 0x20U << 6, 0x078e00ff, Sched}};
+    const Instruction ptr1{{0xff117624, 0x24U << 6, 0x078e00ff, Sched}};
+    const Instruction stg{{0x10007386, 1U, 0x0010a900U, Sched}};
+    for (const Instruction& convert : {Instruction{{0x00017b05, 0x00c05c00, 0x00202800U, 0}},
+                                       Instruction{{0x00017b05, 0x00000002, 0x08202800U, 0}}}) {
+        CAPTURE(convert.words[2]);
+        IrPools pools;
+        const auto program = TranslateDirect(pools, std::array{ptr0, ptr1, convert, stg, exit});
+        CHECK(HasOpcode(program, Shader::IR::Opcode::FPClamp32));
+        CHECK_FALSE(HasOpcode(program, Shader::IR::Opcode::FPMin32));
+    }
+}
+
 TEST_CASE("Ampere constant buffer handles need an aligned uniform register pair",
           "[video_core][ampere]") {
     const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};

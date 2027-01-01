@@ -1834,26 +1834,37 @@ bool HasJoinedTextureRead(const IR::Value& value) {
                   root->GetOpcode() != IR::Opcode::Phi)) {
         return false;
     }
+    bool read = false;
     boost::container::small_vector<const IR::Inst*, 16> pending{root};
     for (size_t i = 0; i < pending.size(); ++i) {
-        const auto* const join = pending[i];
-        const size_t first = join->GetOpcode() == IR::Opcode::SelectU32 ? 1 : 0;
-        for (size_t arm = first; arm < join->NumArgs(); ++arm) {
-            const auto* const word = join->Arg(arm).TryInstRecursive();
+        const auto* const inst = pending[i];
+        const bool join = inst->GetOpcode() == IR::Opcode::SelectU32 ||
+                          inst->GetOpcode() == IR::Opcode::Phi;
+        const size_t first = inst->GetOpcode() == IR::Opcode::SelectU32 ? 1 : 0;
+        for (size_t arm = first; arm < inst->NumArgs(); ++arm) {
+            const auto* const word = inst->Arg(arm).TryInstRecursive();
             if (!word) {
                 continue;
             }
             const auto op = word->GetOpcode();
             if (op == IR::Opcode::LoadGlobal32 || op == IR::Opcode::LoadStorage32) {
-                return true;
+                read |= join;
+                continue;
             }
-            if ((op == IR::Opcode::SelectU32 || op == IR::Opcode::Phi) &&
-                pending.size() < 64 && std::ranges::find(pending, word) == pending.end()) {
-                pending.push_back(word);
+            if (op == IR::Opcode::GetCbufU32 &&
+                (!word->Arg(0).IsImmediate() || word->Arg(0).U32() == 2)) {
+                return false;
             }
+            if (std::ranges::find(pending, word) != pending.end()) {
+                continue;
+            }
+            if (pending.size() == 64) {
+                return false;
+            }
+            pending.push_back(word);
         }
     }
-    return false;
+    return read;
 }
 
 bool IsDynamicGradientPair(Environment& env, const IR::Inst& inst) {

@@ -424,7 +424,7 @@
   (let* (((dest u32) (sm86-rd))
          ((is-ur bool) (= (alu-form) Sm86::AluForm::UR))
          ((is-rr bool) (= (alu-form) Sm86::AluForm::RR))
-         ((mode-v u32) (band (word 2) (bnot (if is-ur #x08000000U 0U))))
+         ((mode-v u32) (band (word 2) (bnot (if is-rr 0U #x08000000U))))
          ((half bool) (and is-rr (= (band mode-v (bnot #xc100U)) #x00103000U)))
          ((short-word bool) (= (band mode-v (bnot #x1c100U)) #x00202800U))
          ((signed-byte bool) (and is-rr (= mode-v #x0021e100U)))

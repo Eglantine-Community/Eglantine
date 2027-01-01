@@ -7566,13 +7566,14 @@ TEST_CASE("nvn memory: initial texture upload arms lazy tracked pages for later 
     CHECK(context.Stats().ops_failed == 0);
 }
 
-TEST_CASE("nvn memory: a CPU write over a render target survives a second target on its page",
+TEST_CASE("nvn memory: a write over a render target survives a second target on its page",
           "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
-    const bool cpu_writes = GENERATE(true, false);
+    enum class Writer { None, Cpu, Gpu };
+    const Writer writer = GENERATE(Writer::None, Writer::Cpu, Writer::Gpu);
     constexpr u64 TEX_POOL_VA = 0x1000'0000;
     constexpr u64 READ_POOL_VA = 0x2000'0000;
     constexpr u32 WIDTH = 64;
@@ -7601,8 +7602,14 @@ TEST_CASE("nvn memory: a CPU write over a render target survives a second target
     };
     clear(10, 0, 128, 0.0f, 1.0f);
     const std::vector<u8> bytes(STRIP, 0x5A);
-    if (cpu_writes) {
+    if (writer == Writer::Cpu) {
         tracked.CpuWriteBytes(TEX_POOL_VA + PAGE + STRIP, bytes.data(), bytes.size());
+    } else if (writer == Writer::Gpu) {
+        std::vector<u64> fill;
+        Push(fill, VC::Op::ClearBuffer,
+             VC::ClearBufferPayload{
+                 .address = TEX_POOL_VA + PAGE + STRIP, .size = STRIP, .value = 0x5A5A5A5Au});
+        Run(context, seq, std::move(fill));
     }
     clear(11, PAGE, ROWS, 1.0f, 0.0f);
 
@@ -7611,7 +7618,7 @@ TEST_CASE("nvn memory: a CPU write over a render target survives a second target
     Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(READ_POOL_VA, 12, WIDTH, ROWS));
     Run(context, seq, std::move(list));
     const std::vector<u8> seen(read_mem, read_mem + STRIP);
-    if (cpu_writes) {
+    if (writer != Writer::None) {
         CHECK(seen == bytes);
     } else {
         CHECK(AllTexels(seen, 0, 255, 0, 255));

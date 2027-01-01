@@ -430,6 +430,9 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::GlobalAtomicMaxF32x2:
         info.stores_global_memory = true;
         info.stores_raw_global_memory |= info.nvn_raw_global_memory;
+        if (inst.GetOpcode() == IR::Opcode::GlobalAtomicCompareExchange32) {
+            info.raw_global_store_alias = false;
+        }
         if (inst.GetOpcode() >= IR::Opcode::GlobalAtomicIAdd32) {
             info.global_atomics |= GlobalAtomicBit(inst.GetOpcode());
         }
