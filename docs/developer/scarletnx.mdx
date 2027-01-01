@@ -69,8 +69,12 @@ per-process pool. A 512 KiB code window has its own compile lock, so a second
 core that misses inside the window being compiled waits in the
 `compile_lock_wait` stage of `Resolve`, then rechecks whether the first compile
 already published the entry. Cores missing in different windows compile in
-parallel. `PrepareCode` (module-load AOT) uses the same window locks and
-recompiler pool, and is still serialized by the module compile mutex.
+parallel. `PrepareCode` holds the module compile mutex until all of its
+windows finish. It takes snapshots on the loading thread. On Linux x86-64
+with a disk profile it processes up to four windows at once, including work
+on the loading thread. The limit is one window per four logical processors,
+with at least one window. Each job takes its own window lock and recompiler
+lease. At most twice that number of snapshots can wait in the queue.
 
 The recompiler is configured with two internal jobs, and the instruction budget
 is 2048 by default with an 8192 maximum. The budget affects discovery within an
@@ -78,13 +82,30 @@ already captured code snapshot. Raising it, or compiling while modules load,
 trades boot time and memory for fewer later misses; the first boot may stay
 slower than later boots.
 
-### 2. Cold starts still rebuild most code
+### 2. Reusing AOT windows across launches
 
-The default Linux x86-64 in-process loader skips the persistent module cache
-unless disk-backed RX is explicitly requested. The cache is keyed by guest
-addresses, so guest ASLR makes many entries miss after a fresh boot; writing
-them would add about 0.8 GiB of dead modules per boot according to the branch's
-startup measurements.
+The Linux x86-64 in-process loader aligns 512 KiB windows relative to the
+process ASLR slide when the disk cache is enabled. Each eligible AOT window
+gets a compressed `.aot` entry under `scarletnx-sail`. Discovery still runs
+on the current snapshot. The cache key includes its bytes, the relative
+function graph, guest and host features, helper and compiler identity, ABI,
+link mode and fastmem guards. A different profile can change the graph.
+The saved entry-point profile remains separate. Incremental demand modules
+stay out of the persistent cache on this path.
+
+The compiler records the exact locations of guest addresses. The loader adds
+the new base to those fields in private staging memory before it builds the
+current dispatch table. It uses a sealed, prefaulted memfd for executable
+text when available and otherwise uses anonymous RX. Explicit disk RX still
+requires a supported private filesystem. See
+[ADR 0060](../adr/0060-scarletnx-rebased-aot) for the cache trust boundary.
+
+To measure reuse, keep the profile, game and settings constant across boots.
+Compare the elapsed time from the first `ScarletNX AOT compiling` to the last
+`ScarletNX AOT compiled` log line. Count the lines ending in `(cache hit)`
+and check that the guest base changed. The individual times overlap.
+Remove only the `.aot` entries in an isolated test cache to measure a cold
+native-code run with the same profile.
 
 AOT is off by default. When it is enabled, `KProcess::LoadModule` calls
 `PrepareCode` for the code segment on the loading thread, and `PrepareCode`
@@ -199,7 +220,7 @@ the old environment variables. The full switch list and accepted values are in
 | `EDEN_SCARLETNX_UNIT_CACHE` | Enables the recompiler translation unit cache. |
 | `EDEN_SCARLETNX_INPROCESS_LOADER` | Selects the in-process delta loader on Linux x86-64 when the host W^X policy permits it. Forcing it on an unsafe host rejects compilation. |
 | `EDEN_SCARLETNX_FASTMEM_GUARD` | Confines guest addresses with one mask over a guarded reservation on Linux x86-64. `0` restores the mask and limit check. See [ADR 0059](../adr/0059-guarded-fastmem-reservation). |
-| `EDEN_SCARLETNX_FILE_RX` | Keeps module RX mappings file-backed and re-enables disk-backed RX with the in-process loader. |
+| `EDEN_SCARLETNX_FILE_RX` | Requires unnamed disk-backed executable text on the Linux x86-64 in-process loader when the disk cache is enabled. |
 | `EDEN_SCARLETNX_PRUNE_HELPERS` | Drops unreachable runtime helpers from incremental modules. |
 
 Useful log lines are `Using ScarletNX for process` (backend selected), `ScarletNX

@@ -114,6 +114,8 @@ private:
         snx_recompiler* m_recompiler;
     };
 
+    u64 CodeWindow(u64 pc) const;
+    u64 CodeWindowEnd(u64 window) const;
     std::optional<CodeRange> GetCodeRange(u64 pc) const;
     Function FindFunctionLocked(u64 pc) const;
     void CountDispatchMiss(const Function& function);
@@ -134,6 +136,7 @@ private:
     Kernel::KProcess& m_process;
     u8* m_arena{};
     u64 m_guard_mask{};
+    u64 m_window_offset{};
     const std::size_t m_compile_instruction_budget;
     std::vector<snx_recompiler*> m_recompilers;
     std::vector<snx_recompiler*> m_free_recompilers;

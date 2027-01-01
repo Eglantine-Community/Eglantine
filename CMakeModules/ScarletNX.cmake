@@ -63,6 +63,11 @@ set(snx_patches
     sail-fastmem-guard.patch)
 if (LINUX AND NOT ANDROID)
     list(APPEND snx_patches native-targets.patch)
+    if (ARCHITECTURE_x86_64)
+        list(APPEND snx_patches sail-rebased-aot.patch)
+        list(APPEND snx_platform_args
+            "-DSNX_ZSTD_INCLUDE_DIR=$<TARGET_PROPERTY:zstd::zstd,INTERFACE_INCLUDE_DIRECTORIES>")
+    endif()
 endif()
 if (ARCHITECTURE_arm64)
     list(APPEND snx_patches sail-arm64.patch)
@@ -145,6 +150,9 @@ add_library(ScarletNX::recompiler STATIC IMPORTED GLOBAL)
 set_target_properties(ScarletNX::recompiler PROPERTIES
     IMPORTED_LOCATION "${snx_archive}"
     INTERFACE_LINK_LIBRARIES "Threads::Threads;${snx_system_libs}")
+if (LINUX AND ARCHITECTURE_x86_64 AND NOT ANDROID)
+    set_property(TARGET ScarletNX::recompiler APPEND PROPERTY INTERFACE_LINK_LIBRARIES zstd::zstd)
+endif()
 if (CMAKE_GENERATOR STREQUAL "Ninja")
     ExternalProject_Add_StepTargets(scarletnx-project configure)
     add_dependencies(ScarletNX::recompiler scarletnx-project-configure)

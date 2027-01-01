@@ -44,6 +44,14 @@ std::optional<std::string> TryGetHostTimeZone() {
     return std::nullopt;
 }
 
+void TryStartWorkers(std::optional<ThreadWorker>& workers, size_t count, std::string_view name) {
+    try {
+        workers.emplace(count, std::string{name});
+    } catch (const std::exception& error) {
+        LOG_WARNING(Common, "{} using the calling thread: {}", name, error.what());
+    }
+}
+
 bool TryAppendBackgroundText(std::string& pending, std::string_view text) noexcept {
     try {
         pending.append(text);

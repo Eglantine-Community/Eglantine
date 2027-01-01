@@ -95,13 +95,20 @@ RtAPI GuardTestRuntime() {
     return runtime;
 }
 
-enum class ImageFaultKind { InvalidDescriptor, DeniedExec, DeniedFileMap, ObserveFileMap };
+enum class ImageFaultKind {
+    InvalidDescriptor,
+    DeniedExec,
+    DeniedFileMap,
+    RemovedReservation,
+    ObserveFileMap,
+};
 struct ImageFault {
     ImageFaultKind kind;
     uintptr_t injected_at{};
     ino_t inode{};
     bool read_only_unlinked{};
     bool no_writers{};
+    bool sealed{};
 };
 
 thread_local ImageFault* active_image_fault{};
@@ -165,6 +172,14 @@ void* __wrap_mmap(void* address, size_t size, int prot, int flags, int fd, off_t
     if (observe_file_map && fd >= 0 && (flags & MAP_FIXED)) {
         auto& observation = *active_image_fault;
         observation.injected_at = reinterpret_cast<uintptr_t>(address);
+        if (observation.kind == ImageFaultKind::RemovedReservation) {
+            constexpr int Seals = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
+            const int seals = fcntl(fd, F_GET_SEALS);
+            observation.sealed = seals >= 0 && (seals & Seals) == Seals;
+            munmap(address, size);
+            errno = ENOMEM;
+            return MAP_FAILED;
+        }
         struct stat text{};
         if (!fstat(fd, &text)) {
             observation.inode = text.st_ino;
@@ -2142,6 +2157,332 @@ TEST_CASE("ScarletNX fresh image validates relocations and finalizes distinct R/
     CHECK(image.base[3 * Page + 15] == 0);
     snx_fresh_image_unload(&image);
     CHECK(AnonymousMappingPermissions(base + Page).empty());
+}
+
+TEST_CASE("ScarletNX reuses AOT code across live guest bases and isolates invalidation",
+          "[scarletnx][aot][inprocess]") {
+    auto path = (std::filesystem::temp_directory_path() / "scarletnx-rebase-XXXXXX").string();
+    REQUIRE(mkdtemp(path.data()));
+    SCOPE_EXIT {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    };
+    const bool crossing = GENERATE(false, true);
+    const u64 low_base = crossing ? 0x1ffe0 : 0x10000;
+    const u64 high_base = crossing ? 0xffffffe0 : 0x1'0001'1000;
+    const bool descending = GENERATE(false, true);
+    const u64 first_base = descending ? high_base : low_base;
+    const u64 second_base = descending ? low_base : high_base;
+    constexpr u64 Direct = 48;
+    constexpr u64 Indirect = 56;
+    std::array<u32, 16> code{
+        0xaa1e03e9, 0x10000160, 0xb0000001, 0x980001a2, 0x9c000180, 0xd2a00023,
+        0x94000006, 0x100000e4, 0xd63f0080, 0xd40008e1, 0xaa0903fe, 0xd65f03c0,
+        0xaa1e03e5, 0xd65f03c0, 0xaa1e03e6, 0xd65f03c0,
+    };
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    REQUIRE(snx_recompiler_set_cache(compiler.get(), path.c_str()) == 0);
+    snx_recompiler_set_inprocess_delta_loader(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    snx_recompiler_set_local_links(compiler.get(), 1);
+    snx_recompiler_set_rebasable_aot(compiler.get(), 1);
+    struct Profile {
+        unsigned lookups{};
+        unsigned hits{};
+        unsigned builds{};
+    } profile;
+    snx_recompiler_set_profile(
+        compiler.get(),
+        +[](void* context, snx_profile_stage stage, uint64_t, uint64_t, int success) {
+            auto& counts = *static_cast<Profile*>(context);
+            counts.lookups += stage == SNX_PROFILE_CACHE_LOOKUP;
+            counts.hits += stage == SNX_PROFILE_CACHE_LOOKUP && success;
+            counts.builds += stage == SNX_PROFILE_NATIVE_UNITS;
+        },
+        &profile);
+    using Module = std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)>;
+    const auto compile = [&](u64 base, bool hit) {
+        CAPTURE(base, hit);
+        profile = {};
+        const snx_code_range range{base, code.data(), sizeof(code)};
+        const std::array hints{base, base + Direct, base + Indirect};
+        Module module{snx_recompile_ranges(compiler.get(), &range, 1, hints.data(), hints.size()),
+                      &snx_recompiled_free};
+        INFO(snx_recompiler_error(compiler.get()));
+        REQUIRE(module);
+        CHECK(profile.lookups == 1);
+        CHECK(profile.hits == (hit ? 1U : 0U));
+        CHECK(profile.builds == (hit ? 0U : 1U));
+        const auto entry = reinterpret_cast<uintptr_t>(snx_recompiled_function(module.get(), base));
+        REQUIRE(entry != 0);
+        const auto maps = ProcessMappings();
+        const auto mapping = std::ranges::find_if(maps, [entry](const auto& region) {
+            return region.start <= entry && entry < region.end;
+        });
+        REQUIRE(mapping != maps.end());
+        CHECK((mapping->permissions == "r-xs" || mapping->permissions == "r-xp"));
+        return module;
+    };
+    const auto first = compile(first_base, false);
+    const auto second = compile(second_base, true);
+    CHECK_FALSE(snx_recompiled_function(second.get(), first_base));
+    enum class Retired { None, IndirectOnly, Both };
+    const auto run = [&](const Module& module, u64 base, Retired retired) {
+        CAPTURE(base, retired);
+        alignas(16) std::array<u8, 8192> memory{};
+        const std::array<u64, 2> literal{0x1234567880000001ULL, 0x10000};
+        std::memcpy(memory.data() + ((base + sizeof(code)) & (memory.size() - 1)), literal.data(),
+                    sizeof(literal));
+        RtAPI runtime = GuardTestRuntime();
+        runtime.svc = +[](CPU* cpu, u32 number) {
+            cpu->x[7] = cpu->pc;
+            cpu->x[8] = number;
+        };
+        runtime.miss = +[](CPU* cpu, u64 pc) {
+            cpu->x[10] = pc;
+            cpu->pc = cpu->x[30];
+        };
+        CPU cpu{};
+        cpu.rt = &runtime;
+        cpu.mem = memory.data();
+        cpu.fastmem_mask = memory.size() - 1;
+        cpu.fastmem_limit = memory.size();
+        cpu.x[30] = base + 0x2000;
+        REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
+        snx_recompiled_call(module.get(), &cpu, base);
+        CHECK(cpu.x[0] == base + Direct);
+        CHECK(cpu.x[1] == (base & ~u64{0xfff}) + 0x1000);
+        CHECK(cpu.x[2] == 0xffffffff80000001ULL);
+        CHECK(cpu.v[0].d[0] == literal[0]);
+        CHECK(cpu.v[0].d[1] == literal[1]);
+        CHECK(cpu.x[3] == 0x10000);
+        if (retired == Retired::Both) {
+            CHECK(cpu.pc == base + Direct);
+            CHECK(cpu.x[4] == 0);
+            CHECK(cpu.x[5] == 0);
+            CHECK(cpu.x[7] == 0);
+            return;
+        }
+        CHECK(cpu.x[4] == base + Indirect);
+        CHECK(cpu.x[5] == base + 28);
+        CHECK(cpu.x[6] == (retired == Retired::IndirectOnly ? 0 : base + 36));
+        CHECK(cpu.x[7] == base + 40);
+        CHECK(cpu.x[8] == 0x47);
+        CHECK(cpu.x[10] == (retired == Retired::IndirectOnly ? base + Indirect : 0));
+        CHECK(cpu.x[30] == base + 0x2000);
+        CHECK(cpu.pc == cpu.x[30]);
+    };
+    run(second, second_base, Retired::None);
+    run(first, first_base, Retired::None);
+    REQUIRE(snx_recompiled_invalidate(second.get(), second_base + Indirect, sizeof(u32), nullptr,
+                                     nullptr) == 1);
+    CHECK_FALSE(snx_recompiled_function(second.get(), second_base + Indirect));
+    run(second, second_base, Retired::IndirectOnly);
+    REQUIRE(snx_recompiled_invalidate(second.get(), second_base + Direct, sizeof(u32), nullptr,
+                                     nullptr) == 1);
+    run(second, second_base, Retired::Both);
+    run(first, first_base, Retired::None);
+    snx_recompiler_set_guarded_fastmem(compiler.get(), 1);
+    compile(second_base, false);
+    snx_recompiler_set_guarded_fastmem(compiler.get(), 0);
+    code[5] = 0xd2800543;
+    compile(second_base, false);
+}
+
+TEST_CASE("ScarletNX rebases dense AOT jump tables", "[scarletnx][aot][inprocess]") {
+    auto path = (std::filesystem::temp_directory_path() / "scarletnx-switch-XXXXXX").string();
+    REQUIRE(mkdtemp(path.data()));
+    SCOPE_EXIT {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    };
+    constexpr u32 Cases = 32;
+    constexpr u32 Table = 0x200;
+    constexpr u32 Default = 7 + Cases * 2;
+    alignas(16) std::array<u32, 1024> image{
+        0x7100001f | ((Cases - 1) << 10), 0x54000008 | ((Default - 1) << 5), 0x90000001,
+        0x91000021 | (Table << 10), 0xb8a05822, 0x8b020022, 0xd61f0040,
+    };
+    for (u32 i = 0; i < Cases; ++i) {
+        const u32 instruction = 7 + 2 * i;
+        image[instruction] = 0x52800000 | ((i + 1) << 5);
+        image[instruction + 1] = 0xd65f03c0;
+        image[Table / sizeof(u32) + i] = 4 * instruction - Table;
+    }
+    image[Default] = 0x52800000;
+    image[Default + 1] = 0xd65f03c0;
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    REQUIRE(snx_recompiler_set_cache(compiler.get(), path.c_str()) == 0);
+    snx_recompiler_set_inprocess_delta_loader(compiler.get(), 1);
+    snx_recompiler_set_rebasable_aot(compiler.get(), 1);
+    for (const u64 base : {0x10000ULL, 0x1'8000'1000ULL}) {
+        const snx_code_range range{base, image.data(), sizeof(image)};
+        std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+            snx_recompile_ranges(compiler.get(), &range, 1, &base, 1), &snx_recompiled_free};
+        INFO(snx_recompiler_error(compiler.get()));
+        REQUIRE(module);
+        REQUIRE((snx_recompiled_aot_hit(module.get()) != 0) == (base != 0x10000));
+        RtAPI runtime = GuardTestRuntime();
+        CPU cpu{};
+        cpu.rt = &runtime;
+        cpu.mem = reinterpret_cast<u8*>(image.data());
+        cpu.fastmem_limit = sizeof(image);
+        cpu.fastmem_mask = sizeof(image) - 1;
+        REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
+        for (u32 i = 0; i <= Cases; ++i) {
+            CAPTURE(base, i);
+            cpu.x[0] = i;
+            cpu.x[30] = base + sizeof(image);
+            snx_recompiled_call(module.get(), &cpu, base);
+            REQUIRE(cpu.pc == cpu.x[30]);
+            CHECK(cpu.x[0] == (i == Cases ? 0 : i + 1));
+        }
+    }
+}
+
+TEST_CASE("ScarletNX rebuilds rejected AOT entries and keeps demand deltas off disk",
+          "[scarletnx][aot][inprocess]") {
+    namespace fs = std::filesystem;
+    auto path = (fs::temp_directory_path() / "scarletnx-aot-XXXXXX").string();
+    REQUIRE(mkdtemp(path.data()));
+    SCOPE_EXIT {
+        std::error_code error;
+        fs::remove_all(path, error);
+    };
+    const auto cache = fs::path{path} / "cache";
+    REQUIRE(fs::create_directory(cache));
+    enum class Result { Stored, Hit, Uncached, Delta };
+    const auto run = [&](Result expected, bool guarded = false) {
+        CAPTURE(expected, guarded);
+        struct Profile {
+            unsigned lookups{};
+            unsigned hits{};
+            unsigned builds{};
+            unsigned writes{};
+        } profile;
+        std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+            snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+        REQUIRE(compiler);
+        snx_recompiler_set_jobs(compiler.get(), 1);
+        REQUIRE(snx_recompiler_set_cache(compiler.get(), cache.c_str()) == 0);
+        snx_recompiler_set_inprocess_delta_loader(compiler.get(), 1);
+        snx_recompiler_set_rebasable_aot(compiler.get(), 1);
+        snx_recompiler_set_guarded_fastmem(compiler.get(), guarded);
+        snx_recompiler_set_profile(
+            compiler.get(),
+            +[](void* context, snx_profile_stage stage, uint64_t, uint64_t, int success) {
+                auto& counts = *static_cast<Profile*>(context);
+                counts.lookups += stage == SNX_PROFILE_CACHE_LOOKUP;
+                counts.hits += stage == SNX_PROFILE_CACHE_LOOKUP && success;
+                counts.builds += stage == SNX_PROFILE_NATIVE_UNITS;
+                counts.writes += stage == SNX_PROFILE_CACHE_WRITE && success;
+            },
+            &profile);
+        constexpr u64 Entry = 0x10000;
+        constexpr std::array<u32, 2> code{0x10000000, 0xd65f03c0};
+        const snx_code_range range{Entry, code.data(), sizeof(code)};
+        const bool delta = expected == Result::Delta;
+        std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+            delta ? snx_recompile_from(compiler.get(), &range, 1, &Entry, 1, code.size(), nullptr,
+                                       nullptr)
+                  : snx_recompile_ranges(compiler.get(), &range, 1, &Entry, 1),
+            &snx_recompiled_free};
+        INFO(snx_recompiler_error(compiler.get()));
+        REQUIRE(module);
+        CHECK((snx_recompiled_aot_hit(module.get()) != 0) == (expected == Result::Hit));
+        CHECK(profile.lookups == (delta ? 0U : 1U));
+        CHECK(profile.hits == (expected == Result::Hit ? 1U : 0U));
+        CHECK(profile.builds == (expected == Result::Hit ? 0U : 1U));
+        CHECK(profile.writes == (expected == Result::Stored ? 1U : 0U));
+        RtAPI runtime = GuardTestRuntime();
+        CPU cpu{};
+        cpu.rt = &runtime;
+        cpu.x[30] = Entry + 0x1000;
+        REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
+        snx_recompiled_call(module.get(), &cpu, Entry);
+        CHECK(cpu.x[0] == Entry);
+        CHECK(cpu.pc == cpu.x[30]);
+    };
+
+    run(Result::Delta);
+    REQUIRE(fs::is_empty(cache));
+    run(Result::Stored);
+    REQUIRE(std::distance(fs::directory_iterator{cache}, fs::directory_iterator{}) == 1);
+    const auto file = fs::directory_iterator{cache}->path();
+    REQUIRE(file.extension() == ".aot");
+    run(Result::Hit);
+    const auto other = fs::path{path} / "original";
+    const auto check_repair = [&] {
+        run(Result::Stored);
+        run(Result::Hit);
+    };
+    SECTION("Truncation") {
+        fs::resize_file(file, 1);
+        check_repair();
+    }
+    SECTION("A failed fixed RX mapping removed the original reservation") {
+        ImageFault fault{ImageFaultKind::RemovedReservation};
+        active_image_fault = &fault;
+        SCOPE_EXIT {
+            active_image_fault = nullptr;
+        };
+        run(Result::Hit);
+        if (fault.injected_at) {
+            CHECK(fault.sealed);
+        } else {
+            SKIP("Executable memfd backing is unavailable on this host");
+        }
+    }
+    SECTION("Payload corruption") {
+        std::fstream stream{file, std::ios::binary | std::ios::in | std::ios::out};
+        stream.seekg(-1, std::ios::end);
+        char byte{};
+        REQUIRE(stream.get(byte));
+        stream.seekp(-1, std::ios::end);
+        stream.put(byte ^ 1);
+        stream.close();
+        REQUIRE(stream);
+        check_repair();
+    }
+    SECTION("A valid entry for different fastmem settings") {
+        run(Result::Stored, true);
+        run(Result::Hit, true);
+        run(Result::Hit);
+        for (const auto& entry : fs::directory_iterator{cache}) {
+            if (entry.path() != file) {
+                fs::rename(entry.path(), file);
+                break;
+            }
+        }
+        check_repair();
+    }
+    SECTION("Non-private file") {
+        fs::permissions(file, fs::perms::group_read, fs::perm_options::add);
+        run(Result::Uncached);
+        CHECK((fs::status(file).permissions() & fs::perms::group_read) != fs::perms::none);
+    }
+    SECTION("Hard-linked file") {
+        fs::create_hard_link(file, other);
+        run(Result::Uncached);
+        CHECK(fs::equivalent(file, other));
+    }
+    SECTION("Symbolic link to a file") {
+        fs::rename(file, other);
+        fs::create_symlink(other, file);
+        run(Result::Uncached);
+        CHECK(fs::is_symlink(file));
+    }
+    SECTION("Symbolic link to the cache directory") {
+        fs::rename(cache, other);
+        fs::create_directory_symlink(other, cache);
+        run(Result::Uncached);
+        CHECK(fs::is_symlink(cache));
+    }
 }
 
 TEST_CASE("ScarletNX fresh deltas match cached dlopen dispatch and outlive retirement",

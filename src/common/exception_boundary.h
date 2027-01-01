@@ -13,10 +13,12 @@
 #include <fmt/format.h>
 
 #include "common/log_ring.h"
+#include "common/thread_worker.h"
 
 namespace Common {
 
 std::optional<std::string> TryGetHostTimeZone();
+void TryStartWorkers(std::optional<ThreadWorker>& workers, size_t count, std::string_view name);
 [[nodiscard]] bool TryAppendBackgroundText(std::string& pending, std::string_view text) noexcept;
 [[noreturn]] void ThrowUnicodeConversionError(const char* message);
 void ReportUncaughtException(const std::exception_ptr& exception);

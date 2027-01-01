@@ -1,0 +1,48 @@
+---
+title: "ADR 0060: Reusing ScarletNX AOT windows"
+sidebar_label: "0060 ScarletNX AOT cache"
+---
+
+# ADR 0060: Reusing ScarletNX AOT windows
+
+- Status: Proposed
+- Date: 2027-01-01
+
+## Context
+
+The guest loader randomizes the code base at page granularity. An absolute
+window boundary changes the input bytes after a slide. Even a matching input
+can have branches, literal loads and link registers that refer to the previous
+base. Keeping whole linked modules by absolute address makes most of the
+written data useful for only one boot.
+
+## Decision
+
+On Linux x86-64, align windows to the guest slide and discover functions
+again on each boot. Cache the linked image of a single AOT window under a
+digest of its inputs and translation settings. The compiler and linker
+identify guest addresses explicitly, including constants in executable
+instructions and the descriptor. Ordinary integer constants remain unchanged.
+Store offsets relative to the window in a bounded, compressed image.
+
+Treat the local account as trusted to supply native code. Require a cache
+directory owned by that account with trusted ancestors, reject symlinks and
+read only private regular files with a single link. Bind the content checksum
+to the lookup key and publish complete entries by atomic rename. The checksum
+detects corruption and misplaced entries. It cannot authenticate code against
+a writer running under the same account. Do not import caches from others.
+
+Rebase in temporary memory. Validate the layout, host relocations, descriptor
+and guest entries before publication. Keep constants read-only and invalidation
+state private to each module. Seal the executable backing against writes,
+growth and truncation before mapping it RX. Hosts without executable memfds
+can use the existing anonymous W^X loader. An explicit disk RX request keeps
+its filesystem checks.
+
+## Consequences
+
+Cache hits still pay for discovery, verification, decompression and publication.
+An invalid entry triggers compilation from the current snapshot. A failed
+write leaves a usable live module. A changed compiler, profile graph or code
+window may leave an older entry unused. The cache is disposable. The profile
+can be retained independently when clearing compiled code.
