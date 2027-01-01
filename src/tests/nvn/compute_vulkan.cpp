@@ -4408,8 +4408,10 @@ TEST_CASE("NVN draw: a sampled depth target stays readable across clears and wri
                                           .stencil = 37, .stencil_mask = 255});
         scissor(i == 1 ? 278 : 198, 4);
         Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
-        Push(list, VC::Op::Draw,
-             VC::DrawPayload{.mode = 0, .first = 0, .count = 1, .instance_count = 1});
+        for (u32 draw = 0; draw < (i == 1 ? 3u : 1u); ++draw) {
+            Push(list, VC::Op::Draw,
+                 VC::DrawPayload{.mode = 0, .first = 0, .count = 1, .instance_count = 1});
+        }
         Push(list, VC::Op::ReportCounter,
              VC::ReportCounterPayload{.address = POOL_VA + i * 16, .counter_type = SAMPLES_PASSED});
     }
@@ -4425,7 +4427,11 @@ TEST_CASE("NVN draw: a sampled depth target stays readable across clears and wri
     CHECK(context.Stats().ops_unsupported == 0);
     for (u32 i = 0; i < 5; ++i) {
         CAPTURE(i);
-        CHECK(WordAt(data, i * 16) == 1);
+        CHECK(WordAt(data, i * 16) == (i == 1 ? 3 : 1));
+    }
+    if (resolution == Settings::ResolutionSetup::Res1X &&
+        vulkan->device->ApiVersion() >= VK_API_VERSION_1_3) {
+        CHECK(context.Stats().repeated_descriptors >= 1);
     }
     std::vector<VC::SinkStat> rows;
     context.CollectStats(rows);
@@ -5158,14 +5164,20 @@ struct VertexMirrorRig {
                     u32 vertex_pool_flags = static_cast<u32>(POOL_CPU_CACHED),
                     bool early_submit = true, bool vtxcov_diag = true,
                     bool split_vertex_pool = false)
-        : context(*vulkan.device, vulkan.submit_mutex, nullptr,
-                  {.early_submit = early_submit,
-                   .pool_mirror = 1,
-                   .try_storage_vram_max_bytes = storage_vram_max_bytes,
-                   .vtx_mirror = vtx_mirror,
-                   .ubo_mirror = ubo_mirror,
-                   .vtxcov = vtxcov,
-                   .vtxcov_diag = vtxcov_diag}) {
+        : VertexMirrorRig(vulkan,
+                          {.early_submit = early_submit,
+                           .pool_mirror = 1,
+                           .try_storage_vram_max_bytes = storage_vram_max_bytes,
+                           .vtx_mirror = vtx_mirror,
+                           .ubo_mirror = ubo_mirror,
+                           .vtxcov = vtxcov,
+                           .vtxcov_diag = vtxcov_diag},
+                          vertex_pool_flags, split_vertex_pool) {}
+
+    VertexMirrorRig(HeadlessVulkan& vulkan, const Vulkan::Nvn::ContextOptions& options,
+                    u32 vertex_pool_flags = static_cast<u32>(POOL_CPU_CACHED),
+                    bool split_vertex_pool = false)
+        : context(*vulkan.device, vulkan.submit_mutex, nullptr, options) {
         report = memory.Add(POOL_VA, 64_KiB);
         std::memset(report, 0xCD, 64_KiB);
         vertex = memory.Add(VERTEX_POOL_VA, 64_KiB);
@@ -8136,6 +8148,207 @@ struct DrawContextTest {
     DrawContext& draw;
 };
 
+}
+
+TEST_CASE("NVN draw: patch changed uniforms and rebuild for unaligned or overwritten data",
+          "[nvn][draw][uniform-patch]") {
+    enum class Change { Move, Resize, Unaligned, Inline };
+    const bool strict = GENERATE(false, true);
+    const auto change = GENERATE(Change::Move, Change::Resize, Change::Unaligned, Change::Inline);
+    CAPTURE(strict, change);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = !strict});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, false);
+    constexpr u32 BASE = 0x5000;
+    constexpr u64 SIZE = 768;
+    const bool overwrite = change == Change::Inline;
+    const bool resize = change == Change::Resize;
+    const bool unaligned = change == Change::Unaligned;
+    const u32 changed = resize ? BASE : BASE + 256 + (unaligned ? 16 : 0);
+    const u32 first = overwrite || resize ? F32_ONE_64TH : F32_FIVE;
+    const u32 second = overwrite ? F32_FIVE : F32_ONE_64TH;
+    rig.SetVertex(BASE / 4, strict ? F32_FIVE : first);
+    rig.SetVertex((BASE + 256) / 4, F32_FIVE);
+    rig.SetVertex(changed / 4, strict ? F32_FIVE : second);
+    std::shared_ptr<VC::UniformSnapshot> snapshot;
+    if (strict) {
+        std::vector<u64> warm;
+        VertexMirrorRig::PushTargetSetup(warm, PROGRAM_UNIFORM, BASE, 256);
+        Push(warm, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(warm, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+        REQUIRE(rig.SubmitAndCount(warm, {PROGRAM_UNIFORM, 1, 2}) == 0);
+        snapshot = std::make_shared<VC::UniformSnapshot>();
+        snapshot->completed_seq = rig.seq;
+        snapshot->ranges.push_back({VERTEX_POOL_VA + BASE, VERTEX_POOL_VA + BASE + SIZE, 0});
+        snapshot->bytes.assign(rig.vertex + BASE, rig.vertex + BASE + SIZE);
+        std::memcpy(snapshot->bytes.data(), &first, sizeof(first));
+        std::memcpy(snapshot->bytes.data() + (changed - BASE), &second, sizeof(second));
+    }
+
+    const auto before = rig.context.Stats();
+    std::vector<u64> list;
+    VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM, BASE, 256);
+    Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+    const auto draw = [&](u32 count) {
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = count, .instance_count = 1});
+    };
+    draw(1);
+    VertexMirrorRig::BindUniform(list, changed, resize ? 512 : 256);
+    draw(2);
+    if (overwrite) {
+        VertexMirrorRig::PushInlineU32(list, VERTEX_POOL_VA + changed, F32_ONE_64TH);
+    }
+    draw(4);
+    const u32 expected = overwrite ? 5 : resize ? 7 : 6;
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_UNIFORM, 1, 2}, std::move(snapshot)) == expected);
+    const auto stats = rig.context.Stats();
+    REQUIRE(stats.ops_failed == 0);
+    REQUIRE(stats.ops_unsupported == 0);
+    REQUIRE(StatRow(rig.context, "draws_skipped") == 0);
+    if (strict) {
+        CHECK(StatRow(rig.context, "uniform snapshot: bytes uploaded") == SIZE);
+        CHECK(StatRow(rig.context, "uniform snapshot: bindings served from the submit-time copy") ==
+              (unaligned ? 1 : 2));
+    } else {
+        Vulkan::Nvn::DrawContextTest test{rig.context};
+        Vulkan::Nvn::Pool* pool{};
+        u64 offset{};
+        REQUIRE(test.impl.ResolveBuffer(VERTEX_POOL_VA + BASE, SIZE, pool, offset));
+        if (pool->backing != Vulkan::Nvn::Pool::Backing::Imported) {
+            SKIP("uniform pool was not imported on this device");
+        }
+        REQUIRE(offset % 256 == 0);
+    }
+    CHECK(stats.patched_descriptors == before.patched_descriptors + (unaligned ? 0 : 1));
+    CHECK(stats.repeated_descriptors == before.repeated_descriptors + (overwrite ? 0 : 1));
+}
+
+TEST_CASE("NVN draw: a rejected second uniform discards the partial snapshot patch",
+          "[nvn][draw][uniform-patch]") {
+    const bool reject = GENERATE(false, true);
+    CAPTURE(reject);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = false});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, false);
+    constexpr u64 PROGRAM_XY = 130;
+    const std::array<Inst, 6> program{{MovCb(0, 3, 0), MovCb(1, 4, 0), AddImm(2, 255, 0),
+                                       AddImm(3, 255, F32_ONE), AstPositionWord, Exit}};
+    rig.context.CreateProgram(MakeVertexProgram(PROGRAM_XY, program));
+    constexpr u32 BASE = 0x4000;
+    constexpr u32 SIZE = 1280;
+    constexpr u32 X = 512;
+    const u32 y = 768 + (reject ? 16 : 0);
+    for (u32 offset : {0u, 256u, X, 768u, y}) {
+        rig.SetVertex((BASE + offset) / 4, F32_FIVE);
+    }
+    const auto bind = [](std::vector<u64>& list, u32 x_offset, u32 y_offset) {
+        const std::array<VC::BufferRange, 2> ranges{
+            {{VERTEX_POOL_VA + BASE + x_offset, 256}, {VERTEX_POOL_VA + BASE + y_offset, 256}}};
+        Push(list, VC::Op::BindUniformBuffers,
+             VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 2},
+             {reinterpret_cast<const u8*>(ranges.data()), sizeof(ranges)});
+    };
+    const auto begin = [&](std::vector<u64>& list) {
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_XY, BASE, 256);
+        bind(list, 0, 256);
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    };
+    std::vector<u64> warm;
+    begin(warm);
+    REQUIRE(rig.SubmitAndCount(warm, {PROGRAM_XY, 1, 2}) == 0);
+    auto snapshot = std::make_shared<VC::UniformSnapshot>();
+    snapshot->completed_seq = rig.seq;
+    snapshot->ranges.push_back({VERTEX_POOL_VA + BASE, VERTEX_POOL_VA + BASE + SIZE, 0});
+    snapshot->bytes.assign(rig.vertex + BASE, rig.vertex + BASE + SIZE);
+    for (u32 offset : {X, y}) {
+        std::memcpy(snapshot->bytes.data() + offset, &F32_ONE_64TH, sizeof(F32_ONE_64TH));
+    }
+    std::vector<u64> list;
+    begin(list);
+    bind(list, X, y);
+    for (u32 count : {2u, 4u}) {
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = count, .instance_count = 1});
+    }
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_XY, 1, 2}, std::move(snapshot)) == 6);
+    const auto stats = rig.context.Stats();
+    REQUIRE(stats.ops_failed == 0);
+    REQUIRE(stats.ops_unsupported == 0);
+    REQUIRE(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(StatRow(rig.context, "uniform snapshot: bindings served from the submit-time copy") ==
+          (reject ? 3 : 4));
+    CHECK(stats.patched_descriptors == (reject ? 0 : 1));
+    CHECK(stats.repeated_descriptors == 1);
+}
+
+TEST_CASE("NVN draw: an ordered counter only breaks reuse when its range is read",
+          "[nvn][draw][uniform-patch]") {
+    const bool vertex_read = GENERATE(false, true);
+    CAPTURE(vertex_read);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (!vulkan->device->IsHostQueryResetSupported()) {
+        SKIP("the host cannot keep a query inside an open pass");
+    }
+    VertexMirrorRig rig{
+        *vulkan, Vulkan::Nvn::ContextOptions{.in_pass_queries = true, .early_submit = false}};
+    constexpr u64 PROGRAM_ATTRIBUTE_UNIFORM = 129;
+    const u64 program = vertex_read ? PROGRAM_ATTRIBUTE_UNIFORM : PROGRAM_UNIFORM;
+    if (vertex_read) {
+        const std::array<Inst, 6> input{{AldAttribute(0, 0x80), MovCb(1, 3, 0), AddImm(2, 255, 0),
+                                         AddImm(3, 255, F32_ONE), AstPositionWord, Exit}};
+        rig.context.CreateProgram(MakeVertexProgram(program, input));
+        rig.SetVertex(0, F32_ONE_64TH);
+    }
+    constexpr u32 BASE = 0x4000;
+    constexpr u32 REPORT = BASE + 512;
+    rig.SetVertex(BASE / 4, F32_ONE_64TH);
+    rig.SetVertex((BASE + 256) / 4, F32_FIVE);
+    rig.SetVertex(REPORT / 4, F32_FIVE);
+    std::vector<u64> list;
+    VertexMirrorRig::PushTargetSetup(list, program, BASE, 256);
+    if (vertex_read) {
+        VertexMirrorRig::BindVertices(list);
+    }
+    const auto draw = [&](u32 count) {
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = count});
+    };
+    Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+    draw(1);
+    Push(list, VC::Op::ReportCounter,
+         VC::ReportCounterPayload{.address = VERTEX_POOL_VA + REPORT,
+                                  .counter_type = SAMPLES_PASSED});
+    Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x2});
+    draw(2);
+    VertexMirrorRig::BindUniform(list, BASE + 256, 256);
+    draw(4);
+    VertexMirrorRig::BindUniform(list, vertex_read ? BASE : REPORT, 256);
+    if (vertex_read) {
+        VertexMirrorRig::BindVertexBuffer(list, REPORT);
+    }
+    draw(8);
+    draw(16);
+    REQUIRE(rig.SubmitAndCount(list, {program, 1, 2}) == 27);
+    REQUIRE(WordAt(rig.vertex, REPORT) == 1);
+    const auto stats = rig.context.Stats();
+    REQUIRE(stats.ops_failed == 0);
+    REQUIRE(stats.ops_unsupported == 0);
+    REQUIRE(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(StatRow(rig.context, "render_pass_break: draw reads a counter report of its pass") == 1);
+    Vulkan::Nvn::DrawContextTest test{rig.context};
+    Vulkan::Nvn::Pool* pool{};
+    u64 offset{};
+    REQUIRE(test.impl.ResolveBuffer(VERTEX_POOL_VA + BASE, 768, pool, offset));
+    if (pool->backing == Vulkan::Nvn::Pool::Backing::Imported && offset % 256 == 0) {
+        CHECK(stats.patched_descriptors == 1);
+        CHECK(stats.repeated_descriptors == 1);
+    }
 }
 
 TEST_CASE("NVN pool mirror: sustained uniform writes switch to host reads before storage promotion",
