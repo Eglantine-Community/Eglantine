@@ -2699,9 +2699,30 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     Pipelines the parts cannot express (no fragment program, static rasterizer discard) are compiled
     whole (`gpl_whole`).
   - **Swap:** each fast-linked pipeline is compiled whole on `optimize_workers` (background,
-    `clamp(hardware threads / 8, 1, 4)`) with its own layout, render pass and dynamic states and
+    see the limits below) with its own layout, render pass and dynamic states and
     published in `GraphicsPipeline::optimized_handle`; the replay binds `Handle()` (rebinding when it
     changes), the fast-linked one stays alive with the object.
+  - **Load helpers in the first build:** the raw global memory loads of fragment shaders ask for
+    inlining, and the driver's compile time grows with every call site (estimated from one recorded
+    session on NVIDIA: about 8 ms per inlined call, about 1 ms for a call to a shared function).
+    The parts are therefore built from a copy of the SPIR-V in which these helpers are not inlined
+    (`KeepInlineFunctionsSeparate`, `SharedModule::quick`), and the whole pipeline from the original
+    (`WholeModule`, created when it is first needed). Both give the same results. The copy is only
+    made for fragment shaders that read raw global memory and do not write it (the ones whose load
+    helpers ask for inlining), where the whole pipeline follows (`AllowLiveGplOptimization`), and
+    never for a pipeline the parts cannot express. The records on disk keep the original.
+    `gpl_modules_quick` counts these modules.
+  - **When whole compiles run** (`OptimizeMayStart`, one reading of the conditions per decision):
+    at most `clamp(hardware threads / 4, 1, 4)` at once. One of these places belongs to pipelines
+    with separate load helpers, which have their own queue and workers (`OptimizeWorkers`). While
+    loading all places may be used; during play one compile runs at a time, in a calm moment: GPU
+    load below 60 %, no draw waiting for its pipeline, no warm backlog (60 s at most), and a short
+    rest after the last one. For a pipeline with separate load helpers these conditions count for
+    5 s (`LONGEST_QUICK_HOLD`), because the calls themselves can be what keeps the GPU busy. After
+    that the first one in the queue starts, in play also beside one ordinary compile. Those behind
+    it also wait for the compiles in front of them. With fewer than 8 hardware threads there is
+    only one place, so it also waits for the compile that is running. The log gives the median, p95
+    and longest wait from request to start for both kinds.
   - **Program creation:** `CmdCreateProgram` lowers the program's stages on a background thread
     (`PrepareProgram`, `programs_prepared`): its first draw starts at translation. The translation
     itself needs the draw (textures behind the handles, targets, vertex formats), so it cannot move
@@ -2739,10 +2760,13 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     long draws waited for work the warmup had started. It handles up to 16384 programs and queues each
     of them once, with the last copy the game created; a former queue limit of 4096 entries dropped the
     programs that OoT creates first. An earlier limit of 2048 programs was reached 130 s into an OoT session, and programs
-    loaded later compiled their parts at the first draw. Speculative preparation is bounded to
-    `MAX_WARMED_PROGRAM_SETS` (512) attempted recipes per shader generation, because the OoT programs
-    created ahead of use otherwise keep thousands of pipeline parts and driver host memory alive;
-    later programs still lower on the prepare worker and compile their parts at the first draw.
+    loaded later compiled their parts at the first draw. Speculative preparation keeps
+    pipeline parts and driver host memory alive, so after `ProgramWarmup::LOW_MEMORY_RECIPES` (512)
+    attempted recipes per shader generation it goes on only while `Common::MemoryIsLow` is false. A
+    queue that stopped for memory keeps its programs and continues at a present after memory is free
+    again. A fixed limit of 512 was used up 9 s into a Mario Kart World session with about 1000
+    programs still queued; programs created 3 to 34 s before their first draw then compiled inside
+    replay and held single frames for 38 to 91 ms.
     Creating a program wakes a worker, so loading screens without presents are used too.
     Ocarina of Time skips the early compilation of the game shader library compute programs: on
     the Field, Kakariko Village, alternate-save and second-save routes 13 to 34 such programs
@@ -2809,6 +2833,11 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   pipeline from the disk cache), handle words with the ids and the NVN texture/sampler
   descriptors behind them (the HLE has no guest TIC/TSC: `tic`/`tsc` are null), push constants and
   storage ranges. An async lookup that answers "not ready" calls `NoteAsyncSkip(base key)`.
+  The log does not change how pipelines are built: the draw lookahead, the scene-start batch, the
+  program warmup and the reuse of translated stages run as without it. A pipeline keeps its IR,
+  SPIR-V and compile time from the moment it is built, on whichever thread, and the record is
+  written when a draw or dispatch first uses it. A reused stage brings its IR along
+  (`CachedStage::ir`). A pipeline that was prepared and never used is not in the log.
   `ShaderLog::NoteFrame()` runs once per present in `Context::Impl::ExecutePresent`.
 
 ## Ray tracing (`nvn_acceleration.{h,cpp}`, `host_shaders/nvn_acceleration_*.comp`, tests `gpu_conversions.cpp`)

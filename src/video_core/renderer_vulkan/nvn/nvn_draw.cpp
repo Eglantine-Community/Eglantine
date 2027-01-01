@@ -22,7 +22,6 @@
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/nvn/timestamp_mode.h"
 #include "video_core/nvn_draw_probe.h"
-#include "video_core/shader_log.h"
 #include "video_core/renderer_vulkan/nvn/nvn_barrier.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_plan.h"
@@ -3338,7 +3337,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
     const bool from_start = first_bind || reads_all;
     auto records = from_start ? std::span<const u64>{} : host->HostRecordsAhead();
     auto following = from_start ? std::span{submission->lists} : host->HostFollowingLists();
-    if ((records.empty() && following.empty()) || VideoCommon::ShaderLog::Enabled()) {
+    if (records.empty() && following.empty()) {
         return;
     }
     PipelineCache& cache = resources.Cache();

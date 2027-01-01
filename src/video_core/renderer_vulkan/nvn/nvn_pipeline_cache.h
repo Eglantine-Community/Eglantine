@@ -438,6 +438,16 @@ struct PipelineCacheOptions {
     VideoCommon::ShaderWarm::LibraryProgramSource library_programs{};
 };
 
+struct OptimizeWaits {
+    u64 requested{};
+    u64 started{};
+    u64 median_ns{};
+    u64 p95_ns{};
+    u64 longest_ns{};
+
+    [[nodiscard]] static OptimizeWaits Of(std::vector<u64> waits_ns, u64 requested);
+};
+
 struct PipelineCacheStats {
     u64 loaded{};
     u64 compiled_at_runtime{};
@@ -460,8 +470,11 @@ struct PipelineCacheStats {
     u64 gpl_translations_reused{};
     u64 stages_reused{};
     u64 gpl_modules_reused{};
+    u64 gpl_modules_quick{};
     u64 gpl_whole{};
     u64 gpl_optimized{};
+    OptimizeWaits optimize_waits{};
+    OptimizeWaits quick_optimize_waits{};
     u64 gpl_shader_sets_warmed{};
     u64 compute_programs_warmed{};
     u64 library_compiled{};

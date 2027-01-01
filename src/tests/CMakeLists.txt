@@ -266,6 +266,7 @@ add_executable(tests
     nvn/compute_vulkan.cpp
     nvn/camera_motion.cpp
     nvn/condition_lookahead.cpp
+    nvn/shader_log_session.h
     nvn/condition_prefetch.cpp
     nvn/costsplit.cpp
     nvn/draw.cpp

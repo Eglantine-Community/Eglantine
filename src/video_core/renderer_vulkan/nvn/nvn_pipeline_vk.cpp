@@ -759,6 +759,14 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             } else {
                 ++stat_gpl_whole;
                 description.ci.layout = *layout->layout;
+                for (VkPipelineShaderStageCreateInfo& info : stage_infos) {
+                    for (const auto& shared : gpl_set->modules) {
+                        if (shared && *shared->module == info.module) {
+                            info.module = WholeModule(*shared);
+                            break;
+                        }
+                    }
+                }
             }
         }
         if (!pipeline->pipeline) {

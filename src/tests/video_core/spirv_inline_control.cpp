@@ -64,3 +64,28 @@ TEST_CASE("MarkSharedFunctionsDontInline marks multi-call helpers and preserves 
     std::vector<u32> malformed{0x07230203u, 0, 0, 0, 0, 0xffff0000u};
     CHECK(VideoCommon::MarkSharedFunctionsDontInline(malformed, 32, 2) == 0);
 }
+
+TEST_CASE("KeepInlineFunctionsSeparate only changes repeated helpers that ask for inlining",
+          "[video_core][spirv]") {
+    ModuleBuilder m;
+    const size_t repeated = m.EmitFunction(10u, 1u, 4);
+    const size_t pure = m.EmitFunction(11u, 9u, 4);
+    const size_t once = m.EmitFunction(12u, 1u, 4);
+    const size_t plain = m.EmitFunction(13u, 0u, 64);
+    const size_t separate = m.EmitFunction(14u, 2u, 4);
+    m.EmitEntryCalls(4u, 20u, {10u, 10u, 11u, 11u, 12u, 13u, 13u, 14u, 14u});
+    const std::vector<u32> before = m.words;
+
+    REQUIRE(VideoCommon::KeepInlineFunctionsSeparate(m.words) == 2);
+    CHECK(m.words[repeated] == 2u);
+    CHECK(m.words[pure] == 10u);
+    CHECK(m.words[once] == 1u);
+    CHECK(m.words[plain] == 0u);
+    CHECK(m.words[separate] == 2u);
+    std::vector<u32> rest = m.words;
+    rest[repeated] = before[repeated];
+    rest[pure] = before[pure];
+    CHECK(rest == before);
+    CHECK(VideoCommon::KeepInlineFunctionsSeparate(m.words) == 0);
+    CHECK(VideoCommon::KeepInlineFunctionsSeparate({}) == 0);
+}

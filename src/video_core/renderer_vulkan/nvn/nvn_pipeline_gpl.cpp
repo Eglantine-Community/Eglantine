@@ -24,6 +24,7 @@
 #include "common/switches.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
+#include "video_core/spirv_inline_control.h"
 
 namespace Vulkan::Nvn {
 
@@ -170,6 +171,7 @@ PipelineCache::Impl::TranslationHold::~TranslationHold() {
 void PipelineCache::Impl::CreateShaderSetObjects(
     ShaderSet& set, const std::shared_ptr<const SharedPipelineLayout>& layout) {
     std::call_once(set.created, [&] {
+        const bool whole_follows = AllowLiveGplOptimization(options.title_id, device);
         for (const StageArtifact& stage : set.translated.stages) {
             if (!stage.record) {
                 continue;
@@ -194,11 +196,22 @@ void PipelineCache::Impl::CreateShaderSetObjects(
                 }
             }
             std::call_once(shared->created, [&] {
+                std::vector<u32> separate;
+                const auto& uses = stage.record->layout;
+                if (whole_follows && stage.record->stage == STAGE_FRAGMENT &&
+                    uses.uses_raw_global_memory && !uses.stores_raw_global_memory) {
+                    separate = words;
+                    if (VideoCommon::KeepInlineFunctionsSeparate(separate) == 0) {
+                        separate.clear();
+                    }
+                }
                 shared->module = device.GetLogical().CreateShaderModule({
                     .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                     .codeSize = size,
-                    .pCode = words.data(),
+                    .pCode = separate.empty() ? words.data() : separate.data(),
                 });
+                shared->quick = !separate.empty();
+                stat_gpl_modules_quick += shared->quick ? 1 : 0;
             });
         }
         set.layout = layout;
@@ -206,20 +219,37 @@ void PipelineCache::Impl::CreateShaderSetObjects(
     });
 }
 
-bool PipelineCache::Impl::MayOptimize(std::chrono::steady_clock::time_point requested) const {
-    constexpr std::chrono::seconds LONGEST_HOLD{60};
-    constexpr float BUSY_GPU = 0.6f;
-    if (Common::Loading::GpuLoad() < BUSY_GPU && MayWarmPrograms() && warmup_ready.load() &&
-        warmup_backlog.load() != 0 && WarmWorkerLimit() != 0 &&
-        std::chrono::steady_clock::now() - requested < LONGEST_HOLD) {
-        return false;
+VkShaderModule PipelineCache::Impl::WholeModule(SharedModule& shared) {
+    if (!shared.quick) {
+        return *shared.module;
     }
-    if (!Common::Loading::Active() && Common::Loading::GpuLoad() >= BUSY_GPU) {
-        return false;
-    }
-    return async_outstanding == 0 &&
-           (Common::Loading::Active() ||
-            (optimizing == 0 && std::chrono::steady_clock::now() >= optimize_resume));
+    std::call_once(shared.whole_created, [&] {
+        const auto& words = shared.source->spirv;
+        shared.whole = device.GetLogical().CreateShaderModule({
+            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            .codeSize = words.size() * sizeof(u32),
+            .pCode = words.data(),
+        });
+    });
+    return *shared.whole;
+}
+
+bool PipelineCache::Impl::MayOptimize(std::chrono::steady_clock::time_point requested,
+                                      bool quick) const {
+    const auto now = std::chrono::steady_clock::now();
+    return OptimizeMayStart(
+        {
+            .loading = Common::Loading::Active(),
+            .gpu_load = Common::Loading::GpuLoad(),
+            .warm_backlog = warmup_backlog.load() != 0 && warmup_ready.load() &&
+                            MayWarmPrograms() && WarmWorkerLimit() != 0,
+            .draws_wait = async_outstanding.load() != 0,
+            .rested = now >= optimize_resume,
+            .running = optimizing,
+            .quick_running = quick_optimizing,
+            .limit = optimize_limit,
+        },
+        quick, now - requested);
 }
 
 void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeline,
@@ -233,15 +263,24 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
         std::scoped_lock lock{gpl_mutex};
         ++gpl_outstanding;
     }
-    optimize_workers->QueueWork([this, pipeline = std::move(pipeline), set = std::move(set),
-                                 state, targets,
-                                 requested = std::chrono::steady_clock::now()] {
+    const bool quick = set->HasQuickModules();
+    {
+        std::scoped_lock lock{async_mutex};
+        ++optimize_requests[quick ? 1 : 0];
+    }
+    auto& workers = quick ? *quick_optimize_workers : *optimize_workers;
+    workers.QueueWork([this, pipeline = std::move(pipeline), set = std::move(set), state, targets,
+                       quick, requested = std::chrono::steady_clock::now()] {
         {
             std::unique_lock lock{async_mutex};
-            while (!stopping.load() && !MayOptimize(requested)) {
+            while (!stopping.load() && !MayOptimize(requested, quick)) {
                 async_cv.wait_for(lock, std::chrono::milliseconds{20});
             }
             ++optimizing;
+            quick_optimizing += quick ? 1 : 0;
+            if (!stopping.load()) {
+                optimize_waits_ns[quick ? 1 : 0].push_back(NanosecondsSince(requested));
+            }
         }
         const auto began = std::chrono::steady_clock::now();
         if (!stopping.load()) {
@@ -261,7 +300,7 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
                         .pNext = nullptr,
                         .flags = 0,
                         .stage = VkStageOf(stage),
-                        .module = *set->modules[stage]->module,
+                        .module = WholeModule(*set->modules[stage]),
                         .pName = "main",
                         .pSpecializationInfo = nullptr,
                     });
@@ -313,6 +352,7 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
                 std::chrono::milliseconds{100};
             std::scoped_lock lock{async_mutex};
             --optimizing;
+            quick_optimizing -= quick ? 1 : 0;
             const auto now = std::chrono::steady_clock::now();
             optimize_resume = now + (std::min)(now - began, LONGEST_REST);
         }

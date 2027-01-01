@@ -50,6 +50,7 @@
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_library.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+#include "tests/nvn/shader_log_session.h"
 #include "tests/nvn/vulkan_fixture.h"
 
 namespace {
@@ -1457,9 +1458,14 @@ TEST_CASE("NVN rescale: an overlapping texture reads what a scaled target wrote 
 
 TEST_CASE("MKW graphics lookahead preserves live attachments across passes and lists",
           "[nvn][pipeline-lookahead]") {
+    const bool logged = GENERATE(false, true);
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
+    }
+    std::optional<NvnTest::ShaderLogSession> log;
+    if (logged) {
+        log.emplace();
     }
     FakeMemory memory;
     u8* data = memory.Add(POOL_VA, 64_KiB);
