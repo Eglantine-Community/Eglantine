@@ -158,3 +158,60 @@ TEST_CASE("Dual vertex halves that bind more storage buffers than the stage are 
     source.storage_buffers_descriptors.push_back({.cbuf_index = 0, .cbuf_offset = 0x130, .count = 1});
     CHECK_THROWS_AS(Optimization::JoinStorageInfo(base, source, 2), NotImplementedException);
 }
+
+TEST_CASE("Global address tracking walks deep IAdd32 chains without recursion",
+          "[shader_recompiler][global_memory]") {
+    using namespace Shader;
+    constexpr u32 Depth = 300'000;
+    ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const IR::U32 base{ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x110))};
+    IR::U32 low{base};
+    for (u32 i = 0; i < Depth; ++i) {
+        low = ir.IAdd(low, ir.Imm32(0));
+    }
+    const auto high = ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x118));
+    static_cast<void>(ir.LoadGlobal64(ir.PackUint2x32(ir.CompositeConstruct(low, high))));
+
+    IR::Program program;
+    program.stage = Stage::Compute;
+    program.post_order_blocks.push_back(&block);
+    HostTranslateInfo host{};
+    host.min_ssbo_alignment = 16;
+    StubEnvironment env;
+    Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+
+    REQUIRE(program.info.storage_buffers_descriptors.size() == 1);
+    CHECK(program.info.storage_buffers_descriptors.front().cbuf_offset == 0x110);
+    CHECK(std::ranges::any_of(block.Instructions(), [](const IR::Inst& inst) {
+        return inst.GetOpcode() == IR::Opcode::LoadStorage64;
+    }));
+}
+
+TEST_CASE("Global address tracking keeps duplicate IAdd32 addends deterministic",
+          "[shader_recompiler][global_memory]") {
+    using namespace Shader;
+    ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const IR::U32 base{ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x110))};
+    const IR::U32 low{ir.IAdd(base, base)};
+    const auto high = ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x118));
+    const auto source = ir.PackUint2x32(ir.CompositeConstruct(low, high));
+    static_cast<void>(ir.LoadGlobal64(source));
+
+    IR::Program program;
+    program.stage = Stage::Compute;
+    program.post_order_blocks.push_back(&block);
+    HostTranslateInfo host{};
+    host.min_ssbo_alignment = 16;
+    StubEnvironment env;
+    Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+
+    REQUIRE(program.info.storage_buffers_descriptors.size() == 1);
+    CHECK(program.info.storage_buffers_descriptors.front().cbuf_offset == 0x110);
+    CHECK(std::ranges::any_of(block.Instructions(), [](const IR::Inst& inst) {
+        return inst.GetOpcode() == IR::Opcode::LoadStorage64;
+    }));
+}
