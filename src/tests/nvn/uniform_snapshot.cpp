@@ -174,20 +174,23 @@ namespace {
 class TrackingMemory final : public GuestMemory {
 public:
     static constexpr u64 BASE = 0x8000'0000;
+    static constexpr u64 DISTANT_PAGE = BASE + 4096 * 0x1000;
     TrackingMemory() : bytes(0x100000) {}
 
     bool Read(u64 va, void* dst, size_t size) override {
-        if (va < BASE || va + size > BASE + bytes.size()) {
+        const auto* source = Resolve(va, size);
+        if (!source) {
             return false;
         }
-        std::memcpy(dst, bytes.data() + (va - BASE), size);
+        std::memcpy(dst, source, size);
         return true;
     }
     bool Write(u64 va, const void* src, size_t size) override {
-        if (va < BASE || va + size > BASE + bytes.size()) {
+        auto* destination = Resolve(va, size);
+        if (!destination) {
             return false;
         }
-        std::memcpy(bytes.data() + (va - BASE), src, size);
+        std::memcpy(destination, src, size);
         for (u64 page = va >> 12; page <= (va + size - 1) >> 12; ++page) {
             if (armed.contains(page) && dirty.insert(page).second) {
                 write_epoch->fetch_add(1, std::memory_order_release);
@@ -196,10 +199,10 @@ public:
         return true;
     }
     u8* Pointer(u64 va) override {
-        return va >= BASE && va < BASE + bytes.size() ? bytes.data() + (va - BASE) : nullptr;
+        return Resolve(va, 1);
     }
-    u64 Track(u64, u64) override {
-        return 1;
+    u64 Track(u64 va, u64) override {
+        return va == untracked_pool ? 0 : 1;
     }
     void Arm(u64, u64 va, u64 size) override {
         ++arm_calls;
@@ -252,12 +255,24 @@ public:
 
     bool use_peek_and_epoch{};
     bool can_disarm{};
+    u64 untracked_pool{};
     size_t arm_calls{};
     size_t take_calls{};
     size_t peek_calls{};
     std::shared_ptr<std::atomic<u64>> write_epoch{std::make_shared<std::atomic<u64>>(0)};
 
 private:
+    u8* Resolve(u64 va, size_t size) {
+        if (size <= bytes.size() && va - BASE <= bytes.size() - size) {
+            return bytes.data() + (va - BASE);
+        }
+        if (size <= distant.size() && va - DISTANT_PAGE <= distant.size() - size) {
+            return distant.data() + (va - DISTANT_PAGE);
+        }
+        return nullptr;
+    }
+
+    std::array<u8, 0x1000> distant{};
     std::vector<u8> bytes;
     std::set<u64> armed;
     std::set<u64> dirty;
@@ -488,6 +503,117 @@ TEST_CASE("nvn uniform snapshot: PeekWritten avoids intra-frame re-arm and rearm
     ++cpu.presents;
     cpu.last_rearm_presents = cpu.presents;
     CHECK(capture() == nullptr);
+}
+
+TEST_CASE("nvn uniform snapshot: colliding pages expire independently across dirty epochs",
+          "[nvn][nvn-uniform]") {
+    constexpr u64 first = TrackingMemory::BASE;
+    constexpr u64 middle = first + 0x2000;
+    constexpr u64 last = TrackingMemory::DISTANT_PAGE;
+    TrackingMemory memory;
+    memory.use_peek_and_epoch = true;
+    memory.untracked_pool = middle;
+    memory.Fill(middle, 256, 0x55);
+    UniformSnapshotPools pools;
+    for (const u64 address : {first, middle, last}) {
+        pools.emplace(address, UniformSnapshotPool{address + 0x1000});
+    }
+    UniformSnapshotCpuPages cpu;
+    UniformSnapshotShared shared;
+    shared.Reset(UniformSnapshotMode::Strict);
+    UniformSnapshotScratch scratch;
+    UniformSnapshotTotals totals;
+    const auto lists = BindList({{last, 256}, {middle, 256}, {first, 256}});
+    const auto check = [&](std::initializer_list<std::pair<u64, u8>> expected) {
+        totals = {};
+        const auto snapshot =
+            CaptureUniformSnapshot(lists, pools, cpu, shared, memory, 0, scratch, totals);
+        REQUIRE(snapshot);
+        CHECK(totals.not_cpu == 3 - expected.size());
+        REQUIRE(snapshot->ranges.size() == expected.size());
+        REQUIRE(snapshot->bytes.size() == expected.size() * 256);
+        size_t index = 0;
+        for (const auto& [address, value] : expected) {
+            const auto& range = snapshot->ranges[index];
+            CHECK(range.begin == address);
+            CHECK(range.end == address + 256);
+            CHECK(range.offset == index * 256);
+            const auto begin = snapshot->bytes.data() + index * 256;
+            CHECK(std::all_of(begin, begin + 256, [value](u8 byte) { return byte == value; }));
+            ++index;
+        }
+    };
+
+    check({{middle, 0x55}});
+    memory.Fill(first, 256, 0x11);
+    check({{first, 0x11}, {middle, 0x55}});
+    ++cpu.presents;
+    check({{first, 0x11}, {middle, 0x55}});
+    memory.Fill(last, 256, 0x22);
+    check({{first, 0x11}, {middle, 0x55}, {last, 0x22}});
+    ++cpu.presents;
+    check({{middle, 0x55}, {last, 0x22}});
+    memory.Fill(first, 256, 0x33);
+    check({{first, 0x33}, {middle, 0x55}, {last, 0x22}});
+    ++cpu.presents;
+    check({{first, 0x33}, {middle, 0x55}});
+    ++cpu.presents;
+    check({{middle, 0x55}});
+}
+
+TEST_CASE("nvn uniform snapshot: coalesced rearm skips a hot page until its next probe",
+          "[nvn][nvn-uniform][snapshot-rearm]") {
+    constexpr u64 base = TrackingMemory::BASE;
+    constexpr u64 hot = base + 0x2000;
+    TrackingMemory memory;
+    memory.use_peek_and_epoch = true;
+    memory.can_disarm = true;
+    UniformSnapshotPools pools{{base, UniformSnapshotPool{base + 0x5000}}};
+    UniformSnapshotCpuPages cpu;
+    UniformSnapshotShared shared;
+    shared.Reset(UniformSnapshotMode::Strict);
+    UniformSnapshotScratch scratch;
+    UniformSnapshotTotals totals;
+    const auto lists = BindList({{base, 0x5000}, {hot, 256}});
+    const auto capture = [&] {
+        return CaptureUniformSnapshot(lists, pools, cpu, shared, memory, 0, scratch, totals);
+    };
+    const auto present = [&] {
+        RearmUniformSnapshotPools(pools, cpu, memory, scratch.runs, cpu.presents + 1);
+        ++cpu.presents;
+        cpu.last_rearm_presents = cpu.presents;
+    };
+
+    CHECK_FALSE(capture());
+    for (u32 i = 1; i < UNIFORM_SNAPSHOT_REWRITES_TO_UNWATCH; ++i) {
+        memory.Fill(hot, 256, 0x11);
+        present();
+    }
+    memory.Fill(base, 0x5000, 0x22);
+    const auto arms = memory.arm_calls;
+    present();
+    CHECK(memory.arm_calls == arms + 2);
+    const auto epoch = memory.write_epoch->load();
+    memory.Fill(hot, 256, 0x33);
+    CHECK(memory.write_epoch->load() == epoch);
+    present();
+    const auto snapshot = capture();
+    REQUIRE(snapshot);
+    REQUIRE(snapshot->ranges.size() == 1);
+    CHECK(snapshot->ranges.front().begin == hot);
+    REQUIRE(snapshot->bytes.size() == 256);
+    CHECK(std::ranges::all_of(snapshot->bytes, [](u8 byte) { return byte == 0x33; }));
+
+    for (u64 i = 0; i < UNIFORM_SNAPSHOT_PROBE_SLOTS + 2; ++i) {
+        present();
+    }
+    CHECK_FALSE(capture());
+    memory.Fill(base, 0x5000, 0x44);
+    CHECK(memory.write_epoch->load() == epoch + 5);
+    const auto reprobed = capture();
+    REQUIRE(reprobed);
+    REQUIRE(reprobed->bytes.size() == 0x5000);
+    CHECK(std::ranges::all_of(reprobed->bytes, [](u8 byte) { return byte == 0x44; }));
 }
 
 TEST_CASE("NVN snapshot rearm follows tracked pool removal and address reuse",

@@ -388,6 +388,11 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     list->refs.erase(std::unique(list->refs.begin(), list->refs.end()), list->refs.end());
     list->index = std::move(cb->index);
     cb->index = {};
+    if (list->index.end + 1 != list->words.size()) {
+        std::erase_if(list->actions, [&](const Action& action) {
+            return action.word >= list->index.end;
+        });
+    }
     if (list->index.has_calls) {
         for (size_t offset : list->index.expand) {
             const auto* header = reinterpret_cast<const RecordHeader*>(&list->words[offset]);

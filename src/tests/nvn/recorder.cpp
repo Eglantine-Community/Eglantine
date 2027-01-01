@@ -1489,17 +1489,23 @@ TEST_CASE("NVN recorded word pool matches capacity and bounds idle storage",
 }
 
 TEST_CASE("NVN expanded command storage stays with the submitted work",
-          "[nvn][recorder][nvn-word-recycle]") {
+          "[nvn][recorder][nvn-word-recycle][nvn-publication]") {
     auto pool = std::make_shared<RecordedWordPool>();
     constexpr size_t words = (128 * 1024) / sizeof(u64);
     Submission submission{};
-    submission.word_pool = pool;
-    submission.lists.emplace_back(words, 42);
+    submission.lists.emplace_back(std::vector<u64>(words, 42), pool);
     const u64* const address = submission.lists.front().data();
     {
         Submission in_flight = std::move(submission);
+        Submission copy = in_flight;
+        in_flight.lists.clear();
+        REQUIRE(copy.lists.front().data() == address);
         REQUIRE(pool->TryTake(words, words).capacity() == 0);
-        CHECK(in_flight.lists.front().back() == 42);
+        const auto held = copy.lists.front();
+        copy.lists.clear();
+        REQUIRE(pool->TryTake(words, words).capacity() == 0);
+        CHECK(held.data() == address);
+        CHECK(held.back() == 42);
     }
     auto recycled = pool->TryTake(words, words);
     REQUIRE(recycled.empty());
@@ -1507,11 +1513,270 @@ TEST_CASE("NVN expanded command storage stays with the submitted work",
     CHECK(recycled.data() == address);
 
     Submission late{};
-    late.word_pool = pool;
-    late.lists.push_back(std::move(recycled));
+    const std::weak_ptr<RecordedWordPool> observer = pool;
+    late.lists.emplace_back(std::move(recycled), pool);
     pool.reset();
-    CHECK(late.word_pool.expired());
+    CHECK(observer.expired());
     CHECK(late.lists.front().front() == 7);
+}
+
+TEST_CASE("NVN flat submissions share words across replacement and retirement",
+          "[nvn][recorder][nvn-publication]") {
+    const u64 offset = GENERATE(0ULL, 0x10ULL);
+    std::vector<u64> expected;
+    const auto held = [&] {
+        Fixture f;
+        auto& r = f.recorder;
+        r.SetCommandListBatching(true);
+        REQUIRE(r.EventInitialize(Obj(11), Fixture::POOL, 0x20000));
+        REQUIRE(r.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0x4000));
+        const u64 serial = f.sink.textures.at(0).serial;
+        f.memory.Put(SCRATCH, Obj(10));
+        const u64 root = f.Record(0, [&] {
+            r.SetRenderTargets(Fixture::CMD, 1, SCRATCH, 0, 0, 0);
+            r.SignalEvent(Fixture::CMD, Obj(11), 1, 0, 0, 3);
+        });
+        REQUIRE(r.QueueSubmitCommands(Fixture::QUEUE, std::array{root}) == 1);
+        const auto list = f.sink.submissions.at(0).lists.at(0);
+        expected.assign(list.begin(), list.end());
+        REQUIRE(r.QueueSubmitCommands(Fixture::QUEUE, std::array{root, root}) == 2);
+        r.TextureFinalize(Obj(10));
+        REQUIRE(f.sink.submissions.at(1).lists.size() == 2);
+        for (const auto& submission : f.sink.submissions) {
+            CHECK(submission.retained_serials.size() == 2);
+            CHECK(std::ranges::count(submission.retained_serials, serial) == 1);
+            for (const auto& words : submission.lists) {
+                CHECK(words.data() == list.data());
+            }
+        }
+        REQUIRE(f.Record(offset, [&] { r.DrawArrays(Fixture::CMD, 4, 0, 7, 1, 0); }) ==
+                root + offset);
+        f.sink.Complete(1);
+        r.FlushDestroys();
+        CHECK(f.sink.destroyed.empty());
+        CHECK(r.EventGetValue(Obj(11)).value() == 3);
+        f.sink.Complete(2);
+        r.FlushDestroys();
+        CHECK(f.sink.destroyed == std::vector<u64>{serial});
+        CHECK(r.EventGetValue(Obj(11)).value() == 9);
+        return list;
+    }();
+    CHECK(held == expected);
+    CHECK(Ops(held) == std::vector<Op>{Op::SetRenderTargets, Op::SignalEvent});
+}
+
+TEST_CASE("NVN nested replacement preserves action order and earlier submissions",
+          "[nvn][recorder][nvn-publication]") {
+    const u32 helpers = GENERATE(0U, 2U);
+    Fixture f;
+    auto& r = f.recorder;
+    r.SetCommandListBatching(true);
+    r.SetExpandHelpers(helpers);
+    REQUIRE(r.SyncInitialize(Obj(12)));
+    REQUIRE(r.EventInitialize(Obj(10), Fixture::POOL, 0x20000));
+    const auto record = [&](u32 value) {
+        return f.Record(0, [&] {
+            r.SignalEvent(Fixture::CMD, Obj(10), 0, 0, 0, value);
+            r.FenceSync(Fixture::CMD, Obj(12), 0, 0);
+            r.DrawArrays(Fixture::CMD, 4, 0, value, 1, 0);
+        });
+    };
+    const u64 leaf = record(5);
+    std::array<u64, 128> calls;
+    calls.fill(leaf);
+    const u64 root = f.Record(
+        0x1000,
+        [&] {
+            r.SignalEvent(Fixture::CMD, Obj(10), 1, 0, 0, 100);
+            r.CallCommands(Fixture::CMD, calls);
+            r.SignalEvent(Fixture::CMD, Obj(10), 1, 0, 0, 2);
+        },
+        0x10000);
+    REQUIRE(r.QueueSubmitCommands(Fixture::QUEUE, std::array{root}) == 1);
+    CHECK(r.GetSyncState(Obj(12))->fence_seq == 1);
+    REQUIRE(record(15) == leaf);
+    REQUIRE(r.QueueSubmitCommands(Fixture::QUEUE, std::array{root}) == 2);
+    CHECK(r.GetSyncState(Obj(12))->fence_seq == 2);
+    CHECK(r.ParallelExpansions() == (helpers ? 2 : 0));
+    for (size_t i = 0; i < 2; ++i) {
+        const auto& list = f.sink.submissions.at(i).lists.at(0);
+        const u32 value = i == 0 ? 5 : 15;
+        CHECK(RequiredPayload<DrawPayload>(list, Op::Draw)->count == value);
+        f.sink.Complete(i + 1);
+        CHECK(r.EventGetValue(Obj(10)).value() == value + 2);
+        CHECK(r.GetSyncState(Obj(12))->signaled == (i == 1));
+        CHECK(r.Stats().completion_actions == (calls.size() + 2) * (i + 1));
+    }
+}
+
+TEST_CASE("NVN publication stops at the first end of a restored recording",
+          "[nvn][recorder][nvn-publication]") {
+    Fixture f;
+    auto& r = f.recorder;
+    r.SetCommandListBatching(true);
+    REQUIRE(r.SyncInitialize(Obj(12)));
+    REQUIRE(r.EventInitialize(Obj(10), Fixture::POOL, 0x20000));
+    r.AddCommandMemory(Fixture::CMD, Fixture::POOL, 0, 0x1000);
+    r.BeginRecording(Fixture::CMD);
+    r.DrawArrays(Fixture::CMD, 4, 0, 3, 1, 0);
+    auto saved = r.CaptureSaveState();
+    REQUIRE_FALSE(saved.capture_failed);
+    REQUIRE(saved.command_buffers.size() == 1);
+    auto& cb = saved.command_buffers.front();
+    cb.index_end = cb.words.size();
+    cb.last_record = cb.index_end;
+    cb.words.push_back(u64{8} << 32);
+    cb.cur += sizeof(u64);
+    cb.used += sizeof(u64);
+    std::string error;
+    SECTION("the stored boundary skips an earlier end") {
+        ++cb.index_end;
+        CHECK(r.CheckSaveState(saved).find("before index_end") != std::string::npos);
+        CHECK(CheckFreshRecorderSaveState(saved).find("before index_end") != std::string::npos);
+    }
+    SECTION("recording continues after the saved boundary") {
+        REQUIRE(r.CheckSaveState(saved).empty());
+        r.ApplySaveState(saved, error);
+        REQUIRE(error.empty());
+        r.DrawArrays(Fixture::CMD, 4, 0, 9, 1, 0);
+        r.SignalEvent(Fixture::CMD, Obj(10), 0, 0, 0, 10);
+        r.FenceSync(Fixture::CMD, Obj(12), 0, 0);
+        const u64 root = r.EndRecording(Fixture::CMD);
+        REQUIRE(r.QueueSubmitCommands(Fixture::QUEUE, std::array{root}) == 1);
+        const auto& list = f.sink.submissions.at(0).lists.at(0);
+        CHECK(list == cb.words);
+        CHECK_FALSE(r.GetSyncState(Obj(12))->fenced);
+        f.sink.Complete(1);
+        CHECK(r.EventGetValue(Obj(10)).value() == 0);
+        CHECK(r.Stats().completion_actions == 0);
+    }
+}
+
+TEST_CASE("NVN call depth skips only the over-limit child",
+          "[nvn][recorder][nvn-publication]") {
+    Fixture f;
+    auto& r = f.recorder;
+    r.SetCommandListBatching(true);
+    u64 root = f.Record(0, [&] { r.DrawArrays(Fixture::CMD, 4, 0, 3, 1, 0); });
+    for (u32 i = 1; i <= MAX_CALL_DEPTH + 1; ++i) {
+        root = f.Record(i * 0x1000, [&] {
+            r.CallCommands(Fixture::CMD, std::array{root});
+            if (i == 1) {
+                r.DrawArrays(Fixture::CMD, 4, 0, 7, 1, 0);
+            }
+        });
+    }
+    REQUIRE(r.QueueSubmitCommands(Fixture::QUEUE, std::array{root}) == 1);
+    CHECK(r.Stats().call_depth_exceeded == 1);
+    CHECK(r.Stats().unknown_call_handle == 0);
+    const auto& list = f.sink.submissions.at(0).lists.at(0);
+    CHECK(Ops(list) == std::vector<Op>{Op::Draw});
+    CHECK(RequiredPayload<DrawPayload>(list, Op::Draw)->count == 7);
+}
+
+TEST_CASE("NVN parallel expansion skips missing children even when no words remain",
+          "[nvn][recorder][nvn-publication]") {
+    const bool draw = GENERATE(false, true);
+    Fixture f;
+    auto& r = f.recorder;
+    r.SetCommandListBatching(true);
+    r.SetExpandHelpers(2);
+    std::array<u64, 128> missing;
+    missing.fill(STORAGE + 0x80000);
+    const u64 root = f.Record(0, [&] {
+        r.CallCommands(Fixture::CMD, missing);
+        if (draw) {
+            r.DrawArrays(Fixture::CMD, 4, 0, 7, 1, 0);
+        }
+    }, 0x10000);
+    REQUIRE(r.QueueSubmitCommands(Fixture::QUEUE, std::array{root}) == 1);
+    CHECK(r.ParallelExpansions() == 1);
+    CHECK(r.Stats().unknown_call_handle == missing.size());
+    const auto& list = f.sink.submissions.at(0).lists.at(0);
+    if (draw) {
+        CHECK(Ops(list) == std::vector<Op>{Op::Draw});
+        CHECK(RequiredPayload<DrawPayload>(list, Op::Draw)->count == 7);
+    } else {
+        CHECK(IsEndOnlyList(list));
+    }
+}
+
+TEST_CASE("NVN large nested fanout expands actions and unknown handles once",
+          "[nvn][recorder][nvn-publication]") {
+    Fixture f;
+    auto& r = f.recorder;
+    r.SetCommandListBatching(true);
+    r.SetExpandHelpers(2);
+    REQUIRE(r.EventInitialize(Obj(10), Fixture::POOL, 0x40000));
+    const u64 first = f.Record(0, [&] { r.SignalEvent(Fixture::CMD, Obj(10), 0, 0, 0, 100); });
+    const u64 leaf = f.Record(0x1000, [&] { r.DrawArrays(Fixture::CMD, 4, 0, 3, 1, 0); });
+    std::array<u64, 257> calls;
+    calls.fill(leaf);
+    const u64 middle = f.Record(
+        0x2000,
+        [&] {
+            r.SignalEvent(Fixture::CMD, Obj(10), 1, 0, 0, 1);
+            r.CallCommands(Fixture::CMD, calls);
+        },
+        0x10000);
+    calls.fill(middle);
+    const u64 root = f.Record(
+        0x12000,
+        [&] {
+            r.CallCommands(Fixture::CMD, std::array{STORAGE + 0x80000});
+            r.CallCommands(Fixture::CMD, calls);
+        },
+        0x10000);
+    REQUIRE(r.QueueSubmitCommands(Fixture::QUEUE, std::array{first, root}) == 1);
+    REQUIRE(f.sink.submissions.at(0).lists.size() == 2);
+    const auto ops = Ops(f.sink.submissions.front().lists.back());
+    CHECK(std::ranges::count(ops, Op::Draw) == calls.size() * calls.size());
+    CHECK(r.Stats().unknown_call_handle == 1);
+    CHECK(r.ParallelExpansions() == 1);
+    f.sink.Complete(1);
+    CHECK(r.EventGetValue(Obj(10)).value() == 100 + calls.size());
+    CHECK(r.Stats().completion_actions == 1 + calls.size());
+}
+
+TEST_CASE("NVN parallel and serial deferred calls snapshot each submission",
+          "[nvn][recorder][nvn-publication]") {
+    const auto run = [](u32 helpers) {
+        Fixture f;
+        auto& r = f.recorder;
+        r.SetCommandListBatching(true);
+        r.SetExpandHelpers(helpers);
+        const u64 leaf = f.Record(0, [&] {
+            r.BindHandles(Fixture::CMD, Op::BindTextures, 0, 0, 1, SCRATCH, true);
+        });
+        std::array<u64, 128> calls;
+        calls.fill(leaf);
+        const u64 root = f.Record(0x1000, [&] { r.CallCommands(Fixture::CMD, calls); }, 0x10000);
+        for (u64 seq : {1ULL, 2ULL}) {
+            f.memory.Put(SCRATCH, seq * 10);
+            REQUIRE(r.QueueSubmitCommands(Fixture::QUEUE, std::array{root}) == seq);
+        }
+        CHECK(r.ParallelExpansions() == (helpers ? 2 : 0));
+        std::vector<std::vector<u64>> snapshots;
+        for (const auto& submission : f.sink.submissions) {
+            const auto& list = submission.lists.at(0);
+            RecordReader reader{list.data(), list.size()};
+            for (size_t i = 0; i < calls.size(); ++i) {
+                const auto* header = reader.Next();
+                REQUIRE(header);
+                REQUIRE(RecordOp(header) == Op::BindTextures);
+                CHECK((header->flags & RECORD_FLAG_DEFERRED) == 0);
+                const auto* bind = RecordPayload<BindHandlesPayload>(header);
+                CHECK(TrailingArray<u64>(bind)[0] == submission.seq * 10);
+            }
+            CHECK(reader.Next() == nullptr);
+            snapshots.push_back(list);
+            f.sink.Complete(submission.seq);
+        }
+        return snapshots;
+    };
+    const auto serial = run(0);
+    REQUIRE(serial.size() == 2);
+    CHECK(run(2) == serial);
 }
 
 TEST_CASE("NVN parallel list expansion matches the serial expansion", "[nvn][recorder][nvn-expand]") {
@@ -1520,6 +1785,7 @@ TEST_CASE("NVN parallel list expansion matches the serial expansion", "[nvn][rec
     struct Result {
         std::vector<std::vector<u64>> words;
         std::vector<std::vector<u64>> refs;
+        std::vector<std::vector<u8>> snapshots;
         u64 parallel{};
         u64 unknown{};
     };
@@ -1528,6 +1794,7 @@ TEST_CASE("NVN parallel list expansion matches the serial expansion", "[nvn][rec
         auto& r = f.recorder;
         r.SetCommandListBatching(true);
         r.SetExpandHelpers(helpers);
+        r.SetUniformSnapshot(UniformSnapshotMode::Strict);
         constexpr u64 TARGET = SCRATCH + 0x1000;
         constexpr u64 DEFERRED = SCRATCH + 0x2000;
         u64 offset = 0;
@@ -1576,6 +1843,7 @@ TEST_CASE("NVN parallel list expansion matches the serial expansion", "[nvn][rec
         Result result;
         for (u32 frame = 0; frame < 50; ++frame) {
             f.memory.Put(DEFERRED, BufferRange{STORAGE + u64{frame} * 0x100, 0x40});
+            f.memory.Put(STORAGE + u64{frame} * 0x100, frame);
             const u64 seq = r.QueueSubmitCommands(
                 Fixture::QUEUE, std::array{root, frame % 2 ? children[0] : views[1]});
             REQUIRE(seq != 0);
@@ -1584,11 +1852,21 @@ TEST_CASE("NVN parallel list expansion matches the serial expansion", "[nvn][rec
                 result.words.push_back(list);
             }
             result.refs.push_back(submission.retained_serials);
+            REQUIRE(submission.uniform_snapshot);
+            const auto& snapshot = *submission.uniform_snapshot;
+            REQUIRE(snapshot.ranges.size() == 1);
+            CHECK(snapshot.ranges.front().begin == STORAGE + u64{frame} * 0x100);
+            CHECK(snapshot.ranges.front().end == STORAGE + u64{frame + 1} * 0x100);
+            CHECK(snapshot.ranges.front().offset == 0);
+            REQUIRE(snapshot.bytes.size() == 0x100);
+            CHECK(snapshot.bytes.front() == frame);
+            result.snapshots.push_back(snapshot.bytes);
             f.sink.Complete(seq);
             f.sink.submissions.clear();
         }
         result.parallel = r.ParallelExpansions();
         result.unknown = r.Stats().unknown_call_handle;
+        r.SetUniformSnapshot(UniformSnapshotMode::Off);
         return result;
     };
     for (const u32 calls_per_view : {60U, 700U}) {
@@ -1605,6 +1883,7 @@ TEST_CASE("NVN parallel list expansion matches the serial expansion", "[nvn][rec
             CHECK(parallel.unknown == 0);
             CHECK(parallel.words == serial.words);
             CHECK(parallel.refs == serial.refs);
+            CHECK(parallel.snapshots == serial.snapshots);
         }
     }
 }

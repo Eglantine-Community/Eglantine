@@ -6,6 +6,10 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+### NVN (VTX-HLE)
+
+- NVN (VTX-HLE) shares immutable flat command lists with replay instead of copying them at every submission and records Vulkan commands into an inline, lock-free encoder queue. This cuts command submission allocations, encoder worker CPU and marker latency while preserving submit-time snapshots, save-state boundaries and queue order.
+
 ## [1.3.0] - 2026-12-31
 
 ### Highlights

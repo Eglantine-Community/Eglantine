@@ -64,6 +64,9 @@ void SortRanges(std::vector<Range>& ranges, std::vector<Range>& tmp) {
                   [](const Range& a, const Range& b) { return a.begin < b.begin; });
         return;
     }
+    if (std::ranges::is_sorted(ranges, {}, &Range::begin)) {
+        return;
+    }
     u64 any = 0;
     u64 all = ~u64{0};
     for (const Range& range : ranges) {
@@ -120,11 +123,31 @@ void AssignPools(std::vector<Range>& ranges, const UniformSnapshotPools& pools) 
     ranges.resize(kept);
 }
 
+bool IsRecent(const UniformSnapshotPageState& state, u64 present) {
+    return state.unwatched_until != 0 || (state.written != 0 && state.written >= present);
+}
+
+void RecordEligibility(UniformSnapshotCpuPages& cpu, u64 page, bool eligible) {
+    cpu.page_eligibility[page % cpu.page_eligibility.size()] = (page << 1) | u64{eligible};
+}
+
+bool PageEligible(const UniformSnapshotCpuPages& cpu, u64 page) {
+    const u64 entry = cpu.page_eligibility[page % cpu.page_eligibility.size()];
+    if ((entry >> 1) == page) {
+        return (entry & 1) != 0;
+    }
+    const auto it = cpu.written.find(page);
+    return it != cpu.written.end() && IsRecent(it->second, cpu.presents);
+}
+
 void MarkWrittenRuns(const std::vector<std::pair<u64, u64>>& runs, UniformSnapshotCpuPages& cpu,
-                     u64 stamp) {
+                     u64 stamp, bool update_eligibility) {
     for (const auto& [begin, end] : runs) {
         for (u64 page = begin >> PAGE_BITS; page < (end >> PAGE_BITS); ++page) {
             cpu.written[page].written = stamp;
+            if (update_eligibility) {
+                RecordEligibility(cpu, page, true);
+            }
         }
     }
 }
@@ -189,9 +212,15 @@ void WatchExpiredPages(UniformSnapshotPools& pools, UniformSnapshotCpuPages& cpu
     }
 }
 
-void SortWrittenPages(const std::vector<std::pair<u64, u64>>& runs, UniformSnapshotCpuPages& cpu,
-                      u64 stamp) {
-    cpu.rearm.clear();
+void RearmWrittenPages(const std::vector<std::pair<u64, u64>>& runs, UniformSnapshotCpuPages& cpu,
+                       GuestMemory& memory, u64 track_id, u64 stamp) {
+    u64 first = 0;
+    u64 limit = 0;
+    const auto flush = [&] {
+        if (first != limit) {
+            memory.Arm(track_id, first << PAGE_BITS, (limit - first) << PAGE_BITS);
+        }
+    };
     for (const auto& [begin, end] : runs) {
         for (u64 page = begin >> PAGE_BITS; page < (end >> PAGE_BITS); ++page) {
             UniformSnapshotPageState& state = cpu.written[page];
@@ -203,13 +232,18 @@ void SortWrittenPages(const std::vector<std::pair<u64, u64>>& runs, UniformSnaps
             }
             if (state.quick_rewrites < UNIFORM_SNAPSHOT_REWRITES_TO_UNWATCH) {
                 state.armed_at = stamp;
-                cpu.rearm.push_back(page);
+                if (page != limit) {
+                    flush();
+                    first = page;
+                }
+                limit = page + 1;
                 continue;
             }
             state.unwatched_until = stamp + UNIFORM_SNAPSHOT_UNWATCHED_PRESENTS + page % 8;
             cpu.probes[state.unwatched_until % UNIFORM_SNAPSHOT_PROBE_SLOTS].push_back(page);
         }
     }
+    flush();
 }
 
 }
@@ -239,11 +273,10 @@ void RearmUniformSnapshotPools(UniformSnapshotPools& pools, UniformSnapshotCpuPa
         runs.clear();
         if (can_unwatch) {
             memory.DisarmWritten(pool.track_id, pool_begin, pool.end - pool_begin, runs);
-            SortWrittenPages(runs, cpu, stamp_presents);
-            ArmPages(memory, pool.track_id, cpu.rearm);
+            RearmWrittenPages(runs, cpu, memory, pool.track_id, stamp_presents);
         } else {
             memory.TakeWritten(pool.track_id, pool_begin, pool.end - pool_begin, runs);
-            MarkWrittenRuns(runs, cpu, stamp_presents);
+            MarkWrittenRuns(runs, cpu, stamp_presents, false);
         }
         if (pool.write_epoch) {
             pool.epoch_clean = ep;
@@ -262,11 +295,14 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
         cpu.last_rearm_presents = cpu.presents;
     }
     const u64 current_present = cpu.presents + 1;
-    const u64 recent = cpu.presents;
+    auto current_pool = pools.end();
     size_t i = 0;
     while (i < ranges.size()) {
         const u64 pool_begin = ranges[i].pool_begin;
-        UniformSnapshotPool& pool = pools.find(pool_begin)->second;
+        if (current_pool == pools.end() || current_pool->first != pool_begin) {
+            current_pool = pools.find(pool_begin);
+        }
+        UniformSnapshotPool& pool = current_pool->second;
         if (!pool.track_tried) {
             pool.track_tried = true;
             pool.track_id = memory.Track(pool_begin, pool.end - pool_begin);
@@ -303,8 +339,8 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
                 }
             };
             for (u64 page = first; page <= last; ++page) {
-                const auto [it, inserted] =
-                    cpu.written.try_emplace(page, UniformSnapshotPageState{});
+                const auto [it, inserted] = cpu.written.try_emplace(page);
+                RecordEligibility(cpu, page, IsRecent(it->second, cpu.presents));
                 if (inserted) {
                     it->second.armed_at = cpu.presents;
                     if (pool.write_epoch) {
@@ -330,7 +366,7 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
                 runs.clear();
                 memory.PeekWritten(pool.track_id, need_first << PAGE_BITS,
                                    (need_last - need_first + 1) << PAGE_BITS, runs);
-                MarkWrittenRuns(runs, cpu, current_present);
+                MarkWrittenRuns(runs, cpu, current_present, true);
             }
         }
         i = j;
@@ -356,10 +392,7 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
                 blocked = false;
             }
             while (!blocked && checked_end <= last) {
-                const auto it = cpu.written.find(checked_end);
-                if (it == cpu.written.end() ||
-                    (it->second.unwatched_until == 0 &&
-                     (it->second.written == 0 || it->second.written < recent))) {
+                if (!PageEligible(cpu, checked_end)) {
                     blocked = true;
                     break;
                 }

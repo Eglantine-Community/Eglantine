@@ -11,6 +11,7 @@
 namespace VideoCommon::Nvn {
 
 class GuestMemory;
+class SubmittedList;
 
 struct SubmitRangeHash {
     u64 address{};
@@ -26,7 +27,7 @@ inline constexpr u64 SUBMIT_HASH_MAX_TOTAL = 64 * 1024 * 1024;
 [[nodiscard]] u64 HashBytes(const u8* data, u64 size);
 [[nodiscard]] bool HashGuestRange(GuestMemory& memory, u64 address, u64 size, u64& hash);
 [[nodiscard]] std::shared_ptr<const SubmitHashList> CaptureSubmitHashes(
-    const std::vector<std::vector<u64>>& lists, GuestMemory& memory);
+    const std::vector<SubmittedList>& lists, GuestMemory& memory);
 [[nodiscard]] bool FindSubmitHash(const SubmitHashList& list, u64 address, u64 size, u64& hash);
 
 }

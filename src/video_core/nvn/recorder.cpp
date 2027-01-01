@@ -755,11 +755,26 @@ void Recorder::Impl::InsertList(u64 handle, const std::vector<std::pair<u64, u64
 }
 
 
-Submission::~Submission() {
-    if (auto pool = word_pool.lock()) {
-        for (auto& words : lists) {
-            pool->TryPut(words);
+SubmittedList::SubmittedList(Words words, const std::shared_ptr<RecordedWordPool>& pool) {
+    struct Recyclable {
+        Recyclable(Words&& value_, const std::shared_ptr<RecordedWordPool>& pool_)
+            : value{std::move(value_)}, owner{pool_} {}
+
+        ~Recyclable() {
+            if (auto active = owner.lock()) {
+                active->TryPut(value);
+            }
         }
+
+        Words value;
+        std::weak_ptr<RecordedWordPool> owner;
+    };
+    if (pool && RecordedWordPool::Fits(words.capacity())) {
+        auto shared = std::make_shared<Recyclable>(std::move(words), pool);
+        const auto* value = &shared->value;
+        storage = std::shared_ptr<const Words>{std::move(shared), value};
+    } else {
+        storage = std::make_shared<const Words>(std::move(words));
     }
 }
 
@@ -1561,6 +1576,7 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     impl->FlushDestroysLocked();
     Submission submission{};
     submission.may_wait_sync = impl->list_waits_recorded.load(std::memory_order_acquire);
+    submission.lists.reserve(handles.size());
     ExpandState& state = impl->submit_state;
     state.Reset();
     std::optional<UniformBindingCollector>& uniforms = state.uniforms;
@@ -1574,12 +1590,24 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
         const Common::FrameStats::Scope timing{Common::FrameStats::Cause::GuestExpand};
         std::lock_guard lists_lock{impl->lists_mutex};
         const u64 presents = impl->stats.presents.load(std::memory_order_relaxed);
+        const bool batch = impl->batch_command_copies.load(std::memory_order_relaxed);
         for (const u64 handle : handles) {
             const ListLookup lookup = impl->FindListLocked(handle, presents);
             if (!lookup.list) {
                 NVN_WARN_LIMITED(impl->stats.unknown_call_handle,
                                  "[nvn] QueueSubmitCommands of unknown command handle {:#x}",
                                  handle);
+                continue;
+            }
+            const List& list = *lookup.list;
+            if (batch && list.index.expand.empty() && list.index.end < list.words.size() &&
+                list.index.end + 1 == list.words.size() && list.words.back() == (u64{8} << 32)) {
+                state.CollectUniforms(list);
+                state.AppendRefs(list.refs);
+                state.actions.insert(state.actions.end(), list.actions.begin(), list.actions.end());
+                const auto& owner = impl->lists.find(handle)->second.list;
+                submission.lists.emplace_back(
+                    std::shared_ptr<const std::vector<u64>>{owner, &list.words});
                 continue;
             }
             state.out = {};
@@ -1595,10 +1623,7 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
             queue->last_expanded_words = (std::min<size_t>)(
                 (std::max)(words.size() + 1, queue->last_expanded_words), size_t{4} << 20);
             words.push_back(u64{8} << 32);
-            if (RecordedWordPool::Fits(words.capacity())) {
-                submission.word_pool = impl->expanded_word_pool;
-            }
-            submission.lists.push_back(std::move(words));
+            submission.lists.emplace_back(std::move(words), impl->expanded_word_pool);
         }
     }
     Common::FrameStats::AddStall(Common::FrameStats::Cause::GuestUniformCollect, state.collect_ns);
@@ -3004,6 +3029,10 @@ void RebuildStorageIndex(std::span<const u64> words, size_t index_end,
                                    offset, record_words, active_end);
             }
             const Op op = RecordOp(&header);
+            if (op == Op::End) {
+                return fmt::format("{} has an End at word {} before index_end {}", label, offset,
+                                   active_end);
+            }
             const bool needs_expand =
                 op == Op::CallList ||
                 ((header.flags & RECORD_FLAG_DEFERRED) != 0 && IsDeferrableOp(op));
@@ -4569,6 +4598,9 @@ bool RestoreListChunk(Recorder::Impl& im, std::span<const u8> raw, RecorderListS
         RebuildStorageIndex(list->words, list->index.end, list->index.storages);
         list->actions.reserve(actions.size());
         for (const RecorderSaveState::Action& action : actions) {
+            if (action.word >= list->index.end) {
+                continue;
+            }
             Action restored;
             restored.word = action.word;
             restored.kind = static_cast<Action::Kind>(action.kind);

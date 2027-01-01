@@ -1,0 +1,68 @@
+---
+title: "ADR 0062: NVN command publication"
+sidebar_label: "0062 NVN command publication"
+---
+
+# ADR 0062: NVN command publication
+
+- Status: Proposed
+- Date: 2027-01-01
+
+## Context
+
+The NVN recorder snapshots a guest command buffer at submission because the
+guest can re-record the handle immediately afterwards. Ocarina of Time submits
+a dozen flat root lists and one expanded list per present. Copying every flat
+list, allocating an output vector per submission, expanding nested lists into
+per-worker buffers and copying them again made the submit thread pay for data
+that replay could read in place. The NVN encoder also carried a separate
+progress counter, stride field and spin wait for every recorded Vulkan command,
+using half of a core in some runs even when the command stream was not the
+frame-time bottleneck.
+
+## Decision
+
+Publish immutable command words from the recorder instead of copying them per
+submission. A flat root list with no expansion records and a terminating End
+word is retained as a shared alias of the recorder's existing immutable list;
+the list entry's owning pointer keeps its bytes alive until replay, the pass
+scanner and completion release the submission. Expanded lists are still
+produced at submit, but their storage comes from the recycled word pool and is
+held by one `SubmittedList` owner that returns it to the pool when the last
+submission reference drops. All submit-side snapshots remain explicit:
+actions, object references, texture and sampler tables, uniform bytes, submit
+hashes and queue order are captured at submission as before.
+
+Truncate actions at and after the End record when recording finishes and when
+restoring a saved recording. Reject a saved recording whose stored index end
+hides an earlier End instead of exposing that trailing command.
+
+Record the Vulkan command stream as variable-sized inline payloads in 16 KiB
+chunks. A chunk header returns the next chunk entry, so the encoder no longer
+stores a stride or calls through a separately copied command object. Publish
+chunks and completed work with monotonic atomic sequence counters and a short
+spin followed by an atomic wait. Keep the fixed chunk ring and backpressure:
+the submit side may not overwrite a chunk until the encoder has completed it.
+Draining while a chunk is still on the submit side executes that chunk inline.
+The pass scanner owns its submitted list references while scanning and releases
+them when stopped, including when cancelled before the worker starts.
+
+Keep the bounded coarse parallel expansion planner: only descend into child
+lists when the root has at most 256 expansion entries, split units every 16
+entries, let workers resolve nested call lists, and keep the serial fallback for
+small or synthetic lists. Avoid a recursive planner that resolves every nested
+call on the submit thread.
+
+## Consequences
+
+Flat submissions no longer allocate or copy command words; the Ocarina field
+route's twelve flat roots per present share their existing storage. Nested
+expansion still produces new words with the bounded coarse planner and copies
+each worker's completed buffer once into the recycled output; the plan never
+walks every nested call on the submit thread. The encoder executes records in
+one pass with inline payloads and less worker CPU. Sharing adds an atomic
+reference count per submitted list and one control block for each expanded list.
+The encoder still preserves command order, deferred queue work, save-state
+boundaries and exact submission snapshots; work that needs to mutate a list
+still re-records it before submission. Throughput gains remain limited by replay
+CPU and GPU work when the encoder is not the bottleneck.

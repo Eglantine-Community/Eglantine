@@ -163,6 +163,13 @@ public:
         }
     }
 
+    PassSegments(std::span<const VideoCommon::Nvn::SubmittedList> lists_, IndexStageFilter indices_)
+        : owners{lists_.begin(), lists_.end()}, indices{indices_} {
+        for (const auto& words : owners) {
+            lists.emplace_back().words = words;
+        }
+    }
+
     template <typename KeepsPass>
     void Run(KeepsPass&& keeps_pass) {
         State expected = State::Queued;
@@ -183,6 +190,10 @@ public:
         cancelled.store(true, std::memory_order_relaxed);
         State seen = State::Queued;
         if (state.compare_exchange_strong(seen, State::Done)) {
+            owners.clear();
+            return;
+        }
+        if (seen == State::Running && !owners.empty()) {
             return;
         }
         while (seen == State::Running) {
@@ -351,6 +362,7 @@ private:
         }
     }
 
+    std::vector<VideoCommon::Nvn::SubmittedList> owners;
     std::deque<List> lists;
     std::vector<Counter> counters;
     u32 draw_count{};

@@ -481,7 +481,7 @@ public:
                    ? pass_cursor.From(current_list.data() + next_record)
                    : PassSegmentCursor{};
     }
-    std::span<const std::vector<u64>> HostFollowingLists() override {
+    std::span<const VC::SubmittedList> HostFollowingLists() override {
         if (lookahead_submission == nullptr) {
             return {};
         }
