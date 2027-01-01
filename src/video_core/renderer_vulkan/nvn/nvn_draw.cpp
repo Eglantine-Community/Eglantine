@@ -4332,19 +4332,13 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             return false;
         }
         bool index_arena = false;
-        if (!index_ref.pool) {
+        if (!index_ref.pool || (!index->uploaded &&
+                                try_inpass_mirror_arena(index_ref, index->address, index->bytes))) {
             inpass_arena_index = true;
             index_arena = true;
-        } else if (!index->uploaded) {
-            if (try_inpass_mirror_arena(index_ref, index->address, index->bytes)) {
-                inpass_arena_index = true;
-                index_arena = true;
-            } else {
-                plan.UseRange(index_ref.pool, index_ref.pool_offset, index->bytes, false,
-                              DrawPlan::RangeUse::NO_INFO, false, false, index_ref.direct_imported);
-            }
-        } else if (index_ref.pool->backing == Pool::Backing::Imported) {
-            plan.UseRange(index_ref.pool, index_ref.pool_offset, index->bytes, false);
+        } else {
+            plan.UseRange(index_ref.pool, index_ref.pool_offset, index->bytes, false,
+                          DrawPlan::RangeUse::NO_INFO, false, false, index_ref.direct_imported);
         }
         if (cs_mode != CostSplit::Mode::Count) [[unlikely]] {
             CostSplitNote(CostSplit::Data::Index, index_ref, index->bytes, index_arena);

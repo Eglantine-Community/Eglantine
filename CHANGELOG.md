@@ -10,6 +10,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 - Reuse prepared graphics descriptors when a draw changes only eligible uniform
   buffers. Read-only depth passes can also reuse descriptors after checking write state.
+- Keep compatible graphics draws together after compute work and track reads of
+  mirrored indices across guest barriers before a shader can overwrite them.
 
 ## [1.3.0] - 2026-12-31
 

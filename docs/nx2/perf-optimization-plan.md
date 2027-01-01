@@ -903,6 +903,22 @@ The `patched_descriptors` counter counts completed patches separately
 from identical draws in `repeated_descriptors`. Use `[nvn][uniform-patch]`
 for the GPU sample-count test and `[nvn][image-set]` for layout eligibility.
 
+#### Graphics pass dependencies
+
+Replay tracks buffer and shader writes made by draws in the current pass.
+The recorder tracks dispatch writes separately and makes them visible before
+the next graphics pass, including before vertex staging. An earlier dispatch
+can therefore supply indirect draw arguments without forcing a second pass.
+A shader writing buffers inside the pass still requires ordering before a
+later indirect read.
+
+For an indexed indirect draw, replay checks whether the index buffer needs an
+upload before preparing the draw. The draw plan also records the range read
+from that buffer. This lets a guest ordering barrier protect the indices from
+a later shader write even when the mirror was already current.
+Run `[nvn][pass-dependencies]` to check pass counts, split causes, index
+contents and samples for single and counted indirect draws.
+
 #### Read-only uniform mirrors
 
 The Field page tracker recorded about 298 dirty notifications per present.

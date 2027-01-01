@@ -3454,14 +3454,16 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             ApplyShadows(plan, false);
         }
     }
+    if (plan.graphics) {
+        pass_buffer_writes |= plan.buffer_writes || plan.raw_global_writes;
+        pass_shader_writes |= pass_buffer_writes || plan.image_writes;
+    }
     if (plan.buffer_writes) {
         for (const DrawPlan::RangeUse& use : plan.WriteSpan()) {
             if (!use.write) {
                 continue;
             }
             InvalidateInlineUniformCopies(*use.pool, use.offset, use.size);
-            pass_buffer_writes = true;
-            pass_shader_writes = true;
             if (use.redirected) {
                 host->HostNoteShadowedWrite(*use.pool, use.offset, use.size);
             } else if (use.direct_imported) {
@@ -3486,7 +3488,6 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         }
     }
     if (plan.image_writes) {
-        pass_shader_writes = true;
         for (const DrawPlan::ImageUse& use : plan.images) {
             if (use.write && !use.skip) {
                 host->HostNoteImageWrite(*use.storage);
@@ -3494,8 +3495,6 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         }
     }
     if (plan.raw_global_writes) {
-        pass_buffer_writes = true;
-        pass_shader_writes = true;
         ClearInlineUniformCopies();
         host->HostNoteRawGlobalWrite(plan.raw_stores_written_through);
         impl.MirrorInvalidateReadOnly(plan.raw_stores_written_through);
