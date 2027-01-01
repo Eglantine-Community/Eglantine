@@ -730,6 +730,11 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   tiled storages without a decode on the GPU, above) and copies them
   in. Skipped when the caller overwrites the whole storage, for multisampled images and for GPU-only
   pools' storages after the first upload (their bytes never change again).
+- **Contents that other images fill.** The first read of a new image in a virtual pool range the CPU
+  cannot access skips that upload when images the GPU wrote cover all of its bytes (`OverlapsFill`,
+  `RowSpan::FilledFor`): the overlap merge that follows would overwrite every uploaded texel. Only
+  plain tiled images of one level and one slice count. If any of the merges is left out or fails,
+  the image is uploaded and merged as usual.
 - **Images nothing has filled.** A new or reused `VkImage` holds whatever video memory held before.
   `ZeroUnfilled` clears every level and layer to zero when the storage still has no origin: after an
   upload that could not read the texture (logged once per texture), before the first pass that draws

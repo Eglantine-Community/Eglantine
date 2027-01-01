@@ -8,6 +8,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <utility>
 #include <vector>
 
 #include "common/common_types.h"
@@ -134,6 +135,37 @@ struct WrittenSpan {
     u64 end{};
     u64 gen{};
     size_t id{};
+};
+
+struct RowSpan {
+    u64 begin{};
+    u64 step_bytes{};
+    u64 row_bytes{};
+    u64 used_row_bytes{};
+    u32 step_rows{1};
+    u32 rows{};
+    bool native_tiling{};
+
+    [[nodiscard]] constexpr u64 End() const {
+        return begin + (u64{rows} + step_rows - 1) / step_rows * step_bytes;
+    }
+
+    [[nodiscard]] constexpr std::pair<u64, u64> FilledFor(const RowSpan& target) const {
+        const bool same_rows = step_bytes == target.step_bytes && row_bytes == target.row_bytes &&
+                               step_rows == target.step_rows &&
+                               native_tiling == target.native_tiling && begin <= target.begin &&
+                               (target.begin - begin) % step_bytes == 0;
+        if (same_rows && used_row_bytes >= target.used_row_bytes) {
+            const u64 skipped = (target.begin - begin) / step_bytes * step_rows;
+            if (skipped < rows && rows - skipped >= target.rows) {
+                return {target.begin, target.End()};
+            }
+        }
+        if (used_row_bytes != row_bytes) {
+            return {begin, begin};
+        }
+        return {begin, begin + rows / step_rows * step_bytes};
+    }
 };
 
 template <typename Visitor>

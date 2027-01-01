@@ -2098,6 +2098,86 @@ TEST_CASE("nvn memory: a texture reads what an overlapping texture of another si
     REQUIRE(stats.storages_created == 2);
 }
 
+TEST_CASE("NVN row spans fill only bytes that every written row reaches", "[nvn][memory]") {
+    const Nvn::RowSpan target{.begin = 0x4000, .step_bytes = 0x1000, .row_bytes = 256,
+                              .used_row_bytes = 200, .step_rows = 16, .rows = 40,
+                              .native_tiling = false};
+    CHECK(target.End() == 0x7000);
+    const auto filled = [&](const Nvn::RowSpan& source) { return source.FilledFor(target); };
+    const std::pair<u64, u64> whole{target.begin, target.End()};
+
+    CHECK(filled(target) == whole);
+    Nvn::RowSpan source = target;
+    source.rows = 39;
+    CHECK(filled(source) != whole);
+    source = target;
+    source.used_row_bytes = 196;
+    CHECK(filled(source) == std::pair<u64, u64>{source.begin, source.begin});
+    source = target;
+    source.begin = 0x3000;
+    source.rows = 56;
+    CHECK(filled(source) == whole);
+    source.rows = 55;
+    CHECK(filled(source) != whole);
+    source = target;
+    source.native_tiling = true;
+    CHECK(filled(source) == std::pair<u64, u64>{source.begin, source.begin});
+    source.used_row_bytes = 256;
+    CHECK(filled(source) == std::pair<u64, u64>{0x4000, 0x6000});
+}
+
+TEST_CASE("nvn memory: a new image that other images fill needs no upload", "[nvn][memory]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (!Nvn::AliasTransferGpu::Supported(*vulkan->device)) {
+        SKIP("no alias transfer shader on this device");
+    }
+    constexpr u64 PHYSICAL_POOL = 5;
+    constexpr u64 VIRTUAL_POOL = 6;
+    constexpr u64 PHYSICAL_VA = 0x3000'0000;
+    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u32 WIDTH = 64;
+    constexpr u32 HEIGHT = 128;
+    const bool hidden = GENERATE(true, false);
+    const bool filled = GENERATE(true, false);
+    const u32 written = filled ? HEIGHT : HEIGHT / 2;
+    Rig rig{*vulkan, true};
+    std::memset(rig.memory.Add(PHYSICAL_VA, 1_MiB), 0x5A, 1_MiB);
+    rig.context.CreatePool({.serial = PHYSICAL_POOL, .guest_address = PHYSICAL_VA, .size = 1_MiB,
+                            .flags = hidden ? POOL_CPU_NO_ACCESS : POOL_CPU_CACHED});
+    rig.context.CreatePool({.serial = VIRTUAL_POOL, .guest_address = VIRTUAL_VA, .size = 1_MiB,
+                            .flags = POOL_VIRTUAL});
+    rig.context.MapVirtual(VIRTUAL_POOL, {{0, PHYSICAL_POOL, 0, 1_MiB}});
+    std::vector<u64> list;
+    for (u32 row = 0; row < written; row += HEIGHT / 2) {
+        const u64 serial = 20 + row;
+        rig.context.CreateTexture(MakeTexture(serial, VIRTUAL_POOL, u64{row} * WIDTH * 4,
+                                              NVN_FORMAT_RGBA8, WIDTH, HEIGHT / 2));
+        Push(list, VC::Op::ClearTexture,
+             ClearColor(serial, WIDTH, HEIGHT / 2, 0.0f, 1.0f, 0.0f, 1.0f), 0xF);
+    }
+    Run(rig.context, rig.seq, std::move(list));
+
+    const u64 uploads = rig.context.Stats().uploads;
+    const u64 reused = rig.context.Stats().storages_reused;
+    rig.context.CreateTexture(MakeTexture(11, VIRTUAL_POOL, 0, NVN_FORMAT_R32UI, WIDTH, HEIGHT));
+    const std::vector<u8> seen = rig.Read(11, WIDTH, HEIGHT);
+    CHECK(rig.context.Stats().storages_reused == reused);
+    CHECK(rig.context.Stats().uploads == uploads + (hidden && filled ? 0 : 1));
+    size_t green = 0;
+    size_t guest = 0;
+    for (size_t i = 0; i < seen.size(); i += 4) {
+        green += seen[i] == 0 && seen[i + 1] == 255 && seen[i + 2] == 0 && seen[i + 3] == 255;
+        guest += std::all_of(seen.begin() + i, seen.begin() + i + 4,
+                             [](u8 byte) { return byte == 0x5A; });
+    }
+    CHECK(green == size_t{WIDTH} * written);
+    CHECK(guest == size_t{WIDTH} * (HEIGHT - written));
+    CHECK(rig.context.Stats().ops_failed == 0);
+}
+
 TEST_CASE("nvn memory: an image that nothing filled reads as zero", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {

@@ -968,7 +968,9 @@ private:
                            u64 size);
     void VerifyAstcGpu(Storage& s, const UploadPlan& plan, const u8* data, u64 size);
     void RefreshFromGuest(Storage& s);
-    void ResolveOverlaps(Storage& s);
+    bool ResolveOverlaps(Storage& s);
+    [[nodiscard]] bool OverlapsFill(const Storage& s) const;
+    bool SkipFilledUpload(Storage& s);
     bool TransferOverlap(Storage& source, Storage& destination);
     bool TransferOverlapBytes(Storage& source, Storage& destination, const char*& why);
     bool TransferOverlapBytesBatch(std::span<Storage* const> sources, Storage& destination,
@@ -2627,6 +2629,14 @@ bool Recorder::EnsureContents(Storage& s, bool will_overwrite, bool keep_scaled)
         s.gpu_levels = 0;
         impl.NoteBindlessStorageChanged(s);
         if (!will_overwrite) {
+            if (SkipFilledUpload(s)) {
+                if (ResolveOverlaps(s)) {
+                    return true;
+                }
+                s.origin = StorageOrigin::None;
+                s.sync_gen = 0;
+                s.pool_gen_seen = ~u64{0};
+            }
             UploadStorage(s);
             if (ZeroUnfilled(s)) {
                 LogOnce(fmt::format("no contents for a texture that is read: {}x{}x{} levels {} "
@@ -6073,14 +6083,106 @@ VkBuffer Recorder::AcquireUntileScratch(u64 total) {
     return *untile_scratch->buffer;
 }
 
-void Recorder::ResolveOverlaps(Storage& s) {
+namespace {
+
+bool RowsOf(const Storage& s, RowSpan& out) {
+    if (s.samples != VK_SAMPLE_COUNT_1_BIT || s.host.needs_transcode || s.host.bc_standin ||
+        std::popcount(static_cast<u32>(s.aspect)) != 1 || IsLinearStorage(s.desc)) {
+        return false;
+    }
+    const UploadPlan plan = PlanStorageUpload(s, s.layout.size);
+    if (plan.unsupported != nullptr || plan.decode != UploadPlan::Decode::None || plan.linear ||
+        plan.pieces.size() != 1) {
+        return false;
+    }
+    const u32 texel_bytes = FormatBlockInfo(s.desc.format).bytes;
+    const UploadPiece& piece = plan.pieces.front();
+    const u64 gobs = (static_cast<u64>(piece.RowColumns()) * texel_bytes + 63) / 64;
+    if (texel_bytes == 0 || piece.slices != 1 || piece.tile_d != 0) {
+        return false;
+    }
+    out.begin = s.pool_offset + piece.guest_offset;
+    out.step_rows = 8u << piece.tile_h;
+    out.step_bytes = gobs << (9 + piece.tile_h);
+    out.rows = piece.rows;
+    out.used_row_bytes = static_cast<u64>(piece.cols) * texel_bytes;
+    out.row_bytes = gobs * 64;
+    out.native_tiling = !s.desc.maxwell_gob_layout;
+    return out.step_bytes != 0;
+}
+
+}
+
+bool Recorder::OverlapsFill(const Storage& s) const {
+    const auto index_it = impl.storage_index.find(s.pool_serial);
+    RowSpan target;
+    if (index_it == impl.storage_index.end() || !s.image || s.image.IsUnbacked() || s.sparse ||
+        s.scaled || s.scale_owner != nullptr || s.origin != StorageOrigin::None ||
+        impl.AliasGpu() == nullptr || !RowsOf(s, target)) {
+        return false;
+    }
+    const u64 begin = target.begin;
+    const u64 end = target.End();
+    const auto& spans = index_it->second.spans;
+    std::vector<std::pair<u64, u64>> covers;
+    for (auto it = spans.lower_bound(index_it->second.ScanFrom(begin));
+         it != spans.end() && it->first < end; ++it) {
+        const Storage& other = *it->second;
+        RowSpan source;
+        if (&other == &s || !other.image || other.image.IsUnbacked() || other.sparse ||
+            other.scaled || other.gpu_write_gen == 0 || it->first + other.layout.size <= begin ||
+            !RowsOf(other, source)) {
+            continue;
+        }
+        const auto [lo, hi] = source.FilledFor(target);
+        if (hi > lo) {
+            covers.emplace_back((std::max)(lo, begin), (std::min)(hi, end));
+        }
+    }
+    std::ranges::sort(covers);
+    return RangesCover(covers, begin, end);
+}
+
+bool Recorder::SkipFilledUpload(Storage& s) {
+    const auto pool = impl.pools.find(s.pool_serial);
+    if (pool == impl.pools.end() || !pool->second || s.force_upload ||
+        s.pool_offset >= pool->second->size || s.layout.size > pool->second->size - s.pool_offset ||
+        !impl.VirtualRangeHiddenFromCpu(*pool->second, s.pool_offset, s.layout.size) ||
+        !OverlapsFill(s)) {
+        return false;
+    }
+    s.force_check = false;
+    s.guest_hash = 0;
+    s.sample_hash = 0;
+    s.coherency_unhashed = false;
+    s.baseline_pending = true;
+    s.cpu_trusted_pool = 0;
+    s.cpu_trusted_gen = 0;
+    s.cpu_full_gen = 0;
+    s.page_hashes.clear();
+    s.recreations = 0;
+    s.upload_cause = "none";
+    s.origin = StorageOrigin::Cpu;
+    s.gpu_levels = 0;
+    s.linear_writeback_seq = 0;
+    s.watch_valid = false;
+    s.unchanged_checks = 0;
+    const u64 now = impl.PollTick();
+    s.next_check_tick = now + 1;
+    s.next_full_tick = now + FULL_VERIFY_PRESENTS;
+    s.sync_gen = 0;
+    s.pool_gen_seen = ~u64{0};
+    return true;
+}
+
+bool Recorder::ResolveOverlaps(Storage& s) {
     const auto index_it = impl.storage_index.find(s.pool_serial);
     if (index_it == impl.storage_index.end()) {
-        return;
+        return true;
     }
     Context::Impl::PoolIndex& index = index_it->second;
     if (s.pool_gen_seen == index.write_gen) {
-        return;
+        return true;
     }
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
@@ -6102,6 +6204,7 @@ void Recorder::ResolveOverlaps(Storage& s) {
     std::sort(sources.begin(), sources.end(), [](const Storage* a, const Storage* b) {
         return a->gpu_write_gen < b->gpu_write_gen;
     });
+    bool complete = true;
     std::vector<Storage*> live_sources;
     live_sources.reserve(sources.size());
     for (Storage* const other : sources) {
@@ -6133,6 +6236,7 @@ void Recorder::ResolveOverlaps(Storage& s) {
             }
             if (rewritten) {
                 impl.stats.overlaps_skipped_cpu_rewrite.fetch_add(1, std::memory_order_relaxed);
+                complete = false;
                 continue;
             }
         }
@@ -6242,11 +6346,13 @@ void Recorder::ResolveOverlaps(Storage& s) {
                 continue;
             }
             log_alias_failure(item, why);
+            complete = false;
         }
         i = j;
     }
     s.sync_gen = impl.write_clock;
     s.pool_gen_seen = index.write_gen;
+    return complete;
 }
 
 bool Recorder::TransferOverlap(Storage& source, Storage& destination) {
