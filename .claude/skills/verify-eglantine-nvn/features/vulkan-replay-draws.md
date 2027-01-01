@@ -62,6 +62,15 @@ feature. Pure state/planning/layout tests run on CPU.
   comparison of the bindings of one draw in 64 with the draw before it.
 - `src/tests/nvn/image_check_repeats.cpp`: `[nvn][image-check-repeats]` CPU-only
   reasons why a texture set is checked again (`nvn_image_check_repeats.h`).
+- `src/tests/nvn/image_set_memo.cpp` covers buffer element order and layout
+  exclusions for uniform descriptor patches under `[nvn][image-set]`.
+  `src/tests/nvn/compute_vulkan.cpp` exercises imported and uploaded uniforms,
+  cross-pool uniform rebinding, read-only storage descriptor patches and inline
+  updates with GPU sample counts under `[nvn][uniform-patch]`. The
+  `[nvn][draw][multi-draw]` cases check direct, indexed and conditional
+  consecutive draw batches. The `[nvn][pass-dependencies]` cases check dispatch
+  and graphics writes before indirect draws and ordered writes over mirrored
+  indirect indices.
 - `src/tests/nvn/barrier_track.cpp`: `[nvn][barrier]` CPU-only barrier tracker
   and pass-read tracker cases: read/write conflicts, disjoint and adjacent
   ranges, bucket collisions, barrier reset, write-back chains, copy-in

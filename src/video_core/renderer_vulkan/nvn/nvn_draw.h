@@ -243,6 +243,7 @@ public:
     virtual bool HostBeginRenderCondition() {
         return true;
     }
+    virtual void HostContinueRenderCondition() {}
     virtual void HostEndRenderCondition() {}
     [[nodiscard]] virtual bool HostConditional() const {
         return false;
@@ -397,6 +398,11 @@ public:
     bool Handle(const VC::RecordHeader* header);
 
     void EndPass(BreakCause cause = BreakCause::Other);
+    void FlushDrawBatch();
+    void DiscardDrawBatch();
+    void NoteNextDrawBatchCandidate(bool value) noexcept {
+        next_draw_batch_candidate = value;
+    }
     [[nodiscard]] bool PassWroteBuffers() const noexcept {
         return pass_buffer_writes;
     }
@@ -569,6 +575,26 @@ private:
     [[nodiscard]] u64 AccelerationGeneration() const noexcept;
     void PushConstantsOp(const VC::RecordHeader* header);
     void UpdateUniformBuffer(const VC::RecordHeader* header);
+    enum class DrawBatchKind : u8 { None, Direct, Indexed };
+    struct DrawBatch {
+        DrawBatchKind kind{DrawBatchKind::None};
+        u32 mode{};
+        u64 index_address{};
+        u32 index_type{};
+        const GraphicsPipeline* pipeline{};
+        std::vector<VkDrawIndirectCommand> direct;
+        std::vector<VkDrawIndexedIndirectCommand> indexed;
+    };
+    DrawBatch draw_batch;
+    bool batch_extending{false};
+    bool next_draw_batch_candidate{false};
+    [[nodiscard]] bool DrawBatchStateReady(const GraphicsPipeline& active, u32 mode) const;
+    [[nodiscard]] bool CanExtendDrawBatch(bool indexed, u32 mode, u64 index_address,
+                                          u32 index_type) const;
+    [[nodiscard]] bool CanStartDrawBatch(const PreparedDraw& prepared, u32 mode) const;
+    void QueueDrawBatch(const PreparedDraw& prepared, bool indexed, u32 mode, u64 index_address,
+                        u32 index_type, u32 first, u32 count, u32 instances, u32 base_instance,
+                        s32 base_vertex);
     void Draw(const VC::DrawPayload& p);
     void OrderIndirectArguments(const BufferRef& args, u64 args_size, const BufferRef& count,
                                 bool has_count, BufferRef* index);
@@ -816,8 +842,14 @@ private:
     bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics,
                           size_t mesh_buffers = 0);
     bool PrepareOutsidePass(DrawPlan& plan);
+    [[nodiscard]] bool NeedsReportResolve(const DrawPlan& plan) const;
+    [[nodiscard]] bool CanReadDepth(const PipelineBase& pipeline) const;
+    enum class DescriptorReuse { Rebuild, Repeat, Patch };
     struct DescriptorStamp {
         const GraphicsPipeline* pipeline{};
+        VkPipelineLayout layout{};
+        VkRenderPass pass{};
+        u64 target_epoch{};
         u64 submission_seq{};
         u64 flight_seq{};
         u64 uniform_gen{};
@@ -827,8 +859,7 @@ private:
         u32 texture_pool_base{};
         u32 sampler_pool_base{};
         u32 alpha_ref_bits{};
-        u64 textures{};
-        u64 samplers{};
+        ImageSetStamp image_set{};
         u64 pool_gen{};
         u64 mapping_gen{};
         u64 alias_gen{};
@@ -840,13 +871,22 @@ private:
     };
     [[nodiscard]] DescriptorStamp CurrentDescriptorStamp(const GraphicsPipeline& pipeline) const;
     [[nodiscard]] bool MayRepeatDescriptors(const GraphicsPipeline& pipeline) const;
-    [[nodiscard]] bool RepeatsDescriptors(const GraphicsPipeline& pipeline, const DrawPlan& plan);
+    [[nodiscard]] DescriptorReuse ReuseDescriptors(const GraphicsPipeline& pipeline, DrawPlan& plan,
+                                                   u32& snapshot_binds);
+    [[nodiscard]] DescriptorReuse PatchUniforms(const GraphicsPipeline& pipeline, DrawPlan& plan,
+                                                u32& snapshot_binds);
     void KeepDescriptors(const GraphicsPipeline& pipeline, const DrawPlan& plan,
                          size_t descriptor_ranges);
-    [[nodiscard]] bool RepeatedDrawStaysInPass(DrawPlan& plan);
-    [[nodiscard]] static u64 ViewEpochsOf(const DrawPlan& plan);
+    [[nodiscard]] bool RepeatedDrawStaysInPass(DrawPlan& plan, DescriptorReuse reuse);
+    struct KeptView {
+        u64 serial;
+        u64 epoch;
+        VkFormat format;
+    };
     DescriptorStamp kept_descriptors;
-    u64 kept_view_epochs{};
+    std::vector<KeptView> kept_views;
+    std::array<u32, BIND_STAGES> changed_uniforms{};
+    std::array<u32, BIND_STAGES> changed_storage{};
     size_t kept_ranges{};
     bool descriptors_kept{false};
     struct BindlessState {
@@ -1016,7 +1056,10 @@ private:
         u64 binding_size{};
         size_t snapshot_index{UniformSnapshotView::npos};
         u64 snapshot_miss{};
+        [[nodiscard]] bool BackingMatches(u64 pools, u64 mapping, u64 aliases) const;
     };
+    [[nodiscard]] BufferRef ReuseUniform(const BufferBinding& range, CachedBuffer& cached,
+                                         u64 flight_seq);
     [[nodiscard]] bool RebaseSlot(const CachedBuffer& cached, u64 address, u64 size,
                                   BufferRef& out) const;
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> uniform_cache{};
@@ -1129,6 +1172,8 @@ private:
     bool pass_shader_writes{false};
     bool pass_buffer_writes{false};
     PassReadTracker pass_reads;
+    PassReadTracker pass_writes{false};
+    PassReadTracker pass_writes_guest{false};
     [[nodiscard]] bool WritesOrderedPassReads(const DrawPlan& plan);
     void NotePassReads(const DrawPlan& plan, size_t first_range = 0);
     BindingRepeats binding_repeats;

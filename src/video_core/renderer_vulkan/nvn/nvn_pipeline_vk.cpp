@@ -14,6 +14,7 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bindless.h"
+#include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 
@@ -22,9 +23,9 @@ namespace Vulkan::Nvn {
 using Shader::Backend::SPIRV::RenderAreaLayout;
 using Shader::Backend::SPIRV::RescalingLayout;
 
-std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet) {
+std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet, bool native_mesh) {
     constexpr VkAccessFlags ALL_ACCESS = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    static constexpr std::array<VkSubpassDependency, 3> DEPENDENCIES{{
+    static constexpr std::array<VkSubpassDependency, 4> DEPENDENCIES{{
         {
             .srcSubpass = VK_SUBPASS_EXTERNAL,
             .dstSubpass = 0,
@@ -55,11 +56,11 @@ std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet) {
             .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
             .dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT,
         },
+        MESH_CONVERT_DEPENDENCY,
     }};
-    return sync_diet ? std::span<const VkSubpassDependency>{DEPENDENCIES}.subspan(2)
-                     : std::span<const VkSubpassDependency>{DEPENDENCIES};
+    const std::span<const VkSubpassDependency> dependencies{DEPENDENCIES};
+    return dependencies.first(native_mesh ? 4 : 3).subspan(sync_diet ? 2 : 0);
 }
-
 
 VkRenderPass PipelineCache::Impl::GetRenderPass(const RenderPassKey& key,
                                                 bool read_only_depth, u16 clear_mask) {
@@ -147,7 +148,7 @@ VkRenderPass PipelineCache::Impl::GetRenderPass(const RenderPassKey& key,
         .pPreserveAttachments = nullptr,
     };
     const std::span<const VkSubpassDependency> dependencies =
-        RenderPassDependencies(options.sync_diet);
+        RenderPassDependencies(options.sync_diet, device.IsExtMeshShaderSupported());
     vk::RenderPass pass = device.GetLogical().CreateRenderPass({
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
         .pNext = nullptr,
@@ -774,6 +775,8 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         pipeline->push_constant_size = layout->push_constant_size;
         pipeline->push_constant_stages = push_stages;
         pipeline->combined_images = CombinedImageReads::From(pipeline->descriptors);
+        pipeline->uniform_patches =
+            UniformPatchPlan::From(pipeline->descriptors, pipeline->combined_images);
         FillStages(*pipeline, ordered);
         return pipeline;
     } catch (const vk::Exception& e) {

@@ -2332,9 +2332,10 @@ TEST_CASE("PipelineCache::GetRenderPass caches by key", "[nvn]") {
     }
 }
 
-TEST_CASE("Render pass dependencies: the sync diet keeps only the self-dependency", "[nvn]") {
-    const auto legacy = Vulkan::Nvn::RenderPassDependencies(false);
-    const auto diet = Vulkan::Nvn::RenderPassDependencies(true);
+TEST_CASE("Render pass dependencies: the sync diet keeps only self-dependencies",
+          "[nvn][pass-dependencies]") {
+    const auto legacy = Vulkan::Nvn::RenderPassDependencies(false, false);
+    const auto diet = Vulkan::Nvn::RenderPassDependencies(true, false);
     REQUIRE(legacy.size() == 3);
     REQUIRE(legacy[0].srcSubpass == VK_SUBPASS_EXTERNAL);
     REQUIRE(legacy[0].dstSubpass == 0);
@@ -2354,6 +2355,23 @@ TEST_CASE("Render pass dependencies: the sync diet keeps only the self-dependenc
     REQUIRE(diet[0].srcAccessMask == legacy[2].srcAccessMask);
     REQUIRE(diet[0].dstAccessMask == legacy[2].dstAccessMask);
     REQUIRE(diet[0].dependencyFlags == VK_DEPENDENCY_BY_REGION_BIT);
+    for (const bool sync_diet : {false, true}) {
+        const auto base = sync_diet ? diet : legacy;
+        const auto mesh = Vulkan::Nvn::RenderPassDependencies(sync_diet, true);
+        REQUIRE(mesh.size() == base.size() + 1);
+        const auto& conversion = mesh.back();
+        CHECK(conversion.srcSubpass == 0);
+        CHECK(conversion.dstSubpass == 0);
+        CHECK(conversion.srcStageMask == VK_PIPELINE_STAGE_VERTEX_SHADER_BIT);
+        CHECK(conversion.dstStageMask ==
+              (VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_TASK_SHADER_BIT_EXT |
+               VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT));
+        CHECK(conversion.srcAccessMask == VK_ACCESS_SHADER_WRITE_BIT);
+        CHECK(conversion.dstAccessMask == (VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
+                                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT));
+        CHECK(conversion.dependencyFlags == 0);
+        CHECK(mesh[base.size() - 1].dependencyFlags == VK_DEPENDENCY_BY_REGION_BIT);
+    }
 }
 
 TEST_CASE("Translation epoch is a SHA-256 of the translation sources", "[nvn]") {

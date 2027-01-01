@@ -390,6 +390,15 @@ trial, `result.json` sets `"at_cap": true` and the runner prints a warning that
 a cost could be hidden. Report "no difference visible at the cap", never
 "no cost", when that warning appears.
 
+For maximum throughput, keep measuring beyond 60 fps. For VTX-HLE set
+`Renderer.nvn_unlock_frame_rate=true` in both variants to release window
+textures on GPU completion. Keep the same save, input sequence, cache seed,
+resolution and graphics settings. Compare the first sweep separately from
+steady gameplay. Report game FPS and presents per second for the same window,
+alongside P50, P95 and P99 present intervals. Check scene images and draw
+counts so missing work cannot pass as a speedup. If the game paces itself,
+compare CPU time and GPU busy time per present and state the pacing limit.
+
 ### Build identity and startup
 
 `suite.json` and every trial result record `binary_sha256`, the SHA-256 of the

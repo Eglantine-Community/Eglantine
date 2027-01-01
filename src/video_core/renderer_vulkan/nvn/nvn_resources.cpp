@@ -493,8 +493,13 @@ bool Context::Impl::ResolveBuffer(u64 address, u64 size, Pool*& pool, u64& offse
 
 u64 Context::Impl::NextPoolAddress(Pool& pool, u64 generation) const {
     if (pool.next_pool_generation != generation) {
-        const auto next = pools_by_address.upper_bound(pool.address);
-        pool.next_pool_address = next != pools_by_address.end() ? next->first : ~u64{0};
+        const auto owner = pools_by_address.find(pool.address);
+        if (owner == pools_by_address.end() || owner->second.get() != &pool) {
+            pool.next_pool_address = 0;
+        } else {
+            const auto next = std::next(owner);
+            pool.next_pool_address = next != pools_by_address.end() ? next->first : ~u64{0};
+        }
         pool.next_pool_generation = generation;
     }
     return pool.next_pool_address;

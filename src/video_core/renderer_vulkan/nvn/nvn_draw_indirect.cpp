@@ -103,8 +103,29 @@ void DrawContext::OrderIndirectArguments(const BufferRef& args, u64 args_size,
         refresh(*index, index->range);
     }
     if (pass_open && pass_buffer_writes) {
-        EndPass(BreakCause::PassBufferWrites);
-        host->HostMarkWritten();
+        const auto conflicts = [&](const BufferRef& ref, u64 bytes) {
+            if (ref.pool == nullptr || bytes == 0) {
+                return false;
+            }
+            const u64 end = ref.pool_offset > ~u64{0} - bytes ? ~u64{0} : ref.pool_offset + bytes;
+            if (pass_writes.AnyConflict(ref.pool, ref.pool_offset, end)) {
+                return true;
+            }
+            if (ref.pool->IsVirtual() || ref.pool->address > ~u64{0} - ref.pool_offset ||
+                ref.pool_offset > ~u64{0} - bytes) {
+                return true;
+            }
+            const u64 guest = ref.pool->address + ref.pool_offset;
+            if (guest > ~u64{0} - bytes) {
+                return true;
+            }
+            return pass_writes_guest.AnyConflict(nullptr, guest, guest + bytes);
+        };
+        if (conflicts(args, args_size) || (has_count && conflicts(count, COUNT_SIZE)) ||
+            (index != nullptr && conflicts(*index, index->range))) {
+            EndPass(BreakCause::PassBufferWrites);
+            host->HostMarkWritten();
+        }
     }
     const auto reported = [&](const BufferRef& ref, u64 size) {
         return ref.pool != nullptr && host->HostReportPending(*ref.pool, ref.pool_offset, size);
@@ -501,18 +522,6 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
     }
     if (converted_in_pass) {
         NoteIndirectReads(&args, args_size, nullptr);
-        const VkMemoryBarrier barrier{
-            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-            .pNext = nullptr,
-            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-            .dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT |
-                             VK_ACCESS_UNIFORM_READ_BIT,
-        };
-        host->HostCmd().PipelineBarrier(
-            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
-            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_TASK_SHADER_BIT_EXT |
-                VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT,
-            0, barrier);
         bound_pipeline = VK_NULL_HANDLE;
         bound_state.Reset();
         dynamic_dirty = ~0u;

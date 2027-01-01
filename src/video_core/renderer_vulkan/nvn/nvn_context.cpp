@@ -2866,6 +2866,9 @@ ContextStats Context::Stats() const {
         stats.handle_bank_uploads = draw.handle_bank_uploads.load(relaxed);
         stats.pipeline_state_reuses = draw.pipeline_state_reuses.load(relaxed);
         stats.repeated_descriptors = draw.repeated_descriptors.load(relaxed);
+        stats.patched_descriptors = draw.patched_descriptors.load(relaxed);
+        stats.draw_batches = draw.draw_batches.load(relaxed);
+        stats.batched_draws = draw.batched_draws.load(relaxed);
         stats.shadow_creates = draw.shadow_creates.load(relaxed);
         stats.shadow_redirects = draw.shadow_redirects.load(relaxed);
         stats.shadow_flush_segment = draw.shadow_flush_segment.load(relaxed);
@@ -3577,6 +3580,10 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
                        draw.table_entries_empty.load()});
         out.push_back({"draws that kept the descriptors of the draw before them",
                        draw.repeated_descriptors.load()});
+        out.push_back(
+            {"draws that patched changed uniform descriptors", draw.patched_descriptors.load()});
+        out.push_back({"multi-draw indirect batches", draw.draw_batches.load()});
+        out.push_back({"draws in multi-draw indirect batches", draw.batched_draws.load()});
         out.push_back({"texture sets: draws served from a remembered set",
                        draw.image_set_hits.load()});
         out.push_back({"texture sets: draws that looked their textures up",

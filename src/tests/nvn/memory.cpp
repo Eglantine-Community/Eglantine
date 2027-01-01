@@ -5153,6 +5153,12 @@ TEST_CASE("MKW buffer lookup cache follows pool replacement and virtual remaps",
     REQUIRE_FALSE(impl->ResolveBuffer(0x50040, 64, pool, offset));
     REQUIRE_FALSE(impl->ResolveBuffer(0x3fff0, 32, pool, offset));
     resolve(0x3fff0, 16, 2, 0xfff0);
+    impl->MapVirtualNow(3, {{0, 1, 0x200, 0x1000}});
+    impl->CreatePoolNow({.serial = 5, .guest_address = 0x10000, .size = 0x10000});
+    resolve(0x50040, 64, 1, 0x240);
+    resolve(0x10240, 64, 5, 0x240);
+    CHECK(next_pool() == 0);
+    CHECK(impl->NextPoolAddress(*impl->pools.at(5), impl->pool_generation.load()) == 0x30000);
 }
 
 TEST_CASE("NVN resource retirement checks new entries even with unchanged completion",

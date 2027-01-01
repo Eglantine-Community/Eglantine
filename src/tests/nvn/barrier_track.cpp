@@ -241,6 +241,26 @@ TEST_CASE("NVN pass reads: a write over slots read before a kept barrier needs a
     CHECK_FALSE(reads.WriteConflicts(&pool, 0x3d0, 0x3d0));
 }
 
+TEST_CASE("NVN pass writes: any conflict sees recent writes and unknown writes stay conservative",
+          "[nvn][barrier]") {
+    const int pool{};
+    const int other{};
+    for (const bool defer : {false, true}) {
+        CAPTURE(defer);
+        PassReadTracker writes{defer};
+        writes.NoteRead(&pool, 100, 164);
+        writes.NoteRead(&pool, 164, 200);
+        writes.NoteRead(&other, 0, 16);
+        CHECK_FALSE(writes.AnyConflict(&pool, 0, 100));
+        CHECK(writes.AnyConflict(&pool, 150, 300));
+        CHECK(writes.AnyConflict(&pool, 0, 101));
+        CHECK_FALSE(writes.AnyConflict(&pool, 200, 256));
+        CHECK(writes.AnyConflict(&other, 8, 24));
+        writes.NoteUnknownRead();
+        CHECK(writes.AnyConflict(&pool, 200, 256));
+    }
+}
+
 TEST_CASE("NVN pass reads: reads after the last barrier stay unordered", "[nvn][barrier]") {
     const int pool{};
     PassReadTracker reads;
@@ -253,6 +273,109 @@ TEST_CASE("NVN pass reads: reads after the last barrier stay unordered", "[nvn][
     CHECK_FALSE(reads.WriteConflicts(&pool, 256, 512));
     reads.OnBarrier();
     CHECK(reads.WriteConflicts(&pool, 256, 512));
+}
+
+TEST_CASE("NVN pass reads: a pool write can fit between vertex and index reads", "[nvn][barrier]") {
+    const int pool{};
+    for (const bool defer : {true, false}) {
+        PassReadTracker reads{defer};
+        reads.NoteRead(&pool, 128, 160);
+        reads.NoteRead(&pool, 0, 64);
+        reads.OnBarrier();
+        reads.NoteRead(&pool, 48, 144);
+        CHECK_FALSE(reads.WriteConflicts(&pool, 64, 128));
+        CHECK(reads.WriteConflicts(&pool, 63, 128));
+        CHECK(reads.WriteConflicts(&pool, 64, 129));
+        reads.OnBarrier();
+        CHECK(reads.WriteConflicts(&pool, 64, 128));
+        CHECK_FALSE(reads.WriteConflicts(&pool, 160, PassReadTracker::WHOLE));
+    }
+}
+
+TEST_CASE("NVN pass reads: fragmented reads remain conservative at capacity", "[nvn][barrier]") {
+    const int pool{};
+    for (const bool defer : {true, false}) {
+        PassReadTracker reads{defer};
+        reads.NoteRead(&pool, 0, 1);
+        reads.OnBarrier();
+        constexpr size_t count = PassReadTracker::MAX_DEFERRED;
+        for (size_t i = 1; i <= count; ++i) {
+            reads.NoteRead(&pool, 2 * i, 2 * i + 1);
+        }
+        CHECK(reads.CoversAllReads() == !defer);
+        CHECK_FALSE(reads.WriteConflicts(&pool, 2, PassReadTracker::WHOLE));
+        reads.OnBarrier();
+        for (size_t i = 0; i <= count; ++i) {
+            REQUIRE(reads.WriteConflicts(&pool, 2 * i, 2 * i + 1));
+        }
+        CHECK(reads.CoversAllReads());
+        reads.Clear();
+        CHECK_FALSE(reads.CoversAllReads());
+        CHECK_FALSE(reads.WriteConflicts(&pool, 0, PassReadTracker::WHOLE));
+    }
+}
+
+TEST_CASE("NVN pass reads: indexing skips unordered ranges and preserves overlapping prefixes",
+          "[nvn][barrier]") {
+    const int pools[3]{};
+    for (const bool defer : {true, false}) {
+        PassReadTracker reads{defer};
+        for (u64 i = 2048; i > 0; --i) {
+            reads.NoteRead(pools, 8 * i, 8 * i + 4);
+            reads.NoteRead(pools + 1, i, i + 3);
+        }
+        reads.NoteRead(pools, 8, 36);
+        reads.OnBarrier();
+        reads.NoteRead(pools, 36, 40);
+        reads.NoteRead(pools + 2, 0, PassReadTracker::WHOLE);
+        CHECK_FALSE(reads.WriteConflicts(pools, 36, 40));
+        CHECK_FALSE(reads.WriteConflicts(pools, 36, 40));
+        CHECK_FALSE(reads.WriteConflicts(pools + 2, 8, 16));
+        CHECK(reads.WriteConflicts(pools + 1, 2050, 2051));
+        CHECK_FALSE(reads.WriteConflicts(pools + 1, 2051, 2052));
+        for (u64 i = 1; i <= 2048; ++i) {
+            REQUIRE(reads.WriteConflicts(pools, 8 * i, 8 * i + 1));
+            REQUIRE(reads.WriteConflicts(pools, 8 * i + 4, 8 * i + 8) == (i < 4));
+        }
+        reads.OnBarrier();
+        CHECK(reads.WriteConflicts(pools, 36, 40));
+        CHECK(reads.WriteConflicts(pools + 2, 8, 16));
+        CHECK_FALSE(reads.WriteConflicts(pools, 44, 48));
+    }
+}
+
+TEST_CASE("NVN pass reads: partial overlaps match the bytes ordered at each barrier",
+          "[nvn][barrier]") {
+    const int pool{};
+    for (const bool defer : {true, false}) {
+        PassReadTracker reads{defer};
+        std::array<bool, 256> seen{};
+        auto ordered = seen;
+        std::mt19937 random{31};
+        for (u32 step = 0; step < 2048; ++step) {
+            const size_t begin = random() % 240;
+            const size_t end = begin + random() % 17;
+            if (step % 64 == 0) {
+                reads.Clear();
+                seen.fill(false);
+                ordered.fill(false);
+            }
+            if (step % 7 == 0) {
+                reads.OnBarrier();
+                ordered = seen;
+            }
+            reads.NoteRead(&pool, begin, end);
+            for (size_t i = begin; i < end; ++i) {
+                seen[i] = true;
+            }
+            const size_t offset = random() % 240;
+            bool conflict = false;
+            for (size_t i = offset; i < offset + 4; ++i) {
+                conflict = conflict || ordered[i];
+            }
+            REQUIRE(reads.WriteConflicts(&pool, offset, offset + 4) == conflict);
+        }
+    }
 }
 
 TEST_CASE("NVN pass reads: unknown reads conflict with every write, a new pass forgets them",
