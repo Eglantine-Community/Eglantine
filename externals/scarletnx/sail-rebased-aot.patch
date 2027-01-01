@@ -1,0 +1,938 @@
+diff --git a/src/common/cpu/recompiler/CMakeLists.txt b/src/common/cpu/recompiler/CMakeLists.txt
+--- a/src/common/cpu/recompiler/CMakeLists.txt
++++ b/src/common/cpu/recompiler/CMakeLists.txt
+@@ -180,6 +180,12 @@
+ get_target_property(snx_native_generated snx_recompiler_core SOURCES)
+ list(FILTER snx_native_generated INCLUDE REGEX "/sailgen/[^/]*\\.inc$")
+ list(APPEND snx_native_code_files ${snx_native_generated})
++list(APPEND snx_native_code_files
++     "${PROJECT_SOURCE_DIR}/src/common/cpu/aarch64/cpu.h"
++     "${PROJECT_SOURCE_DIR}/src/common/runtime/interface.h")
++foreach(file codegen.c codegen.h library.c rebased_aot.h rebased_disk.h snx_recompiler.h)
++    list(APPEND snx_native_code_files "${CMAKE_CURRENT_SOURCE_DIR}/${file}")
++endforeach()
+ list(SORT snx_native_code_files)
+ list(JOIN snx_native_code_files "\n" snx_native_code_list)
+ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_code_files.txt" CONTENT "${snx_native_code_list}\n")
+@@ -244,6 +250,7 @@
+         set(target scarletnx-recompiler-shared)
+     endif()
+     add_library(${target} ${kind} library.c ${snx_recompiler_objects})
++    target_include_directories(${target} PRIVATE "${SNX_ZSTD_INCLUDE_DIR}")
+     set_target_properties(${target} PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON C_EXTENSIONS ON
+         OUTPUT_NAME scarletnx-recompiler)
+     add_dependencies(${target} ${snx_recompiler_parts})
+diff --git a/src/common/cpu/recompiler/codegen.h b/src/common/cpu/recompiler/codegen.h
+--- a/src/common/cpu/recompiler/codegen.h
++++ b/src/common/cpu/recompiler/codegen.h
+@@ -40,6 +40,7 @@
+        branches between functions go through CPU.disp too, so handlers installed there (gpu/nvn/nvn_loader.c) see
+        them */
+     int check_fetch;
++    int rebasable_aot;
+     int hook_direct_calls;
+     int guarded_links; /* native calls inside this batch, with invalidation checks */
+     int guarded_fastmem; /* the mask alone confines an address (snx_recompiler_set_guarded_fastmem) */
+diff --git a/src/common/cpu/recompiler/library.c b/src/common/cpu/recompiler/library.c
+--- a/src/common/cpu/recompiler/library.c
++++ b/src/common/cpu/recompiler/library.c
+@@ -95,6 +95,7 @@
+     snx_profile_fn profile;
+     void* profile_context;
+     int inprocess_delta_loader;
++    int rebasable_aot;
+     int prune_rtlib;
+     int bypass_unit_cache;
+     int file_backed_rx;
+@@ -107,6 +108,10 @@
+
+ void snx_recompiler_set_inprocess_delta_loader(struct snx_recompiler* r, int enabled) {
+     r->inprocess_delta_loader = enabled != 0;
++}
++
++void snx_recompiler_set_rebasable_aot(struct snx_recompiler* r, int enabled) {
++    r->rebasable_aot = enabled != 0;
+ }
+
+ int snx_recompiler_inprocess_loader_supported(void) {
+@@ -172,6 +177,7 @@
+     int image_fd;      /* Linux: the memfd the module was loaded from, kept open while it is (see load_image) */
+ #ifdef SNX_FRESH_IMAGE_SUPPORTED
+     SnxFreshImage fresh_image;
++    int aot_hit;
+ #endif
+     _Atomic GuestFn* dispatch; /* (pc - code_lo) >> 2 -> function, NULL for one the JIT compiles when reached */
+     /* snx_recompiled_set_fallback's: what a miss runs instead of the module's JIT, NULL for the JIT */
+@@ -932,6 +938,11 @@
+     }
+     const size_t addresses = snx_xelf_put(o, SNX_ELF_RODATA, address, (count ? count : 1) * sizeof *address, 8);
+     snx_xelf_symbol(o, "snx_lib_addresses", SNX_ELF_RODATA, addresses, count * sizeof *address, SNX_ELF_LOCAL);
++    if (codegen->rebasable_aot) {
++        for (size_t i = 0; i < count; ++i)
++            snx_xelf_reloc(o, SNX_ELF_RODATA, addresses + i * sizeof *address, "snx_lib_addresses",
++                           0, SNX_GUEST_RELOC_TAG);
++    }
+     const size_t functions = snx_xelf_put(o, SNX_ELF_RELRO, NULL, (count ? count : 1) * sizeof(GuestFn), 8);
+     snx_xelf_symbol(o, "snx_lib_functions", SNX_ELF_RELRO, functions, count * sizeof(GuestFn), SNX_ELF_LOCAL);
+     for (size_t i = 0; i < count; ++i) {
+@@ -1102,6 +1113,10 @@
+ }
+ #endif
+
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++#include "common/cpu/recompiler/rebased_aot.h"
++#endif
++
+ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m, SnxCodegen* codegen, int incremental) {
+     Queue q;
+     SnxLinkInput* inputs = NULL;
+@@ -1123,8 +1138,12 @@
+         return -1;
+     }
+ #ifdef SNX_FRESH_IMAGE_SUPPORTED
+-    const int fresh = incremental && r->inprocess_delta_loader;
+-    const int prune_rtlib = incremental && r->x64 && r->prune_rtlib;
++    unsigned char key[32];
++    codegen->rebasable_aot = r->rebasable_aot && r->cache && !incremental && r->inprocess_delta_loader &&
++                             codegen->module_count == 1 && !r->live_code && !r->without_count &&
++                             codegen->function_count && m->code_hi - m->code_lo <= (1u << 19);
++    const int fresh = (incremental && r->inprocess_delta_loader) || codegen->rebasable_aot;
++    const int prune_rtlib = (incremental || codegen->rebasable_aot) && r->x64 && r->prune_rtlib;
+     /* Cached images also map writable data, so check before trying the disk cache. */
+     if (fresh && !snx_fresh_image_policy_safe()) {
+         fail(r, "incremental image loading requires a verified W^X personality");
+@@ -1134,7 +1153,21 @@
+     (void)incremental;
+     const int prune_rtlib = 0;
+ #endif
+-    if (r->cache) {
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++    int persist = 0;
++    if (codegen->rebasable_aot) {
++        start = profile_now(r);
++        persist = !aot_key(r, codegen, prune_rtlib, key);
++        const int hit = persist && !load_rebased_aot(r, m, key);
++        profile_end(r, SNX_PROFILE_CACHE_LOOKUP, start, 0, hit);
++        if (hit) {
++            m->aot_hit = 1;
++            r->x64_made = m->functions;
++            return 0;
++        }
++    }
++#endif
++    if (r->cache && !r->rebasable_aot) {
+         start = profile_now(r);
+         cached = cache_path(r, codegen, prune_rtlib);
+ #if defined(__powerpc64__)
+@@ -1281,6 +1314,9 @@
+         failed = load_image(r, m, linked.data, linked.size, SNX_PROFILE_IMAGE_LOAD);
+     if (failed) goto done;
+     if (cached) save_cached(r, cached, linked.data, linked.size);
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++    if (persist) save_rebased_aot(r, m, &linked, key);
++#endif
+ #endif
+     rc = 0;
+ done:
+@@ -1449,7 +1485,7 @@
+     m->functions = codegen->function_count;
+     /* A module that keeps its code has a JIT, and its units go in one file of the cache folder that the modules and
+        processes using the folder share. Without the memory for the path there is no file, and the JIT still works */
+-    if (r->cache && m->view_count) m->jit_cache_path = snx_path_join(r->cache, "library-jit.cache");
++    if (r->cache && !r->rebasable_aot && m->view_count) m->jit_cache_path = snx_path_join(r->cache, "library-jit.cache");
+     m->hook_direct_calls = codegen->hook_direct_calls;
+     /* Keep the invalidation map and stale bytes. Only fixed calls to other functions
+        discovered together may bypass dispatch. Singletons keep their old cache key. */
+@@ -1597,6 +1633,7 @@
+ }
+
+ size_t snx_recompiled_functions(const struct snx_recompiled* m) { return m->functions; }
++int snx_recompiled_aot_hit(const struct snx_recompiled* m) { return m->aot_hit; }
+ size_t snx_recompiled_x64_functions(const struct snx_recompiled* m) { return m->x64_functions; }
+
+ size_t snx_recompiled_fallbacks(const struct snx_recompiled* m) {
+diff --git a/src/common/cpu/recompiler/mach/mach_codegen.inc b/src/common/cpu/recompiler/mach/mach_codegen.inc
+--- a/src/common/cpu/recompiler/mach/mach_codegen.inc
++++ b/src/common/cpu/recompiler/mach/mach_codegen.inc
+@@ -2059,6 +2059,8 @@
+     if (g->qc_owed && (insn.flow != SNX_A64_FLOW_PLAIN || insn.op == SNX_A64_OP_SYS || writes_nzcv(word))) qc_pay(u);
+     g->word = word;
+     g->pc = address;
++    g->pc_result = g->rebasable_aot && (insn.flow == SNX_A64_FLOW_BL || insn.flow == SNX_A64_FLOW_BLR ||
++                                              (word & 0x1f000000u) == 0x10000000u);
+     g->start = x->n;
+     g->branched = g->undefined = 0;
+     g->taken = 0;
+@@ -3834,6 +3836,7 @@
+     u.a.reloc = unit_reloc;
+     u.g->features = snx_a64_features(codegen->features);
+     u.g->guarded_fastmem = codegen->guarded_fastmem;
++    u.g->rebasable_aot = codegen->rebasable_aot;
+     u.g->origin = -1;
+     u.g->x.features = host;
+     u.g->x.flags_ins = -1;
+diff --git a/src/common/cpu/recompiler/object/fresh_image.c b/src/common/cpu/recompiler/object/fresh_image.c
+--- a/src/common/cpu/recompiler/object/fresh_image.c
++++ b/src/common/cpu/recompiler/object/fresh_image.c
+@@ -170,6 +170,33 @@
+     return mapped == address ? 0 : -1;
+ }
+
++static int sealed_text(const SnxLinkOutput* linked, unsigned char* address, size_t size) {
++    const unsigned flags = MFD_CLOEXEC | MFD_ALLOW_SEALING;
++#ifdef MFD_EXEC
++    int fd = memfd_create("ScarletNX-AOT", flags | MFD_EXEC);
++    if (fd < 0 && errno == EINVAL)
++        fd = memfd_create("ScarletNX-AOT", flags);
++#else
++    int fd = memfd_create("ScarletNX-AOT", flags);
++#endif
++    if (fd < 0) return -1;
++    const SnxFreshLayout* l = &linked->fresh;
++    size_t written = 0;
++    while (written < l->rx_size) {
++        ssize_t n = write(fd, linked->data + l->rx_offset + written, l->rx_size - written);
++        if (n < 0 && errno == EINTR) continue;
++        if (n <= 0) break;
++        written += (size_t)n;
++    }
++    int rc = -1;
++    if (written == l->rx_size &&
++        !fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) &&
++        mmap(address, size, PROT_READ | PROT_EXEC, MAP_FIXED | MAP_SHARED | MAP_POPULATE, fd, 0) == address)
++        rc = 0;
++    close(fd);
++    return rc;
++}
++
+ int snx_fresh_image_load(const SnxLinkOutput* linked, SnxFreshImage* image,
+                          const SnxFreshTextBacking* backing) {
+     const SnxFreshLayout* l = &linked->fresh;
+@@ -186,13 +213,22 @@
+         (mprotect(base, l->rx_offset, PROT_READ | PROT_WRITE) ||
+          mprotect(base + l->rw_offset, size - l->rw_offset, PROT_READ | PROT_WRITE)))
+         goto failed;
++    int sealed = 0;
++    if (!backing && l->guest_count) {
++        sealed = !sealed_text(linked, base + l->rx_offset, l->rw_offset - l->rx_offset);
++        if (!sealed) {
++            munmap(base, size);
++            base = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++            if (base == MAP_FAILED) return -1;
++        }
++    }
+     memcpy(base, linked->data, l->r_size);
+-    if (!backing) memcpy(base + l->rx_offset, linked->data + l->rx_offset, l->rx_size);
++    if (!backing && !sealed) memcpy(base + l->rx_offset, linked->data + l->rx_offset, l->rx_size);
+     memcpy(base + l->rw_offset, linked->data + l->rw_offset, l->rw_file_size);
+     if (relocate(linked, base) ||
+         mprotect(base, l->rx_offset, PROT_READ) ||
+         (backing ? map_text(backing, linked, base)
+-                 : mprotect(base + l->rx_offset, l->rw_offset - l->rx_offset, PROT_READ | PROT_EXEC)))
++                 : !sealed && mprotect(base + l->rx_offset, l->rw_offset - l->rx_offset, PROT_READ | PROT_EXEC)))
+         goto failed;
+     image->base = base;
+     image->size = size;
+diff --git a/src/common/cpu/recompiler/object/link.h b/src/common/cpu/recompiler/object/link.h
+--- a/src/common/cpu/recompiler/object/link.h
++++ b/src/common/cpu/recompiler/object/link.h
+@@ -10,6 +10,8 @@
+ #include <stddef.h>
+ #include <stdint.h>
+
++#define SNX_GUEST_RELOC_TAG 0x534e5850433634LL
++
+ typedef struct {
+     const unsigned char* data;
+     size_t size;
+@@ -21,6 +23,7 @@
+        to the image base. A zero descriptor means this layout is unavailable. */
+     size_t r_size, rx_offset, rx_size, rw_offset, rw_file_size, rw_mem_size;
+     size_t rw_reloc_size, rela_offset, rela_count, descriptor;
++    size_t guest_offset, guest_count;
+ } SnxFreshLayout;
+
+ typedef struct {
+diff --git a/src/common/cpu/recompiler/object/link_elf.c b/src/common/cpu/recompiler/object/link_elf.c
+--- a/src/common/cpu/recompiler/object/link_elf.c
++++ b/src/common/cpu/recompiler/object/link_elf.c
+@@ -524,6 +524,7 @@
+     /* a file's parts that are made in memory: out its head, up to the read-only data; mid the GOT and .dynamic; trail
+        what follows the data. The objects' sections, between them, are never here */
+     SnxLinkBuffer mid = {0}, trail = {0};
++    SnxLinkBuffer guest = {0};
+     /* the object being relocated: where each of its sections' bytes are, which of them are copies made here, and
+        its island's */
+     unsigned char **base = NULL, *island = NULL, *hub = NULL; /* hub: a file's, held to its end */
+@@ -722,6 +723,17 @@
+                 int64_t A = r[k].r_addend;
+                 int weak = 0, absolute = 1, written = SNX_LINK_OUTSIDE;
+                 size_t found = 0;
++                if (l.machine == EM_X86_64 && !type && A == SNX_GUEST_RELOC_TAG) {
++                    const size_t length = o->sh[s->sh_info].sh_size;
++                    if (sink || length < 8 || r[k].r_offset > length - 8 || P > UINT32_MAX ||
++                        (o->kind[s->sh_info] != SNX_ELF_TEXT && o->kind[s->sh_info] != SNX_ELF_RODATA)) {
++                        snprintf(error, error_size, "invalid guest address relocation");
++                        goto done;
++                    }
++                    uint32_t offset = (uint32_t)P;
++                    snx_link_append(&guest, &offset, sizeof offset);
++                    continue;
++                }
+                 if (symbolless(&l, &r[k])) {
+                     def_object = (size_t)-1; /* no veneer or GOT slot of the last relocation's symbol */
+                     absolute = !toc_relocation(&l, type);
+@@ -1106,6 +1118,7 @@
+         for (size_t i = 0; sink->release && i < count; ++i)
+             if (sink->owned && sink->owned[i] && !kept[i]) sink->release(sink->arg, i);
+     } else {
++        if (guest.size) snx_link_append(&out, guest.data, guest.size);
+         output->data = out.data;
+         output->size = out.size;
+         out.data = NULL;
+@@ -1118,6 +1131,7 @@
+                 .rw_offset = data_off, .rw_file_size = ph[2].p_filesz, .rw_mem_size = ph[2].p_memsz,
+                 .rw_reloc_size = dynamic_off - data_off, .rela_offset = rela_off,
+                 .rela_count = rela.size / sizeof(Elf64_Rela), .descriptor = export_symbols[0].st_value,
++                .guest_offset = out.size - guest.size, .guest_count = guest.size / sizeof(uint32_t),
+             };
+         }
+ #endif
+@@ -1132,6 +1146,7 @@
+     free(kept);
+     free(mid.data);
+     free(trail.data);
++    free(guest.data);
+     for (size_t i = 0; l.objs && i < count; ++i) snx_elf_free(&l.objs[i]);
+     free(l.objs);
+     free(text);
+diff --git a/src/common/cpu/recompiler/rebased_aot.h b/src/common/cpu/recompiler/rebased_aot.h
+new file mode 100644
+--- /dev/null
++++ b/src/common/cpu/recompiler/rebased_aot.h
+@@ -0,0 +1,109 @@
++// SPDX-FileCopyrightText: Copyright 2027 Eglantine Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include "common/cpu/recompiler/rebased_disk.h"
++
++static pthread_once_t aot_hash_once = PTHREAD_ONCE_INIT;
++static unsigned char aot_compiler_hash[32], aot_runtime_hash[32];
++
++static void hash_aot_dependencies(void) {
++    const char* native = snx_native_code();
++    snx_x64_cache_sha256(native, strlen(native), aot_compiler_hash);
++    snx_x64_cache_sha256(snx_rtlib_object, snx_rtlib_object_size, aot_runtime_hash);
++}
++
++static int aot_key(const struct snx_recompiler* r, SnxCodegen* codegen, int prune, unsigned char key[32]) {
++    const SnxCodeImage* image = codegen->modules;
++    const uint64_t identity[] = {
++        1, SNX_ABI, snx_native_features(), snx_a64_decoder_hash(), r->features, (unsigned char)r->opt,
++        codegen->hook_direct_calls, codegen->guarded_links, codegen->guarded_fastmem, codegen->direct_svc,
++        (unsigned)prune, image->base & 4095, image->image_size, codegen->function_count,
++    };
++    unsigned char hashes[5][32];
++    snx_x64_cache_sha256(identity, sizeof identity, hashes[0]);
++    pthread_once(&aot_hash_once, hash_aot_dependencies);
++    memcpy(hashes[1], aot_compiler_hash, sizeof aot_compiler_hash);
++    memcpy(hashes[2], aot_runtime_hash, sizeof aot_runtime_hash);
++    snx_x64_cache_sha256(image->image, image->image_size, hashes[3]);
++    size_t words = 0;
++    for (size_t i = 0; i < codegen->function_count; ++i) {
++        const size_t count = codegen->functions[i].count;
++        if (count > SNX_AOT_LIMIT / 8 - 2 || words > SNX_AOT_LIMIT / 8 - 2 - count) return -1;
++        words += count + 2;
++    }
++    uint64_t* graph = malloc(words * sizeof *graph);
++    if (!graph) return -1;
++    size_t at = 0;
++    for (size_t i = 0; i < codegen->function_count; ++i) {
++        const SnxFunction* f = &codegen->functions[i];
++        graph[at++] = f->start - image->base;
++        graph[at++] = f->count;
++        for (size_t j = 0; j < f->count; ++j)
++            graph[at++] = (snx_function_address(f, j) - image->base) | f->leaders[j];
++    }
++    snx_x64_cache_sha256(graph, words * sizeof *graph, hashes[4]);
++    free(graph);
++    snx_x64_cache_sha256(hashes, sizeof hashes, key);
++    return 0;
++}
++
++static int move_guest_addresses(SnxLinkOutput* linked, uint64_t bias) {
++    const SnxFreshLayout* layout = &linked->fresh;
++    if (!layout->guest_count || layout->guest_offset > linked->size ||
++        layout->guest_count > (linked->size - layout->guest_offset) / sizeof(uint32_t) ||
++        layout->r_size > layout->rx_offset || layout->rx_offset > layout->guest_offset ||
++        layout->rx_size > layout->guest_offset - layout->rx_offset ||
++        layout->rw_offset > layout->guest_offset || layout->rw_file_size > layout->guest_offset - layout->rw_offset)
++        return -1;
++    size_t end = 0;
++    for (size_t i = 0; i < layout->guest_count; ++i) {
++        size_t offset = snx_ld_le32(linked->data + layout->guest_offset + i * sizeof(uint32_t));
++        if (offset < end || offset + 8 > layout->guest_offset) return -1;
++        if (offset < layout->rx_offset) {
++            if (offset % 8 || offset + 8 > layout->r_size) return -1;
++        } else {
++            if (offset < layout->rx_offset + 2 || offset + 8 > layout->rx_offset + layout->rx_size ||
++                (linked->data[offset - 2] & 0xfe) != 0x48 || (linked->data[offset - 1] & 0xf8) != 0xb8)
++                return -1;
++        }
++        snx_st_le64(linked->data + offset, snx_ld_le64(linked->data + offset) + bias);
++        end = offset + 8;
++    }
++    return 0;
++}
++
++static int load_rebased_aot(struct snx_recompiler* r, struct snx_recompiled* m, const unsigned char key[32]) {
++    double start = profile_now(r);
++    SnxLinkOutput linked = {0};
++    linked.data = snx_aot_load_blob(r->cache, key, &linked.size);
++    profile_end(r, SNX_PROFILE_CACHE_READ, start, linked.size, linked.data != NULL);
++    int rc = -1;
++    if (linked.data && linked.size > sizeof linked.fresh) {
++        start = profile_now(r);
++        linked.size -= sizeof linked.fresh;
++        memcpy(&linked.fresh, linked.data + linked.size, sizeof linked.fresh);
++        if (!move_guest_addresses(&linked, m->code_lo)) rc = load_fresh_image(r, m, &linked);
++        profile_end(r, SNX_PROFILE_CACHE_IMAGE_LOAD, start, linked.size, !rc);
++    }
++    free(linked.data);
++    r->error[0] = 0;
++    return rc;
++}
++
++static void save_rebased_aot(struct snx_recompiler* r, const struct snx_recompiled* m,
++                             SnxLinkOutput* linked, const unsigned char key[32]) {
++    const double start = profile_now(r);
++    SnxFreshLayout layout = linked->fresh;
++    if (move_guest_addresses(linked, 0 - m->code_lo)) return;
++    const size_t image_size = layout.rw_offset + layout.rw_file_size;
++    const size_t reloc_size = layout.guest_count * sizeof(uint32_t);
++    const size_t size = image_size + reloc_size + sizeof layout;
++    if (size > linked->size) return;
++    memmove(linked->data + image_size, linked->data + layout.guest_offset, reloc_size);
++    layout.guest_offset = image_size;
++    memcpy(linked->data + image_size + reloc_size, &layout, sizeof layout);
++    const int saved = snx_aot_store_blob(r->cache, key, linked->data, size);
++    profile_end(r, SNX_PROFILE_CACHE_WRITE, start, size, !saved);
++}
+diff --git a/src/common/cpu/recompiler/rebased_disk.h b/src/common/cpu/recompiler/rebased_disk.h
+new file mode 100644
+--- /dev/null
++++ b/src/common/cpu/recompiler/rebased_disk.h
+@@ -0,0 +1,225 @@
++// SPDX-FileCopyrightText: Copyright 2027 Eglantine Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/random.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <zstd.h>
++
++enum { SNX_AOT_LIMIT = 64 * 1024 * 1024 };
++
++static void snx_aot_hex(char* name, const unsigned char* bytes, size_t count) {
++    static const char digits[] = "0123456789abcdef";
++    for (size_t i = 0; i < count; ++i) {
++        name[2 * i] = digits[bytes[i] >> 4];
++        name[2 * i + 1] = digits[bytes[i] & 15];
++    }
++}
++
++static int snx_aot_directory(const char* directory) {
++    if (!directory || directory[0] != '/') {
++        return -1;
++    }
++    const uid_t owner = geteuid();
++    const int flags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
++    int fd = open("/", flags);
++    while (fd >= 0) {
++        struct stat info;
++        if (fstat(fd, &info) != 0 || (info.st_uid != owner && info.st_uid != 0) ||
++            ((info.st_mode & (S_IWGRP | S_IWOTH)) &&
++             !(info.st_uid == 0 && (info.st_mode & S_ISVTX) && directory[strspn(directory, "/")]))) {
++            break;
++        }
++        directory += strspn(directory, "/");
++        if (!*directory) {
++            if (info.st_uid == owner) {
++                return fd;
++            }
++            break;
++        }
++        char part[NAME_MAX + 1];
++        const size_t length = strcspn(directory, "/");
++        if (length > NAME_MAX) {
++            break;
++        }
++        memcpy(part, directory, length);
++        part[length] = 0;
++        if (strcmp(part, "..") == 0) {
++            break;
++        }
++        const int next = openat(fd, part, flags);
++        close(fd);
++        fd = next;
++        directory += length;
++    }
++    if (fd >= 0) {
++        close(fd);
++    }
++    return -1;
++}
++
++static bool snx_aot_private(const struct stat* info) {
++    return S_ISREG(info->st_mode) && info->st_uid == geteuid() && info->st_nlink == 1 &&
++           (info->st_mode & 07777) == 0600;
++}
++
++static void snx_aot_digest(const unsigned char key[32], const unsigned char* data, size_t size,
++                           unsigned char digest[32]) {
++    unsigned char binding[64];
++    memcpy(binding, key, 32);
++    snx_x64_cache_sha256(data, size, binding + 32);
++    snx_x64_cache_sha256(binding, sizeof(binding), digest);
++}
++
++static bool snx_aot_read_all(int fd, unsigned char* data, size_t size) {
++    unsigned int interrupts = 0;
++    while (size) {
++        const ssize_t count = read(fd, data, size);
++        if (count < 0 && errno == EINTR && ++interrupts <= 64) {
++            continue;
++        }
++        if (count <= 0) {
++            return false;
++        }
++        data += count;
++        size -= (size_t)count;
++    }
++    return true;
++}
++
++static unsigned char* snx_aot_load_blob(const char* directory, const unsigned char key[32], size_t* size) {
++    if (!size) {
++        return NULL;
++    }
++    *size = 0;
++    const int dir = snx_aot_directory(directory);
++    if (dir < 0) {
++        return NULL;
++    }
++    char name[69];
++    snx_aot_hex(name, key, 32);
++    memcpy(name + 64, ".aot", 5);
++    struct stat info;
++    int fd = -1;
++    for (int attempt = 0; attempt < 4; ++attempt) {
++        fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY);
++        if (fd < 0) {
++            break;
++        }
++        if (fstat(fd, &info) == 0 && info.st_nlink != 0) {
++            break;
++        }
++        close(fd);
++        fd = -1;
++    }
++    close(dir);
++    if (fd < 0) {
++        return NULL;
++    }
++    unsigned char stored[32];
++    unsigned char digest[32];
++    if (!snx_aot_private(&info) || info.st_size < 32 ||
++        info.st_size > SNX_AOT_LIMIT + 32 || !snx_aot_read_all(fd, stored, sizeof(stored))) {
++        close(fd);
++        return NULL;
++    }
++    const size_t length = (size_t)info.st_size - sizeof(stored);
++    unsigned char* data = malloc(length ? length : 1);
++    const bool complete = data && snx_aot_read_all(fd, data, length);
++    close(fd);
++    if (complete) {
++        snx_aot_digest(key, data, length, digest);
++        if (memcmp(stored, digest, sizeof(digest)) == 0) {
++            const unsigned long long expanded = ZSTD_getFrameContentSize(data, length);
++            if (expanded && expanded <= SNX_AOT_LIMIT) {
++                unsigned char* image = malloc((size_t)expanded);
++                if (image && ZSTD_decompress(image, (size_t)expanded, data, length) == expanded) {
++                    free(data);
++                    *size = (size_t)expanded;
++                    return image;
++                }
++                free(image);
++            }
++        }
++    }
++    free(data);
++    return NULL;
++}
++
++static bool snx_aot_write_all(int fd, const unsigned char* data, size_t size) {
++    unsigned int interrupts = 0;
++    while (size) {
++        const ssize_t count = write(fd, data, size);
++        if (count < 0 && errno == EINTR && ++interrupts <= 64) {
++            continue;
++        }
++        if (count <= 0) {
++            return false;
++        }
++        data += count;
++        size -= (size_t)count;
++    }
++    return true;
++}
++
++static int snx_aot_store_blob(const char* directory, const unsigned char key[32],
++                         const unsigned char* data, size_t size) {
++    if (!data || size > SNX_AOT_LIMIT) {
++        return -1;
++    }
++    const int dir = snx_aot_directory(directory);
++    if (dir < 0) {
++        return -1;
++    }
++    char name[69];
++    snx_aot_hex(name, key, 32);
++    memcpy(name + 64, ".aot", 5);
++    struct stat info;
++    const int found = fstatat(dir, name, &info, AT_SYMLINK_NOFOLLOW);
++    if (found == 0 ? !snx_aot_private(&info) : errno != ENOENT) {
++        close(dir);
++        return -1;
++    }
++    unsigned char nonce[16];
++    if (getrandom(nonce, sizeof(nonce), 0) != sizeof(nonce)) {
++        close(dir);
++        return -1;
++    }
++    char temp[38] = ".tmp-";
++    snx_aot_hex(temp + 5, nonce, sizeof(nonce));
++    const int fd = openat(dir, temp, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
++    if (fd < 0) {
++        close(dir);
++        return -1;
++    }
++    unsigned char digest[32];
++    const size_t limit = ZSTD_compressBound(size);
++    unsigned char* packed = malloc(limit);
++    bool complete = false;
++    if (packed && fstat(fd, &info) == 0 && snx_aot_private(&info)) {
++        const size_t length = ZSTD_compress(packed, limit, data, size, 1);
++        if (!ZSTD_isError(length) && length <= SNX_AOT_LIMIT) {
++            snx_aot_digest(key, packed, length, digest);
++            complete = snx_aot_write_all(fd, digest, sizeof(digest)) && snx_aot_write_all(fd, packed, length);
++        }
++    }
++    free(packed);
++    const int closed = close(fd);
++    int result = -1;
++    if (complete && closed == 0) {
++        result = renameat(dir, temp, dir, name);
++    }
++    if (result != 0) {
++        unlinkat(dir, temp, 0);
++    }
++    close(dir);
++    return result;
++}
+diff --git a/src/common/cpu/recompiler/snx_recompiler.h b/src/common/cpu/recompiler/snx_recompiler.h
+--- a/src/common/cpu/recompiler/snx_recompiler.h
++++ b/src/common/cpu/recompiler/snx_recompiler.h
+@@ -119,6 +119,7 @@
+ SNX_RECOMPILER_API void snx_recompiler_set_prune_rtlib(struct snx_recompiler* r, int enabled);
+ /* Cache relocatable native objects in memory. Independent of the linked-module disk cache. */
+ SNX_RECOMPILER_API void snx_recompiler_set_unit_cache(struct snx_recompiler* r, int enabled);
++SNX_RECOMPILER_API void snx_recompiler_set_rebasable_aot(struct snx_recompiler* r, int enabled);
+ struct snx_unit_cache_stats {
+     size_t units;
+     uint64_t bytes, limit;
+@@ -226,6 +227,7 @@
+ /* Functions recompiled, and instructions without an emitter: always 0, as a module with one fails to build (kept so
+    callers of earlier versions still link) */
+ SNX_RECOMPILER_API size_t snx_recompiled_functions(const struct snx_recompiled* m);
++SNX_RECOMPILER_API int snx_recompiled_aot_hit(const struct snx_recompiled* m);
+ /* Sorted leader addresses, owned by the module for its lifetime. Use snx_recompiled_function
+    to get the current entry for an address (it can have been invalidated). */
+ SNX_RECOMPILER_API const uint64_t* snx_recompiled_entries(const struct snx_recompiled* m, size_t* count);
+diff --git a/src/common/cpu/recompiler/x64/x64_codegen.c b/src/common/cpu/recompiler/x64/x64_codegen.c
+--- a/src/common/cpu/recompiler/x64/x64_codegen.c
++++ b/src/common/cpu/recompiler/x64/x64_codegen.c
+@@ -66,6 +66,8 @@
+ typedef struct SgXAsm SgXAsm;
+ static inline void sgx_machine_op(SgXAsm* a, int at, const unsigned char* r);
+
++#define SGX_GUEST_RELOC 1
++static void guest_reloc(void* machine, size_t at);
+ #include "a64_x64.inc"
+
+ /* ---- what mach_codegen.inc asks of the machine ----
+@@ -169,20 +171,38 @@
+
+ /* ---- the glue: bytes of the ABI and the flow ---- */
+
++static void guest_reloc(void* machine, size_t at) {
++    Unit* u = machine;
++    if (!u->codegen->rebasable_aot) return;
++    u->relocs = grow(u->relocs, &u->cap_relocs, u->nrelocs + 1, sizeof *u->relocs);
++    u->relocs[u->nrelocs++] = (Reloc){
++        .at = at, .sym = strdup("snx_guest_pc"), .type = R_X86_64_NONE, .addend = SNX_GUEST_RELOC_TAG,
++    };
++}
++
++static void guest_imm64(Unit* u, SnxU64 value) {
++    guest_reloc(u, u->b.n);
++    imm(u, (long long)value, 8);
++}
++
+ static void mov_rax_imm(Unit* u, SnxU64 v) {
+-    if (v <= 0xFFFFFFFFu) {
++    if (!u->codegen->rebasable_aot && v <= 0xFFFFFFFFu) {
+         byte(u, 0xB8); /* mov eax, imm32 */
+         imm(u, (long long)v, 4);
+     } else {
+         byte(u, 0x48); /* mov rax, imm64 */
+         byte(u, 0xB8);
+-        imm(u, (long long)v, 8);
++        guest_imm64(u, v);
+     }
+ }
+ /* the second argument, a call's target: RSI, or RDX */
+-static void mov_arg1_imm(Unit* u, SnxU64 v) {
++static void mov_arg1_imm(Unit* u, SnxU64 v, int guest) {
+     unsigned char op = win64(u) ? 0xBA : 0xBE;
+-    if (v <= 0xFFFFFFFFu) {
++    if (guest && u->codegen->rebasable_aot) {
++        byte(u, 0x48);
++        byte(u, op);
++        guest_imm64(u, v);
++    } else if (v <= 0xFFFFFFFFu) {
+         byte(u, op); /* mov esi, imm32 */
+         imm(u, (long long)v, 4);
+     } else {
+@@ -412,7 +432,7 @@
+     if (!tail) pins(u, 0);
+ }
+
+-static void set_target(Unit* u, SnxU64 target) { mov_arg1_imm(u, target); }
++static void set_target(Unit* u, SnxU64 target) { mov_arg1_imm(u, target, 1); }
+ /* call F_target / jmp: the pins stored first, the state in RDI (RCX), the target in RSI (RDX) already */
+ static void call_sym(Unit* u, const char* sym, int tail) {
+     pins(u, 1);
+@@ -454,9 +474,9 @@
+     state_arg(u);
+     call_rt(u, (int)offsetof(RtAPI, poll));
+     state_arg(u);
+-    if (win64(u)) mov_arg1_imm(u, resume); /* nothing between its epilogue and the jump */
++    if (win64(u)) mov_arg1_imm(u, resume, 1); /* nothing between its epilogue and the jump */
+     epilogue(u);
+-    if (!win64(u)) mov_arg1_imm(u, resume);
++    if (!win64(u)) mov_arg1_imm(u, resume, 1);
+     fname(sym, sizeof sym, "F_", u->f->start);
+     byte(u, 0xE9);
+     rel_sym(u, sym);
+@@ -469,10 +489,10 @@
+     int win = win64(u);
+     byte(u, 0x83), byte(u, 0xBB), imm(u, (long long)offsetof(CPU, poll), 4), byte(u, 0x00); /* cmp dword [rbx+poll], 0 */
+     jcc(u, 0x5, u->d_label);
+-    if (t->lo < 0x80000000u) {
++    if (!u->codegen->rebasable_aot && t->lo < 0x80000000u) {
+         byte(u, 0x48), byte(u, 0x8D), byte(u, win ? 0x82 : 0x86), imm(u, -(long long)t->lo, 4); /* lea rax, [T - lo] */
+     } else {
+-        byte(u, win ? 0x49 : 0x48), byte(u, win ? 0xB8 : 0xBA), imm(u, (long long)t->lo, 8); /* mov rdx (r8), lo */
++        byte(u, win ? 0x49 : 0x48), byte(u, win ? 0xB8 : 0xBA), guest_imm64(u, t->lo); /* mov rdx (r8), lo */
+         mov_rax_target(u);
+         byte(u, win ? 0x4C : 0x48), byte(u, 0x29), byte(u, win ? 0xC0 : 0xD0); /* sub rax, rdx (r8) */
+     }
+@@ -516,7 +536,7 @@
+     pins(u, 1);
+     set_pc(u, address);
+     state_arg(u);
+-    mov_arg1_imm(u, address);
++    mov_arg1_imm(u, address, 1);
+     mov_arg2_imm(u, word);
+     call_rt(u, (int)offsetof(RtAPI, undef));
+ }
+@@ -525,7 +545,7 @@
+     pins(u, 1); /* the SVC reads and writes the guest's registers in the state */
+     set_pc(u, next);
+     state_arg(u);
+-    mov_arg1_imm(u, n);
++    mov_arg1_imm(u, n, 0);
+     if (direct) {
+         sgx_call_room(&u->a);
+         load_rax(u, (int)offsetof(CPU, rt));
+@@ -540,7 +560,7 @@
+     pins(u, 1);
+     set_pc(u, address);
+     state_arg(u);
+-    mov_arg1_imm(u, address);
++    mov_arg1_imm(u, address, 1);
+     mov_arg2_imm(u, imm16);
+     call_rt(u, (int)offsetof(RtAPI, brk));
+ }
+@@ -564,7 +584,7 @@
+ static void mg_entry(Unit* u, size_t index, SnxU64 start) {
+     if (u->options->stale) mg_entry_stale(u, index);
+     mg_entry_fp(u);
+-    if (start < 0x80000000u) {
++    if (!u->codegen->rebasable_aot && start < 0x80000000u) {
+         /* cmp rsi (rdx), imm32: sign extended, so no scratch register and no mov */
+         byte(u, 0x48), byte(u, 0x81), byte(u, win64(u) ? 0xFA : 0xFE);
+         imm(u, (long long)start, 4);
+@@ -576,10 +596,10 @@
+ }
+ /* cmp rax, value (RDX the value where it is no imm32) */
+ static void cmp_rax(Unit* u, SnxU64 value) {
+-    if (value < 0x80000000u) {
++    if (!u->codegen->rebasable_aot && value < 0x80000000u) {
+         byte(u, 0x48), byte(u, 0x3D), imm(u, (long long)value, 4); /* cmp rax, imm32 */
+     } else {
+-        byte(u, 0x48), byte(u, 0xBA), imm(u, (long long)value, 8); /* mov rdx, imm64 */
++        byte(u, 0x48), byte(u, 0xBA), guest_imm64(u, value); /* mov rdx, imm64 */
+         byte(u, 0x48), byte(u, 0x39), byte(u, 0xD0);               /* cmp rax, rdx */
+     }
+ }
+@@ -816,6 +836,7 @@
+     fact64(put, user, (SnxU64)codegen->direct_svc);
+     fact64(put, user, (SnxU64)codegen->hook_direct_calls);
+     fact64(put, user, (SnxU64)codegen->guarded_fastmem);
++    fact64(put, user, (SnxU64)codegen->rebasable_aot);
+     fact64(put, user, (SnxU64)options->jit);
+     if (options->jit && options->table_name) put(user, options->table_name, strlen(options->table_name) + 1);
+     fact64(put, user, (SnxU64)options->stale);
+diff --git a/tools/sailgen/mach.h b/tools/sailgen/mach.h
+--- a/tools/sailgen/mach.h
++++ b/tools/sailgen/mach.h
+@@ -113,6 +113,7 @@
+     /* ---- every kind's: what its writer makes (sgx_append), and all the passes read. A selected form, a field's load
+        and store, a flag's instructions and a pin's have nothing past it (sgx_kind_short) ---- */
+     unsigned char kind, cc, w, dead;
++    unsigned char guest_address;
+     unsigned char op; /* SGX_K_MACHINE's kind of instruction */
+     unsigned char inset; /* the inputs it may have: bit k for in[k], which sgx_in sets with the value. A loop over the
+                             inputs reads these alone, the lowest first; one written past it is not an input to them */
+@@ -3145,6 +3146,9 @@
+         a->b->disp = i->mdisp;
+     }
+     s->enc(a->b, r, i->imm, i->cc);
++#ifdef SGX_GUEST_RELOC
++    if (i->guest_address) guest_reloc(a->machine, a->b->n - 8);
++#endif
+     a->b->index = -1;
+     if (fixed) /* the copies made into fixed registers for it */
+         for (c = 0; c < SGX_NREG; ++c)
+@@ -3437,7 +3441,8 @@
+     SGX_PK_COLD,
+     SGX_PK_FB,
+     SGX_PK_WIDTH,
+-    SGX_PK_PINS
++    SGX_PK_PINS,
++    SGX_PK_GUEST_ADDRESS
+ };
+ /* a width's code in the kind's byte: 0, 8, 16, 32, 64 and 128 bits, 7 for another (SGX_PK_WIDTH has it) */
+ static inline unsigned sgx_pk_width(unsigned w) {
+@@ -3494,6 +3499,7 @@
+         map |= (SnxU64)(s->cstate || s->cfpcr || s->ckat || s->cw32 || s->zacc || s->ntests) << SGX_PK_COLD;
+         map |= (SnxU64)(fbs != 0) << SGX_PK_FB | (SnxU64)(sgx_pk_width(s->w) == 7) << SGX_PK_WIDTH;
+         map |= (SnxU64)(s->mpins != 0) << SGX_PK_PINS;
++        map |= (SnxU64)s->guest_address << SGX_PK_GUEST_ADDRESS;
+         sgx_pk_u(x, (SnxU64)(i - last - 1));
+         last = i;
+         {
+@@ -3595,6 +3601,7 @@
+         s->dead = 0;
+         s->kind = head & 0x1F;
+         s->w = widths[head >> 5];
++        s->guest_address = (map >> SGX_PK_GUEST_ADDRESS) & 1;
+         if (map >> SGX_PK_SEL & 1) sgx_un_raw(&c, &s->sel, sizeof s->sel);
+         if (map >> SGX_PK_DEF & 1) s->def = value + (int)sgx_un_s(&c);
+         ref = s->def ? s->def : value;
+diff --git a/tools/sailgen/mach_a64.h b/tools/sailgen/mach_a64.h
+--- a/tools/sailgen/mach_a64.h
++++ b/tools/sailgen/mach_a64.h
+@@ -20,6 +20,7 @@
+     SgX x;
+     SnxU32 word;
+     SnxU64 pc;
++    int rebasable_aot, pc_result;
+     SnxU64 features; /* the guest's (SNX_A64_FEAT_*) */
+     int guarded_fastmem; /* SnxCodegen.guarded_fastmem */
+     int branched, undefined;
+@@ -98,12 +99,28 @@
+     }
+     return sgx_val(64, g->gpr[n]);
+ }
++#ifdef SGX_GUEST_RELOC
++static inline SgD sgx_guest_address(SgCtx* g, SnxU64 address) {
++    SgX* x = sgx(g);
++    SgXIns* i = sgx_append(x, SGX_K_SEL);
++    i->sel = sgx_pick(x, sgx_sel_movi_64, sgx_sel_movi_64_n, 1ull << 32, 64, 1);
++    i->imm = (long long)address;
++    i->w = 64;
++    i->guest_address = 1;
++    i->def = sgx_vreg(x, x->n - 1, 64);
++    return sgx_val(64, i->def);
++}
++#endif
++
+ static inline void sg_GPR_write(SgCtx* g, long long n, SgD v) {
+     SgX* x = sgx(g);
+     SgXIns* i;
+     int r;
+     if (n < 0 || n > 31) sg_fail("a GPR this back end does not keep", n, 31);
+     if (v.w != 64) sg_fail("a GPR written from other than 64 bits", v.w, 64);
++#ifdef SGX_GUEST_RELOC
++    if (g->pc_result && sgx_is_const(&v)) v = sgx_guest_address(g, v.k);
++#endif
+     g->gk_known[n] = sgx_is_const(&v) != 0;
+     g->gk[n] = v.k;
+     r = sgx_reg(x, &v);
+@@ -698,6 +715,10 @@
+ }
+
+ static inline SgD sgx_fastmem_offset(SgCtx* g, SgD address) {
++#ifdef SGX_GUEST_RELOC
++    if (g->rebasable_aot && (g->word & 0x3b000000u) == 0x18000000u && sgx_is_const(&address))
++        address = sgx_guest_address(g, address.k);
++#endif
+     SgD mask = sgx_fastmem_state(g, (int)offsetof(CPU, fastmem_mask));
+     SgD offset = sg_d_and(g, mask, address);
+     if (g->guarded_fastmem) return offset;
+diff --git a/tools/sailgen/x64_a64.h b/tools/sailgen/x64_a64.h
+--- a/tools/sailgen/x64_a64.h
++++ b/tools/sailgen/x64_a64.h
+@@ -803,6 +803,9 @@
+         if (a->pin_flush) a->pin_flush(a->machine);
+         sgx_byte(b, 0x48); /* mov rax, imm64; mov [rbx + pc], rax */
+         sgx_byte(b, 0xB8);
++#ifdef SGX_GUEST_RELOC
++        guest_reloc(a->machine, b->n);
++#endif
+         sgx_imm(b, i->imm, 8);
+         sgx_byte(b, 0x48);
+         sgx_byte(b, 0x89);
+@@ -812,6 +815,9 @@
+         sgx_state_arg(a, b);
+         sgx_byte(b, 0x48); /* mov rsi (rdx), imm64 */
+         sgx_byte(b, SGX_WIN64(a->x) ? 0xBA : 0xBE);
++#ifdef SGX_GUEST_RELOC
++        guest_reloc(a->machine, b->n);
++#endif
+         sgx_imm(b, i->imm, 8);
+         sgx_bytes(b, SGX_WIN64(a->x) ? "41 B8" : "BA"); /* mov edx (r8d), imm32 */
+         sgx_imm(b, i->disp, 4);

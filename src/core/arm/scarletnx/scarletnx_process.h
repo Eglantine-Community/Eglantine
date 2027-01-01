@@ -49,6 +49,17 @@ public:
     using Function = ScarletNxDispatchCache::Function;
 
     static constexpr u64 ArenaSize = 1ULL << 39;
+    static constexpr u64 CodeWindowSize = 512 * 1024;
+
+    [[nodiscard]] static constexpr u64 WindowOffset(u64 aslr_offset) {
+        return aslr_offset & (CodeWindowSize - 1);
+    }
+    [[nodiscard]] static constexpr u64 CodeWindowFor(u64 pc, u64 window_offset) {
+        return pc < window_offset ? 0 : pc - ((pc - window_offset) & (CodeWindowSize - 1));
+    }
+    [[nodiscard]] static constexpr u64 WindowEndFor(u64 window, u64 window_offset) {
+        return window < window_offset ? window_offset : window + CodeWindowSize;
+    }
 
     ScarletNxProcess(System& system, Kernel::KProcess& process);
     ~ScarletNxProcess();
@@ -114,6 +125,8 @@ private:
         snx_recompiler* m_recompiler;
     };
 
+    u64 CodeWindow(u64 pc) const;
+    u64 CodeWindowEnd(u64 window) const;
     std::optional<CodeRange> GetCodeRange(u64 pc) const;
     Function FindFunctionLocked(u64 pc) const;
     void CountDispatchMiss(const Function& function);
@@ -134,6 +147,7 @@ private:
     Kernel::KProcess& m_process;
     u8* m_arena{};
     u64 m_guard_mask{};
+    u64 m_window_offset{};
     const std::size_t m_compile_instruction_budget;
     std::vector<snx_recompiler*> m_recompilers;
     std::vector<snx_recompiler*> m_free_recompilers;
