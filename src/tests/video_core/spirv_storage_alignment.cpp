@@ -160,6 +160,44 @@ TEST_CASE("Storage vector accesses use the vector view only where its index is e
     }
 }
 
+TEST_CASE("Wide scalar storage fallbacks compute the word index once",
+          "[video_core][spirv][storage_alignment]") {
+    for (const u32 bytes : {8U, 16U}) {
+        for (const bool write : {false, true}) {
+            for (const bool immediate : {false, true}) {
+                CAPTURE(bytes, write, immediate);
+                Fixture fixture{false, 4};
+                fixture.program.info.storage_buffers_descriptors = {{0, 0, 1, true}};
+                IR::IREmitter ir{fixture.block};
+                const IR::U32 offset{immediate ? ir.Imm32(4)
+                                               : ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x40))};
+                const u32 words = bytes / 4;
+                const IR::Opcode opcode =
+                    write ? (bytes == 8 ? IR::Opcode::WriteStorage64
+                                        : IR::Opcode::WriteStorage128)
+                          : (bytes == 8 ? IR::Opcode::LoadStorage64 : IR::Opcode::LoadStorage128);
+                if (write) {
+                    fixture.block.AppendNewInst(
+                        opcode, {ir.Imm32(0), offset, CbufVector(ir, words)});
+                } else {
+                    const IR::Value value{&*fixture.block.PrependNewInst(
+                        fixture.block.end(), opcode, {ir.Imm32(0), offset})};
+                    fixture.block.AppendNewInst(
+                        IR::Opcode::WriteStorage32,
+                        {ir.Imm32(0), ir.Imm32(0x100), ir.CompositeExtract(value, words - 1)});
+                }
+                const auto code = fixture.Emit(
+                    std::string{write ? "scalar-store" : "scalar-load"} +
+                    std::to_string(bytes * 8) + (immediate ? "-imm" : "-dynamic"));
+                CHECK(Instructions(code, spv::Op::OpShiftRightLogical).size() ==
+                      (immediate ? 0U : 1U));
+                CHECK(Instructions(code, spv::Op::OpIAdd).size() ==
+                      (immediate ? 0U : words - 1));
+            }
+        }
+    }
+}
+
 TEST_CASE("Global vector accesses read words from the buffer the address falls in",
           "[video_core][spirv][storage_alignment]") {
     for (const bool aliasing : {true}) {
