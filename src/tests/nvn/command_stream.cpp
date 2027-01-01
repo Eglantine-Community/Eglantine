@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <semaphore>
 #include <thread>
 #include <vector>
 
@@ -35,6 +36,15 @@ struct Order {
     }
     static void VKAPI_CALL Draw(VkCommandBuffer cmd, u32 value, u32, u32, u32) {
         Check(cmd, value);
+    }
+    static void VKAPI_CALL Constants(VkCommandBuffer cmd, VkPipelineLayout, VkShaderStageFlags,
+                                     u32 offset, u32 size, const void* data) {
+        const auto* words = static_cast<const u32*>(data);
+        Check(cmd, words[0]);
+        if (size != offset || !std::all_of(words, words + size / sizeof(u32),
+                                           [words](u32 word) { return word == words[0]; })) {
+            reinterpret_cast<Order*>(cmd)->mismatch = true;
+        }
     }
     static void VKAPI_CALL Copy(VkCommandBuffer cmd, VkBuffer, VkBuffer, u32 count,
                                 const VkBufferCopy* regions) {
@@ -260,6 +270,98 @@ TEST_CASE("NVN command stream runs deferred calls in recording order", "[nvn][nv
     }
     CHECK(order.seen.load() == next);
     CHECK_FALSE(order.mismatch.load());
+}
+
+TEST_CASE("NVN command stream preserves mixed snapshots across repeated ring wraps",
+          "[nvn][nvn-encode]") {
+    Order order;
+    std::binary_semaphore resume{0};
+    const auto raw = reinterpret_cast<VkCommandBuffer>(&order);
+    vk::DeviceDispatch direct{};
+    direct.vkCmdDraw = Order::Draw;
+    direct.vkCmdPushConstants = Order::Constants;
+    std::array<u32, 2048> words{};
+    CommandStream stream{direct};
+    REQUIRE(CommandStream::Active());
+    const auto& dispatch = CommandStream::Dispatch(direct);
+    CommandStream::Defer(
+        [](void* gate, void* target) {
+            if (!static_cast<std::binary_semaphore*>(gate)->try_acquire_for(
+                    std::chrono::seconds{10})) {
+                static_cast<Order*>(target)->mismatch = true;
+            }
+        },
+        &resume, &order);
+    CommandStream::Kick();
+    u32 next = 0;
+    for (u32 batch = 0; batch < 128; ++batch) {
+        for (const u32 count : {1u, 2047u, 2048u, 3u, 1023u, 1024u, 1025u}) {
+            dispatch.vkCmdDraw(raw, next++, 1, 0, 0);
+            words.fill(next++);
+            const u32 bytes = count * sizeof(u32);
+            dispatch.vkCmdPushConstants(raw, {}, VK_SHADER_STAGE_VERTEX_BIT, bytes, bytes,
+                                        words.data());
+            words.fill(0);
+        }
+        CommandStream::Kick();
+        if (batch == 0) {
+            resume.release();
+        }
+    }
+    CommandStream::Drain();
+    CHECK(order.seen.load() == next);
+    CHECK_FALSE(order.mismatch.load());
+}
+
+TEST_CASE("NVN command stream drains published and pending effects before oversized calls",
+          "[nvn][nvn-encode]") {
+    Order order;
+    const auto raw = reinterpret_cast<VkCommandBuffer>(&order);
+    vk::DeviceDispatch direct{};
+    direct.vkCmdDraw = Order::Draw;
+    direct.vkCmdPushConstants = Order::Constants;
+    std::array<u32, 2049> words{};
+    CommandStream stream{direct};
+    REQUIRE(CommandStream::Active());
+    const auto& dispatch = CommandStream::Dispatch(direct);
+    const auto increment = [](void* target, void*) { ++static_cast<Order*>(target)->seen; };
+    CommandStream::Defer(increment, &order, nullptr);
+    CommandStream::Kick();
+    dispatch.vkCmdDraw(raw, 1, 1, 0, 0);
+    CommandStream::Defer(increment, &order, nullptr);
+    words.fill(3);
+    dispatch.vkCmdPushConstants(raw, {}, VK_SHADER_STAGE_VERTEX_BIT, sizeof(words), sizeof(words),
+                                words.data());
+    CHECK(order.seen.load() == 4);
+    dispatch.vkCmdDraw(raw, 4, 1, 0, 0);
+    CommandStream::Drain();
+    CHECK(order.seen.load() == 5);
+    CHECK_FALSE(order.mismatch.load());
+}
+
+TEST_CASE("NVN command stream kicks single effects after repeated idle drains",
+          "[nvn][nvn-encode]") {
+    std::counting_semaphore<> completed{0};
+    std::atomic<u32> effects{};
+    const vk::DeviceDispatch direct{};
+    CommandStream stream{direct};
+    REQUIRE(CommandStream::Active());
+    for (u32 i = 1; i <= 128; ++i) {
+        CommandStream::Drain();
+        CommandStream::Kick();
+        CommandStream::Defer(
+            [](void* count, void* signal) {
+                ++*static_cast<std::atomic<u32>*>(count);
+                static_cast<std::counting_semaphore<>*>(signal)->release();
+            },
+            &effects, &completed);
+        CommandStream::Kick();
+        CommandStream::Kick();
+        REQUIRE(completed.try_acquire_for(std::chrono::seconds{10}));
+        REQUIRE(effects.load() == i);
+    }
+    CommandStream::Drain();
+    CHECK(effects.load() == 128);
 }
 
 TEST_CASE("NVN command stream runs a kicked call on the encoder thread", "[nvn][nvn-encode]") {

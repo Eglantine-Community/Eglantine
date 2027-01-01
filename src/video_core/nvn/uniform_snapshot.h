@@ -87,6 +87,7 @@ struct UniformSnapshotCpuPages {
     u64 last_probe{};
     u64 presents{};
     u64 last_rearm_presents{};
+    std::array<u64, 4096> page_eligibility{};
 };
 
 struct UniformSnapshotScratch {
