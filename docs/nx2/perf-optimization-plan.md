@@ -420,6 +420,10 @@ An interleaved ABBA comparison on the warmed fast low suite (`EDEN_NX2_RENDER_FO
 
 A live verify-only Hyrule Field run (`EDEN_NX2_RENDER_FOLLOWER=1 EDEN_NX2_RENDER_VIEW_VERIFY=1 EDEN_NX2_RENDER_UNLEND_CLEAR=0`) compared `1,334,405` draws with every view/build check at 0 (`ViewWords`, `ViewFlags`, `ViewDraw`, `ViewPools`, `ViewValues`, `BuildPipeline`, `BuildImageViews`, `BuildDynamic`, `BuildDescriptors`, `BuildRenderTargets`) and its start frame matched the foundation frame (0% magenta/black, correlation 0.961).
 
+## Native submission at render-pass boundaries
+
+Native submissions end early at a natural render-pass boundary once half the native draw budget has been used. A boundary is a point between render passes, a pass with dirty render targets while recording it, or a compute dispatch that closes its pass. The full-budget submission and the existing waited and idle submit paths are unchanged, and legacy and Android submission schedules keep their budgets. The unit test `Native submissions flush at a pass boundary from half the budget` covers the half-budget condition.
+
 ## DMA writes that cover a whole tiled surface
 
 When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel
