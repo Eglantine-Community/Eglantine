@@ -27,6 +27,7 @@ namespace Common::Compression {
 [[nodiscard]] std::optional<std::vector<u8>> TryDecompressDataZSTD(std::span<const u8> compressed,
                                                                    std::size_t max_size);
 
-[[nodiscard]] std::size_t DecompressDataZSTD(std::span<const u8> compressed, std::span<u8> output);
+[[nodiscard]] std::size_t DecompressDataZSTD(std::span<const u8> compressed, std::span<u8> output,
+                                              bool* out_of_memory = nullptr);
 
 }

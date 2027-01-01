@@ -640,7 +640,12 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
     try {
         vk_cache = create_cache(blob);
         has_driver_blob = !blob.empty();
-    } catch (const vk::Exception&) {
+    } catch (const vk::Exception& exception) {
+        if (exception.GetResult() == VK_ERROR_OUT_OF_HOST_MEMORY ||
+            exception.GetResult() == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+            vk_cache_path.clear();
+        }
+        std::vector<u8>{}.swap(blob);
         vk_cache = create_cache({});
     }
     last_vk_write_ticks = std::chrono::steady_clock::now().time_since_epoch().count();

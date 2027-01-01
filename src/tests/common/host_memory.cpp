@@ -368,7 +368,7 @@ TEST_CASE("HostMemory: backing is views of BackingViewSize back to back; ranges 
             SCOPE_EXIT {
                 Common::OverrideColdHintMode(previous);
             };
-            REQUIRE(mem.HintCold(View - 64_KiB, 128_KiB, 0x100000) ==
+            REQUIRE(mem.HintCold(View - 64_KiB, 128_KiB, 0x100000).action ==
                     Common::ColdHintAction::PagedOut);
         }
         volatile u8* const guest = mem.VirtualBasePointer() + 0x100000 + 64_KiB - 32;
@@ -423,6 +423,35 @@ TEST_CASE("HostMemory: clearing a granule respects overlapping and repeated pins
     memory.UnpinHostRange(base + 64_KiB, 64_KiB);
     clear();
     CHECK(memory.IsBackingHole(0, 192_KiB));
+}
+
+TEST_CASE("HostMemory: cold hints exclude all pages intersecting physical pins",
+          "[common][cold-hint]") {
+    HostMemory mem(1_MiB, 64_MiB);
+    auto* const base = mem.BackingBasePointer();
+    REQUIRE(base != nullptr);
+    const size_t page = static_cast<size_t>(getpagesize());
+    const auto previous = Common::ColdHintModeInEffect();
+    SCOPE_EXIT { Common::OverrideColdHintMode(previous); };
+    Common::OverrideColdHintMode(Settings::ColdHintMode::Always);
+    if (mem.HintCold(0, page).bytes == 0) {
+        SKIP("host kernel does not support page-out advice");
+    }
+    REQUIRE(mem.PinHostRange(base + page - 1, 2));
+    REQUIRE(mem.PinHostRange(base + page, page));
+    REQUIRE(mem.PinHostRange(base + page, page));
+    CHECK(mem.HintCold(0, 4 * page).bytes == 2 * page);
+    CHECK(mem.HintCold(0, 2 * page).action == Common::ColdHintAction::None);
+    mem.UnpinHostRange(base + page - 1, 2);
+    mem.UnpinHostRange(base + page, page);
+    CHECK(mem.HintCold(0, 4 * page).bytes == 3 * page);
+    mem.UnpinHostRange(base + page, page);
+    CHECK(mem.HintCold(0, 4 * page).bytes == 4 * page);
+    CHECK(mem.HintCold(1, 4 * page - 2).bytes == 2 * page);
+    CHECK(mem.HintCold(1_MiB, 1).bytes == 0);
+    CHECK(mem.HintCold(1, ~size_t{0}).bytes == 0);
+    Common::OverrideColdHintMode(Settings::ColdHintMode::Off);
+    CHECK(mem.HintCold(0, page).bytes == 0);
 }
 
 TEST_CASE("HostMemory: pinned host ranges are not punched", "[common]") {

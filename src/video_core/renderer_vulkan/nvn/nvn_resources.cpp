@@ -113,7 +113,8 @@ vk::Buffer Context::Impl::CreatePoolMirrorBuffer(u64 address, u64 size) const {
         const MemoryFacts facts{.budget = memory.budget,
                                 .occupied = memory.occupied,
                                 .unified = device.IsIntegrated()};
-        if (MemoryPolicy::PoolInHostMemory(facts, size, true)) {
+        if (MemoryPolicy::PoolInHostMemory(facts, size, true) &&
+            MemoryPolicy::CanSpillPool(Common::GetHostMemoryBudget(), size)) {
             try {
                 auto buffer = CreateHostBuffer(size, pool_usage, MemoryUsage::Upload,
                                                AllocationKind::PoolBuffer);
@@ -201,7 +202,8 @@ std::shared_ptr<ImportedChunk> Context::Impl::AcquireHostWindow(u8* host, u64 si
         return host_windows.back();
     }
     const std::span<u8> range = backing->UsedSpanAround(host, size, block);
-    if (range.empty() || !importer->IsAligned(range.data(), range.size())) {
+    if (range.empty() || !importer->IsAligned(range.data(), range.size()) ||
+        !MemoryPolicy::CanWarmImport(Common::GetHostMemoryBudget(), range.size())) {
         return nullptr;
     }
     auto window = std::make_shared<ImportedChunk>();
@@ -273,7 +275,9 @@ void Context::Impl::PrepareHostWindows(u64 address, u64 size) {
         background_guest_reads.fetch_sub(1, std::memory_order_seq_cst);
     };
     if (guest.load(std::memory_order_seq_cst) == nullptr || !importer || !CanPreloadImports() ||
-        !raw_split_import.load(std::memory_order_relaxed) || GuestPointer(address, size)) {
+        !raw_split_import.load(std::memory_order_relaxed) ||
+        !MemoryPolicy::CanWarmImport(Common::GetHostMemoryBudget(), size) ||
+        GuestPointer(address, size)) {
         return;
     }
     std::string error;
@@ -658,7 +662,8 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
     std::shared_ptr<ImportedChunk> chunk = import_chunk_index.Find(host, size);
     if (!chunk) {
         const std::optional<ChunkWindow> window = ImportWindow(address, size, host);
-        if (!window) {
+        if (!window || (window->size > size &&
+                        !MemoryPolicy::CanWarmImport(Common::GetHostMemoryBudget(), window->size))) {
             return per_pool_import();
         }
         const u64 low = window->guest_low;
@@ -834,9 +839,9 @@ bool Context::Impl::WarmPoolSlice(Pool& pool) {
     while (size < limit && memory->Pointer(pool.address + begin + size) == host + size) {
         size += (std::min)(PAGE, limit - size);
     }
-    const auto physical = HostImporter::QueryPhysicalMemory();
-    if (physical.available < physical.total / 4 + size ||
-        warm_bytes.load(std::memory_order_relaxed) + size > physical.total / 8 ||
+    const auto physical = Common::GetHostMemoryBudget();
+    if (!MemoryPolicy::CanWarmImport(physical, size) ||
+        warm_bytes.load(std::memory_order_relaxed) + size > physical.capacity / 8 ||
         !importer->IsAligned(host, size)) {
         return false;
     }
@@ -949,7 +954,8 @@ void Context::Impl::BackingMain() {
         if (skip()) {
             continue;
         }
-        if (!(pool->flags & PoolFlag::CpuNoAccess) && CanPreloadImports()) {
+        if (!(pool->flags & PoolFlag::CpuNoAccess) && CanPreloadImports() &&
+            MemoryPolicy::CanWarmImport(Common::GetHostMemoryBudget(), pool->size)) {
             u8* const host = const_cast<u8*>(GuestPointer(pool->address, pool->size));
             if (const auto window = (host && !InImportedChunk(host, pool->size))
                                         ? ImportWindow(pool->address, pool->size, host)
@@ -1031,7 +1037,7 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
             if (host && HostImportEnabled() &&
                 (!import_budget ||
                  pool->import_reservation.TryReserve(import_budget, desc.guest_address, desc.size,
-                                                     Common::GetAvailablePhysicalMemory()))) {
+                                                     Common::GetHostMemoryBudget().available))) {
                 t = Clock::now();
                 import_result = ImportPoolBuffer(*pool, host, import_error);
                 ns_import = since(t);

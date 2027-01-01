@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
-#include <cstring>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -28,6 +28,7 @@
 #include "common/host_memory.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/switches.h"
 #include "common/thread.h"
@@ -159,25 +160,25 @@ public:
         memory.PageTracker().DisarmAccessTrap(id, va, size);
     }
 
-    void HintCold(u64 va, u64 size) override {
+    bool HintCold(u64 va, u64 size) override {
         constexpr u64 kPageSize = 4096;
         const auto mode = Common::ColdHintModeInEffect();
         if (size < kPageSize || stopped.load(std::memory_order_acquire) ||
             mode == Settings::ColdHintMode::Off) {
-            return;
+            return true;
         }
 #ifdef _WIN32
         if (mode != Settings::ColdHintMode::Always && !Common::MemoryIsLow()) {
-            return;
+            return true;
         }
 #endif
         const u8* const backing_base = host_memory.BackingBasePointer();
         const size_t backing_size = host_memory.BackingSize();
         if (!backing_base || backing_size < kPageSize) {
-            return;
+            return true;
         }
         if (va > (std::numeric_limits<u64>::max)() - (kPageSize - 1)) {
-            return;
+            return true;
         }
         const u64 va_end = (size <= (std::numeric_limits<u64>::max)() - va)
                                ? (va + size)
@@ -185,18 +186,36 @@ public:
         const u64 start = (va + kPageSize - 1) & ~(kPageSize - 1);
         const u64 end = va_end & ~(kPageSize - 1);
         if (end <= start) {
-            return;
+            return true;
         }
 
+        constexpr u64 kMaxHintBytes = 32 * 1024 * 1024;
+        constexpr u64 kMaxPendingBytes = 64 * 1024 * 1024;
+        constexpr u32 kMaxPendingJobs = 128;
+        const u64 bytes = std::min(end - start, kMaxHintBytes);
+        {
+            std::scoped_lock lock{cold_mutex};
+            if (pending_cold_jobs >= kMaxPendingJobs ||
+                bytes > kMaxPendingBytes - pending_cold_bytes) {
+                return false;
+            }
+            ++pending_cold_jobs;
+            pending_cold_bytes += bytes;
+        }
+        auto reservation = ::detail::MakeScopeGuard([this, bytes] {
+            std::scoped_lock lock{cold_mutex};
+            --pending_cold_jobs;
+            pending_cold_bytes -= bytes;
+        });
         struct PhysicalRun {
             size_t offset;
             size_t length;
         };
         std::vector<PhysicalRun> runs;
         const uintptr_t base_addr = reinterpret_cast<uintptr_t>(backing_base);
-        for (u64 cur = start; cur < end; cur += kPageSize) {
+        for (u64 cur = start; cur < start + bytes; cur += kPageSize) {
             if (stopped.load(std::memory_order_relaxed)) {
-                return;
+                return true;
             }
             const u8* const ptr = memory.GetPointerSilent(cur);
             if (!ptr) {
@@ -217,30 +236,22 @@ public:
             }
         }
         if (runs.empty()) {
-            return;
+            return true;
         }
 
-        const u32 prev = pending_cold_jobs.fetch_add(1, std::memory_order_relaxed);
-        if (prev >= 128) {
-            pending_cold_jobs.fetch_sub(1, std::memory_order_relaxed);
-            return;
-        }
-        struct JobGuard {
-            std::atomic<u32>& count;
-            ~JobGuard() {
-                count.fetch_sub(1, std::memory_order_relaxed);
-            }
-        };
         EnsureColdWorker().QueueWork(
-            [this, runs = std::move(runs)]() mutable {
-                JobGuard guard{pending_cold_jobs};
-                for (const PhysicalRun& run : runs) {
-                    if (stopped.load(std::memory_order_acquire)) {
-                        return;
+            [this, pending = std::move(runs), held = std::move(reservation)] {
+                for (const PhysicalRun& run : pending) {
+                    constexpr size_t piece = 2 * 1024 * 1024;
+                    for (size_t offset = 0; offset < run.length; offset += piece) {
+                        if (stopped.load(std::memory_order_relaxed)) {
+                            return;
+                        }
+                        host_memory.HintCold(run.offset + offset, std::min(piece, run.length - offset));
                     }
-                    host_memory.HintCold(run.offset, run.length, std::nullopt);
                 }
             });
+        return true;
     }
 
 private:
@@ -257,7 +268,9 @@ private:
     Core::Memory::Memory& memory;
     Common::HostMemory& host_memory;
     const std::atomic<bool>& stopped;
-    std::atomic<u32> pending_cold_jobs{0};
+    std::mutex cold_mutex;
+    u32 pending_cold_jobs{};
+    u64 pending_cold_bytes{};
     std::once_flag cold_worker_once;
     std::unique_ptr<Common::ThreadWorker> cold_worker;
 };
@@ -523,7 +536,7 @@ void Runtime::Release() {
 void Runtime::HeartbeatLoop(std::stop_token token) {
     Common::SetCurrentThreadName("NvnHeartbeat");
 #if defined(__GLIBC__)
-    const auto ram = Common::GetMemInfo().TotalPhysicalMemory;
+    const auto ram = Common::GetHostMemoryBudget().capacity;
     const bool trim_heap = ram != 0 && ram <= (u64{16} << 30);
 #endif
     u64 last_presents = ~0ull;
@@ -534,17 +547,18 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
     std::map<std::string, std::pair<u64, u64>> last_waits;
     std::map<std::string, u64> last_calls;
     while (!token.stop_requested()) {
-        for (int i = 0; i < 100 && !token.stop_requested(); ++i) {
+        for (int i = 1; i <= 100 && !token.stop_requested(); ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds{100});
+#if defined(__GLIBC__)
+            if (trim_heap && !token.stop_requested() &&
+                (i == 100 || (i % 20 == 0 && Common::MemoryIsLow()))) {
+                malloc_trim(0);
+            }
+#endif
         }
         if (token.stop_requested() || recorder == nullptr) {
             break;
         }
-#if defined(__GLIBC__)
-        if (trim_heap) {
-            malloc_trim(0);
-        }
-#endif
         std::unique_lock heartbeat_lock{heartbeat_mutex, std::try_to_lock};
         if (!heartbeat_lock.owns_lock()) {
             continue;

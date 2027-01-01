@@ -6,6 +6,12 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+### Performance
+
+- NVN streams pipeline records and defers large driver cache saves under memory pressure.
+  Linux now accounts for process memory limits when warming imports and reclaiming uploaded
+  guest memory. Active imports keep their backing through GPU retirement.
+
 ## [1.3.0] - 2026-12-31
 
 ### Highlights

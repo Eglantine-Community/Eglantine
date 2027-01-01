@@ -3,6 +3,7 @@
 
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 #include <memory>
@@ -184,6 +185,33 @@ TEST_CASE("NVN large staging cache reuses the closest buffer within its limit",
     cache.Clear();
     CHECK(cache.Held() == 0);
     CHECK_FALSE(cache.Take(16 * MiB));
+}
+
+TEST_CASE("NVN pressure trims only staging buffers idle across two sweeps",
+          "[nvn][untile-staging]") {
+    constexpr u64 MiB = u64{1} << 20;
+    using Buffer = std::unique_ptr<int>;
+    Nvn::LargeStagingCache<Buffer> cache;
+    std::vector<Buffer> evicted;
+    for (int i = 0; i < 3; ++i) {
+        cache.Put(std::make_unique<int>(i), 64 * MiB, evicted);
+    }
+    std::array<Buffer, 1> dropped;
+    CHECK(cache.TrimIdle(0, dropped) == 0);
+    auto live = cache.Take(64 * MiB);
+    REQUIRE(live);
+    cache.Put(std::make_unique<int>(3), 64 * MiB, evicted);
+    REQUIRE(cache.TrimIdle(0, dropped) == 1);
+    CHECK(*dropped[0] == 1);
+    CHECK(cache.Held() == 128 * MiB);
+    REQUIRE(cache.TrimIdle(64 * MiB, dropped) == 1);
+    CHECK(*dropped[0] == 2);
+    CHECK(cache.TrimIdle(64 * MiB, dropped) == 0);
+    CHECK(cache.Held() == 64 * MiB);
+    REQUIRE(cache.TrimIdle(0, dropped) == 1);
+    CHECK(*dropped[0] == 3);
+    CHECK(*live == 0);
+    CHECK(cache.Held() == 0);
 }
 
 TEST_CASE("NVN readbacks reuse completed buffers across changes in mirror size",

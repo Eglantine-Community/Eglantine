@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/memory_pressure.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 
@@ -26,6 +27,23 @@ inline constexpr u32 FORMAT_VERSION = VideoCommon::NVN_PIPELINE_CACHE_VERSION;
 inline constexpr u32 RECORD_TAG = 0x4352564Eu;
 inline constexpr u32 MAX_RECORD_BYTES = 256u << 20;
 inline constexpr size_t FRAME_BYTES = 16;
+
+enum class DriverCacheOperation { Load, Checkpoint, Shutdown };
+
+[[nodiscard]] constexpr bool CanStageDriverCache(const Common::HostMemoryBudget& host,
+                                                 u64 bytes, DriverCacheOperation operation) {
+    constexpr u64 MaxBlob = u64{1} << 30;
+    constexpr u64 Reserve = u64{256} << 20;
+    if (bytes > MaxBlob || (host.known && host.available < bytes + Reserve)) {
+        return false;
+    }
+    auto remaining = host;
+    if (remaining.known) {
+        remaining.available -= bytes;
+    }
+    return operation != DriverCacheOperation::Checkpoint ||
+           Common::ClassifyMemoryPressure(remaining) == Common::MemoryPressure::Normal;
+}
 
 enum class RecordType : u32 {
     Shader = 1,
@@ -138,6 +156,7 @@ struct LoadResult {
     size_t valid_bytes{};
     size_t input_bytes{};
     size_t records{};
+    bool interrupted{};
     [[nodiscard]] bool HasBadTail() const noexcept {
         return status == LoadStatus::Loaded && valid_bytes != input_bytes;
     }
@@ -157,6 +176,8 @@ struct LoadResult {
 [[nodiscard]] bool DeserializeDescriptorLayout(std::span<const u8> bytes,
                                                VC::DescriptorLayout& out);
 
+[[nodiscard]] LoadResult LoadStream(std::istream& file, size_t input_bytes, const Header& expected,
+                                    Contents& contents);
 [[nodiscard]] LoadResult LoadFile(const std::filesystem::path& path, const Header& expected,
                                   Contents& contents);
 

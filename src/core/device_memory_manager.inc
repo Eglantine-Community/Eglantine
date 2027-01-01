@@ -247,12 +247,11 @@ void DeviceMemoryManager<Traits>::HintColdRanges(
         static auto logged = std::chrono::steady_clock::now();
         const auto begin = std::chrono::steady_clock::now();
         for (const Run& run : runs) {
-            const auto action = device_memory_ptr->buffer.HintCold(
+            const auto result = device_memory_ptr->buffer.HintCold(
                 run.physical_offset, run.size,
                 run.virtual_address != 0 ? std::optional<size_t>{run.virtual_address}
                                          : std::nullopt);
-            (action == Common::ColdHintAction::PagedOut ? paged : marked) +=
-                action == Common::ColdHintAction::None ? 0 : run.size;
+            (result.action == Common::ColdHintAction::PagedOut ? paged : marked) += result.bytes;
         }
         const auto now = std::chrono::steady_clock::now();
         busy += now - begin;
