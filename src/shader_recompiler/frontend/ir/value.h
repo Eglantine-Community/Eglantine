@@ -204,10 +204,6 @@ public:
         --use_count;
     }
 
-    void DestructiveAddUsage(int count) {
-        use_count += count;
-    }
-
 private:
     struct NonTriviallyDummy {
         NonTriviallyDummy() noexcept {}
