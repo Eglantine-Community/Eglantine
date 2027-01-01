@@ -1910,6 +1910,9 @@ ImageViewId TextureCache<P>::BindlessTextureView(u32 id) {
     gpu_memory->ReadBlockUnsafe(channel_state->graphics_image_table.current_gpu_addr +
                                     u64{id} * sizeof(TICEntry),
                                 &entry, sizeof(entry));
+    if (!entry.HasConsistentBufferHeader()) {
+        return NULL_IMAGE_VIEW_ID;
+    }
     const TICEntry config = TextureViewHeader(entry, gpu_memory->UsesNativeTiling());
     const ImageInfo info(config);
     if (info.format == PixelFormat::Invalid || info.type == ImageType::Buffer) {

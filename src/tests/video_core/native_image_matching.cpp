@@ -44,6 +44,24 @@ Tegra::Texture::TICEntry Sampled2DTic() {
 }
 }
 
+TEST_CASE("Image and buffer texture headers have distinct width layouts",
+          "[video_core][native_image_matching]") {
+    using namespace Tegra::Texture;
+    TICEntry image = Sampled2DTic();
+    image.header_version.Assign(TICHeaderVersion::BlockLinear);
+    CHECK(image.HasConsistentBufferHeader());
+    image.header_version.Assign(TICHeaderVersion::Pitch);
+    CHECK(image.HasConsistentBufferHeader());
+
+    TICEntry buffer{};
+    buffer.texture_type.Assign(TextureType::Texture1DBuffer);
+    buffer.header_version.Assign(TICHeaderVersion::OneDBuffer);
+    CHECK(buffer.HasConsistentBufferHeader());
+
+    CHECK_FALSE(image.IsBuffer());
+    CHECK(buffer.IsBuffer());
+}
+
 TEST_CASE("Native single-layer padding does not split an otherwise exact image identity",
           "[video_core][native_image_matching]") {
     auto sampled = Surface();
