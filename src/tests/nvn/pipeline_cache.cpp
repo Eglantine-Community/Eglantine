@@ -5138,6 +5138,83 @@ TEST_CASE("GPL: the preload warms parts only after a live fast link", "[nvn]") {
     }
 }
 
+TEST_CASE("NVN mesh emulation layout cache includes appended storage bindings",
+          "[nvn][pipeline-cache]") {
+    const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    PipelineCacheOptions options;
+    options.preload = false;
+    PipelineCache::Impl cache{*vulkan->device, options};
+    constexpr VkShaderStageFlags push_stages =
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+    const auto make_layout = [](u32 count) {
+        VC::DescriptorLayout result;
+        for (u32 i = 0; i < count; ++i) {
+            VC::DescriptorBinding binding;
+            binding.binding = i;
+            binding.kind = VC::DescriptorKind::UniformBuffer;
+            binding.count = i + 1;
+            binding.stage = VC::ShaderStage::Vertex;
+            result.bindings.push_back(binding);
+        }
+        return result;
+    };
+    const auto verify = [&](const VC::DescriptorLayout& descriptors,
+                            const Disk::EmulatedMeshArtifact* mesh) {
+        const auto first = cache.CreateLayoutObjects(descriptors, false, push_stages, mesh);
+        REQUIRE(first);
+        CHECK(cache.CreateLayoutObjects(descriptors, false, push_stages, mesh) == first);
+        const auto it = std::ranges::find_if(cache.layout_cache, [&](const auto& pair) {
+            return pair.second == first;
+        });
+        REQUIRE(it != cache.layout_cache.end());
+        const auto extra = mesh ? (mesh->has_task ? 4u : 1u) : 0u;
+        const auto& key = it->first;
+        REQUIRE(key.size() == 8 + (descriptors.bindings.size() + extra) * 4);
+        CHECK(key[7] == descriptors.bindings.size() + extra);
+        for (size_t i = 0; i < descriptors.bindings.size(); ++i) {
+            const auto& binding = descriptors.bindings[i];
+            CHECK(key[8 + 4 * i] == binding.binding);
+            CHECK(key[9 + 4 * i] == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+            CHECK(key[10 + 4 * i] == binding.count);
+            CHECK(key[11 + 4 * i] == VK_SHADER_STAGE_VERTEX_BIT);
+        }
+        for (u32 i = 0; i < extra; ++i) {
+            const auto base = 8 + (descriptors.bindings.size() + i) * 4;
+            CHECK(key[base] == mesh->output_binding + i);
+            CHECK(key[base + 1] == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+            CHECK(key[base + 2] == 1);
+            CHECK(key[base + 3] == (VK_SHADER_STAGE_COMPUTE_BIT |
+                                    (i == 0 || i == 3 ? VK_SHADER_STAGE_VERTEX_BIT : 0u)));
+        }
+        return first;
+    };
+    for (const u32 count : {0u, 1u, 3u}) {
+        const auto descriptors = make_layout(count);
+        const Disk::EmulatedMeshArtifact mesh{.has_task = false,
+                                              .output_binding = Disk::MESH_EMULATION_BASE_BINDING};
+        const Disk::EmulatedMeshArtifact task{.has_task = true,
+                                              .output_binding = Disk::MESH_EMULATION_BASE_BINDING};
+        const auto plain = verify(descriptors, nullptr);
+        const auto mesh_only = verify(descriptors, &mesh);
+        const auto task_mesh = verify(descriptors, &task);
+        CHECK(plain != mesh_only);
+        CHECK(mesh_only != task_mesh);
+        CHECK(plain != task_mesh);
+    }
+
+    auto disabled = make_layout(2);
+    disabled.bindings[0].count = 0;
+    disabled.bindings[1].count = 0;
+    auto enabled = disabled;
+    enabled.bindings[1].count = 1;
+    const auto disabled_layout = verify(disabled, nullptr);
+    const auto enabled_layout = verify(enabled, nullptr);
+    CHECK(disabled_layout != enabled_layout);
+}
+
 TEST_CASE("NVN preparation retirement respects requests, ownership and cache reset",
           "[nvn][pipeline-lookahead]") {
     const auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});

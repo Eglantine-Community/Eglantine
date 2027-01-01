@@ -240,8 +240,10 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
                            static_cast<u32>(bindings.size())});
     for (size_t i = 0; i < bindings.size(); ++i) {
         const auto& entry = bindings[i];
-        key.insert(key.end(), {entry.binding, static_cast<u32>(entry.descriptorType),
-                               descriptors.bindings[i].count, static_cast<u32>(entry.stageFlags)});
+        const u32 count =
+            i < descriptors.bindings.size() ? descriptors.bindings[i].count : entry.descriptorCount;
+        key.insert(key.end(), {entry.binding, static_cast<u32>(entry.descriptorType), count,
+                               static_cast<u32>(entry.stageFlags)});
     }
     {
         std::scoped_lock lock{layout_cache_mutex};
