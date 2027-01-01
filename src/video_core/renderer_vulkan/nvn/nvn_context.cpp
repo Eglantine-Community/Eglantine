@@ -372,9 +372,13 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
         if (astc_standin != AstcStandin::Rgba8) {
             const bool bc7 = astc_standin == AstcStandin::Bc7;
             const bool encode_bc7 = bc7 || smart_bc.bc7;
-            bc_encoder_future = std::async(std::launch::async, [this, encode_bc7] {
+            const u32 encode_quality =
+                standin_upgrades.enabled ? (std::max)(bc7_quality, StandinUpgradePolicy::QUALITY)
+                                         : bc7_quality;
+            bc_encoder_future = std::async(std::launch::async, [this, encode_bc7, encode_quality] {
                 Common::SetCurrentThreadName("NvnBcInit");
-                return std::make_unique<BcGpuEncoder>(device, encode_bc7);
+                return std::make_unique<BcGpuEncoder>(device, encode_bc7, std::span<const u32>{},
+                                                      encode_quality);
             });
             if (!bc7 && !smart_bc.refine && astc_gpu_enabled && AstcBcTranscoder::Supported(device)) {
                 astc_bc_future = std::async(std::launch::async, [this] {

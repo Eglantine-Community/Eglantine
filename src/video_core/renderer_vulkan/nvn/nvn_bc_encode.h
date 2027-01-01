@@ -22,6 +22,12 @@ namespace Vulkan::Nvn {
 
 inline constexpr u32 BC7_QUALITY_MAX = 2;
 inline constexpr u32 BC7_QUALITY_DEFAULT = 1;
+inline constexpr std::array<u32, 5> BC7_PARTITIONED_MODES{1, 3, 7, 0, 2};
+
+[[nodiscard]] constexpr size_t Bc7PartitionedModeCount(u32 quality) {
+    constexpr std::array<size_t, BC7_QUALITY_MAX + 1> COUNTS{0, 3, BC7_PARTITIONED_MODES.size()};
+    return COUNTS[quality < COUNTS.size() ? quality : BC7_QUALITY_MAX];
+}
 
 [[nodiscard]] u32 ParseBc7Quality(const char* text);
 
@@ -46,7 +52,8 @@ public:
     [[nodiscard]] static bool SupportsBc45(const Device& device);
 
     explicit BcGpuEncoder(const Device& device, bool bc7 = false,
-                          std::span<const u32> bc_code = {});
+                          std::span<const u32> bc_code = {},
+                          u32 bc7_quality = BC7_QUALITY_MAX);
     ~BcGpuEncoder();
 
     void Record(vk::CommandBuffer cmd, VkImageView source, u32 width, u32 height, u32 layers,
@@ -62,7 +69,7 @@ public:
                     std::array<s32, 2> copy_size, std::array<s32, 2> scratch_size, u32 layers);
 
     [[nodiscard]] bool HasBc7() const {
-        return static_cast<bool>(bc7_pipelines[0]);
+        return static_cast<bool>(bc7_modes_pipeline);
     }
 
 private:
@@ -81,7 +88,9 @@ private:
     vk::DescriptorSetLayout bc7_set_layout;
     vk::PipelineLayout bc7_pipeline_layout;
     vk::ShaderModule bc7_module;
-    std::array<vk::Pipeline, 3> bc7_pipelines;
+    vk::Pipeline bc7_modes_pipeline;
+    std::array<vk::Pipeline, BC7_PARTITIONED_MODES.size()> bc7_partition_pipelines;
+    vk::Pipeline bc7_encode_pipeline;
 };
 
 struct BcScratch {

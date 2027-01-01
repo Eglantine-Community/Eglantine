@@ -231,7 +231,7 @@ GpuEncodeResult EncodeOnGpu(const Vulkan::Device& device, std::span<const Rgba8L
     };
     {
         MemoryAllocator allocator(device, vma);
-        const BcGpuEncoder encoder(device, bc7, smart.spirv);
+        const BcGpuEncoder encoder(device, bc7, smart.spirv, quality);
         u32 scratch_layers = 1;
         for (const BcChunk& chunk : SplitBcLayers(0, 0, layers, width, height)) {
             scratch_layers = (std::max)(scratch_layers, chunk.layers);
