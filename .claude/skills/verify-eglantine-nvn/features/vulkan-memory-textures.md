@@ -50,7 +50,9 @@ Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
   release, DK event ping-pong, never-signalled timeout, CPU signal, unfinished
   GPU write tracking, device loss, context churn, linear texture write-back and
   queue-finish progress. Tags include `[nvn][import]` and
-  `[nvn][queue-finish-progress]`.
+  `[nvn][queue-finish-progress]`. That case sets `ContextOptions::wait_for_pipelines`, because
+  pipeline creation stalled on NVIDIA while the test held the queue
+  (`docs/DriverBugs.mdx`).
 - `src/tests/nvn/memory.cpp`: `[nvn][compressed-mip-write]`
   compares the decoded mip chain before and after a complete guest mip write.
   The case skips without Vulkan or when the device supports native ASTC.

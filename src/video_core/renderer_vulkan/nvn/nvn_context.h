@@ -109,6 +109,7 @@ struct ContextOptions {
     std::optional<bool> storage_trim_legacy{};
     std::optional<bool> vma_device_strict{};
     std::function<void()> on_queue_submit{};
+    bool wait_for_pipelines{false};
     std::optional<u32> barrier_merge{};
     std::chrono::seconds shader_refresh_interval{60};
     VideoCommon::ShaderWarm::LibraryProgramSource library_programs{};

@@ -448,6 +448,13 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     draw_resources = std::make_unique<DrawResources>(*this);
     segment_worker = std::make_unique<Common::ThreadWorker>(1, "NvnPassScan");
     release_queue = std::make_unique<ReleaseQueue>();
+    if (options.wait_for_pipelines) {
+        const auto finish = [](const auto&... futures) {
+            ((futures.valid() ? futures.wait() : void()), ...);
+        };
+        finish(write_back_merge_future, astc_decoder_future, bc_encoder_future, astc_bc_future,
+               untile_gpu_future, alias_gpu_future);
+    }
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
         const Common::NvnPinnedThread pinned_thread{Common::NvnPinnedThread::Replay};
