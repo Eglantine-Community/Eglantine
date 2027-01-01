@@ -217,6 +217,8 @@ void DrawContext::OnSegmentBegin(bool keep_shadows) {
     pass_shader_writes = false;
     pass_buffer_writes = false;
     pass_reads.Clear();
+    pass_writes.Clear();
+    pass_writes_guest.Clear();
     binding_repeats.EndPass();
     image_check_repeats.EndPass();
     descriptors_kept = false;
@@ -1709,6 +1711,8 @@ void DrawContext::EndPass(BreakCause cause) {
             host->HostMarkWritten();
         }
         pass_reads.Clear();
+        pass_writes.Clear();
+        pass_writes_guest.Clear();
         binding_repeats.EndPass();
         image_check_repeats.EndPass();
         descriptors_kept = false;

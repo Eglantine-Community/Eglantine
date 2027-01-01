@@ -103,8 +103,29 @@ void DrawContext::OrderIndirectArguments(const BufferRef& args, u64 args_size,
         refresh(*index, index->range);
     }
     if (pass_open && pass_buffer_writes) {
-        EndPass(BreakCause::PassBufferWrites);
-        host->HostMarkWritten();
+        const auto conflicts = [&](const BufferRef& ref, u64 bytes) {
+            if (ref.pool == nullptr || bytes == 0) {
+                return false;
+            }
+            const u64 end = ref.pool_offset > ~u64{0} - bytes ? ~u64{0} : ref.pool_offset + bytes;
+            if (pass_writes.AnyConflict(ref.pool, ref.pool_offset, end)) {
+                return true;
+            }
+            if (ref.pool->IsVirtual() || ref.pool->address > ~u64{0} - ref.pool_offset ||
+                ref.pool_offset > ~u64{0} - bytes) {
+                return true;
+            }
+            const u64 guest = ref.pool->address + ref.pool_offset;
+            if (guest > ~u64{0} - bytes) {
+                return true;
+            }
+            return pass_writes_guest.AnyConflict(nullptr, guest, guest + bytes);
+        };
+        if (conflicts(args, args_size) || (has_count && conflicts(count, COUNT_SIZE)) ||
+            (index != nullptr && conflicts(*index, index->range))) {
+            EndPass(BreakCause::PassBufferWrites);
+            host->HostMarkWritten();
+        }
     }
     const auto reported = [&](const BufferRef& ref, u64 size) {
         return ref.pool != nullptr && host->HostReportPending(*ref.pool, ref.pool_offset, size);

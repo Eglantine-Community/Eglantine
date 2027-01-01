@@ -1145,6 +1145,8 @@ private:
     bool pass_shader_writes{false};
     bool pass_buffer_writes{false};
     PassReadTracker pass_reads;
+    PassReadTracker pass_writes{false};
+    PassReadTracker pass_writes_guest{false};
     [[nodiscard]] bool WritesOrderedPassReads(const DrawPlan& plan);
     void NotePassReads(const DrawPlan& plan, size_t first_range = 0);
     BindingRepeats binding_repeats;

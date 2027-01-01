@@ -206,6 +206,27 @@ public:
         return ordered != 0 || unknown_ordered;
     }
 
+    [[nodiscard]] bool AnyConflict(const void* resource, u64 begin, u64 end) const noexcept {
+        if (begin >= end) {
+            return false;
+        }
+        if (CoversAllReads()) {
+            return true;
+        }
+        const auto overlaps = [&](const Range& range) {
+            return range.resource == resource && range.begin < end && begin < range.end;
+        };
+        if (std::ranges::any_of(ranges, overlaps)) {
+            return true;
+        }
+        for (u64 bits = occupied; bits != 0; bits &= bits - 1) {
+            if (overlaps(slots[std::countr_zero(bits)])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     [[nodiscard]] bool WriteConflicts(const void* resource, u64 begin, u64 end) {
         if (!AnyOrdered() || begin >= end) {
             return false;

@@ -226,6 +226,14 @@ hazard that the setting off does not have) and timed with `EDEN_NX2_NVN_GPU_PROF
 and town, 2 interleaved reps: about 0.45 ms less GPU busy time per frame of 21-26 ms, fps and p99
 unchanged at the 30 fps pace).
 
+### Graphics pass writes
+
+`DrawContext` records the buffer ranges written by graphics draws in each pass,
+keyed by pool offset and guest address. An indirect draw ends the pass for an
+earlier buffer write only when a write overlaps its indirect arguments, count
+or index range; an unknown raw global write still conflicts. Virtual pools and
+unbounded ranges remain unknown and split conservatively.
+
 ### Dispatch ordering (`EDEN_NX2_TRY_DISPATCH_ORDER`)
 
 NVN does not order a dispatch after the shader writes of an earlier one: the game separates

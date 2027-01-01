@@ -241,6 +241,26 @@ TEST_CASE("NVN pass reads: a write over slots read before a kept barrier needs a
     CHECK_FALSE(reads.WriteConflicts(&pool, 0x3d0, 0x3d0));
 }
 
+TEST_CASE("NVN pass writes: any conflict sees recent writes and unknown writes stay conservative",
+          "[nvn][barrier]") {
+    const int pool{};
+    const int other{};
+    for (const bool defer : {false, true}) {
+        CAPTURE(defer);
+        PassReadTracker writes{defer};
+        writes.NoteRead(&pool, 100, 164);
+        writes.NoteRead(&pool, 164, 200);
+        writes.NoteRead(&other, 0, 16);
+        CHECK_FALSE(writes.AnyConflict(&pool, 0, 100));
+        CHECK(writes.AnyConflict(&pool, 150, 300));
+        CHECK(writes.AnyConflict(&pool, 0, 101));
+        CHECK_FALSE(writes.AnyConflict(&pool, 200, 256));
+        CHECK(writes.AnyConflict(&other, 8, 24));
+        writes.NoteUnknownRead();
+        CHECK(writes.AnyConflict(&pool, 200, 256));
+    }
+}
+
 TEST_CASE("NVN pass reads: reads after the last barrier stay unordered", "[nvn][barrier]") {
     const int pool{};
     PassReadTracker reads;

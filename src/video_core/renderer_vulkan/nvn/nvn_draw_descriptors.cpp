@@ -3456,6 +3456,25 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         }
     }
     if (plan.graphics) {
+        if (plan.raw_global_writes) {
+            pass_writes.NoteUnknownRead();
+        }
+        if (plan.buffer_writes) {
+            for (const DrawPlan::RangeUse& use : plan.WriteSpan()) {
+                if (!use.write || use.pool == nullptr) {
+                    continue;
+                }
+                if (use.pool->IsVirtual() || use.size == 0 || use.offset > ~u64{0} - use.size ||
+                    use.pool->address > ~u64{0} - (use.offset + use.size)) {
+                    pass_writes.NoteUnknownRead();
+                    continue;
+                }
+                const u64 end = use.offset + use.size;
+                pass_writes.NoteRead(use.pool, use.offset, end);
+                pass_writes_guest.NoteRead(nullptr, use.pool->address + use.offset,
+                                           use.pool->address + end);
+            }
+        }
         pass_buffer_writes |= plan.buffer_writes || plan.raw_global_writes;
         pass_shader_writes |= pass_buffer_writes || plan.image_writes;
     }

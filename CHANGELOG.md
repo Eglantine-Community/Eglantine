@@ -16,6 +16,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   an unused fragment stage from its rasterizer-discard pipeline.
 - Keep a graphics pass open when a shader writes only to the unused space
   between two buffer ranges read before a guest barrier.
+- Keep an indirect draw in its graphics pass when earlier shader writes do not
+  overlap its indirect arguments, count or index ranges.
 
 ## [1.3.0] - 2026-12-31
 

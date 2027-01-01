@@ -915,7 +915,10 @@ later indirect read.
 For an indexed indirect draw, replay checks whether the index buffer needs an
 upload before preparing the draw. The draw plan also records the range read
 from that buffer. This lets a guest ordering barrier protect the indices from
-a later shader write even when the mirror was already current.
+a later shader write even when the mirror was already current. The pass also
+tracks the buffer ranges written by graphics draws; an indirect draw ends the
+pass for earlier writes only when one overlaps its arguments, count or index
+range, and unknown raw global writes still conflict.
 Disjoint reads of the same pool leave a gap. A shader can write in that
 gap without ending the pass. A vertex binding without a declared size
 covers the remainder of the pool. A guest barrier orders only the reads recorded

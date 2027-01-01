@@ -5508,6 +5508,74 @@ TEST_CASE("NVN draw: ordered indirect index reads split a pass only for overlapp
     CHECK(StatRow(rig.context, "render_pass_begins") == passes + (split ? 2u : 1u));
 }
 
+TEST_CASE("NVN draw: an indirect draw keeps its pass when pass writes miss its arguments",
+          "[nvn][draw][indirect][pass-dependencies]") {
+    const bool overlap = GENERATE(false, true);
+    CAPTURE(overlap);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig{*vulkan, Vulkan::Nvn::ContextOptions{.allow_host_import = false,
+                                                             .early_submit = false,
+                                                             .pool_mirror = 0,
+                                                             .try_storage_vram = false}};
+    rig.context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, StoreProgram(0, 1)));
+    constexpr u64 ARGS = 0x4000;
+    constexpr u64 INDICES = 0x8800;
+    const u64 destination = INDICES + (overlap ? 0 : 256);
+    constexpr std::array<u32, 5> command{1, 1, 0, 0, 0};
+    std::memcpy(rig.report + ARGS, command.data(), sizeof(command));
+    rig.SetVertex(0, F32_ONE_64TH);
+    rig.SetVertex(1, F32_ONE_64TH);
+    rig.SetVertex(INDICES / 4, 0);
+    const auto build = [&](std::vector<u64>& list) {
+        Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{0, 0}, {});
+        const VC::ViewportRect viewport{0.0f, 0.0f, 64.0f, 64.0f};
+        Push(list, VC::Op::SetViewports, VC::SetViewportsPayload{.first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&viewport), sizeof(viewport)});
+        Push(list, VC::Op::SetPointSize, VC::F32Payload{.value = 1.0f});
+        Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 1});
+        Push(list, VC::Op::BindProgram,
+             VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1});
+        const VC::BufferRange range{VERTEX_POOL_VA + destination, 256};
+        Push(list, VC::Op::BindStorageBuffers,
+             VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&range), sizeof(range)});
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+        Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 0});
+        Push(list, VC::Op::BindProgram,
+             VC::BindProgramPayload{.program_serial = PROGRAM_ATTRIBUTE, .stages = 1});
+        VertexMirrorRig::BindVertices(list);
+        Push(list, VC::Op::DrawIndexed,
+             VC::DrawIndexedPayload{.mode = 0,
+                                    .index_type = 2,
+                                    .count = sizeof(u32),
+                                    .index_address = VERTEX_POOL_VA + INDICES,
+                                    .indirect = POOL_VA + ARGS,
+                                    .max_draws = 1});
+    };
+    std::vector<u64> warm;
+    build(warm);
+    REQUIRE(rig.SubmitAndCount(warm, {PROGRAM_ATTRIBUTE, VERTEX_PROGRAM, 1, 2}) == 1);
+    const u64 before = StatRow(rig.context, "render_pass_break: indirect after pass buffer writes");
+    const u64 passes = StatRow(rig.context, "render_pass_begins");
+    rig.SetVertex(destination / 4, 0);
+    rig.SetVertex(INDICES / 4, 0);
+    std::vector<u64> list;
+    build(list);
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_ATTRIBUTE, VERTEX_PROGRAM, 1, 2}) == 1);
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(WordAt(rig.vertex, destination) == 1);
+    CHECK(StatRow(rig.context, "render_pass_break: indirect after pass buffer writes") ==
+          before + (overlap ? 1u : 0u));
+    CHECK(StatRow(rig.context, "render_pass_begins") == passes + (overlap ? 2u : 1u));
+}
+
 TEST_CASE("NVN draw: scattered virtual vertices and indices follow GPU writes and remaps",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
