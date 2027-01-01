@@ -8,9 +8,11 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <span>
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/memory_pressure.h"
 
 namespace Vulkan::Nvn {
 
@@ -127,6 +129,57 @@ struct StorageTrimPlan {
                                    : StorageTrimPlan::FULL_RECYCLE_BUDGET;
     return {target, budget_target, working_set_target, pressure.hard, pressure.excess != 0,
             recycle_budget, false, bytes > cache_budget};
+}
+
+struct HostTrimPlan {
+    u64 idle;
+    u64 spare_bytes;
+    size_t max_entries;
+
+    [[nodiscard]] constexpr bool AcceptSpare(u64 capacity, u64 held, u64 bytes, size_t count) const {
+        const u64 limit = (std::min)(capacity, spare_bytes);
+        return !max_entries || (bytes <= limit && held <= limit - bytes && count < 512);
+    }
+};
+
+[[nodiscard]] constexpr HostTrimPlan PlanHostTrim(Common::MemoryPressure pressure) {
+    switch (pressure) {
+    case Common::MemoryPressure::Critical:
+        return {StorageTrimPlan::PRESSURE_IDLE, 0, 32};
+    case Common::MemoryPressure::Low:
+        return {StorageTrimPlan::BUDGET_IDLE, u64{64} << 20, 8};
+    default:
+        return {StorageTrimPlan::BUDGET_IDLE, StorageTrimPlan::FULL_RECYCLE_BUDGET, 0};
+    }
+}
+
+struct ColdSpan {
+    u64 va;
+    u64 end;
+};
+
+template <typename Visitor>
+[[nodiscard]] u64 VisitColdSlices(std::span<const ColdSpan> spans, u64 cursor, Visitor&& visit) {
+    constexpr u64 MaxSlice = u64{8} << 20;
+    constexpr u64 MinSlice = u64{64} << 10;
+    u64 remaining = u64{32} << 20;
+    size_t jobs = 64;
+    for (const auto& span : spans) {
+        u64 begin = (std::max)(cursor, span.va);
+        while (begin < span.end && span.end - begin >= MinSlice) {
+            if (remaining < MinSlice || jobs == 0) {
+                return begin;
+            }
+            const u64 length = (std::min)({span.end - begin, remaining, MaxSlice});
+            if (!visit(begin, length)) {
+                return begin;
+            }
+            begin += length;
+            remaining -= length;
+            --jobs;
+        }
+    }
+    return 0;
 }
 
 struct WrittenSpan {

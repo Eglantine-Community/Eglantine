@@ -29,6 +29,7 @@
 #include "common/host_memory.h"
 #include "common/memory_detect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_host_import.h"
+#include "video_core/renderer_vulkan/nvn/nvn_memory_policy.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vma.h"
 
@@ -75,6 +76,11 @@ void TouchPages(const u8* ptr, VkDeviceSize size) {
         cursor = region_end;
     }
 #else
+#if defined(__linux__) && defined(MADV_POPULATE_READ)
+    if (size >= (1u << 20) && madvise(const_cast<u8*>(ptr), size, MADV_POPULATE_READ) == 0) {
+        return;
+    }
+#endif
     touch(ptr, ptr + size);
 #endif
 }
@@ -105,28 +111,6 @@ void HostImporter::MakeResident(const u8* ptr, VkDeviceSize size) {
             helper.join();
         }
     }
-}
-
-HostImporter::PhysicalMemory HostImporter::QueryPhysicalMemory() noexcept {
-#ifdef _WIN32
-    MEMORYSTATUSEX status{};
-    status.dwLength = sizeof(status);
-    if (!GlobalMemoryStatusEx(&status)) {
-        return {};
-    }
-    return {.total = status.ullTotalPhys, .available = status.ullAvailPhys};
-#elif defined(__linux__)
-    const long page = sysconf(_SC_PAGESIZE);
-    const long total = sysconf(_SC_PHYS_PAGES);
-    const long available = sysconf(_SC_AVPHYS_PAGES);
-    if (page <= 0 || total <= 0 || available <= 0) {
-        return {};
-    }
-    return {.total = static_cast<u64>(total) * static_cast<u64>(page),
-            .available = static_cast<u64>(available) * static_cast<u64>(page)};
-#else
-    return {};
-#endif
 }
 
 class HostImporter::Source {
@@ -467,8 +451,7 @@ std::shared_ptr<const SharedGuestWindow> HostImporter::AcquireGuestWindow(
         (std::min)((range->offset + size + GuestWindowSize - 1) & ~(GuestWindowSize - 1),
                    static_cast<u64>(memory->BackingSize()) & ~(min_alignment - 1));
     if (high < range->offset + size ||
-        Common::GetAvailablePhysicalMemory() <
-            QueryPhysicalMemory().total / 4 + (high - low)) {
+        !MemoryPolicy::CanWarmImport(Common::GetHostMemoryBudget(), high - low)) {
         return nullptr;
     }
     auto window = std::make_shared<SharedGuestWindow>();

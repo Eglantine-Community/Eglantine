@@ -95,9 +95,10 @@ public:
         static_cast<void>(size);
     }
 
-    virtual void HintCold(u64 va, u64 size) {
+    virtual bool HintCold(u64 va, u64 size) {
         static_cast<void>(va);
         static_cast<void>(size);
+        return true;
     }
     [[nodiscard]] virtual bool TryReadNormalPage(u64, void*, size_t) {
         return false;

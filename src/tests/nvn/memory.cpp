@@ -534,9 +534,10 @@ public:
         return Find(va, 1);
     }
 
-    void HintCold(u64 va, u64 size) override {
+    bool HintCold(u64 va, u64 size) override {
         std::scoped_lock lock{regions_mutex};
         cold_hints.emplace_back(va, size);
+        return true;
     }
 
     [[nodiscard]] std::vector<std::pair<u64, u64>> ColdHints() {
@@ -4265,6 +4266,34 @@ TEST_CASE("nvn memory: cold hints, resource cleanup, and linux memory descriptio
         unimported_span_pool.backing = Nvn::Pool::Backing::DeviceLocal;
         impl.HintColdGuestSpan(unimported_span_pool, 0, 256_KiB);
         CHECK(has_cold_cover(import_guard_mem.ColdHints(), 0x7000'0000, 256_KiB));
+        import_guard_mem.ClearColdHints();
+        auto physical = std::make_shared<Nvn::Pool>();
+        physical->address = 0x8000'0000;
+        physical->size = 64_MiB;
+        physical->pending.store(true);
+        impl.pools.emplace(133, physical);
+        Nvn::Pool alias{};
+        alias.backing = Nvn::Pool::Backing::Virtual;
+        alias.size = physical->size;
+        alias.virtual_runs.emplace(0, Nvn::Pool::VirtualRun{physical->size, 133, 0});
+        impl.HintColdGuestSpan(*physical, 0, physical->size);
+        impl.HintColdGuestSpan(alias, 0, alias.size);
+        CHECK(import_guard_mem.ColdHints().empty());
+        physical->backing = Nvn::Pool::Backing::Imported;
+        physical->pending.store(false);
+        impl.HintColdGuestSpan(alias, 0, alias.size);
+        CHECK(import_guard_mem.ColdHints().empty());
+        physical->backing = Nvn::Pool::Backing::DeviceLocal;
+        impl.stats.presents.fetch_add(1);
+        impl.HintColdGuestSpan(alias, 0, alias.size);
+        impl.HintColdGuestSpan(alias, 32_MiB, 32_MiB);
+        const auto issued = import_guard_mem.ColdHints();
+        REQUIRE(issued.size() == 1);
+        CHECK(issued.front().first == physical->address);
+        CHECK(issued.front().second == 32_MiB);
+        impl.stats.presents.fetch_add(1);
+        impl.HintColdGuestSpan(alias, 32_MiB, 32_MiB);
+        CHECK(has_cold_cover(import_guard_mem.ColdHints(), physical->address + 32_MiB, 32_MiB));
     }
 }
 
@@ -5308,6 +5337,54 @@ TEST_CASE("NVN storage trim prioritizes cold images over recently restored targe
     CHECK_FALSE(soft.DeferRebuiltTarget(100, 300, 60));
 }
 
+TEST_CASE("NVN host pressure releases idle duplicates and preserves live owners",
+          "[nvn][nvn-storage-pressure]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Impl = Nvn::Context::Impl;
+    Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {.background_backing = false});
+    auto in_use = std::make_shared<Nvn::ImportedChunk>();
+    impl.host_windows.push_back(in_use);
+    impl.host_windows.push_back(std::make_shared<Nvn::ImportedChunk>());
+    std::vector<std::weak_ptr<Nvn::Storage>> entries;
+    for (u64 i = 0; i < 7; ++i) {
+        auto storage = std::make_shared<Nvn::Storage>();
+        storage->host.format = VK_FORMAT_R8G8B8A8_UNORM;
+        storage->extent = {4, 4, 1};
+        storage->usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+        storage->vram_bytes = 64;
+        Impl::StorageKey key{};
+        key.offset = i * 64;
+        key.size = 64;
+        impl.CacheStorage(key, storage);
+        REQUIRE(impl.EnsureImage(*storage));
+        storage->origin = i == 1 ? Nvn::StorageOrigin::Gpu : Nvn::StorageOrigin::Cpu;
+        storage->last_used_seq = i == 2 ? 2 : 1;
+        storage->last_used_present = i == 3 ? 299 : 1;
+        storage->touched_seq = 1;
+        storage->bindless_active_count = i == 4 ? 1 : 0;
+        storage->device_local = i == 6;
+        entries.push_back(storage);
+    }
+    auto live = entries[5].lock();
+    impl.completed_seq.store(1);
+    impl.TrimIdleHostStorage(Nvn::PlanHostTrim(Common::MemoryPressure::Normal), 300);
+    CHECK(impl.resident_count == 7);
+    CHECK(impl.host_windows.size() == 2);
+    impl.TrimIdleHostStorage(Nvn::PlanHostTrim(Common::MemoryPressure::Critical), 300);
+    CHECK(entries[0].expired());
+    for (size_t i = 1; i < 6; ++i) {
+        CHECK_FALSE(entries[i].expired());
+    }
+    CHECK(entries[6].expired() == vulkan->device->IsIntegrated());
+    REQUIRE(impl.host_windows.size() == 1);
+    CHECK(impl.host_windows.front() == in_use);
+    CHECK(impl.resident_count == impl.storage_cache.size());
+    CHECK(impl.storage_cache_bytes == 64 * impl.resident_count);
+}
+
 TEST_CASE("NVN storage trim still demotes idle images during sustained allocation",
           "[nvn][nvn-views]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -5510,7 +5587,7 @@ TEST_CASE("NVN storage trim recycles only idle compatible images and retires the
     impl.stats.presents.store(400);
     impl.TrimResidentImages(plan, true, 3);
     REQUIRE(impl.recycled_images.size() == 2);
-    impl.TrimRecycledImages(impl.recycled_images.back().vram_bytes, 401);
+    impl.TrimRecycledImages(0, 401, 1);
     REQUIRE(impl.recycled_images.size() == 1);
     CHECK(impl.image_recycle_pool.size() == 1);
     impl.TrimRecycledImages(plan.recycle_budget, 600);

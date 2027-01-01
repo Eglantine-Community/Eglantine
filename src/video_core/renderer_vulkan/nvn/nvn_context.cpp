@@ -2425,7 +2425,8 @@ Context::Context(const Device& device, Scheduler& scheduler, PresentManager& pre
                   device.GetPhysical().GetProperties().deviceType ==
                       VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,
                   Common::GetMemInfo().TotalPhysicalMemory, device.GetMainHeapSize(),
-                  Common::Switch::Get("EDEN_NX2_NVN_NO_HOST_IMPORT") != nullptr),
+                  Common::Switch::Get("EDEN_NX2_NVN_NO_HOST_IMPORT") != nullptr,
+                  Common::GetHostMemoryBudget().capacity),
               .in_pass_queries = Settings::values.nvn_in_pass_queries.GetValue(),
               .shader_notify = &shader_notify,
               .load_progress = &load_progress,

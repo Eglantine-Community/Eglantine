@@ -1942,8 +1942,8 @@ struct Context::Impl {
     }
     void RecycleImage(Storage& s, u64 capacity);
     void KeepRetiredImage(const ImageRecycleKey& key, vk::Image image);
-    void KeepSpareImage(const ImageRecycleKey& key, vk::Image image, u64 bytes, u64 capacity);
-    void TrimRecycledImages(u64 capacity, u64 presents);
+    bool KeepSpareImage(const ImageRecycleKey& key, vk::Image image, u64 bytes, u64 capacity);
+    void TrimRecycledImages(u64 capacity, u64 presents, size_t limit = ~size_t{0});
     void ClearRecycledImages();
     bool EnsureImage(Storage& s);
     [[nodiscard]] const u8* GuestBytes(const Pool& pool, u64 offset, u64 size,
@@ -1998,7 +1998,9 @@ struct Context::Impl {
                                 u64 size);
     bool CaptureSparseTilesNow(Storage& s, u64 serial, const VC::GpuContentEmit& emit,
                                VC::GpuContentStats& content_stats);
-    void HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) const;
+    u64 cold_upload_present{~u64{0}};
+    u64 cold_upload_remaining{};
+    void HintColdGuestSpan(const Pool& pool, u64 offset, u64 size);
     void HintColdUploadedGuestRanges(u64 presents);
     u64 cold_hint_next_present{0};
     u64 cold_hint_va_cursor{0};
@@ -2009,6 +2011,7 @@ struct Context::Impl {
     void UnaccountImage(Storage& storage);
     void DropResident(Storage& storage);
     void UncacheStorage(Storage& storage);
+    void TrimIdleHostStorage(const HostTrimPlan& plan, u64 presents);
     void TrimStorageCache(bool at_present = false, u64 retire_seq = 0);
     bool TrimResidentImages(const StorageTrimPlan& plan, bool at_present, u64 retire_seq);
     void ReclaimForImage(const Storage& s);

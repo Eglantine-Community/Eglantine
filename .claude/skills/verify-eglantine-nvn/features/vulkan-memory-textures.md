@@ -2,6 +2,8 @@
 
 ## Source paths
 
+- Host pressure and pins: `src/common/memory_detect.cpp`, `memory_pressure.h`,
+  `host_memory.cpp`, `src/core/hle/nvn/hle_runtime.cpp`
 - Resources and storage: `src/video_core/renderer_vulkan/nvn/nvn_resources.cpp`,
   `nvn_storage.cpp`, `nvn_storage_pressure.h`, `nvn_memory_policy.h`, `nvn_upload.cpp`,
   `nvn_upload.h`, `nvn_host_import.cpp`, `nvn_host_import.h`,
@@ -70,7 +72,16 @@ Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
   Vulkan views, including untouched texels outside the copied rectangle.
 - `[packed_depth_storage]` covers tiled D24S8 layers and X8D24 padding.
   A Vulkan sample also checks the initial X8D24 texture contents.
-- `src/tests/nvn/memory_policy.cpp`: `[nvn][nvn-memory-policy]` low video memory rules.
+- `src/tests/common/memory_detect.cpp`: `[memory_detect]` checks cgroup v2
+  ancestor limits, missing counters, pressure stalls and page-out thresholds.
+  `src/tests/common/host_memory.cpp` covers page rounding around physical pins.
+- `src/tests/nvn/memory_policy.cpp`: `[nvn][nvn-memory-policy]` checks spare
+  image quotas and placement with and without a separate host heap.
+  `[nvn][host-import-budget]` checks demand reservations, speculative warmup
+  and spill headroom. `[nvn][cold-hint]` checks bounded advice and retries.
+- `src/tests/nvn/memory.cpp`: `[nvn][nvn-storage-pressure]` checks ownership
+  across idle trim. `[nvn][untile-staging]` in `untile_gpu.cpp` checks that
+  pressure releases completed staging buffers only after two idle sweeps.
 - `src/tests/nvn/standin_upgrade.cpp`: `[nvn][standin-upgrade]` BC7 upgrade pacing.
 - `src/tests/nvn/astc_bc.cpp`: `[nvn]` and `[nvn][nvn-bc-mips]` GPU ASTC
   stand-in, BC format rules, block edges, mip tails, encoding/decoding on GPU,
@@ -108,6 +119,8 @@ Overlap and change scans (`StorageNeedsCommands`, `ResolveOverlaps`) walk
 
 ```sh
 ninja -C build -j"$(nproc)" tests
+./build/bin/tests "[memory_detect],HostMemory:*,[cold-hint],[nvn][host-import-budget]"
+./build/bin/tests "[nvn][host-windows],[nvn][raw-table-events],[nvn][nvn-storage-pressure],[nvn][nvn-memory-policy]"
 ./build/bin/tests "[nvn][compressed-mip-write]"
 ./build/bin/tests "[nvn][memory]"
 ./build/bin/tests "[nvn][mirror]"
@@ -173,6 +186,8 @@ per `docs/Build.mdx`.
 
 | Module | Status | Missing | Next test |
 | --- | --- | --- | --- |
+| Pool and compressed-image placement | `verified` on RTX 4060 Laptop (620.73.04) and llvmpipe (Mesa 26.3.2). The discrete case skips on Radeon 780M (RADV 26.3.2). | A single host-visible device-local heap has no separate spill target. The test checks both image placement and spill counters. | Repeat with a discrete GPU above 9 GiB to cover the larger budget. |
+| Host budget, physical pins, cold sweep and spare quotas | `cpu-only` | These checks model pressure. They cannot force Linux to reclaim a particular page. | Compare swap, major faults, PSS and long frames on matched routes. |
 | `nvn_sampler_aniso.h` | `cpu-only` | `src/tests/nvn/sampler_aniso.cpp`, `[nvn][sampler-aniso]`: boost steps, power-of-two boost, acceptance rules, device-limit clamp, steps key, view formats | A replay test that a boosted sampler reaches `VkSamplerCreateInfo` |
 | `nvn_sparse_writes.h` | `cpu-only` | `src/tests/nvn/sparse_writes.cpp`, `[nvn][sparse-writes]`: partial overlaps, exclusive ends, overflow rejection, long-run index, re-index, brute-force reference | None needed beyond sparse replay tests |
 | Chunked pool imports (`vulkan.cpp:876`) | `verified` on RTX 4070 SUPER; `skipped` on RADV RAPHAEL_MENDOCINO (RADV imports only anonymous memory; guest memory is a memfd shared mapping, so the import fails with `VK_ERROR_INVALID_EXTERNAL_HANDLE` and pools fall back to device-local mirrors) | Pools in one 16 MiB window share a chunk; a pool that overlaps a chunk and runs past its end is imported on its own (`import_fallbacks=1`), as `ImportWindow` has done since `e90154a0de`. The old expectation (one chunk for all three) came from the 256 MiB centred windows (#1067) | None on Linux AMD: host import of guest memory needs anonymous mappings there |

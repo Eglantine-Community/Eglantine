@@ -71,22 +71,31 @@ This reduces host RAM use without lowering the descriptor limit.
 
 ### NVN memory use on Linux
 
-On glibc systems with up to 16 GiB of physical RAM, NVN asks the allocator
-to return unused heap pages to the OS about every ten seconds. The check
-runs on the NVN status thread. The Vulkan driver cache writer also keeps
-the header and payload in a single buffer to reduce peak memory during saves.
+NVN reads the pipeline file one record at a time. When memory runs low it
+delays periodic Vulkan driver cache saves. A later compile or shutdown can
+retry the save if there is enough space for the entire blob.
 
-On Linux, NVN limits guest memory imports on discrete GPUs with at least
-7 GiB in their main memory heap when the system has at most 16 GiB of RAM.
+On Linux, Eglantine checks available RAM, memory stalls and the process's
+cgroup v2 limits. On glibc systems with up to 16 GiB of usable RAM, the NVN
+status thread asks the allocator to release unused heap pages about every
+ten seconds, or every two seconds during memory pressure. NVN drops idle
+staging buffers and host copies and stops warming extra import windows under
+pressure. With **Release uploaded guest memory** set to
+**When RAM is low**, it first asks Linux to reclaim uploaded pages ahead
+of hotter pages. It requests page-out only when remaining memory is critical.
+Pinned imports stay protected until the GPU finishes with them.
 
-- Below 14 GiB or when Linux cannot report total physical RAM, NVN uses
-  Vulkan buffer copies.
-- From 14 through 16 GiB, NVN can import a CPU-accessible pool on first
+On discrete GPUs with at least 7 GiB in their main memory heap, NVN limits
+guest imports when the physical RAM or cgroup hard limit is at most 16 GiB.
+
+- Below 14 GiB of physical RAM, below a 10 GiB hard limit, or when Linux
+  cannot report total physical RAM, NVN uses Vulkan buffer copies.
+- On other systems within the limit, NVN can import a CPU-accessible pool on first
   use if its guest pages form a contiguous host mapping. It can pin up to
   128 MiB per pool and 512 MiB in total. The number of imports is capped
   at 1,024 and at one quarter of the device's Vulkan memory allocation
   limit, whichever is lower. NVN checks that the host has at
-  least 768 MiB available beyond the requested size before each import.
+  least 768 MiB of headroom beyond the request in its latest memory sample.
   It skips speculative imports and falls back to buffer copies for other
   pools. An import still in GPU use counts against the limit.
 - Other configurations keep the standard import behavior.
