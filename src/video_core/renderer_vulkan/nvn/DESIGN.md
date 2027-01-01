@@ -45,10 +45,12 @@ thread with command list expansion (see Replay recording cost); they never touch
 
 For non-present work, replay can prepare the next draw while the driver records the previous
 commands. The stream copies temporary arguments into a bounded ring. Each command either joins
-that stream or waits for earlier commands and runs inline. Unknown extension chains and oversized
-payloads use the inline path. Replay joins the worker before passing a raw handle to an external
-recorder, waiting for a flight, submitting synchronously or releasing a failed submission. The
-worker drains and exits with the replay thread. If the worker cannot start, replay records inline.
+that stream or waits for earlier commands and runs inline. Unknown extension chains and unsupported
+payloads use the inline path; long buffer and image copy, resolve, blit and clear region lists split
+into bounded chunks that stay on the encoder thread. Replay joins the worker before passing a raw
+handle to an external recorder, waiting for a flight, submitting synchronously or releasing a failed
+submission. The worker drains and exits with the replay thread. If the worker cannot start, replay
+records inline.
 
 `FlushSubmitBatchAsync` puts a prepared batch in the stream after its commands, so
 `vkEndCommandBuffer` and `vkQueueSubmit` run on `NvnEncode` in recording order, under
