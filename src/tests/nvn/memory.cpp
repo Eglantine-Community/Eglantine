@@ -217,6 +217,67 @@ TEST_CASE("NVN storage overlap search preserves crossing spans and bounds sparse
     CHECK(index.lookback.size() <= Index::MAX_PAGES);
 }
 
+TEST_CASE("NVN storage write record answers like a search of every image",
+          "[nvn][nvn-storage-pressure]") {
+    using Index = Nvn::Context::Impl::PoolIndex;
+    Index index;
+    std::vector<Nvn::Storage> storage(96);
+    std::mt19937 random{0x4E564E};
+    u64 clock = 0;
+    for (size_t i = 0; i < storage.size(); ++i) {
+        auto& s = storage[i];
+        s.pool_offset = (random() % 4096) * 512;
+        s.layout.size = (1 + random() % 64) * 512;
+        if (i % 16 == 0) {
+            s.gpu_write_gen = s.sync_gen = ++clock;
+        }
+        index.Insert(s);
+    }
+    const auto search = [&](const Nvn::Storage& s) {
+        return std::ranges::any_of(storage, [&](const Nvn::Storage& other) {
+            return &other != &s && other.gpu_write_gen > s.sync_gen &&
+                   other.pool_offset < s.pool_offset + s.layout.size &&
+                   s.pool_offset < other.pool_offset + other.layout.size;
+        });
+    };
+    size_t quick = 0;
+    size_t missed = 0;
+    size_t current = 0;
+    for (size_t step = 0; step < 40'000; ++step) {
+        auto& s = storage[random() % storage.size()];
+        if (random() % 4 == 0) {
+            const size_t repeats = 1 + random() % 3;
+            for (size_t i = 0; i < repeats; ++i) {
+                s.gpu_write_gen = s.sync_gen = ++clock;
+                index.NoteWrite(s);
+            }
+            REQUIRE(s.pool_gen_seen == index.write_gen);
+            continue;
+        }
+        const bool expected = search(s);
+        const bool found = index.MayHaveNewerOverlap(s);
+        missed += expected && !found;
+        current += !expected;
+        quick += !expected && !found;
+        s.sync_gen = clock;
+    }
+    CHECK(missed == 0);
+    CHECK(quick > current * 9 / 10);
+    CHECK(index.writes.size() <= Index::MAX_WRITES);
+
+    Index reused;
+    auto& writer = storage[0];
+    auto& reader = storage[1];
+    writer.pool_offset = reader.pool_offset = 0;
+    writer.gpu_write_gen = ++clock;
+    reader.sync_gen = clock - 1;
+    reused.Insert(writer);
+    reused.Insert(reader);
+    CHECK(reused.MayHaveNewerOverlap(reader));
+    reader.sync_gen = clock;
+    CHECK_FALSE(reused.MayHaveNewerOverlap(reader));
+}
+
 TEST_CASE("NVN image lookup excludes dormant layouts and keeps equal-offset aliases",
           "[nvn][nvn-storage-pressure]") {
     using Index = Nvn::Context::Impl::PoolIndex;
@@ -584,6 +645,8 @@ public:
         backing.MarkUsed(0, backing_bytes);
     }
 
+    std::atomic<u64> bytes_read{};
+
     void Map(u64 va, u64 host_offset, u64 size) {
         for (u64 done = 0; done < size; done += PAGE) {
             table[(va - base + done) / PAGE].store(static_cast<u32>((host_offset + done) / PAGE) + 1);
@@ -602,6 +665,7 @@ public:
     }
 
     bool Read(u64 va, void* dst, size_t size) override {
+        bytes_read += size;
         return Copy(va, size, [&](u8* host, size_t done, size_t length) {
             std::memcpy(static_cast<u8*>(dst) + done, host, length);
         });
@@ -3523,11 +3587,25 @@ TEST_CASE("nvn memory: a copy into one level keeps loading the other levels from
     copy.dst = {.serial = 11, .level = 1};
     copy.src_region = {0, 0, 0, SIZE / 2, SIZE / 2, 1};
     copy.dst_region = copy.src_region;
+    const bool from_buffer = GENERATE(false, true);
+    CAPTURE(allow_import, from_buffer);
+    if (from_buffer) {
+        constexpr std::array<u8, 4> red{255, 0, 0, 255};
+        for (size_t i = 0; i < LEVEL_BYTES / 4; i += red.size()) {
+            std::memcpy(rig.readback + OFFSET + i, red.data(), red.size());
+        }
+    }
     const auto write_level = [&] {
         std::vector<u64> list;
-        Push(list, VC::Op::ClearTexture,
-             ClearColor(10, SIZE / 2, SIZE / 2, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
-        Push(list, VC::Op::CopyTextureToTexture, copy);
+        if (from_buffer) {
+            auto upload = CopyToBuffer(Rig::BUFFER_POOL_VA + OFFSET, 11, SIZE / 2, SIZE / 2);
+            upload.texture.level = 1;
+            Push(list, VC::Op::CopyBufferToTexture, upload);
+        } else {
+            Push(list, VC::Op::ClearTexture,
+                 ClearColor(10, SIZE / 2, SIZE / 2, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
+            Push(list, VC::Op::CopyTextureToTexture, copy);
+        }
         Run(rig.context, rig.seq, std::move(list));
     };
     write_level();
@@ -6862,7 +6940,7 @@ TEST_CASE("NVN tracked texture: raw stores verify every byte before repeating an
     const auto writer = image(2);
     writer->origin = Nvn::StorageOrigin::Gpu;
     writer->gpu_write_gen = writer->sync_gen = ++impl.write_clock;
-    ++index.write_gen;
+    index.NoteWrite(*writer);
     ++impl.stats.presents;
     ++impl.split_raw_epoch;
     CHECK(impl.StorageNeedsCommands(s, false, ++seq));
@@ -7434,6 +7512,59 @@ TEST_CASE("nvn memory: initial texture upload arms lazy tracked pages for later 
 
     REQUIRE(read_back(READ_POOL_VA + 16_KiB) == expected_texels);
     CHECK(context.Stats().cpu_changes >= 1);
+    CHECK(context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("nvn memory: a CPU write over a render target survives a second target on its page",
+          "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const bool cpu_writes = GENERATE(true, false);
+    constexpr u64 TEX_POOL_VA = 0x1000'0000;
+    constexpr u64 READ_POOL_VA = 0x2000'0000;
+    constexpr u32 WIDTH = 64;
+    constexpr u32 ROWS = 8;
+    constexpr u64 STRIP = WIDTH * ROWS * 4;
+    constexpr u64 PAGE = 0x4000;
+
+    FakeMemory backing;
+    backing.Add(TEX_POOL_VA, 64_KiB);
+    u8* const read_mem = backing.Add(READ_POOL_VA, 64_KiB);
+    TrackedMemory tracked{backing};
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                         {.allow_host_import = false, .background_backing = false});
+    context.SetGuestMemory(&tracked);
+    context.CreatePool(
+        {.serial = 1, .guest_address = TEX_POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreatePool(
+        {.serial = 2, .guest_address = READ_POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    u64 seq = 0;
+    const auto clear = [&](u64 serial, u64 offset, u32 height, float red, float green) {
+        context.CreateTexture(MakeTexture(serial, 1, offset, NVN_FORMAT_RGBA8, WIDTH, height));
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture,
+             ClearColor(serial, WIDTH, height, red, green, 0.0f, 1.0f), 0xF);
+        Run(context, seq, std::move(list));
+    };
+    clear(10, 0, 128, 0.0f, 1.0f);
+    const std::vector<u8> bytes(STRIP, 0x5A);
+    if (cpu_writes) {
+        tracked.CpuWriteBytes(TEX_POOL_VA + PAGE + STRIP, bytes.data(), bytes.size());
+    }
+    clear(11, PAGE, ROWS, 1.0f, 0.0f);
+
+    context.CreateTexture(MakeTexture(12, 1, PAGE + STRIP, NVN_FORMAT_RGBA8, WIDTH, ROWS));
+    std::vector<u64> list;
+    Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(READ_POOL_VA, 12, WIDTH, ROWS));
+    Run(context, seq, std::move(list));
+    const std::vector<u8> seen(read_mem, read_mem + STRIP);
+    if (cpu_writes) {
+        CHECK(seen == bytes);
+    } else {
+        CHECK(AllTexels(seen, 0, 255, 0, 255));
+    }
     CHECK(context.Stats().ops_failed == 0);
 }
 
@@ -8830,6 +8961,45 @@ TEST_CASE("nvn memory: a pool with displaced middle pages is not one host range"
     CHECK(std::memcmp(bytes, expected.data(), expected.size()) == 0);
 }
 
+TEST_CASE("nvn memory: a signature of displaced pages reads only its sampled lines",
+          "[nvn][memory][host-windows]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 VA = 0x3000'0000;
+    constexpr u64 RUN = 32_KiB;
+    constexpr u64 SIZE = 3 * RUN;
+    PagedMemory memory{VA, 33, 1_MiB};
+    memory.Map(VA, 0, SIZE);
+    memory.Map(VA + RUN, 512_KiB, RUN);
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    UseGuest(impl, memory);
+    std::vector<u8> expected(SIZE);
+    for (size_t i = 0; i < expected.size(); ++i) {
+        expected[i] = static_cast<u8>(i * 31 + i / 4096);
+    }
+    REQUIRE(memory.Write(VA, expected.data(), expected.size()));
+    impl.CreatePoolNow({.serial = 1, .guest_address = VA, .size = SIZE + 4096, .flags = 0x22});
+    Nvn::Pool& pool = *impl.pools.at(1);
+    REQUIRE(pool.host == nullptr);
+
+    memory.bytes_read = 0;
+    const std::optional<u64> signature = impl.GuestSignature(pool, 0, SIZE);
+    REQUIRE(signature.has_value());
+    CHECK(*signature == Nvn::SampleGuestBytes(expected.data(), SIZE, impl.mario_kart_world));
+    CHECK(memory.bytes_read.load() == 16_KiB);
+
+    const u64 last = SIZE - 64;
+    const u8 flipped = static_cast<u8>(expected[last] ^ 1);
+    REQUIRE(memory.Write(VA + last, &flipped, 1));
+    CHECK(impl.GuestSignature(pool, 0, SIZE) != signature);
+    CHECK_FALSE(impl.GuestSignature(pool, 0, SIZE + 4096).has_value());
+    CHECK_FALSE(impl.GuestSignature(pool, 4096, SIZE + 4096).has_value());
+    CHECK_FALSE(impl.GuestSignature(pool, 0, 0).has_value());
+}
+
 TEST_CASE("nvn memory: importing a split pool leaves the backing lock free",
           "[nvn][memory][host-windows]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
@@ -9360,4 +9530,30 @@ TEST_CASE("NVN Vulkan: a repeated pool write keeps the pending writes as they ar
     impl.ApplyPendingInlineWrites(BASE + 0x1000, seen.data(), seen.size(), 8);
     CHECK(std::ranges::all_of(seen, [](u8 value) { return value == 0; }));
     CHECK(impl.NeedsGpuFlushForUniform(BASE + 0x1000, BASE + 0x1100, 8));
+}
+
+TEST_CASE("NVN spare images follow the targets a frame creates", "[video_core][nvn]") {
+    constexpr u64 MIB = u64{1} << 20;
+    constexpr u64 DEVICE = 10280 * MIB;
+    using Vulkan::Nvn::SpareBudget;
+    Vulkan::Nvn::SpareDemand demand;
+    REQUIRE(demand.PeakPerPresent(0) == 0);
+    demand.Note(100, 90 * MIB);
+    demand.Note(100, 30 * MIB);
+    demand.Note(101, 40 * MIB);
+    REQUIRE(demand.PeakPerPresent(101) == 120 * MIB);
+    REQUIRE(demand.PeakPerPresent(107) == 120 * MIB);
+    REQUIRE(demand.PeakPerPresent(108) == 40 * MIB);
+    REQUIRE(demand.PeakPerPresent(109) == 0);
+    demand.Note(108, 10 * MIB);
+    REQUIRE(demand.PeakPerPresent(108) == 40 * MIB);
+
+    REQUIRE(SpareBudget(64 * MIB, 120 * MIB, DEVICE, 8292 * MIB) == 360 * MIB);
+    REQUIRE(SpareBudget(64 * MIB, 4096 * MIB, DEVICE, 8292 * MIB) == (DEVICE - 8292 * MIB) / 4);
+    REQUIRE(SpareBudget(64 * MIB, 4096 * MIB, DEVICE, 4096 * MIB) == DEVICE / 16);
+    REQUIRE(SpareBudget(64 * MIB, 120 * MIB, DEVICE, DEVICE - 40 * MIB) == 64 * MIB);
+    REQUIRE(SpareBudget(64 * MIB, 120 * MIB, DEVICE, DEVICE) == 64 * MIB);
+    REQUIRE(SpareBudget(0, 120 * MIB, DEVICE, DEVICE + 300 * MIB) == 0);
+    REQUIRE(SpareBudget(256 * MIB, 0, DEVICE, 4096 * MIB) == 256 * MIB);
+    REQUIRE(SpareBudget(0, 120 * MIB, 0, 0) == 0);
 }

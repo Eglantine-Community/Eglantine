@@ -17,6 +17,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "common/common_types.h"
+#include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
@@ -242,7 +243,8 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
                       std::span<const u8>{snapshot.data() + SNAPSHOT_OFF, SIZE},
                       std::span<const u8>{result.data() + RESULT_OFF, SIZE});
 
-    VmaAllocator vma = device.CreateThreadSafeAllocator();
+    const VmaAllocator vma = device.CreateThreadSafeAllocator();
+    SCOPE_EXIT { vmaDestroyAllocator(vma); };
     {
         MemoryAllocator allocator(device, vma);
         const auto make = [&](Bytes& bytes, MemoryUsage usage) {
@@ -408,7 +410,6 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
             CHECK(counters[3] == (monitor ? expected_groups : 0));
         }
     }
-    vmaDestroyAllocator(vma);
 }
 
 TEST_CASE("NVN write-back merge: bench", "[.write-back-bench]") {
@@ -466,7 +467,8 @@ TEST_CASE("NVN write-back merge: bench", "[.write-back-bench]") {
     make("runs of 16 words, 10%", [&](u32 i) { return (i / 16) % 10 == 3; });
     make("all words", [](u32) { return true; });
 
-    VmaAllocator vma = device.CreateThreadSafeAllocator();
+    const VmaAllocator vma = device.CreateThreadSafeAllocator();
+    SCOPE_EXIT { vmaDestroyAllocator(vma); };
     {
         MemoryAllocator allocator(device, vma);
         const auto buffer_of = [&](VkBufferUsageFlags usage, MemoryUsage memory) {
@@ -589,5 +591,4 @@ TEST_CASE("NVN write-back merge: bench", "[.write-back-bench]") {
             }
         }
     }
-    vmaDestroyAllocator(vma);
 }

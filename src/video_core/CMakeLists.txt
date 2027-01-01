@@ -458,6 +458,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_update_descriptor.cpp
     renderer_vulkan/vk_update_descriptor.h
     vulkan_common/vulkan_commands.inc
+    vulkan_common/spare_memory.h
     vulkan_common/vulkan_address_log.cpp
     vulkan_common/vulkan_address_log.h
     vulkan_common/vulkan_debug_callback.cpp

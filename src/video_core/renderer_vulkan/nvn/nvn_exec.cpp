@@ -2685,16 +2685,6 @@ bool ShouldWriteBackLinear(Context::Impl& impl, const Storage& s) {
     return FormatBlockInfo(s.desc.format).bytes != 0;
 }
 
-u64 TakeoverTrackOf(Context::Impl& impl, Pool& pool) {
-    if (pool.takeover_track == 0 && !pool.takeover_track_tried) {
-        pool.takeover_track_tried = true;
-        if (VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire)) {
-            pool.takeover_track = memory->Track(pool.address, pool.size);
-        }
-    }
-    return pool.takeover_track;
-}
-
 std::optional<u64> GuestSignatureOf(Context::Impl& impl, const Storage& s) {
     const Pool* const found = CpuReadablePoolOf(impl, s);
     if (found == nullptr) {
@@ -2702,15 +2692,7 @@ std::optional<u64> GuestSignatureOf(Context::Impl& impl, const Storage& s) {
     }
     const Pool& pool = *found;
     const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
-    if (size == 0) {
-        return std::nullopt;
-    }
-    Common::ScratchBuffer<u8> scratch;
-    const u8* const data = impl.GuestBytes(pool, s.pool_offset, size, scratch);
-    if (data == nullptr) {
-        return std::nullopt;
-    }
-    return SampleGuestBytes(data, size, impl.mario_kart_world);
+    return impl.GuestSignature(pool, s.pool_offset, size);
 }
 
 bool LegacyFirstUpload() {
@@ -2947,18 +2929,14 @@ void Recorder::NoteGpuWrite(Storage& s) {
             linear_writebacks.push_back(std::move(owner));
         }
     } else if (s.origin != StorageOrigin::Gpu) {
+        s.gpu_takeover_armed = false;
+        if (Pool* const pool = CpuReadablePoolOf(impl, s)) {
+            impl.TrackGpuTakeover(s, *pool,
+                                  (std::min)(s.layout.size, pool->size - s.pool_offset));
+        }
         const std::optional<u64> signature = GuestSignatureOf(impl, s);
         s.gpu_guest_sig = signature.value_or(0);
         s.gpu_guest_sig_valid = signature.has_value();
-        s.gpu_takeover_armed = false;
-        if (Pool* const pool = CpuReadablePoolOf(impl, s)) {
-            VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
-            if (const u64 track = TakeoverTrackOf(impl, *pool); track != 0 && memory != nullptr) {
-                memory->Arm(track, pool->address + s.pool_offset,
-                            (std::min)(s.layout.size, pool->size - s.pool_offset));
-                s.gpu_takeover_armed = true;
-            }
-        }
     }
     s.origin = StorageOrigin::Gpu;
     s.gpu_levels = gpu_levels;
@@ -2971,7 +2949,7 @@ void Recorder::NoteGpuWrite(Storage& s) {
     s.watch_valid = false;
     s.gpu_write_gen = s.sync_gen = ++impl.write_clock;
     if (const auto it = impl.storage_index.find(s.pool_serial); it != impl.storage_index.end()) {
-        s.pool_gen_seen = ++it->second.write_gen;
+        it->second.NoteWrite(s);
     }
     if (s.scaled) {
         s.scale_state = Rescale::AfterNativeWrite();
@@ -6185,6 +6163,11 @@ bool Recorder::ResolveOverlaps(Storage& s) {
     if (s.pool_gen_seen == index.write_gen) {
         return true;
     }
+    if (!index.MayHaveNewerOverlap(s)) {
+        s.sync_gen = impl.write_clock;
+        s.pool_gen_seen = index.write_gen;
+        return true;
+    }
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
     std::vector<Storage*> sources;
@@ -7456,7 +7439,13 @@ void Recorder::CopyBufferToTexture(const VC::CopyBufferTexturePayload& p) {
     EnsureContentsAs("CopyBufferToTexture", s,
                    covers_level && s.levels == 1 && s.layers == 1 && s.type != VK_IMAGE_TYPE_3D);
     UploadRange(*pool, offset, geometry.span);
-    PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+    {
+        const auto previous_level = std::exchange(write_level, level);
+        SCOPE_EXIT {
+            write_level = previous_level;
+        };
+        PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+    }
     Cmd().CopyBufferToImage(pool->Handle(), *s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                             geometry.regions);
     MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -10799,6 +10788,12 @@ bool Context::Impl::GuestRewroteGpuImage(Storage& s, u64 begin, u64 end, const c
             memory->AnyWritten(pool->takeover_track, pool->address + from, to - from)) {
             how = " (page tracker)";
             return true;
+        }
+        if (pool != nullptr && pool->takeover_track != 0 && memory != nullptr &&
+            s.takeover_lost_writes == pool->takeover_lost_writes &&
+            !memory->AnyWritten(pool->takeover_track, pool->address + s.pool_offset,
+                                (std::min)(s.layout.size, pool->size - s.pool_offset))) {
+            return false;
         }
     }
     if (s.gpu_guest_sig_valid) {

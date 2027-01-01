@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <iterator>
@@ -128,6 +129,42 @@ struct StorageTrimPlan {
                              : (std::max)(pressure_spares, StorageTrimPlan::FULL_RECYCLE_BUDGET);
     return {target, budget_target, working_set_target, pressure.hard, pressure.excess != 0,
             recycle_budget, false, bytes > cache_budget};
+}
+
+class SpareDemand {
+public:
+    static constexpr u64 WINDOW = 8;
+
+    constexpr void Note(u64 present, u64 bytes) {
+        Slot& slot = slots[present % WINDOW];
+        if (slot.present != present) {
+            slot = {present, 0};
+        }
+        slot.bytes += bytes;
+    }
+
+    [[nodiscard]] constexpr u64 PeakPerPresent(u64 present) const {
+        u64 peak = 0;
+        for (const Slot& slot : slots) {
+            if (slot.present <= present && present - slot.present < WINDOW) {
+                peak = (std::max)(peak, slot.bytes);
+            }
+        }
+        return peak;
+    }
+
+private:
+    struct Slot {
+        u64 present{};
+        u64 bytes{};
+    };
+
+    std::array<Slot, WINDOW> slots{};
+};
+
+[[nodiscard]] constexpr u64 SpareBudget(u64 planned, u64 demand, u64 device_budget, u64 occupied) {
+    const u64 headroom = device_budget - (std::min)(device_budget, occupied);
+    return (std::max)(planned, (std::min)({demand * 3, headroom / 4, device_budget / 16}));
 }
 
 struct WrittenSpan {

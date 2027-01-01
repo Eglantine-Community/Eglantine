@@ -602,10 +602,11 @@ void Context::Impl::NoteRestoredImage(Storage& s, const VC::GpuContentHeader& he
         ArmGpuTakeover(s);
         if (header.guest_rewritten != 0) {
             s.gpu_guest_sig = ~s.gpu_guest_sig;
+            s.takeover_lost_writes = ~u64{0};
         }
         s.gpu_write_gen = s.sync_gen = ++write_clock;
         if (const auto index = storage_index.find(s.pool_serial); index != storage_index.end()) {
-            s.pool_gen_seen = ++index->second.write_gen;
+            index->second.NoteWrite(s);
         }
         if (s.scaled) {
             s.scale_state = Rescale::AfterNativeWrite();

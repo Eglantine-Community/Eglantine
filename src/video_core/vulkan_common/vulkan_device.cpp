@@ -45,6 +45,7 @@
 #include "common/thread.h"
 #include "shader_recompiler/bindless_table.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
+#include "video_core/vulkan_common/spare_memory.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_address_log.h"
@@ -833,7 +834,10 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
 namespace {
 std::atomic<PFN_vkAllocateMemory> allocate_memory{};
 std::atomic<PFN_vkFreeMemory> free_memory{};
+std::atomic<PFN_vkMapMemory> map_memory{};
+std::atomic<PFN_vkUnmapMemory> unmap_memory{};
 std::atomic<u64> memory_calls{};
+std::atomic<u64> memory_reuses{};
 
 void NoteMemoryCall(const char* what, u64 bytes, u32 type,
                     std::chrono::steady_clock::time_point start,
@@ -844,8 +848,9 @@ void NoteMemoryCall(const char* what, u64 bytes, u32 type,
     if (ms >= 4.0) {
         LOG_INFO(Render_Vulkan,
                  "slow memory call: {} {} KiB of type {} in {:.1f} ms, {:.1f} ms of it waiting for "
-                 "earlier frees ({} calls so far)",
-                 what, bytes >> 10, type, ms, Milliseconds(release_wait).count(), calls);
+                 "earlier frees ({} calls so far, {} more served from freed memory)",
+                 what, bytes >> 10, type, ms, Milliseconds(release_wait).count(), calls,
+                 memory_reuses.load(std::memory_order_relaxed));
     }
 }
 
@@ -863,25 +868,95 @@ public:
         return *instance;
     }
 
-    void NoteAllocation(VkDeviceMemory memory, u64 bytes) {
+    void AddDevice(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties) {
         std::scoped_lock lock{mutex};
-        sizes.insert_or_assign(memory, bytes);
+        devices.insert_or_assign(device, properties);
+    }
+
+    void RemoveDevice(VkDevice device) {
+        {
+            std::scoped_lock lock{mutex};
+            devices.erase(device);
+            std::vector<SpareMemory::Block> released;
+            spares.ReleaseAll(device, released);
+            Queue(released);
+        }
+        work.notify_one();
+        Drain();
+    }
+
+    void NoteAllocation(VkDeviceMemory memory, const SpareMemory::Kind& kind, u64 bytes,
+                        bool reusable) {
+        std::scoped_lock lock{mutex};
+        allocations.insert_or_assign(memory, Allocation{kind, bytes, reusable, false});
+    }
+
+    void NoteMapped(VkDeviceMemory memory, bool mapped) {
+        std::scoped_lock lock{mutex};
+        if (const auto it = allocations.find(memory); it != allocations.end()) {
+            it->second.mapped = mapped;
+        }
+    }
+
+    [[nodiscard]] VkDeviceMemory Reuse(const SpareMemory::Kind& kind, u64 bytes) {
+        std::scoped_lock lock{mutex};
+        const auto block = spares.Take(kind, bytes);
+        if (!block) {
+            return VK_NULL_HANDLE;
+        }
+        allocations.insert_or_assign(block->memory, Allocation{kind, block->size, true, false});
+        return block->memory;
     }
 
     void Release(VkDevice device, VkDeviceMemory memory) {
         {
             std::scoped_lock lock{mutex};
-            if (const auto it = sizes.find(memory); it != sizes.end()) {
-                waiting_bytes += it->second;
-                sizes.erase(it);
-            }
             if (!started) {
                 started = true;
                 std::thread([this] { Run(); }).detach();
             }
-            waiting.push_back({device, memory});
+            std::vector<SpareMemory::Block> released;
+            Allocation allocation{.kind = {.device = device}};
+            if (const auto it = allocations.find(memory); it != allocations.end()) {
+                allocation = it->second;
+                allocations.erase(it);
+            }
+            const SpareMemory::Block block{
+                .kind = allocation.kind,
+                .memory = memory,
+                .size = allocation.bytes,
+                .host = IsHostVisible(allocation.kind),
+                .since = SpareMemory::Clock::now(),
+            };
+            if (allocation.reusable) {
+                if (allocation.mapped) {
+                    unmap_memory.load(std::memory_order_relaxed)(device, memory);
+                }
+                spares.Put(block, SpareLimit(allocation.kind, block.host), released);
+            } else {
+                released.push_back(block);
+            }
+            Queue(released);
         }
         work.notify_one();
+    }
+
+    u64 ReleaseSpares(VkDevice device, bool local_only) {
+        u64 bytes = 0;
+        {
+            std::scoped_lock lock{mutex};
+            std::vector<SpareMemory::Block> released;
+            if (local_only) {
+                spares.ReleaseLocal(device, released);
+            } else {
+                spares.ReleaseAll(device, released);
+            }
+            bytes = Queue(released);
+        }
+        if (bytes != 0) {
+            work.notify_one();
+        }
+        return bytes;
     }
 
     bool Drain(u64 allowed_bytes = 0) {
@@ -894,22 +969,60 @@ public:
     }
 
 private:
-    struct Entry {
-        VkDevice device;
-        VkDeviceMemory memory;
+    struct Allocation {
+        SpareMemory::Kind kind;
+        u64 bytes{};
+        bool reusable{};
+        bool mapped{};
     };
+
+    bool IsHostVisible(const SpareMemory::Kind& kind) const {
+        const auto it = devices.find(kind.device);
+        return it != devices.end() && (it->second.memoryTypes[kind.type].propertyFlags &
+                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
+    }
+
+    u64 SpareLimit(const SpareMemory::Kind& kind, bool host) const {
+        const auto it = devices.find(kind.device);
+        if (it == devices.end()) {
+            return 0;
+        }
+        const u32 heap = it->second.memoryTypes[kind.type].heapIndex;
+        return SpareMemory::Limit(it->second.memoryHeaps[heap].size, host);
+    }
+
+    u64 Queue(const std::vector<SpareMemory::Block>& released) {
+        u64 bytes = 0;
+        for (const SpareMemory::Block& block : released) {
+            bytes += block.size;
+            waiting.push_back(block);
+        }
+        waiting_bytes += bytes;
+        return bytes;
+    }
 
     void Run() {
         Common::SetCurrentThreadName("VkMemoryFree");
-        std::vector<Entry> batch;
+        std::vector<SpareMemory::Block> batch;
         std::unique_lock lock{mutex};
         while (true) {
-            work.wait(lock, [this] { return !waiting.empty(); });
+            const auto ready = [this] { return !waiting.empty(); };
+            if (spares.Empty()) {
+                work.wait(lock, [&] { return ready() || !spares.Empty(); });
+            } else {
+                work.wait_for(lock, std::chrono::seconds{1}, ready);
+            }
+            std::vector<SpareMemory::Block> released;
+            spares.Expire(SpareMemory::Clock::now(), released);
+            Queue(released);
+            if (waiting.empty()) {
+                continue;
+            }
             batch.swap(waiting);
             busy = true;
             lock.unlock();
-            for (const Entry& entry : batch) {
-                FreeMemoryNow(entry.device, entry.memory, nullptr);
+            for (const SpareMemory::Block& block : batch) {
+                FreeMemoryNow(block.kind.device, block.memory, nullptr);
             }
             batch.clear();
             lock.lock();
@@ -924,12 +1037,34 @@ private:
     std::mutex mutex;
     std::condition_variable work;
     std::condition_variable idle;
-    std::vector<Entry> waiting;
-    std::unordered_map<VkDeviceMemory, u64> sizes;
+    std::vector<SpareMemory::Block> waiting;
+    std::unordered_map<VkDevice, VkPhysicalDeviceMemoryProperties> devices;
+    std::unordered_map<VkDeviceMemory, Allocation> allocations;
+    SpareMemory spares;
     u64 waiting_bytes{};
     bool busy{};
     bool started{};
 };
+
+std::optional<VkMemoryAllocateFlagsInfo> ReusableAllocation(const VkMemoryAllocateInfo& info) {
+    VkMemoryAllocateFlagsInfo flags{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+    };
+    for (auto next = static_cast<const VkBaseInStructure*>(info.pNext); next != nullptr;
+         next = next->pNext) {
+        if (next->sType == VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO) {
+            const auto& source = *reinterpret_cast<const VkMemoryAllocateFlagsInfo*>(next);
+            flags.flags = source.flags;
+            flags.deviceMask = source.deviceMask;
+        } else if (next->sType != VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO) {
+            return std::nullopt;
+        }
+    }
+    if (info.allocationSize < SpareMemory::SMALLEST || flags.deviceMask != 0) {
+        return std::nullopt;
+    }
+    return flags;
+}
 
 VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
                                                    const VkMemoryAllocateInfo* info,
@@ -941,6 +1076,21 @@ VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
     const auto allocate = allocate_memory.load(std::memory_order_relaxed);
     constexpr u64 MAX_WAITING_BYTES = u64{64} << 20;
     auto& releaser = MemoryReleaser::Get();
+    const auto flags = callbacks == nullptr ? ReusableAllocation(*info) : std::nullopt;
+    const SpareMemory::Kind kind{
+        .device = device,
+        .type = info->memoryTypeIndex,
+        .flags = flags ? flags->flags : 0,
+    };
+    VkMemoryAllocateInfo plain = *info;
+    if (flags) {
+        if (const VkDeviceMemory spare = releaser.Reuse(kind, info->allocationSize)) {
+            memory_reuses.fetch_add(1, std::memory_order_relaxed);
+            *memory = spare;
+            return VK_SUCCESS;
+        }
+        plain.pNext = flags->flags != 0 ? &*flags : nullptr;
+    }
     const auto drain = [&](u64 allowed_bytes) {
         const auto begin = std::chrono::steady_clock::now();
         const bool waited = releaser.Drain(allowed_bytes);
@@ -948,18 +1098,37 @@ VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
         return waited;
     };
     drain(MAX_WAITING_BYTES);
-    VkResult result = allocate(device, info, callbacks, memory);
-    if (result != VK_SUCCESS && drain(0)) {
-        result = allocate(device, info, callbacks, memory);
+    VkResult result = allocate(device, &plain, callbacks, memory);
+    if (result != VK_SUCCESS) {
+        const bool released = releaser.ReleaseSpares(device, false) != 0;
+        if (drain(0) || released) {
+            result = allocate(device, &plain, callbacks, memory);
+        }
     }
     if (result == VK_SUCCESS) {
-        releaser.NoteAllocation(*memory, info->allocationSize);
+        releaser.NoteAllocation(*memory, kind, info->allocationSize, flags.has_value());
     } else {
         Common::CrashDiagnostics::RecordApiFailure("vkAllocateMemory", string_VkResult(result),
                                                    info->allocationSize);
     }
     NoteMemoryCall("allocated", info->allocationSize, info->memoryTypeIndex, start, release_wait);
     return result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL NotedMapMemory(VkDevice device, VkDeviceMemory memory,
+                                              VkDeviceSize offset, VkDeviceSize size,
+                                              VkMemoryMapFlags flags, void** data) {
+    const VkResult result =
+        map_memory.load(std::memory_order_relaxed)(device, memory, offset, size, flags, data);
+    if (result == VK_SUCCESS) {
+        MemoryReleaser::Get().NoteMapped(memory, true);
+    }
+    return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL NotedUnmapMemory(VkDevice device, VkDeviceMemory memory) {
+    MemoryReleaser::Get().NoteMapped(memory, false);
+    unmap_memory.load(std::memory_order_relaxed)(device, memory);
 }
 
 VKAPI_ATTR void VKAPI_CALL TimedFreeMemory(VkDevice device, VkDeviceMemory memory,
@@ -980,11 +1149,20 @@ VmaAllocator Device::CreateAllocator(bool externally_synchronized) const {
         dld.vkGetDeviceProcAddr(*logical, "vkAllocateMemory"));
     const auto release = reinterpret_cast<PFN_vkFreeMemory>(
         dld.vkGetDeviceProcAddr(*logical, "vkFreeMemory"));
-    if (allocate != nullptr && release != nullptr) {
+    const auto map = reinterpret_cast<PFN_vkMapMemory>(
+        dld.vkGetDeviceProcAddr(*logical, "vkMapMemory"));
+    const auto unmap = reinterpret_cast<PFN_vkUnmapMemory>(
+        dld.vkGetDeviceProcAddr(*logical, "vkUnmapMemory"));
+    if (allocate != nullptr && release != nullptr && map != nullptr && unmap != nullptr) {
         allocate_memory.store(allocate, std::memory_order_relaxed);
         free_memory.store(release, std::memory_order_relaxed);
         functions.vkAllocateMemory = TimedAllocateMemory;
+        map_memory.store(map, std::memory_order_relaxed);
+        unmap_memory.store(unmap, std::memory_order_relaxed);
         functions.vkFreeMemory = TimedFreeMemory;
+        functions.vkMapMemory = NotedMapMemory;
+        functions.vkUnmapMemory = NotedUnmapMemory;
+        MemoryReleaser::Get().AddDevice(*logical, physical.GetMemoryProperties().memoryProperties);
     }
     functions.vkGetInstanceProcAddr = dld.vkGetInstanceProcAddr;
     functions.vkGetDeviceProcAddr = dld.vkGetDeviceProcAddr;
@@ -1046,7 +1224,7 @@ Device::~Device() {
         }
     }
     vmaDestroyAllocator(allocator);
-    MemoryReleaser::Get().Drain();
+    MemoryReleaser::Get().RemoveDevice(*logical);
 }
 
 VmaPool Device::GetSeparatePool(SeparatePool kind, u32 memory_type,
@@ -2289,6 +2467,10 @@ Device::DeviceMemoryPressure Device::GetDeviceMemoryPressure(VmaAllocator replay
                                                 budget.heapUsage, heap_budgets, replay);
     if (is_integrated) {
         result.budget = (std::min)(result.budget, device_access_memory);
+    }
+    if (result.budget != 0 && result.occupied > result.budget / 5 * 4) {
+        const u64 released = MemoryReleaser::Get().ReleaseSpares(*logical, true);
+        result.occupied -= (std::min)(result.occupied, released);
     }
     return result;
 }

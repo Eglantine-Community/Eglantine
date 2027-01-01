@@ -161,6 +161,7 @@ struct Pool {
     u64 last_use_seq{0};
     u64 takeover_track{};
     bool takeover_track_tried{false};
+    u64 takeover_lost_writes{};
     std::mutex dirty_mutex;
     std::vector<Dirty> gpu_dirty;
     std::vector<std::pair<u64, u64>> landed_writebacks;
@@ -452,6 +453,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 gpu_guest_sig{0};
     bool gpu_guest_sig_valid{false};
     bool gpu_takeover_armed{false};
+    u64 takeover_lost_writes{~u64{0}};
     u32 unchanged_checks{0};
     u64 next_check_tick{0};
     u64 next_full_tick{0};
@@ -1419,6 +1421,8 @@ struct Context::Impl {
         void Insert(Storage& storage);
         void AddImage(Storage& storage);
         void RemoveImage(Storage& storage);
+        void NoteWrite(Storage& storage);
+        [[nodiscard]] bool MayHaveNewerOverlap(const Storage& storage) const;
 
         [[nodiscard]] u64 ScanFrom(u64 begin) const {
             const u64 earliest = begin > max_size ? begin - max_size : 0;
@@ -1437,6 +1441,17 @@ struct Context::Impl {
         std::multimap<u64, Storage*> images;
         u64 max_size{};
         u64 write_gen{};
+
+        struct Write {
+            u64 clock;
+            u64 begin;
+            u64 end;
+            const Storage* storage;
+        };
+        static constexpr size_t MAX_WRITES = 512;
+        std::vector<Write> writes;
+        size_t newest_write{};
+        u64 forgotten_clock{};
     };
     std::map<u64, PoolIndex> storage_index;
     struct StorageKey {
@@ -1492,6 +1507,7 @@ struct Context::Impl {
     std::map<ImageRecycleKey, std::deque<RecycledImages::iterator>> image_recycle_pool;
     u64 image_recycle_bytes{};
     u64 retired_spare_capacity{StorageTrimPlan::FULL_RECYCLE_BUDGET};
+    SpareDemand spare_demand{};
     static constexpr VkImageUsageFlags TARGET_USAGE =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     std::map<ImageRecycleKey, std::vector<std::weak_ptr<Storage>>> superseded_images;
@@ -1955,6 +1971,7 @@ struct Context::Impl {
     bool EnsureImage(Storage& s);
     [[nodiscard]] const u8* GuestBytes(const Pool& pool, u64 offset, u64 size,
                                        Common::ScratchBuffer<u8>& scratch) const;
+    [[nodiscard]] std::optional<u64> GuestSignature(const Pool& pool, u64 offset, u64 size) const;
     void GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const;
     void MapVirtualNow(u64 pool_serial, const std::vector<VC::VirtualMapping>& mappings);
     [[nodiscard]] static bool VirtualRangeMapped(const Pool& virtual_pool, u64 offset, u64 size);
@@ -1986,6 +2003,7 @@ struct Context::Impl {
                                                             bool to_scaled);
     void FlushTextureNow(CmdFlushTexture& command);
     void ArmGpuTakeover(Storage& s);
+    void TrackGpuTakeover(Storage& s, Pool& pool, u64 size);
     [[nodiscard]] bool GuestRewroteGpuImage(Storage& s, u64 begin, u64 end, const char*& how);
     [[nodiscard]] bool GuestRewroteGpuImage(Storage& s);
     void CaptureVirtualMappingsNow(std::vector<VC::VirtualPoolMapping>& out) const;
