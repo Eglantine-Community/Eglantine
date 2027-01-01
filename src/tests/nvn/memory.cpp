@@ -318,7 +318,9 @@ TEST_CASE("NVN storage trim keeps more spares while the cache is over its limit"
     CHECK(spares(5_GiB, 4_GiB, 10_GiB, 9_GiB) == 320_MiB);
     CHECK(spares(4_GiB, 4_GiB, 10_GiB, 9_GiB) == 64_MiB);
     CHECK(spares(5_GiB, 4_GiB, 10_GiB, 11_GiB) == 64_MiB);
-    CHECK(spares(5_GiB, 4_GiB, 10_GiB, 5_GiB) == Nvn::StorageTrimPlan::FULL_RECYCLE_BUDGET);
+    CHECK(spares(5_GiB, 4_GiB, 10_GiB, 5_GiB) == 320_MiB);
+    CHECK(spares(4_GiB, 4_GiB, 10_GiB, 5_GiB) == Nvn::StorageTrimPlan::FULL_RECYCLE_BUDGET);
+    CHECK(spares(2_GiB, 1_GiB, 4_GiB, 2_GiB) == Nvn::StorageTrimPlan::FULL_RECYCLE_BUDGET);
     CHECK(spares(2_GiB, 1_GiB, 4_GiB, 3840_MiB) == 128_MiB);
     CHECK(spares(20_GiB, 16_GiB, 32_GiB, 30_GiB) == 512_MiB);
 }

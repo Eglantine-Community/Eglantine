@@ -1056,7 +1056,9 @@ trim releases become spares too, except while usage is over the budget; under pr
 a quarter of the spare budget (at most 16 of 64 MiB), other images 1/32. While the cache is over its
 own limit and usage is below the budget, the spare budget under pressure is 1/32 of the device
 budget instead (at most 1/8 of the cache limit and 512 MiB): the game is then re-creating targets,
-mostly in shapes just released. From 256 MiB on, one image may take half of it, as without pressure.
+mostly in shapes just released. Without pressure that budget is the same, but never below 256 MiB,
+which is also what it is while the cache is within its limit. From 256 MiB on, one image may take
+half of it, as without pressure.
 New contents start undefined either way.
 
 **Spilled render targets.** A render target that VMA placed in host memory while the budget was
