@@ -29,6 +29,8 @@ struct LateFrameSample {
     };
 
     u64 now_ns{};
+    u64 lock_ns{};
+    u64 read_ns{};
     std::array<Core, Hardware::NUM_CPU_CORES> cores{};
 };
 
@@ -37,6 +39,7 @@ public:
     static constexpr u64 LateNs = 100'000'000;
     static constexpr u64 IntervalNs = 50'000'000;
     static constexpr u32 MaxSamples = 20;
+    static constexpr u64 SlowReadNs = 10'000'000;
 
     enum class Step {
         Wait,
@@ -57,10 +60,16 @@ private:
         u32 samples{};
     };
 
+    [[nodiscard]] bool SlowRead() const {
+        return longest_lock_ns >= SlowReadNs || longest_read_ns >= SlowReadNs;
+    }
+
     u64 watched_present{};
     u64 present_ns{};
     u32 samples{};
     bool reported{};
+    u64 longest_lock_ns{};
+    u64 longest_read_ns{};
     LateFrameSample first{};
     LateFrameSample last{};
     std::array<std::vector<Seen>, Hardware::NUM_CPU_CORES> seen{};

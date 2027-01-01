@@ -62,3 +62,17 @@ TEST_CASE("Late frames: a game that stops presenting is reported once", "[core][
     CHECK(frame.Next(4, (now + 60'000) * Ms, (now + 60'010) * Ms) == Step::Wait);
     CHECK(frame.Next(4, (now + 60'000) * Ms, (now + 60'100) * Ms) == Step::Sample);
 }
+
+TEST_CASE("Late frames: one blocked sample is enough for a report", "[core][late-frame]") {
+    LateFrame frame;
+    REQUIRE(frame.Next(5, 1'000 * Ms, 1'100 * Ms) == Step::Sample);
+    auto sample = Sample(1'380, 10);
+    sample.lock_ns = 280 * Ms;
+    frame.Add(sample);
+    REQUIRE(frame.Next(6, 1'385 * Ms, 1'430 * Ms) == Step::Report);
+    CHECK(frame.Take().ends_with("slowest sample: scheduler lock 280 ms, reading 0 ms;"));
+
+    REQUIRE(frame.Next(6, 1'385 * Ms, 1'490 * Ms) == Step::Sample);
+    frame.Add(Sample(1'490, 20));
+    CHECK(frame.Next(7, 1'495 * Ms, 1'540 * Ms) == Step::Wait);
+}

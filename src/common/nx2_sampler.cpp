@@ -33,12 +33,31 @@ namespace Nx2Sampler {
 namespace {
 
 constexpr size_t MaxDepth = 40;
+constexpr size_t MaxStalls = 4096;
+constexpr size_t GuestWords = 34;
+constexpr size_t GuestLinkWord = 30;
+constexpr size_t GuestPcWord = 33;
+constexpr long long StallsPerSecond = 250;
 
 struct Sample {
     long long qpc;
     unsigned thread;
     unsigned depth;
     std::array<DWORD64, MaxDepth> frames;
+};
+
+struct Stall {
+    unsigned thread;
+    std::array<long long, 5> steps;
+    CONTEXT context;
+    std::array<DWORD64, GuestWords> guest;
+    std::array<unsigned char, 16> code;
+};
+
+struct Beat {
+    long long last;
+    long long start;
+    long long end;
 };
 
 std::atomic<bool> recording_presents{false};
@@ -169,6 +188,94 @@ unsigned Walk(CONTEXT context, std::array<DWORD64, MaxDepth>& frames) {
     return walked;
 }
 
+long long Now() {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return now.QuadPart;
+}
+
+HANDLE MakeTimer() {
+    constexpr DWORD HighResolutionTimer = 0x2;
+    return CreateWaitableTimerExW(nullptr, nullptr, HighResolutionTimer, TIMER_ALL_ACCESS);
+}
+
+void WaitOneMillisecond(HANDLE timer) {
+    LARGE_INTEGER due{};
+    due.QuadPart = -10000;
+    if (timer != nullptr && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+        WaitForSingleObject(timer, INFINITE);
+    } else {
+        Sleep(1);
+    }
+}
+
+class Heartbeat {
+public:
+    explicit Heartbeat(long long limit_) : limit{limit_} {
+        beats.reserve(MaxStalls);
+        worker = std::thread{[this] { Run(); }};
+    }
+
+    ~Heartbeat() {
+        Stop();
+    }
+
+    Heartbeat(const Heartbeat&) = delete;
+    Heartbeat& operator=(const Heartbeat&) = delete;
+
+    void Stop() {
+        stop.store(true, std::memory_order_relaxed);
+        if (worker.joinable()) {
+            worker.join();
+        }
+    }
+
+    const std::vector<Beat>& Late() const {
+        return beats;
+    }
+
+    size_t Count() const {
+        return count;
+    }
+
+private:
+    void Run() {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        const HANDLE timer = MakeTimer();
+        long long last = Now();
+        while (!stop.load(std::memory_order_relaxed)) {
+            WaitOneMillisecond(timer);
+            const long long start = Now();
+            MEMORY_BASIC_INFORMATION region{};
+            VirtualQuery(&region, &region, sizeof(region));
+            const long long end = Now();
+            if (end - last > limit && beats.size() < beats.capacity()) {
+                beats.push_back({last, start, end});
+            }
+            last = end;
+            ++count;
+        }
+        if (timer != nullptr) {
+            CloseHandle(timer);
+        }
+    }
+
+    long long limit;
+    size_t count{};
+    std::vector<Beat> beats;
+    std::atomic<bool> stop{false};
+    std::thread worker;
+};
+
+void ReadStall(Stall& stall) {
+    const HANDLE process = GetCurrentProcess();
+    SIZE_T read{};
+    ReadProcessMemory(process, reinterpret_cast<LPCVOID>(stall.context.R15), stall.guest.data(),
+                      sizeof(stall.guest), &read);
+    ReadProcessMemory(process, reinterpret_cast<LPCVOID>(stall.context.Rip), stall.code.data(),
+                      sizeof(stall.code), &read);
+}
+
 struct Symbolizer {
     using SymInitializeFn = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
     using SymSetOptionsFn = DWORD(WINAPI*)(DWORD);
@@ -228,9 +335,8 @@ struct Symbolizer {
     std::unordered_map<DWORD64, std::string> cache;
 };
 
-std::string Report(const std::vector<Target>& targets, const std::vector<Sample>& samples,
-                   const char* path) {
-    Symbolizer symbolizer;
+std::string Report(Symbolizer& symbolizer, const std::vector<Target>& targets,
+                   const std::vector<Sample>& samples, const char* path) {
     std::string text;
     for (unsigned thread = 0; thread < targets.size(); ++thread) {
         std::map<std::string, unsigned> self;
@@ -348,6 +454,48 @@ std::string Report(const std::vector<Target>& targets, const std::vector<Sample>
     return text;
 }
 
+void WriteStalls(Symbolizer& symbolizer, const std::vector<Target>& targets,
+                 const std::vector<Stall>& stalls, const Heartbeat& heartbeat, long long frequency,
+                 const std::string& path) {
+    std::FILE* const out = std::fopen(path.c_str(), "w");
+    if (out == nullptr) {
+        return;
+    }
+    const auto us = [frequency](long long from, long long to) {
+        return (to - from) * 1'000'000 / frequency;
+    };
+    std::fprintf(out, "F %lld\n", frequency);
+    std::fprintf(out, "B %zu beats, %zu late\n", heartbeat.Count(), heartbeat.Late().size());
+    for (const Beat& beat : heartbeat.Late()) {
+        std::fprintf(out, "H %lld wait_us=%lld query_us=%lld\n", beat.last,
+                     us(beat.last, beat.start), us(beat.start, beat.end));
+    }
+    for (const Stall& stall : stalls) {
+        const auto& steps = stall.steps;
+        const CONTEXT& c = stall.context;
+        const std::string& where = symbolizer.Name(c.Rip);
+        std::string line = fmt::format(
+            "W {} {} suspend_us={} context_us={} walk_us={} resume_us={} rip={:#x} {}", steps[0],
+            targets[stall.thread].name, us(steps[0], steps[1]), us(steps[1], steps[2]),
+            us(steps[2], steps[3]), us(steps[3], steps[4]), c.Rip, where);
+        if (where == "(jit)") {
+            line += fmt::format(" guest_pc={:#x} guest_lr={:#x}", stall.guest[GuestPcWord],
+                                stall.guest[GuestLinkWord]);
+        }
+        line += " code=";
+        for (const unsigned char byte : stall.code) {
+            line += fmt::format("{:02x}", byte);
+        }
+        line += fmt::format(" rax={:#x} rcx={:#x} rdx={:#x} rbx={:#x} rsp={:#x} rbp={:#x} "
+                            "rsi={:#x} rdi={:#x} r8={:#x} r9={:#x} r10={:#x} r11={:#x} r12={:#x} "
+                            "r13={:#x} r14={:#x} r15={:#x}",
+                            c.Rax, c.Rcx, c.Rdx, c.Rbx, c.Rsp, c.Rbp, c.Rsi, c.Rdi, c.R8, c.R9,
+                            c.R10, c.R11, c.R12, c.R13, c.R14, c.R15);
+        std::fprintf(out, "%s\n", line.c_str());
+    }
+    std::fclose(out);
+}
+
 std::string SampleThreads(const std::vector<std::string>& patterns, double seconds,
                           const std::string& out) {
     const std::string completion_path = out + ".complete";
@@ -363,9 +511,11 @@ std::string SampleThreads(const std::vector<std::string>& patterns, double secon
     LARGE_INTEGER start_qpc{}, end_qpc{}, qpc_frequency{};
     QueryPerformanceFrequency(&qpc_frequency);
     QueryPerformanceCounter(&start_qpc);
-    constexpr DWORD HighResolutionTimer = 0x2;
-    const HANDLE timer =
-        CreateWaitableTimerExW(nullptr, nullptr, HighResolutionTimer, TIMER_ALL_ACCESS);
+    const HANDLE timer = MakeTimer();
+    const long long stall_limit = qpc_frequency.QuadPart / StallsPerSecond;
+    std::vector<Stall> stalls;
+    stalls.reserve(MaxStalls);
+    Heartbeat heartbeat{stall_limit};
     present_count.store(0);
     recording_presents.store(true);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
@@ -373,35 +523,47 @@ std::string SampleThreads(const std::vector<std::string>& patterns, double secon
            samples.size() + targets.size() <= samples.capacity()) {
         for (unsigned i = 0; i < targets.size(); ++i) {
             const HANDLE handle = targets[i].handle;
-            LARGE_INTEGER now{};
-            QueryPerformanceCounter(&now);
+            std::array<long long, 5> steps{Now()};
             if (SuspendThread(handle) == static_cast<DWORD>(-1)) {
                 continue;
             }
+            steps[1] = Now();
             CONTEXT context{};
             context.ContextFlags = CONTEXT_FULL;
-            if (GetThreadContext(handle, &context)) {
+            const bool has_context = GetThreadContext(handle, &context) != FALSE;
+            steps[2] = Now();
+            if (has_context) {
                 Sample& sample = samples.emplace_back();
-                sample.qpc = now.QuadPart;
+                sample.qpc = steps[0];
                 sample.thread = i;
                 sample.depth = Walk(context, sample.frames);
             }
+            steps[3] = Now();
+            Stall* stall{};
+            if (steps[3] - steps[0] > stall_limit && stalls.size() < stalls.capacity()) {
+                stall = &stalls.emplace_back();
+                stall->thread = i;
+                stall->context = context;
+                ReadStall(*stall);
+                steps[3] = Now();
+            }
             ResumeThread(handle);
+            if (stall != nullptr) {
+                steps[4] = Now();
+                stall->steps = steps;
+            }
         }
-        LARGE_INTEGER due{};
-        due.QuadPart = -10000;
-        if (timer != nullptr && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
-            WaitForSingleObject(timer, INFINITE);
-        } else {
-            Sleep(1);
-        }
+        WaitOneMillisecond(timer);
     }
     recording_presents.store(false);
+    heartbeat.Stop();
     if (timer != nullptr) {
         CloseHandle(timer);
     }
     QueryPerformanceCounter(&end_qpc);
-    std::string text = Report(targets, samples, out.c_str());
+    Symbolizer symbolizer;
+    std::string text = Report(symbolizer, targets, samples, out.c_str());
+    WriteStalls(symbolizer, targets, stalls, heartbeat, qpc_frequency.QuadPart, out + ".stalls");
     if (std::FILE* complete = std::fopen(completion_path.c_str(), "w")) {
         std::fprintf(complete,
                      "{\"start_qpc\":%lld,\"end_qpc\":%lld,\"qpc_frequency\":%lld,"
