@@ -2929,7 +2929,8 @@ void DrawContext::NotePassReads(const DrawPlan& plan, size_t first_range) {
         return;
     }
     for (const DrawPlan::RangeUse& use : std::span{plan.ranges}.subspan(first_range)) {
-        pass_reads.NoteRead(use.pool, use.offset, use.offset + use.size);
+        const u64 end = use.size == 0 ? PassReadTracker::WHOLE : use.offset + use.size;
+        pass_reads.NoteRead(use.pool, use.offset, end);
     }
     if (plan.tracked_images) {
         for (const DrawPlan::ImageUse& use : plan.images) {

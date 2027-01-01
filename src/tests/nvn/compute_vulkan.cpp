@@ -5433,8 +5433,11 @@ TEST_CASE("NVN draw: storage writes survive inline updates to the binding and it
 TEST_CASE("NVN draw: ordered indirect index reads split a pass only for overlapping writes",
           "[nvn][draw][mirror][indirect][pass-dependencies]") {
     const bool counted = GENERATE(false, true);
-    const bool overlap = GENERATE(false, true);
-    CAPTURE(counted, overlap);
+    constexpr u32 INDICES = 0x8800;
+    const u32 destination = GENERATE_COPY(INDICES - 256u, INDICES, INDICES + 256u);
+    const bool unbounded = destination < INDICES && GENERATE(false, true);
+    const bool split = destination == INDICES || unbounded;
+    CAPTURE(counted, destination, unbounded);
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -5449,8 +5452,6 @@ TEST_CASE("NVN draw: ordered indirect index reads split a pass only for overlapp
     rig.context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, StoreProgram(0, 0x1337)));
     constexpr u64 ARGS = 0x4000;
     constexpr u64 COUNT = 0x5000;
-    constexpr u32 INDICES = 0x8000;
-    constexpr u32 DISJOINT = INDICES + 256;
     constexpr std::array<u32, 5> command{1, 1, 0, 0, 0};
     constexpr u32 draw_count = 1;
     std::memcpy(rig.report + ARGS, command.data(), sizeof(command));
@@ -5458,9 +5459,15 @@ TEST_CASE("NVN draw: ordered indirect index reads split a pass only for overlapp
     rig.SetVertex(0, F32_FIVE);
     rig.SetVertex(1, F32_ONE_64TH);
     rig.SetVertex(INDICES / 4, 1);
-    const auto read_indices = [counted](std::vector<u64>& list) {
+    const auto read_indices = [counted](std::vector<u64>& list, bool unbounded_vertex) {
         VertexMirrorRig::PushTargetSetup(list, PROGRAM_ATTRIBUTE, 0x2000, 256);
         VertexMirrorRig::BindVertices(list);
+        if (unbounded_vertex) {
+            const VC::BufferRange vertices{VERTEX_POOL_VA, 0};
+            Push(list, VC::Op::BindVertexBuffers,
+                 VC::BindVertexBuffersPayload{.first = 0, .count = 1},
+                 {reinterpret_cast<const u8*>(&vertices), sizeof(vertices)});
+        }
         Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
         Push(list, VC::Op::DrawIndexed,
              VC::DrawIndexedPayload{.mode = 0,
@@ -5472,18 +5479,18 @@ TEST_CASE("NVN draw: ordered indirect index reads split a pass only for overlapp
                                     .max_draws = 1});
     };
     std::vector<u64> warm;
-    read_indices(warm);
+    read_indices(warm, false);
     REQUIRE(rig.SubmitAndCount(warm) == 1);
     const auto before = rig.context.Stats();
     REQUIRE(before.pools_mirrored_no_import == 2);
     const u64 passes = StatRow(rig.context, "render_pass_begins");
     std::vector<u64> list;
-    read_indices(list);
+    read_indices(list, unbounded);
     Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x1});
     Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 1});
     Push(list, VC::Op::BindProgram,
          VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1});
-    const VC::BufferRange range{VERTEX_POOL_VA + (overlap ? INDICES : DISJOINT), 256};
+    const VC::BufferRange range{VERTEX_POOL_VA + destination, 256};
     Push(list, VC::Op::BindStorageBuffers,
          VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
          {reinterpret_cast<const u8*>(&range), sizeof(range)});
@@ -5495,10 +5502,10 @@ TEST_CASE("NVN draw: ordered indirect index reads split a pass only for overlapp
     CHECK(StatRow(rig.context, "draws_skipped") == 0);
     CHECK(after.mirror_upload_bytes == before.mirror_upload_bytes);
     CHECK(after.indirect_counted_draws == (counted ? 2u : 0u));
-    CHECK(WordAt(rig.vertex, INDICES) == (overlap ? 0x1337u : 1u));
-    CHECK(WordAt(rig.vertex, DISJOINT) == (overlap ? 0u : 0x1337u));
-    CHECK(StatRow(rig.context, "render_pass_break: Barrier") == (overlap ? 1u : 0u));
-    CHECK(StatRow(rig.context, "render_pass_begins") == passes + (overlap ? 2u : 1u));
+    CHECK(WordAt(rig.vertex, INDICES) == (destination == INDICES ? 0x1337u : 1u));
+    CHECK(WordAt(rig.vertex, destination) == 0x1337u);
+    CHECK(StatRow(rig.context, "render_pass_break: Barrier") == (split ? 1u : 0u));
+    CHECK(StatRow(rig.context, "render_pass_begins") == passes + (split ? 2u : 1u));
 }
 
 TEST_CASE("NVN draw: scattered virtual vertices and indices follow GPU writes and remaps",

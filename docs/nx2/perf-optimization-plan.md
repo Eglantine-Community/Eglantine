@@ -916,6 +916,12 @@ For an indexed indirect draw, replay checks whether the index buffer needs an
 upload before preparing the draw. The draw plan also records the range read
 from that buffer. This lets a guest ordering barrier protect the indices from
 a later shader write even when the mirror was already current.
+Disjoint reads of the same pool leave a gap. A shader can write in that
+gap without ending the pass. A vertex binding without a declared size
+covers the remainder of the pool. A guest barrier orders only the reads recorded
+up to that point. Unknown reads and exhausted range storage retain the
+conservative split after an ordering barrier. The `[nvn][barrier]` tests
+compare conflicts against a byte map and exercise capacity and collisions.
 Run `[nvn][pass-dependencies]` to check pass counts, split causes, index
 contents and samples for single and counted indirect draws.
 

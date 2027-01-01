@@ -14,6 +14,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   mirrored indices across guest barriers before a shader can overwrite them.
 - Declare the Vulkan dependency for in-pass mesh argument conversion and remove
   an unused fragment stage from its rasterizer-discard pipeline.
+- Keep a graphics pass open when a shader writes only to the unused space
+  between two buffer ranges read before a guest barrier.
 
 ## [1.3.0] - 2026-12-31
 

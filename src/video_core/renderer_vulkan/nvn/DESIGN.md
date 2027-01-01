@@ -258,11 +258,16 @@ correct for them. `ORDER_FRAGMENTS` / `ORDER_FRAGMENTS_TILED` order pixel work o
 
 An ordering barrier of the game (`NvnBarrierOrders`) inside an open render pass ends the pass when a
 shader has already written in it. When the pass has only read, the barrier is kept without a pass end,
-and `PassReadTracker` (`nvn_barrier_track.h`) remembers what the draws before it read: one covering
-range per pool (indirect arguments and draw counts included; reads since the last barrier widen one
-range per resource in a 64-entry table, a range goes to a log at a barrier or when another resource
-needs its entry, and the log is joined when a write asks), each storage image, and each sampled
-image in `VK_IMAGE_LAYOUT_GENERAL`. A sampled image in another layout needs none of this: a storage
+and `PassReadTracker` (`nvn_barrier_track.h`) remembers the ranges read from each pool, including
+indirect arguments, draw counts and indices. A 64-entry table combines adjacent and overlapping
+reads. Disjoint ranges and slot collisions spill to a log. A barrier flushes
+the table and marks the current log prefix as ordered. Only this prefix can conflict with writes,
+so a later read cannot fill a gap between two earlier reads. Repeated write checks on a large
+prefix sort and combine its intervals for binary search. A zero-sized vertex binding can still
+fetch vertices and covers the rest of its pool. If the log overflows or a read comes from an
+unknown resource, the next ordering barrier makes every write conflict until the pass ends.
+The tracker also covers each storage image and each sampled image in
+`VK_IMAGE_LAYOUT_GENERAL`. A sampled image in another layout needs none of this: a storage
 write changes its layout, which ends the pass. A barrier that
 only invalidates caches does neither. A later draw of the same pass that writes any of it ends the pass first
 (`BreakCause::Barrier`), so the write waits for those reads. Xenoblade Chronicles 2 needs this: each
