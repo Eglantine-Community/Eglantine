@@ -49,6 +49,17 @@ public:
     using Function = ScarletNxDispatchCache::Function;
 
     static constexpr u64 ArenaSize = 1ULL << 39;
+    static constexpr u64 CodeWindowSize = 512 * 1024;
+
+    [[nodiscard]] static constexpr u64 WindowOffset(u64 aslr_offset) {
+        return aslr_offset & (CodeWindowSize - 1);
+    }
+    [[nodiscard]] static constexpr u64 CodeWindowFor(u64 pc, u64 window_offset) {
+        return pc < window_offset ? 0 : pc - ((pc - window_offset) & (CodeWindowSize - 1));
+    }
+    [[nodiscard]] static constexpr u64 WindowEndFor(u64 window, u64 window_offset) {
+        return window < window_offset ? window_offset : window + CodeWindowSize;
+    }
 
     ScarletNxProcess(System& system, Kernel::KProcess& process);
     ~ScarletNxProcess();

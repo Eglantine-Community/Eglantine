@@ -55,8 +55,6 @@ namespace Core {
 
 namespace {
 
-constexpr u64 CodeWindowSize = 512 * 1024;
-
 size_t ReadJitBudget() {
     const auto budget = ParseScarletNxJitBudget(Common::Switch::Get("EDEN_SCARLETNX_JIT_BUDGET"));
     if (!budget) {
@@ -734,7 +732,7 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
             m_aot_profile = std::make_unique<ScarletNxAotProfile>(
                 cache / fmt::format("aot-profile-v2-{:016x}.txt", process.GetProgramId()));
             if (fresh_image_loader) {
-                m_window_offset = process.GetCodeAslrOffset() & (CodeWindowSize - 1);
+                m_window_offset = WindowOffset(process.GetCodeAslrOffset());
             }
         }
         if (!fresh_image_loader || file_backed_rx || m_aot_profile) {
@@ -851,11 +849,11 @@ bool ScarletNxProcess::ShouldUse(System& system, const Kernel::KProcess& process
 }
 
 u64 ScarletNxProcess::CodeWindow(u64 pc) const {
-    return pc < m_window_offset ? 0 : pc - ((pc - m_window_offset) & (CodeWindowSize - 1));
+    return CodeWindowFor(pc, m_window_offset);
 }
 
 u64 ScarletNxProcess::CodeWindowEnd(u64 window) const {
-    return window < m_window_offset ? m_window_offset : window + CodeWindowSize;
+    return WindowEndFor(window, m_window_offset);
 }
 
 std::optional<ScarletNxProcess::CodeRange> ScarletNxProcess::GetCodeRange(u64 pc) const {

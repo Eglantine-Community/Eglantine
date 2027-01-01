@@ -2292,6 +2292,84 @@ TEST_CASE("ScarletNX reuses AOT code across live guest bases and isolates invali
     compile(second_base, false);
 }
 
+TEST_CASE("ScarletNX AOT windows align to different guest ASLR slides",
+          "[scarletnx][aot][inprocess]") {
+    using Core::ScarletNxProcess;
+    constexpr u64 Relative = 0x9ffe0;
+    const u64 base = GENERATE(u64{0x8000'0000}, u64{0x1'0000'0000});
+    const std::array slides{0x1000ULL, 0x3f000ULL, 0x7ff000ULL, 0xbfe000ULL};
+    CAPTURE(base);
+    u64 normalized_begin{};
+    u64 normalized_end{};
+    bool first = true;
+    for (const u64 slide : slides) {
+        CAPTURE(slide);
+        const u64 pc = base + slide + Relative;
+        const u64 offset = ScarletNxProcess::WindowOffset(slide);
+        const u64 window = ScarletNxProcess::CodeWindowFor(pc, offset);
+        const u64 end = ScarletNxProcess::WindowEndFor(window, offset);
+        CHECK(window <= pc);
+        CHECK(pc < end);
+        CHECK(end - window == ScarletNxProcess::CodeWindowSize);
+        CHECK(pc - window == Relative % ScarletNxProcess::CodeWindowSize);
+        if (first) {
+            normalized_begin = window - slide;
+            normalized_end = end - slide;
+            first = false;
+        } else {
+            CHECK(window - slide == normalized_begin);
+            CHECK(end - slide == normalized_end);
+        }
+    }
+
+    namespace fs = std::filesystem;
+    auto path = (fs::temp_directory_path() / "scarletnx-window-XXXXXX").string();
+    REQUIRE(mkdtemp(path.data()));
+    SCOPE_EXIT {
+        std::error_code error;
+        fs::remove_all(path, error);
+    };
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    REQUIRE(snx_recompiler_set_cache(compiler.get(), path.c_str()) == 0);
+    snx_recompiler_set_inprocess_delta_loader(compiler.get(), 1);
+    snx_recompiler_set_rebasable_aot(compiler.get(), 1);
+
+    constexpr u64 Image = 0x7f000;
+    constexpr u64 Entry = 0x7f800;
+    std::vector<u32> image(0x800, 0xd503201f);
+    image[0x800 / sizeof(u32)] = 0x528000e0;
+    image[0x800 / sizeof(u32) + 1] = 0xd65f03c0;
+    bool cached = false;
+    for (const u64 slide : slides) {
+        CAPTURE(slide);
+        const u64 pc = base + slide + Entry;
+        const u64 offset = ScarletNxProcess::WindowOffset(slide);
+        const u64 window = ScarletNxProcess::CodeWindowFor(pc, offset);
+        const u64 window_end = ScarletNxProcess::WindowEndFor(window, offset);
+        const u64 image_begin = base + slide + Image;
+        const u64 image_end = image_begin + image.size() * sizeof(u32);
+        const u64 begin = (std::max)(window, image_begin);
+        const u64 end = (std::min)(window_end, image_end);
+        REQUIRE(begin < pc);
+        REQUIRE(pc + 2 * sizeof(u32) <= end);
+        const auto* data = reinterpret_cast<const u8*>(image.data() + (begin - image_begin) / sizeof(u32));
+        const snx_code_range range{begin, data, static_cast<size_t>(end - begin)};
+        std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+            snx_recompile_ranges(compiler.get(), &range, 1, &pc, 1), &snx_recompiled_free};
+        INFO(snx_recompiler_error(compiler.get()));
+        REQUIRE(module);
+        if (!cached) {
+            CHECK(snx_recompiled_aot_hit(module.get()) == 0);
+            cached = true;
+        } else {
+            CHECK(snx_recompiled_aot_hit(module.get()) != 0);
+        }
+    }
+}
+
 TEST_CASE("ScarletNX rebases dense AOT jump tables", "[scarletnx][aot][inprocess]") {
     auto path = (std::filesystem::temp_directory_path() / "scarletnx-switch-XXXXXX").string();
     REQUIRE(mkdtemp(path.data()));
