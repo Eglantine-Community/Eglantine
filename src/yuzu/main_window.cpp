@@ -7302,6 +7302,9 @@ void MainWindow::OnToggleAdaptingFilter() {
     Settings::values.scaling_filter.SetValue(filter);
     filter_status_button->setChecked(true);
     UpdateFilterText();
+    const auto& filter_text = ConfigurationShared::scaling_filter_texts_map.find(filter)->second;
+    LOG_INFO(Frontend, "Window adapting filter changed to {}", filter_text.toStdString());
+    ui->statusbar->showMessage(tr("Window adapting filter: %1").arg(filter_text), 4000);
 }
 
 void MainWindow::OnConfigurePerGame() {

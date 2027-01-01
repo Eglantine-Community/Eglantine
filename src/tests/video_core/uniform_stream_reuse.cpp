@@ -360,6 +360,39 @@ TEST_CASE("Uniform stream reuse accepts a larger allocation prefix",
     VideoCommon::ResetUniformStreamReuse<Runtime>();
 }
 
+template <class MemoryType>
+void CheckShorterUploadAfterExpiry() {
+    MemoryType memory;
+    Runtime runtime;
+    VideoCommon::ResetUniformStreamReuse<Runtime>();
+    for (u32 i = 0; i < 2048; ++i) {
+        memory.bytes[i] = static_cast<u8>(i * 7 + 5);
+    }
+    const auto bind = [&](u32 size) {
+        REQUIRE(VideoCommon::BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, size));
+        CheckBound(runtime, memory, 0, size);
+    };
+    bind(0x650);
+    runtime.NextTick();
+    bind(0x120);
+    bind(0x650);
+    CHECK(runtime.allocations.size() == 2);
+    bind(0x120);
+    bind(0x650);
+    CHECK(runtime.allocations.size() == 2);
+    VideoCommon::ResetUniformStreamReuse<Runtime>();
+}
+
+TEST_CASE("Uniform stream reuse never reads past a shorter upload of the same bytes",
+          "[video_core][uniform_stream]") {
+    SECTION("guest memory is copied block by block") {
+        CheckShorterUploadAfterExpiry<Memory>();
+    }
+    SECTION("guest memory is read through its pointer") {
+        CheckShorterUploadAfterExpiry<PointerMemory>();
+    }
+}
+
 TEST_CASE("Uniform stream direct pointer resolution prefers mapped pages",
           "[video_core][uniform_stream]") {
     PointerMemory memory;

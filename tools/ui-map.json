@@ -12498,13 +12498,14 @@
         "VOLUME: MUTE",
         "Vulkan initialization failed during boot.",
         "Wait for the NX file operation to finish before starting a game.",
+        "Window adapting filter: %1",
         "You are running the newest version on the %1 channel (%2)."
       ],
       "related": [
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "63279f776122a6aa58482df707cdea59b2d65dd35facb2d5686cd6361c781b23"
+      "source_hash": "cd2561724f8358bbd6d0d1a3bf44e821f237f8c8a7ac7cea0de22faa47960bec"
     },
     "src/yuzu/main_window.h": {
       "summary": "main window desktop frontend declarations. Types: AppletId, CabinetMode, EmulatedDirectoryTarget, MainWindow.",

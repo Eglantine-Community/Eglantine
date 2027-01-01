@@ -343,8 +343,8 @@ template <class Runtime, class DeviceMemory>
     if (same_bytes) {
         slot.misses = 0;
     }
+    slot.size = size;
     if (direct && !same_bytes) {
-        slot.size = size;
         SmallBytesCopy(slot.bytes.data(), source, size);
     }
     const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
@@ -353,7 +353,6 @@ template <class Runtime, class DeviceMemory>
     slot.tick = runtime.CurrentTick();
     slot.device_addr = device_addr;
     if (!direct && !same_bytes) {
-        slot.size = size;
         SmallBytesCopy(slot.bytes.data(), scratch, size);
     }
     return true;
