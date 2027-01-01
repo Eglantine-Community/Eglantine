@@ -8120,6 +8120,12 @@ void Recorder::ResolveCounterBatch() {
                               GpuProf::Tag{.kind = GpuProf::Kind::Copy,
                                            .count = count,
                                            .hash_a = GpuProf::SUB_COUNTERS}};
+    for (const CounterBatch::Report& report : counter_batch.reports) {
+        Pool* const pool = const_cast<Pool*>(static_cast<const Pool*>(report.pool));
+        if (pool != nullptr) {
+            NotePoolWrite(*pool, report.offset, sizeof(u64), true, 0, 0, 0, true);
+        }
+    }
     impl.counters_engine->ResolveBatch(cmd, Counters(), counter_batch, queue_index, flight.seq,
                                        false);
     ordered_reports = 0;
@@ -8221,6 +8227,7 @@ void Recorder::ReportCounter(const VC::ReportCounterPayload& p) {
     }
     CounterFlight& counters = Counters();
     bool wrote_memory = false;
+    bool deferred_write = false;
     switch (p.counter_type) {
     case CounterType::SamplesPassed:
         if (in_pass) {
@@ -8230,6 +8237,7 @@ void Recorder::ReportCounter(const VC::ReportCounterPayload& p) {
                 occlusion.reset();
             }
             counter_batch.AddReport(destination, offset, pool);
+            deferred_write = true;
             if (!draw.PassOpen()) {
                 ordered_reports = counter_batch.reports.size();
             }
@@ -8270,7 +8278,9 @@ void Recorder::ReportCounter(const VC::ReportCounterPayload& p) {
                             p.counter_type));
         break;
     }
-    NotePoolWrite(*pool, offset, sizeof(u64), true, 0, 0, 0, true);
+    if (!deferred_write) {
+        NotePoolWrite(*pool, offset, sizeof(u64), true, 0, 0, 0, true);
+    }
     TimestampReport report;
     report.address = p.address;
     report.host = pool->host ? pool->host + offset : nullptr;

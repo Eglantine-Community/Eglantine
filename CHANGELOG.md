@@ -18,6 +18,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   between two buffer ranges read before a guest barrier.
 - Keep an indirect draw in its graphics pass when earlier shader writes do not
   overlap its indirect arguments, count or index ranges.
+- Record the pool writes of in-pass occlusion reports when their query batch
+  resolves instead of invalidating prepared graphics descriptors at report issue.
 
 ## [1.3.0] - 2026-12-31
 

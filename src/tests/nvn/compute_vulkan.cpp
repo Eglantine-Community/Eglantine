@@ -5728,6 +5728,43 @@ TEST_CASE("NVN draw: a draw keeps the descriptors of the one before it only whil
     CHECK(rig.context.Stats().ops_unsupported == 0);
 }
 
+TEST_CASE("NVN draw: an in-pass sample report keeps the prepared descriptors",
+          "[nvn][draw][uniform-patch]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (!vulkan->device->IsHostQueryResetSupported()) {
+        SKIP("the host cannot keep a query inside an open pass");
+    }
+    VertexMirrorRig rig{
+        *vulkan, Vulkan::Nvn::ContextOptions{.in_pass_queries = true, .early_submit = false}};
+    constexpr u32 BASE = 0x4000;
+    constexpr u32 REPORT = 0x5000;
+    rig.SetVertex(BASE / 4, F32_ONE_64TH);
+    const auto build = [&](std::vector<u64>& list) {
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM, BASE, 256);
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+        Push(list, VC::Op::ReportCounter,
+             VC::ReportCounterPayload{.address = VERTEX_POOL_VA + REPORT,
+                                      .counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    };
+    std::vector<u64> warm;
+    build(warm);
+    REQUIRE(rig.SubmitAndCount(warm, {PROGRAM_UNIFORM, 1, 2}) == 2);
+    const auto before = rig.context.Stats();
+    std::vector<u64> list;
+    build(list);
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_UNIFORM, 1, 2}) == 2);
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(stats.repeated_descriptors >= before.repeated_descriptors + 1);
+}
+
 TEST_CASE("NVN draw: only a viewport swizzle that changes something is reported",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});

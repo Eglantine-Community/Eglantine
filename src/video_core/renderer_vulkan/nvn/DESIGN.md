@@ -1553,8 +1553,10 @@ condition without the CPU seeing the completion.
     and reset around ~700 draws) ended its pass ~8 times for a full batch (`render_pass_break:
     ResetCounter`, ~15 per gameplay frame).
   - Each report is a 16-byte GPU write, noted for uniform reads, the pending host write-back and the
-    uniform snapshots (`Recorder::NotePoolWrite`). The addresses of one pass are scattered, so no
-    range can be merged. `DrawContext::written_words` (`WrittenWords`) skips a write whose words are
+    uniform snapshots (`Recorder::NotePoolWrite`). An in-pass sample report is noted when
+    `ResolveCounterBatch` records the deferred copy, not when `ReportCounter` queues it; this keeps
+    prepared graphics descriptors current until the report actually writes pool memory. The
+    addresses of one pass are scattered, so no range can be merged. `DrawContext::written_words` (`WrittenWords`) skips a write whose words are
     already in the interval map; `ForgetGpuWrites` clears it with the map. `pending_small`
     (`SmallPendingWrites`) keeps small pending writes as word masks of 512-byte blocks instead of
     list entries, erased with their submission. `NoteHistory` skips pages already noted and is

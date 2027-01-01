@@ -899,9 +899,13 @@ resulting descriptors. Both paths check pending counter reports against
 the final buffer ranges, including the new vertex and index reads. A change
 of backing, an overlapping inline write or ordered report, a required
 mirror upload or a failed image check takes the full preparation path.
-The `patched_descriptors` counter counts completed patches separately
-from identical draws in `repeated_descriptors`. Use `[nvn][uniform-patch]`
-for the GPU sample-count test and `[nvn][image-set]` for layout eligibility.
+An in-pass sample report queues its copy on the GPU instead of writing its
+target immediately. Its pool-write bookkeeping is therefore issued when the
+query batch resolves, not when the report command is recorded, so the prepared
+graphics descriptors stay current across the report. The `patched_descriptors`
+counter counts completed patches separately from identical draws in
+`repeated_descriptors`. Use `[nvn][uniform-patch]` for the GPU sample-count
+test and `[nvn][image-set]` for layout eligibility.
 
 #### Graphics pass dependencies
 
