@@ -231,6 +231,205 @@ TEST_CASE("NVN command stream splits long buffer copies without losing or reorde
     }
 }
 
+TEST_CASE("NVN command stream splits long image copies, blits and clears in order",
+          "[nvn][nvn-encode]") {
+    struct Sink {
+        std::vector<u32> seen;
+        std::thread::id thread;
+        bool other_thread{};
+        static void VKAPI_CALL CopyImage(VkCommandBuffer cmd, VkImage, VkImageLayout, VkImage,
+                                         VkImageLayout, u32 count, const VkImageCopy* regions) {
+            for (u32 i = 0; i < count; ++i) {
+                Check(cmd, regions[i].srcOffset.x);
+            }
+        }
+        static void VKAPI_CALL ResolveImage(VkCommandBuffer cmd, VkImage, VkImageLayout, VkImage,
+                                            VkImageLayout, u32 count,
+                                            const VkImageResolve* regions) {
+            for (u32 i = 0; i < count; ++i) {
+                Check(cmd, regions[i].srcOffset.x);
+            }
+        }
+        static void VKAPI_CALL BlitImage(VkCommandBuffer cmd, VkImage, VkImageLayout, VkImage,
+                                         VkImageLayout, u32 count, const VkImageBlit* regions,
+                                         VkFilter) {
+            for (u32 i = 0; i < count; ++i) {
+                Check(cmd, regions[i].srcOffsets[0].x);
+            }
+        }
+        static void VKAPI_CALL CopyBufferToImage(VkCommandBuffer cmd, VkBuffer, VkImage,
+                                                 VkImageLayout, u32 count,
+                                                 const VkBufferImageCopy* regions) {
+            for (u32 i = 0; i < count; ++i) {
+                Check(cmd, static_cast<u32>(regions[i].bufferOffset));
+            }
+        }
+        static void VKAPI_CALL CopyImageToBuffer(VkCommandBuffer cmd, VkImage, VkImageLayout,
+                                                 VkBuffer, u32 count,
+                                                 const VkBufferImageCopy* regions) {
+            for (u32 i = 0; i < count; ++i) {
+                Check(cmd, static_cast<u32>(regions[i].bufferOffset));
+            }
+        }
+        static void VKAPI_CALL ClearColor(VkCommandBuffer cmd, VkImage, VkImageLayout,
+                                          const VkClearColorValue*, u32 count,
+                                          const VkImageSubresourceRange* ranges) {
+            for (u32 i = 0; i < count; ++i) {
+                Check(cmd, ranges[i].baseMipLevel);
+            }
+        }
+        static void VKAPI_CALL ClearDepth(VkCommandBuffer cmd, VkImage, VkImageLayout,
+                                          const VkClearDepthStencilValue*, u32 count,
+                                          const VkImageSubresourceRange* ranges) {
+            for (u32 i = 0; i < count; ++i) {
+                Check(cmd, ranges[i].baseMipLevel);
+            }
+        }
+        static void Check(VkCommandBuffer cmd, u32 value) {
+            auto& self = *reinterpret_cast<Sink*>(cmd);
+            self.other_thread |= std::this_thread::get_id() != self.thread;
+            self.seen.push_back(value);
+        }
+    };
+    const auto counts = [](size_t bytes) {
+        const u32 limit = static_cast<u32>(8 * 1024 / bytes);
+        return std::array{1u, limit - 1, limit, limit + 1, 2 * limit + 1};
+    };
+    for (const u32 count : counts(sizeof(VkImageCopy))) {
+        INFO("image copy " << count);
+        Sink result{.thread = std::this_thread::get_id()};
+        const auto raw = reinterpret_cast<VkCommandBuffer>(&result);
+        vk::DeviceDispatch direct{};
+        direct.vkCmdCopyImage = Sink::CopyImage;
+        CommandStream stream{direct};
+        std::vector<VkImageCopy> regions(count);
+        for (u32 i = 0; i < count; ++i) {
+            regions[i].srcOffset.x = static_cast<s32>(i + 1);
+        }
+        CommandStream::Dispatch(direct).vkCmdCopyImage(raw, {}, VK_IMAGE_LAYOUT_GENERAL, {},
+                                                       VK_IMAGE_LAYOUT_GENERAL, count,
+                                                       regions.data());
+        std::ranges::fill(regions, VkImageCopy{});
+        CommandStream::Kick();
+        CommandStream::Drain();
+        REQUIRE(result.seen.size() == count);
+        for (u32 i = 0; i < count; ++i) {
+            REQUIRE(result.seen[i] == i + 1);
+        }
+        CHECK(result.other_thread);
+    }
+    for (const u32 count : counts(sizeof(VkImageResolve))) {
+        INFO("image resolve " << count);
+        Sink result{.thread = std::this_thread::get_id()};
+        const auto raw = reinterpret_cast<VkCommandBuffer>(&result);
+        vk::DeviceDispatch direct{};
+        direct.vkCmdResolveImage = Sink::ResolveImage;
+        CommandStream stream{direct};
+        std::vector<VkImageResolve> regions(count);
+        for (u32 i = 0; i < count; ++i) {
+            regions[i].srcOffset.x = static_cast<s32>(i + 1);
+        }
+        CommandStream::Dispatch(direct).vkCmdResolveImage(raw, {}, VK_IMAGE_LAYOUT_GENERAL, {},
+                                                          VK_IMAGE_LAYOUT_GENERAL, count,
+                                                          regions.data());
+        std::ranges::fill(regions, VkImageResolve{});
+        CommandStream::Kick();
+        CommandStream::Drain();
+        REQUIRE(result.seen.size() == count);
+        for (u32 i = 0; i < count; ++i) {
+            REQUIRE(result.seen[i] == i + 1);
+        }
+        CHECK(result.other_thread);
+    }
+    for (const u32 count : counts(sizeof(VkImageBlit))) {
+        INFO("image blit " << count);
+        Sink result{.thread = std::this_thread::get_id()};
+        const auto raw = reinterpret_cast<VkCommandBuffer>(&result);
+        vk::DeviceDispatch direct{};
+        direct.vkCmdBlitImage = Sink::BlitImage;
+        CommandStream stream{direct};
+        std::vector<VkImageBlit> regions(count);
+        for (u32 i = 0; i < count; ++i) {
+            regions[i].srcOffsets[0].x = static_cast<s32>(i + 1);
+        }
+        CommandStream::Dispatch(direct).vkCmdBlitImage(raw, {}, VK_IMAGE_LAYOUT_GENERAL, {},
+                                                       VK_IMAGE_LAYOUT_GENERAL, count,
+                                                       regions.data(), VK_FILTER_NEAREST);
+        std::ranges::fill(regions, VkImageBlit{});
+        CommandStream::Kick();
+        CommandStream::Drain();
+        REQUIRE(result.seen.size() == count);
+        for (u32 i = 0; i < count; ++i) {
+            REQUIRE(result.seen[i] == i + 1);
+        }
+        CHECK(result.other_thread);
+    }
+    for (const u32 count : counts(sizeof(VkBufferImageCopy))) {
+        INFO("buffer image copy " << count);
+        for (const bool upload : {true, false}) {
+            Sink result{.thread = std::this_thread::get_id()};
+            const auto raw = reinterpret_cast<VkCommandBuffer>(&result);
+            vk::DeviceDispatch direct{};
+            direct.vkCmdCopyBufferToImage = Sink::CopyBufferToImage;
+            direct.vkCmdCopyImageToBuffer = Sink::CopyImageToBuffer;
+            CommandStream stream{direct};
+            std::vector<VkBufferImageCopy> regions(count);
+            for (u32 i = 0; i < count; ++i) {
+                regions[i].bufferOffset = i + 1;
+            }
+            if (upload) {
+                CommandStream::Dispatch(direct).vkCmdCopyBufferToImage(
+                    raw, {}, {}, VK_IMAGE_LAYOUT_GENERAL, count, regions.data());
+            } else {
+                CommandStream::Dispatch(direct).vkCmdCopyImageToBuffer(
+                    raw, {}, VK_IMAGE_LAYOUT_GENERAL, {}, count, regions.data());
+            }
+            std::ranges::fill(regions, VkBufferImageCopy{});
+            CommandStream::Kick();
+            CommandStream::Drain();
+            REQUIRE(result.seen.size() == count);
+            for (u32 i = 0; i < count; ++i) {
+                REQUIRE(result.seen[i] == i + 1);
+            }
+            CHECK(result.other_thread);
+        }
+    }
+    for (const u32 count : counts(sizeof(VkImageSubresourceRange))) {
+        INFO("image clear " << count);
+        for (const bool color : {true, false}) {
+            Sink result{.thread = std::this_thread::get_id()};
+            const auto raw = reinterpret_cast<VkCommandBuffer>(&result);
+            vk::DeviceDispatch direct{};
+            direct.vkCmdClearColorImage = Sink::ClearColor;
+            direct.vkCmdClearDepthStencilImage = Sink::ClearDepth;
+            CommandStream stream{direct};
+            std::vector<VkImageSubresourceRange> ranges(count);
+            for (u32 i = 0; i < count; ++i) {
+                ranges[i].baseMipLevel = i + 1;
+            }
+            VkClearColorValue clear{};
+            clear.float32[0] = 1.0f;
+            clear.float32[3] = 1.0f;
+            if (color) {
+                CommandStream::Dispatch(direct).vkCmdClearColorImage(
+                    raw, {}, VK_IMAGE_LAYOUT_GENERAL, &clear, count, ranges.data());
+            } else {
+                const VkClearDepthStencilValue depth{.depth = 1.0f, .stencil = 0};
+                CommandStream::Dispatch(direct).vkCmdClearDepthStencilImage(
+                    raw, {}, VK_IMAGE_LAYOUT_GENERAL, &depth, count, ranges.data());
+            }
+            std::ranges::fill(ranges, VkImageSubresourceRange{});
+            CommandStream::Kick();
+            CommandStream::Drain();
+            REQUIRE(result.seen.size() == count);
+            for (u32 i = 0; i < count; ++i) {
+                REQUIRE(result.seen[i] == i + 1);
+            }
+            CHECK(result.other_thread);
+        }
+    }
+}
+
 TEST_CASE("NVN command stream runs deferred calls in recording order", "[nvn][nvn-encode]") {
     Order order;
     const auto raw = reinterpret_cast<VkCommandBuffer>(&order);

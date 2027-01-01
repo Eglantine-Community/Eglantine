@@ -29,6 +29,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 - Pack consecutive graphics draws that share one pass, pipeline, descriptors,
   vertex state, index state and render condition into one multi-draw indirect
   call, including draws gated by conditional rendering.
+- Split long NVN image copy, resolve, blit and clear region lists into bounded
+  encoder chunks instead of draining the recording queue.
 - Declare the Vulkan dependency for in-pass mesh argument conversion and remove
   an unused fragment stage from its rasterizer-discard pipeline.
 - Keep a graphics pass open when a shader writes only to the unused space
