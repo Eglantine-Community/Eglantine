@@ -516,6 +516,7 @@ public:
     }
     void HostNoteRawGlobalWrite(bool written_through) override {
         DiscardGatheredInputs();
+        impl.NoteVirtualInputRawWrite(written_through);
         ClearPrefetchedConditions(true);
         host_barrier_needed = true;
         flight.raw_writes = true;
@@ -532,6 +533,7 @@ public:
     }
     void HostNoteShadowedWrite(const Pool& pool, u64 offset, u64 size) override {
         DiscardGatheredInputs();
+        impl.InvalidateVirtualInputs(pool, offset, size);
         impl.NoteNonInlinePoolWrite(pool.address + offset, size, flight.seq);
         condition_prefetch.Invalidate(pool, offset, size);
         impl.uniform_snapshots.NoteWrite(pool.address + offset, pool.address + offset + size,
@@ -913,6 +915,7 @@ private:
                           const std::string_view& op,
                           bool flush_shadows = true, bool resolve_reports = true,
                           BufferRef* input = nullptr);
+    bool ServeVirtualInput(u64 address, u64 size, BufferRef& input);
     bool GatherInput(u64 address, u64 size, BufferRef& input);
     bool MakeCopyGeometry(const Storage& s, u32 level, u32 layer, const VC::CopyRegion& region,
                           u32 row_stride, u32 image_stride, u64 buffer_offset,
@@ -981,8 +984,12 @@ private:
     bool DecodeBufferToTexture(Storage& s, u32 level, u32 layer,
                                const VC::CopyBufferTexturePayload& p, Pool& pool, u64 offset);
 
-    void ClearTexture(const VC::ClearTexturePayload& p);
-    void ClearTextureAttachment(Storage& s, VkFormat format, u32 level, u32 layer, u32 layer_count,
+    void ClearTexture(const VC::ClearTexturePayload& p, u32 write_mask);
+    void ClearTextureChannels(Storage& s, const HostFormat& format, VkRenderPass render_pass,
+                              u32 level, u32 layer, u32 layer_count, const VkRect2D& rect,
+                              u32 channels, const VC::ClearTexturePayload& p);
+    void ClearTextureAttachment(Storage& s, const HostFormat& format, u32 channels, u32 level,
+                                u32 layer, u32 layer_count,
                                 u32 x, u32 y, u32 width, u32 height,
                                 const VC::ClearTexturePayload& p);
     void ClearBuffer(const VC::ClearBufferPayload& p);
@@ -1054,13 +1061,22 @@ private:
     DrawContext& draw;
     const vk::DeviceDispatch& command_dispatch;
 
-    std::map<u64, BufferRef> gathered_inputs;
+    struct GatheredInput {
+        BufferRef ref;
+        BufferRef room;
+        u64 epoch;
+        u64 last_record;
+    };
+    std::vector<VirtualInput::Piece> stale_input_scratch;
+    std::vector<VkBufferCopy> input_copy_scratch;
+    std::map<u64, GatheredInput> gathered_inputs;
+    u64 gathered_epoch{};
     StagedVertexPages gathered_pages;
     u64 gathered_mapping{};
     u64 gathered_generation{};
     void DiscardGatheredInputs() {
         if (!gathered_inputs.empty()) {
-            gathered_inputs.clear();
+            ++gathered_epoch;
             gathered_pages.Clear();
         }
     }
@@ -1162,6 +1178,8 @@ private:
 
 void Recorder::BeginSegment(bool keep_shadows) {
     DiscardGatheredInputs();
+    gathered_inputs.clear();
+    impl.TrimVirtualInputs(flight.seq);
     in_segment_end = false;
     Segment segment;
     segment.raw = impl.AcquireCommandBuffer();
@@ -2067,6 +2085,7 @@ void Recorder::NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_m
     if (!gathered_inputs.empty() && gathered_pages.MayOverlap(pool.address + offset, size)) {
         DiscardGatheredInputs();
     }
+    impl.InvalidateVirtualInputs(pool, offset, size);
     draw.OnPoolWrite(pool, offset, size);
     condition_prefetch.Invalidate(pool, offset, size);
     if (invalidate_mirror) {
@@ -2340,9 +2359,100 @@ bool Recorder::ResolveRef(const VC::TextureRef& ref, Storage*& storage,
     return true;
 }
 
+bool Recorder::ServeVirtualInput(u64 address, u64 size, BufferRef& input) {
+    VirtualInput* const copy = impl.FindVirtualInput(address, size, flight.seq);
+    if (copy == nullptr) {
+        return false;
+    }
+    if (copy->kept_seq != flight.seq) {
+        copy->kept_seq = flight.seq;
+        flight.keepalive.push_back(copy->buffer);
+    }
+    const u64 offset = address - copy->pool->address - copy->begin;
+    input = {};
+    input.buffer = **copy->buffer;
+    input.offset = offset;
+    input.range = size;
+    const auto pieces = copy->PiecesIn(offset, size);
+    const auto range_of = [&](const VirtualInput::Piece& piece) {
+        const u64 first = (std::max)(offset, piece.offset);
+        const u64 last = (std::min)(offset + size, piece.offset + piece.size);
+        return std::pair{piece.pool_offset + (first - piece.offset), last - first};
+    };
+    const auto write_pending = [&] {
+        if (!draw.HasInlineUpdates() && !draw.HasShadows() && linear_writebacks.empty() &&
+            !HostReportsPending()) {
+            return false;
+        }
+        return draw.InlineUpdatePending(address, size) ||
+               std::ranges::any_of(pieces, [&](const VirtualInput::Piece& piece) {
+                   const auto [begin, bytes] = range_of(piece);
+                   return draw.InlineUpdatePending(piece.pool_address + begin, bytes) ||
+                          draw.HasOverlappingShadow(*piece.pool, begin, begin + bytes) ||
+                          HasLinearWritebackOverlapping(*piece.pool, begin, begin + bytes) ||
+                          HostReportPending(*piece.pool, begin, bytes);
+               });
+    };
+    auto& counters = impl.draw_resources->counters;
+    impl.CollectVirtualInputWrites(*copy);
+    if (copy->pages.AllValid(offset, size) && !write_pending()) {
+        ++counters.virtual_input_reuses;
+        return true;
+    }
+    copy->wanted.Set(offset, size);
+    const bool suspended = HostSuspendCondition();
+    SCOPE_EXIT {
+        if (suspended) {
+            HostResumeCondition();
+        }
+    };
+    EndDrawPass(BreakCause::MirrorUpload);
+    for (const VirtualInput::Piece& piece : pieces) {
+        const auto [begin, bytes] = range_of(piece);
+        FlushLinearWritebacks(piece.pool, begin, begin + bytes);
+        ResolveCounterBatchIfOverlapping(*piece.pool, begin, bytes);
+        draw.FlushShadowsOverlapping(*piece.pool, begin, bytes);
+    }
+    impl.CollectVirtualInputWrites(*copy);
+    auto& stale = stale_input_scratch;
+    impl.TakeStaleVirtualInput(*copy, stale);
+    if (stale.empty()) {
+        return true;
+    }
+    FlushPending(true);
+    if (std::exchange(copy->filled, true)) {
+        const VkMemoryBarrier barrier{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        };
+        Cmd().PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                              barrier);
+    }
+    for (size_t i = 0; i < stale.size();) {
+        const VkBuffer buffer = stale[i].buffer;
+        input_copy_scratch.clear();
+        for (; i < stale.size() && stale[i].buffer == buffer; ++i) {
+            const VirtualInput::Piece& piece = stale[i];
+            piece.pool->resolved = true;
+            impl.NoteUse(*piece.pool, flight.seq);
+            input_copy_scratch.push_back(
+                {.srcOffset = piece.pool_offset, .dstOffset = piece.offset, .size = piece.size});
+            counters.virtual_input_bytes += piece.size;
+        }
+        Cmd().CopyBuffer(buffer, **copy->buffer, input_copy_scratch);
+    }
+    ++counters.virtual_input_ranges;
+    MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    return true;
+}
+
 bool Recorder::GatherInput(u64 address, u64 size, BufferRef& input) {
     if (!size || address + size < address) {
         return false;
+    }
+    if (ServeVirtualInput(address, size, input)) {
+        return true;
     }
     const u64 generation = impl.pool_generation.load(std::memory_order_acquire);
     if (gathered_mapping != impl.mkw_mapping_generation || gathered_generation != generation ||
@@ -2351,9 +2461,11 @@ bool Recorder::GatherInput(u64 address, u64 size, BufferRef& input) {
     }
     const u64 end = address + size;
     const auto cached = gathered_inputs.find(end);
-    if (cached != gathered_inputs.end() && size <= cached->second.range) {
+    if (cached != gathered_inputs.end() && cached->second.epoch == gathered_epoch &&
+        size <= cached->second.ref.range) {
         ++impl.draw_resources->counters.virtual_input_reuses;
-        input = cached->second;
+        cached->second.last_record = records_replayed;
+        input = cached->second.ref;
         input.offset += input.range - size;
         input.range = size;
         return true;
@@ -2367,10 +2479,9 @@ bool Recorder::GatherInput(u64 address, u64 size, BufferRef& input) {
     if (!pool.IsVirtual() || start >= pool.size || size > pool.size - start) {
         return false;
     }
-    if (size > VERTEX_STAGE_LIMITS.max_total_bytes - flight.gathered_input_budget_used) {
-        ++impl.draw_resources->counters.virtual_input_budget_skips;
-        return false;
-    }
+    const bool refill = cached != gathered_inputs.end() && cached->second.epoch != gathered_epoch &&
+                        cached->second.last_record < records_replayed &&
+                        size <= cached->second.room.range;
     auto run = pool.virtual_runs.upper_bound(start);
     if (run == pool.virtual_runs.begin()) {
         return false;
@@ -2407,7 +2518,11 @@ bool Recorder::GatherInput(u64 address, u64 size, BufferRef& input) {
         }
     }
     BufferRef result;
-    if (!draw.AllocGatheredInput(address, size, result)) {
+    if (refill) {
+        result = cached->second.room;
+        result.offset += result.range - size;
+        result.range = size;
+    } else if (!draw.AllocGatheredInput(address, size, result)) {
         return false;
     }
     const bool suspended = HostSuspendCondition();
@@ -2441,6 +2556,18 @@ bool Recorder::GatherInput(u64 address, u64 size, BufferRef& input) {
     }
     UploadRanges({uploads.data(), uploads.size()});
     FlushPending(true);
+    if (refill) {
+        const VkMemoryBarrier barrier{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT |
+                             VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        };
+        Cmd().PipelineBarrier(VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, barrier);
+        ++impl.draw_resources->counters.virtual_input_ranges;
+        impl.draw_resources->counters.virtual_input_bytes += size;
+    }
     u64 dst = result.offset;
     boost::container::small_vector<VkBufferCopy, 8> copies;
     for (size_t i = 0; i < spans.size();) {
@@ -2458,7 +2585,9 @@ bool Recorder::GatherInput(u64 address, u64 size, BufferRef& input) {
     MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     gathered_mapping = impl.mkw_mapping_generation;
     gathered_generation = generation;
-    gathered_inputs.insert_or_assign(end, result);
+    const BufferRef room = refill ? cached->second.room : result;
+    gathered_inputs.insert_or_assign(end,
+                                     GatheredInput{result, room, gathered_epoch, records_replayed});
     input = result;
     return true;
 }
@@ -2878,6 +3007,10 @@ void Recorder::NoteGpuWrite(Storage& s) {
     if (Storage* const owner = s.scale_owner) {
         NoteGpuWrite(*owner);
         owner->scale_state = Rescale::AfterScaledWrite();
+        if (owner->bindless_active_count != 0 && !owner->bindless_layout_queued && owner->image) {
+            owner->bindless_layout_queued = true;
+            impl.bindless_layout_dirty.push_back(owner->shared_from_this());
+        }
         return;
     }
     if (s.sparse) {
@@ -6940,7 +7073,7 @@ bool Recorder::TransferOverlapBytesBatch(std::span<Storage* const> sources, Stor
     return true;
 }
 
-void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
+void Recorder::ClearTexture(const VC::ClearTexturePayload& p, u32 write_mask) {
     Storage* storage{};
     std::shared_ptr<Storage> owner;
     u32 level{};
@@ -7005,7 +7138,7 @@ void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
     const bool full_level = x == 0 && y == 0 && width == extent.width && height == extent.height &&
                             (!is_3d || all_layers);
     const bool everything = full_level && s.levels == 1 && all_layers;
-    VkFormat clear_format = s.host.format;
+    HostFormat clear_format = s.host;
     if (const Texture* texture = FindTexture(p.texture.serial);
         texture && (p.view_format || texture->host.format != s.host.format) &&
         s.type == VK_IMAGE_TYPE_2D && (s.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0 &&
@@ -7022,13 +7155,19 @@ void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
             view_block.height == 1 && image_block.bytes != 0 &&
             image_block.bytes == view_block.bytes &&
             HostTexelBytes(s.host) == HostTexelBytes(view)) {
-            clear_format = view.format;
+            clear_format = view;
         }
     }
-    if (!EnsureContentsAs("ClearTexture", s, everything)) {
+    const u32 present_channels = ColorChannelsOf(clear_format.pixel_format);
+    const u32 channels = write_mask & present_channels;
+    if (channels == 0) {
         return;
     }
-    if (full_level && clear_format == s.host.format) {
+    const bool every_channel = channels == present_channels;
+    if (!EnsureContentsAs("ClearTexture", s, everything && every_channel)) {
+        return;
+    }
+    if (full_level && every_channel && clear_format.format == s.host.format) {
         PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
         VkClearColorValue color{};
         if (p.is_integer) {
@@ -7061,17 +7200,104 @@ void Recorder::ClearTexture(const VC::ClearTexturePayload& p) {
         Unsupported("ClearTexture", "3D image does not support 2D slice views");
         return;
     }
-    ClearTextureAttachment(s, clear_format, level, first_layer, layer_count, x, y, width, height,
-                           p);
+    ClearTextureAttachment(s, clear_format, every_channel ? 0xFu : channels, level, first_layer,
+                           layer_count, x, y, width, height, p);
 }
 
-void Recorder::ClearTextureAttachment(Storage& s, VkFormat format, u32 level, u32 layer,
-                                      u32 layer_count, u32 x, u32 y, u32 width, u32 height,
-                                      const VC::ClearTexturePayload& p) {
+void Recorder::ClearTextureChannels(Storage& s, const HostFormat& format, VkRenderPass render_pass,
+                                    u32 level, u32 layer, u32 layer_count, const VkRect2D& rect,
+                                    u32 channels, const VC::ClearTexturePayload& p) {
+    ClearPipelines& clears = impl.draw_resources->clears;
+    const ClearPipelineKey key{
+        .render_pass = render_pass,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .color_mask = channels,
+        .stencil = false,
+        .stencil_mask = 0,
+        .stencil_reference = 0,
+        .output = ClearOutputOf(format.pixel_format),
+    };
+    const VkPipeline pipeline = clears.Get(impl.device, key);
+    const LevelExtent extent = ExtentOfLevel(s, level);
+    const VkImageViewUsageCreateInfo attachment_usage{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+        .pNext = nullptr,
+        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+    };
+    const VkViewport viewport{
+        .x = static_cast<f32>(rect.offset.x),
+        .y = static_cast<f32>(rect.offset.y),
+        .width = static_cast<f32>(rect.extent.width),
+        .height = static_cast<f32>(rect.extent.height),
+        .minDepth = 0.0f,
+        .maxDepth = 1.0f,
+    };
+    HostPauseCounting();
+    PrepareImages({{&s, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}});
+    for (u32 i = 0; i < layer_count; ++i) {
+        auto holder = std::make_shared<ClearHolder>();
+        holder->view = impl.device.GetLogical().CreateImageView({
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .pNext = &attachment_usage,
+            .flags = 0,
+            .image = *s.image,
+            .viewType =
+                s.type == VK_IMAGE_TYPE_1D ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_2D,
+            .format = format.format,
+            .components{},
+            .subresourceRange{
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = level,
+                .levelCount = 1,
+                .baseArrayLayer = layer + i,
+                .layerCount = 1,
+            },
+        });
+        const VkImageView view = *holder->view;
+        holder->framebuffer = impl.device.GetLogical().CreateFramebuffer({
+            .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .renderPass = render_pass,
+            .attachmentCount = 1,
+            .pAttachments = &view,
+            .width = extent.width,
+            .height = extent.height,
+            .layers = 1,
+        });
+        flight.keepalive.push_back(holder);
+        const VkRenderPassBeginInfo begin_info{
+            .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+            .pNext = nullptr,
+            .renderPass = render_pass,
+            .framebuffer = *holder->framebuffer,
+            .renderArea = rect,
+            .clearValueCount = 0,
+            .pClearValues = nullptr,
+        };
+        vk::CommandBuffer cmd = Cmd();
+        cmd.BeginRenderPass(begin_info, VK_SUBPASS_CONTENTS_INLINE);
+        cmd.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        cmd.SetViewport(0, std::span{&viewport, 1});
+        cmd.SetScissor(0, std::span{&rect, 1});
+        cmd.PushConstants(*clears.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(p.color),
+                          p.color);
+        cmd.Draw(3, 1, 0, 0);
+        cmd.EndRenderPass();
+    }
+    MarkWritten(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+}
+
+void Recorder::ClearTextureAttachment(Storage& s, const HostFormat& clear_format, u32 channels,
+                                      u32 level, u32 layer, u32 layer_count, u32 x, u32 y,
+                                      u32 width, u32 height, const VC::ClearTexturePayload& p) {
     if (!s.host.attachable) {
-        Unsupported("ClearTexture", "partial clear of a texture that cannot be a render target");
+        Unsupported("ClearTexture", "partial or channel-masked clear of a texture that cannot be a "
+                                    "render target");
         return;
     }
+    const VkFormat format = clear_format.format;
     if (s.pending_unrestricted_formats || !s.FormatListAllows(format)) {
         if (!UpgradeImageCaps(s, false, true)) {
             return;
@@ -7120,6 +7346,12 @@ void Recorder::ClearTextureAttachment(Storage& s, VkFormat format, u32 level, u3
                                             .pDependencies = nullptr,
                                         }))
                 .first;
+    }
+    if (channels != 0xF) {
+        ClearTextureChannels(s, clear_format, *pass_it->second, level, layer, layer_count,
+                             {{static_cast<s32>(x), static_cast<s32>(y)}, {width, height}},
+                             channels, p);
+        return;
     }
     const LevelExtent extent = ExtentOfLevel(s, level);
     auto holder = std::make_shared<ClearHolder>();
@@ -9102,16 +9334,12 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
             break;
         case VC::Op::ClearTexture:
             if (require(sizeof(VC::ClearTexturePayload))) {
-                if ((header->flags & 0xF) != 0xF) {
-                    Unsupported("ClearTexture", "channel write mask is not applied; clearing all "
-                                                "channels");
-                }
                 const auto& clear = *static_cast<const VC::ClearTexturePayload*>(payload);
                 const GpuProf::Scope prof{
                     flight.gpu_prof.get(), Cmd(),
                     flight.gpu_prof ? ProfTexture(GpuProf::Kind::Clear, clear.texture.serial)
                                     : GpuProf::Tag{}};
-                ClearTexture(clear);
+                ClearTexture(clear, header->flags & 0xFu);
             }
             break;
         case VC::Op::ClearBuffer:

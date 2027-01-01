@@ -869,6 +869,7 @@ Context::Impl::~Impl() {
     }
     raw_table = {};
     raw_write_through_table = {};
+    virtual_inputs.clear();
     if (present_target) {
         present_target->Detach();
     }
@@ -1474,6 +1475,10 @@ std::vector<FaultRange> Context::Impl::DeviceRanges() const {
             add(pool->vram_mirror->storage ? "storage mirror" : "read-only mirror", serial,
                 pool->address, *pool->vram_mirror->buffer, 0, pool->size);
         }
+    }
+    for (const auto& copy : virtual_inputs) {
+        add("virtual input copy", copy->pool->serial, copy->pool->address + copy->begin,
+            **copy->buffer, copy->device_address, copy->Size());
     }
     for (const auto& chunk : import_chunks) {
         add("import chunk", 0, chunk->guest_base, *chunk->address_buffer, chunk->device_address,
@@ -3667,7 +3672,7 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
         out.push_back({"virtual draw inputs: ranges gathered", draw.virtual_input_ranges.load()});
         out.push_back({"virtual draw inputs: bytes gathered", draw.virtual_input_bytes.load()});
         out.push_back({"virtual draw inputs: cached binds", draw.virtual_input_reuses.load()});
-        out.push_back({"virtual draw inputs: budget skips", draw.virtual_input_budget_skips.load()});
+        out.push_back({"virtual draw inputs: failed allocations", draw.virtual_input_failures.load()});
         out.push_back({"vertex staging: passes", draw.vertex_stage_passes.load()});
         out.push_back({"vertex staging: ranges copied", draw.vertex_stage_ranges.load()});
         out.push_back({"vertex staging: copy regions", draw.vertex_stage_regions.load()});

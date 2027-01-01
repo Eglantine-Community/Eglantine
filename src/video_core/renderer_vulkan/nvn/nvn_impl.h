@@ -68,6 +68,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_movie_network.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pending_write_index.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
+#include "video_core/renderer_vulkan/nvn/nvn_virtual_input.h"
 #include "video_core/renderer_vulkan/nvn/nvn_present_chain.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_release_queue.h"
@@ -275,6 +276,7 @@ struct Pool {
     u32 raw_write_gen{0};
     std::unique_ptr<PoolMirror> vram_mirror;
     bool vram_mirror_refused{false};
+    std::vector<VirtualInput*> virtual_inputs;
     bool raw_mirror_enabled{false};
     bool raw_mirror_refused{false};
     std::map<u64, VirtualRun> virtual_runs;
@@ -681,7 +683,6 @@ struct InFlight {
     bool raw_writes{false};
     bool raw_writes_unaliased{false};
     std::vector<std::shared_ptr<ArenaChunk>> arena;
-    u64 gathered_input_budget_used{};
     std::vector<std::shared_ptr<ShadowChunk>> shadow;
     std::vector<std::shared_ptr<ShadowChunk>> scratch_shadows;
     std::vector<std::shared_ptr<vk::DescriptorPool>> descriptor_pools;
@@ -1353,6 +1354,7 @@ struct Context::Impl {
         u64 generation{0};
         u64 mirror_generation{~u64{0}};
         u64 split_generation{~u64{0}};
+        u64 mapping_generation{};
         bool read_only_enabled{};
         bool storage_enabled{};
         std::shared_ptr<RawTableBuffer> device;
@@ -1360,6 +1362,7 @@ struct Context::Impl {
         u64 high{};
         std::vector<u64> pool_serials;
         std::vector<Pool*> pools;
+        std::vector<std::shared_ptr<vk::Buffer>> inputs;
     } raw_write_through_table;
     u64 ro_alias_generation{0};
     u64 raw_write_through_table_generation{0};
@@ -1442,9 +1445,8 @@ struct Context::Impl {
     std::atomic<size_t> streams_pending{0};
     std::atomic<bool> streams_wait_for_event{false};
     VC::EventModel events{[this](u64 address) -> std::optional<u32> {
-        VC::GuestMemory* memory = guest.load(std::memory_order_acquire);
         u32 word = 0;
-        if (memory && memory->Read(address, &word, sizeof(word))) {
+        if (ReadGuest(address, &word, sizeof(word))) {
             return word;
         }
         return std::nullopt;
@@ -1710,6 +1712,22 @@ struct Context::Impl {
     };
     std::vector<std::unique_ptr<PrefetchMirrorGroup>> vram_prefetch_mirrors;
     std::atomic<u64> vram_mirror_bytes{0};
+    std::vector<std::unique_ptr<VirtualInput>> virtual_inputs;
+    u64 virtual_input_bytes{};
+    u64 virtual_input_retry_present{};
+    [[nodiscard]] Pool* VirtualPoolAt(u64 address, u64 size, u64& offset) const;
+    [[nodiscard]] bool VirtualBytesMapped(u64 address, u64 size) const;
+    [[nodiscard]] VirtualInput* FindVirtualInput(u64 address, u64 size, u64 seq);
+    [[nodiscard]] bool CopyableInputRun(Pool& physical, u64 pool_offset, u64 size, u64 offset);
+    void LayOutVirtualInput(VirtualInput& copy);
+    void CollectVirtualInputWrites(VirtualInput& copy);
+    void TakeStaleVirtualInput(VirtualInput& copy, std::vector<VirtualInput::Piece>& stale);
+    void DropVirtualInput(VirtualInput& copy);
+    void ForgetVirtualInputs(Pool& pool);
+    void RemapVirtualInputs(Pool& pool, u64 begin, u64 end);
+    void InvalidateVirtualInputs(const Pool& pool, u64 offset, u64 size);
+    void NoteVirtualInputRawWrite(bool written_through);
+    void TrimVirtualInputs(u64 seq);
     bool vram_mirror_no_tracker_logged{false};
     std::mutex mirror_monitors_mutex;
     std::vector<std::shared_ptr<MirrorMonitor>> mirror_monitors;
@@ -1963,6 +1981,7 @@ struct Context::Impl {
                                               AllocationKind kind = AllocationKind::Other) const;
     void ImmediateSubmit(const std::function<void(vk::CommandBuffer)>& record);
     [[nodiscard]] const u8* GuestPointer(u64 address, u64 size) const;
+    [[nodiscard]] bool ReadGuest(u64 address, void* out, u64 size) const;
     void CountHostRuns(u64 address, u64 size, u64& runs, u64& first_break) const;
     struct HostRun {
         u64 offset{};

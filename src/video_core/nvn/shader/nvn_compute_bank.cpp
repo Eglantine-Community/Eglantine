@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "common/alignment.h"
+
 namespace VideoCommon::Nvn {
 
 namespace {
@@ -20,8 +22,12 @@ static_assert(sizeof(BufferEntry) == StorageBufferStride);
 }
 
 u32 ComputeBankSize(const ComputeDriverLayout& layout) noexcept {
-    return (std::max)(layout.end_offset,
-                      layout.push_constant_offset + layout.push_constant_words * 4);
+    u32 size = layout.end_offset;
+    for (u32 table = 0; table < PushConstantTables; ++table) {
+        size = (std::max)(size, layout.PushConstantTableOffset(table) +
+                                    layout.push_constant_words[table] * 4);
+    }
+    return size;
 }
 
 void FillComputeDriverBank(const ComputeDriverLayout& layout, const ComputeBankInputs& inputs,
@@ -35,11 +41,21 @@ void FillComputeDriverBank(const ComputeDriverLayout& layout, const ComputeBankI
         std::memcpy(bank.data(), header, sizeof(header));
     }
 
-    const size_t push_bytes = (std::min<size_t>)(
-        inputs.push_constants.size(), size_t{layout.push_constant_words} * sizeof(u32));
-    if (push_bytes != 0 && layout.push_constant_offset + push_bytes <= bank.size()) {
-        std::memcpy(bank.data() + layout.push_constant_offset, inputs.push_constants.data(),
-                    push_bytes);
+    u32 table_offset = layout.push_constant_offset;
+    for (u32 table = 0; table < PushConstantTables; ++table) {
+        const size_t words = layout.push_constant_words[table];
+        const size_t source = size_t{table} * PushConstantTableSize;
+        if (words != 0 && source < inputs.push_constants.size()) {
+            const size_t bytes =
+                (std::min)({inputs.push_constants.size() - source, size_t{PushConstantTableSize},
+                            words * sizeof(u32)});
+            if (table_offset + bytes <= bank.size()) {
+                std::memcpy(bank.data() + table_offset, inputs.push_constants.data() + source,
+                            bytes);
+            }
+        }
+        table_offset = Common::AlignUp(table_offset + static_cast<u32>(words * sizeof(u32)),
+                                       ComputeEntryTableAlign);
     }
 
     const auto fill_buffers = [&](u32 offset, u32 count, std::span<const BufferRange> ranges) {

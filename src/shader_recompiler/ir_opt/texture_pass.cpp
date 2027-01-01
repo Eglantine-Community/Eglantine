@@ -39,6 +39,7 @@ struct TextureInst {
     ConstBufferAddr cbuf;
     IR::Inst* inst;
     IR::Block* block;
+    bool sampler_rebased{};
 };
 
 using TextureInstVector = boost::container::small_vector<TextureInst, 24>;
@@ -440,6 +441,9 @@ IR::Opcode IndexedInstruction(const IR::Inst& inst) {
     case IR::Opcode::BoundImageAtomicExchange32:
     case IR::Opcode::BindlessImageAtomicExchange32:
         return IR::Opcode::ImageAtomicExchange32;
+    case IR::Opcode::BoundImageAtomic64:
+    case IR::Opcode::BindlessImageAtomic64:
+        return IR::Opcode::ImageAtomic64;
     default:
         return IR::Opcode::Void;
     }
@@ -459,6 +463,7 @@ bool IsStorageImageOpcode(IR::Opcode opcode) {
     case IR::Opcode::ImageAtomicOr32:
     case IR::Opcode::ImageAtomicXor32:
     case IR::Opcode::ImageAtomicExchange32:
+    case IR::Opcode::ImageAtomic64:
     case IR::Opcode::ImageWrite:
         return true;
     default:
@@ -541,6 +546,7 @@ bool IsBindless(const IR::Inst& inst) {
     case IR::Opcode::BindlessImageAtomicOr32:
     case IR::Opcode::BindlessImageAtomicXor32:
     case IR::Opcode::BindlessImageAtomicExchange32:
+    case IR::Opcode::BindlessImageAtomic64:
         return true;
     case IR::Opcode::BoundImageSampleImplicitLod:
     case IR::Opcode::BoundImageSampleExplicitLod:
@@ -565,6 +571,7 @@ bool IsBindless(const IR::Inst& inst) {
     case IR::Opcode::BoundImageAtomicOr32:
     case IR::Opcode::BoundImageAtomicXor32:
     case IR::Opcode::BoundImageAtomicExchange32:
+    case IR::Opcode::BoundImageAtomic64:
         return false;
     default:
         throw InvalidArgument("Invalid opcode {}", inst.GetOpcode());
@@ -1821,6 +1828,201 @@ bool TracksOnlySampler(Environment& env, const ConstBufferAddr& addr, const IR::
     return word != 0 && (word & 0xFFFFFU) == 0;
 }
 
+bool HasJoinedTextureRead(const IR::Value& value) {
+    const auto* const root = value.TryInstRecursive();
+    if (!root || (root->GetOpcode() != IR::Opcode::SelectU32 &&
+                  root->GetOpcode() != IR::Opcode::Phi)) {
+        return false;
+    }
+    boost::container::small_vector<const IR::Inst*, 16> pending{root};
+    for (size_t i = 0; i < pending.size(); ++i) {
+        const auto* const join = pending[i];
+        const size_t first = join->GetOpcode() == IR::Opcode::SelectU32 ? 1 : 0;
+        for (size_t arm = first; arm < join->NumArgs(); ++arm) {
+            const auto* const word = join->Arg(arm).TryInstRecursive();
+            if (!word) {
+                continue;
+            }
+            const auto op = word->GetOpcode();
+            if (op == IR::Opcode::LoadGlobal32 || op == IR::Opcode::LoadStorage32) {
+                return true;
+            }
+            if ((op == IR::Opcode::SelectU32 || op == IR::Opcode::Phi) &&
+                pending.size() < 64 && std::ranges::find(pending, word) == pending.end()) {
+                pending.push_back(word);
+            }
+        }
+    }
+    return false;
+}
+
+bool IsDynamicGradientPair(Environment& env, const IR::Inst& inst) {
+    if (inst.GetOpcode() != IR::Opcode::BindlessImageGradient ||
+        !BindlessSupportsType(inst.Flags<IR::TextureInstInfo>().type.Value())) {
+        return false;
+    }
+    const auto* const pair = inst.Arg(0).TryInstRecursive();
+    if (!pair || pair->GetOpcode() != IR::Opcode::BitwiseOr32) {
+        return false;
+    }
+    for (size_t i = 0; i < 2; ++i) {
+        const auto* const slot = pair->Arg(i).TryInstRecursive();
+        if (!slot || slot->GetOpcode() != IR::Opcode::GetCbufU32 ||
+            !slot->Arg(0).IsImmediate() || slot->Arg(0).U32() != 2 ||
+            !slot->Arg(1).IsImmediate() || !HasJoinedTextureRead(pair->Arg(1 - i))) {
+            continue;
+        }
+        const u32 word = ReadCbufCached(env, 2, slot->Arg(1).U32());
+        return word != 0 && (word & 0xFFFFFU) == 0;
+    }
+    return false;
+}
+
+bool IsGuestMemoryHandle(const IR::Value& handle) {
+    bool loaded = false;
+    std::unordered_set<const IR::Inst*> visited;
+    std::vector<IR::Value> pending{handle};
+    while (!pending.empty()) {
+        const IR::Value value{pending.back().Resolve()};
+        pending.pop_back();
+        if (value.IsImmediate()) {
+            continue;
+        }
+        const IR::Inst* const inst{value.InstRecursive()};
+        if (!visited.insert(inst).second) {
+            continue;
+        }
+        switch (inst->GetOpcode()) {
+        case IR::Opcode::LoadSharedU32:
+        case IR::Opcode::LoadGlobal32:
+        case IR::Opcode::LoadStorage32:
+            loaded = true;
+            break;
+        case IR::Opcode::Phi:
+            if (inst->NumArgs() == 0) {
+                return false;
+            }
+            for (size_t arm = 0; arm < inst->NumArgs(); ++arm) {
+                pending.push_back(inst->Arg(arm));
+            }
+            break;
+        case IR::Opcode::SelectU32:
+            pending.push_back(inst->Arg(1));
+            pending.push_back(inst->Arg(2));
+            break;
+        case IR::Opcode::BitwiseOr32:
+            pending.push_back(inst->Arg(0));
+            pending.push_back(inst->Arg(1));
+            break;
+        default:
+            return false;
+        }
+    }
+    return loaded;
+}
+
+bool TakeImmediateOr(IR::Value& value, u32& immediate) {
+    const auto* const inst = value.TryInstRecursive();
+    if (!inst || inst->GetOpcode() != IR::Opcode::BitwiseOr32) {
+        return false;
+    }
+    const size_t index = inst->Arg(0).IsImmediate() ? 0 : 1;
+    const auto word = inst->Arg(index).Resolve();
+    if (!word.IsImmediate()) {
+        return false;
+    }
+    immediate = word.U32();
+    value = inst->Arg(1 - index).Resolve();
+    return true;
+}
+
+bool IsGuardedMaterialSample(const IR::Inst& inst, const IR::Block* block) {
+    if (!g_program || g_program->stage != Stage::Fragment ||
+        (inst.GetOpcode() != IR::Opcode::BindlessImageGradient &&
+         inst.GetOpcode() != IR::Opcode::BindlessImageSampleImplicitLod)) {
+        return false;
+    }
+    const auto flags{inst.Flags<IR::TextureInstInfo>()};
+    if (flags.is_depth != 0 || flags.is_integer != 0 ||
+        (flags.type != TextureType::Color1D && flags.type != TextureType::Color2D &&
+         flags.type != TextureType::Color3D)) {
+        return false;
+    }
+    IR::Value selected = ResolveConditionalHandle(inst.Arg(0), block);
+    u32 sampler{};
+    if (TakeImmediateOr(selected, sampler)) {
+        if (sampler == 0 || (sampler & 0xfffffU) != 0) {
+            return false;
+        }
+        selected = ResolveConditionalHandle(selected, block);
+    }
+    const auto* const select = selected.TryInstRecursive();
+    if (!select || select->GetOpcode() != IR::Opcode::SelectU32) {
+        return false;
+    }
+    const size_t fixed = select->Arg(1).IsImmediate() ? 1 : 2;
+    const auto fallback = select->Arg(fixed);
+    if (!fallback.IsImmediate()) {
+        return false;
+    }
+    IR::Value texture = ResolveConditionalHandle(select->Arg(3 - fixed), block);
+    const u32 fallback_sampler = fallback.U32() & 0xfff00000U;
+    if (sampler != 0) {
+        return fallback_sampler == 0 && IsGuestMemoryHandle(texture);
+    }
+    return fallback_sampler != 0 && TakeImmediateOr(texture, sampler) &&
+           sampler == fallback_sampler && IsGuestMemoryHandle(ResolveConditionalHandle(texture, block));
+}
+
+bool ComputeTableSample(const IR::Inst& inst, const Environment& env,
+                        const HostTranslateInfo& host_info) {
+    if (!host_info.nvn_bindless_table || !env.IsNvnHleProgram() || !g_program ||
+        g_program->stage != Stage::Compute ||
+        inst.GetOpcode() != IR::Opcode::BindlessImageSampleExplicitLod) {
+        return false;
+    }
+    const auto flags{inst.Flags<IR::TextureInstInfo>()};
+    return flags.is_depth == 0 && flags.is_integer == 0 &&
+           (flags.type == TextureType::Color2D || flags.type == TextureType::Color3D) &&
+           IsGuestMemoryHandle(inst.Arg(0));
+}
+
+u32 FixedComputeSamplerProgram(const TextureInst& sample, const HostTranslateInfo& host,
+                               Shader::Info& info) {
+    const auto& addr = sample.cbuf;
+    const u32 base = host.nvn_separate_texture_offset;
+    if (host.nvn_separate_texture_count == 0 || addr.index != 0 || addr.has_secondary ||
+        addr.count != 1 || addr.bindless || addr.handle_program != ~0U || addr.shift_left != 0 ||
+        addr.offset < base || (addr.offset - base) % DESCRIPTOR_SIZE != 0 ||
+        (addr.offset - base) / DESCRIPTOR_SIZE >= host.nvn_separate_texture_count ||
+        sample.inst->GetOpcode() != IR::Opcode::BindlessImageSampleExplicitLod) {
+        return addr.handle_program;
+    }
+    const auto flags = sample.inst->Flags<IR::TextureInstInfo>();
+    IR::Value texture = sample.inst->Arg(0);
+    u32 sampler{};
+    if (flags.is_depth != 0 || flags.is_integer != 0 || flags.type == TextureType::Buffer ||
+        !TakeImmediateOr(texture, sampler) || sampler == 0 || (sampler & 0xfffffU) != 0) {
+        return addr.handle_program;
+    }
+    const auto* slot = texture.TryInstRecursive();
+    if (!slot || slot->GetOpcode() != IR::Opcode::GetCbufU32 ||
+        !slot->Arg(0).IsImmediate() || slot->Arg(0).U32() != 0 ||
+        !slot->Arg(1).IsImmediate() || slot->Arg(1).U32() != addr.offset) {
+        return addr.handle_program;
+    }
+    std::vector<u32> code{static_cast<u32>(HandleOp::Cbuf), 0U, addr.offset,
+                          static_cast<u32>(HandleOp::Immediate), sampler,
+                          static_cast<u32>(HandleOp::Or)};
+    auto& programs = info.handle_programs;
+    const auto it = std::ranges::find(programs, code);
+    if (it != programs.end()) {
+        return static_cast<u32>(it - programs.begin());
+    }
+    programs.push_back(std::move(code));
+    return static_cast<u32>(programs.size() - 1);
+}
+
 TextureInst BindlessSample(IR::Block* block, IR::Inst& inst) {
     ConstBufferAddr addr{};
     addr.count = 1;
@@ -1833,6 +2035,15 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
     ConstBufferAddr addr;
     if (IsBindless(inst)) {
         g_handle_depth_limited = false;
+        if (ComputeTableSample(inst, env, host_info)) {
+            return BindlessSample(block, inst);
+        }
+        if (host_info.nvn_bindless_table && g_bindless_allowed && env.IsNvnHleProgram() &&
+            IsDynamicGradientPair(env, inst)) {
+            auto sample = BindlessSample(block, inst);
+            sample.sampler_rebased = true;
+            return sample;
+        }
         const IR::Value handle{env.IsNvnHleProgram() ? ResolveRepeatedSampler(inst.Arg(0))
                                                        : inst.Arg(0)};
         const std::optional<ConstBufferAddr> track_addr{TrackCached(handle, env, host_info, block)};
@@ -1840,11 +2051,19 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
             throw NotImplementedException("Texture handle expression exceeds supported recursion depth");
         }
 
-        if (track_addr) {
+        const bool bindless_sample{
+            track_addr && host_info.nvn_bindless_table && g_bindless_allowed &&
+            env.IsNvnHleProgram() && !IsStorageImageOpcode(IndexedInstruction(inst)) &&
+            BindlessSupportsType(inst.Flags<IR::TextureInstInfo>().type.Value())};
+        if (bindless_sample && !track_addr->has_secondary && track_addr->index >= 3 &&
+            IsGuardedMaterialSample(inst, block)) {
+            return BindlessSample(block, inst);
+        }
+        const bool shifted_sample{
+            bindless_sample && (track_addr->shift_left != 0 || track_addr->secondary_shift_left != 0)};
+        if (track_addr && !shifted_sample) {
             addr = *track_addr;
-            if (host_info.nvn_bindless_table && g_bindless_allowed && env.IsNvnHleProgram() &&
-                !IsStorageImageOpcode(IndexedInstruction(inst)) &&
-                BindlessSupportsType(inst.Flags<IR::TextureInstInfo>().type.Value()) &&
+            if (bindless_sample &&
                 (((addr.index == 0 || (addr.has_secondary && addr.secondary_index == 0)) &&
                   HasGuardedMemoryWord(handle)) ||
                  TracksOnlySampler(env, addr, handle))) {
@@ -2258,6 +2477,9 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
     }
     for (TextureInst& texture_inst : to_replace) {
         IR::Inst* const inst{texture_inst.inst};
+        const u32 sample_program = program.stage == Stage::Compute && env.IsNvnHleProgram()
+            ? FixedComputeSamplerProgram(texture_inst, host_info, program.info)
+            : texture_inst.cbuf.handle_program;
         inst->ReplaceOpcode(IndexedInstruction(*inst));
 
         const auto& cbuf{texture_inst.cbuf};
@@ -2333,19 +2555,23 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         case IR::Opcode::ImageAtomicOr32:
         case IR::Opcode::ImageAtomicXor32:
         case IR::Opcode::ImageAtomicExchange32:
+        case IR::Opcode::ImageAtomic64:
         case IR::Opcode::ImageWrite: {
             if (cbuf.has_secondary) {
                 throw NotImplementedException("Unexpected separate sampler");
             }
             const bool is_written{inst->GetOpcode() != IR::Opcode::ImageRead};
             const bool is_read{inst->GetOpcode() != IR::Opcode::ImageWrite};
+            const ImageFormat format{inst->GetOpcode() == IR::Opcode::ImageAtomic64
+                                         ? ImageFormat::R64_UINT
+                                         : flags.image_format.Value()};
             const bool is_integer{
-                flags.image_format == ImageFormat::R32_UINT ||
+                format == ImageFormat::R32_UINT || format == ImageFormat::R64_UINT ||
                 (cbuf.handle_program == ~0U &&
                  env.IsStorageImageFormatInteger(GetTextureHandleCached(env, cbuf)))};
             if (flags.type == TextureType::Buffer) {
                 index = descriptors.Add(ImageBufferDescriptor{
-                    .format = flags.image_format,
+                    .format = format,
                     .is_written = is_written,
                     .is_read = is_read,
                     .is_integer = is_integer,
@@ -2359,7 +2585,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             } else {
                 index = descriptors.Add(ImageDescriptor{
                     .type = flags.type,
-                    .format = flags.image_format,
+                    .format = format,
                     .is_written = is_written,
                     .is_read = is_read,
                     .is_integer = is_integer,
@@ -2411,7 +2637,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                     .secondary_shift_left = cbuf.secondary_shift_left,
                     .count = count,
                     .size_shift = size_shift,
-                    .handle_program = cbuf.handle_program,
+                    .handle_program = sample_program,
                     .bindless = cbuf.bindless,
                     .element_stride = set_bit_form ? cbuf.element_stride : 0,
                 });
@@ -2431,13 +2657,16 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             const IR::U32 sampler_id{ir.ShiftRightLogical(cbuf.handle, ir.Imm32(20))};
             const IR::U32 texture_base{
                 ir.GetCbuf(ir.Imm32(0), ir.Imm32(BINDLESS_DRIVER_TEXTURE_BASE))};
-            const IR::U32 sampler_base{
-                ir.GetCbuf(ir.Imm32(0), ir.Imm32(BINDLESS_DRIVER_SAMPLER_BASE))};
             const IR::U32 zero{ir.Imm32(0)};
             const IR::U32 rebased_texture{ir.Select(ir.IEqual(texture_id, zero), zero,
                                                     ir.IAdd(texture_id, texture_base))};
-            const IR::U32 rebased_sampler{ir.Select(ir.IEqual(sampler_id, zero), zero,
+            IR::U32 rebased_sampler{sampler_id};
+            if (!texture_inst.sampler_rebased) {
+                const IR::U32 sampler_base{
+                    ir.GetCbuf(ir.Imm32(0), ir.Imm32(BINDLESS_DRIVER_SAMPLER_BASE))};
+                rebased_sampler = IR::U32{ir.Select(ir.IEqual(sampler_id, zero), zero,
                                                     ir.IAdd(sampler_id, sampler_base))};
+            }
             inst->SetArg(0, ir.BitwiseOr(ir.BitwiseAnd(rebased_texture, ir.Imm32(0xFFFFF)),
                                          ir.ShiftLeftLogical(rebased_sampler, ir.Imm32(20))));
         } else if (count > 1) {

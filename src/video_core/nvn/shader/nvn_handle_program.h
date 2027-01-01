@@ -23,6 +23,29 @@ namespace VideoCommon::Nvn {
     return id > base ? SeparateSamplerWord(id - base) : 0;
 }
 
+[[nodiscard]] inline std::optional<u32> FixedComputeSamplerHandle(
+    std::span<const u32> code, const ComputeHandleTables& tables,
+    std::span<const u64> separate_textures, u32 sampler_base) {
+    using Op = Shader::HandleOp;
+    if (code.size() != 6 || code[0] != static_cast<u32>(Op::Cbuf) || code[1] != DriverBank ||
+        code[3] != static_cast<u32>(Op::Immediate) || code[5] != static_cast<u32>(Op::Or) ||
+        code[4] == 0 || TextureIdOf(code[4]) != 0 || code[2] < tables.separate_texture_offset) {
+        return std::nullopt;
+    }
+    const u32 delta = code[2] - tables.separate_texture_offset;
+    const u32 slot = delta / HandleStride;
+    if (delta % HandleStride != 0 || slot >= tables.separate_texture_count ||
+        slot >= separate_textures.size()) {
+        return std::nullopt;
+    }
+    const u32 word = static_cast<u32>(separate_textures[slot]);
+    if (SamplerIdOf(word) != 0 || sampler_base > 0xfffU - SamplerIdOf(code[4])) {
+        return word;
+    }
+    return word | static_cast<u32>(RebaseHandleWord(code[4], HandleWordKind::SeparateSampler,
+                                                  0, sampler_base));
+}
+
 struct HandleProgramBuffer {
     u64 address{};
     u64 size{};

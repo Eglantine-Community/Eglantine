@@ -336,17 +336,22 @@ void DrawContext::CaptureBeforeDispatch(const PipelineBase& pipe, u64 hash,
     const u32 draws = frame->draws;
     const u64 key = CaptureNativeKey(*frame, STAGE_COMPUTE, hash);
     const std::string shaders = DebugCaptureShaderList(std::array{hash}, std::array{key});
-    const u32 push_words = (std::min<u32>)(control.compute.push_constant_words,
-                                           static_cast<u32>(VC::PushConstantBankSize / 4));
-    std::vector<u32> push(push_words);
-    std::memcpy(push.data(), push_constants[1].data(), push.size() * sizeof(u32));
+    std::vector<u32> push;
+    for (u32 table = 0; table < VC::PushConstantTables; ++table) {
+        const size_t first = push.size();
+        push.resize(first + (std::min)(control.compute.push_constant_words[table],
+                                       VC::PushConstantTableSize / 4));
+        std::memcpy(push.data() + first,
+                    push_constants[1].data() + size_t{table} * VC::PushConstantTableSize,
+                    (push.size() - first) * sizeof(u32));
+    }
     std::string launch = fmt::format(
         R"({{"kind":"launch","dispatch":{},"after_draws":{},{},"grid":[{},{},{}],)"
         R"("block":[{},{},{}],"shared_memory":{},"local_memory":{},"registers":{},)"
         R"("push_constant_words":{},"push_constants":[{}])",
         dispatch, draws, shaders, p.x, p.y, p.z, control.thread_group[0],
         control.thread_group[1], control.thread_group[2], control.shared_memory_bytes,
-        control.LocalMemoryBytes(), control.register_count, control.compute.push_constant_words,
+        control.LocalMemoryBytes(), control.register_count, push.size(),
         fmt::join(push, ","));
     if (p.indirect != 0) {
         launch += fmt::format(R"(,"indirect":"{:#x}")", p.indirect);

@@ -645,18 +645,11 @@ bool DrawContext::ShadowIsAloneIn(const DrawPlan& plan, const DrawPlan::RangeUse
 }
 
 bool DrawContext::AllocGatheredInput(u64 address, u64 size, BufferRef& result) {
-    InFlight& flight = host->HostFlight();
-    constexpr u64 budget = VERTEX_STAGE_LIMITS.max_total_bytes;
-    const u64 available = budget - flight.gathered_input_budget_used;
-    if (available < 2 * SHADOW_ALIGNMENT || size > available - 2 * SHADOW_ALIGNMENT) {
-        ++counters.virtual_input_budget_skips;
-        return false;
-    }
     if (!AllocShadow(size, address, result.buffer, result.offset)) {
+        ++counters.virtual_input_failures;
         return false;
     }
     result.range = size;
-    flight.gathered_input_budget_used += size + 2 * SHADOW_ALIGNMENT;
     ++counters.virtual_input_ranges;
     counters.virtual_input_bytes += size;
     return true;

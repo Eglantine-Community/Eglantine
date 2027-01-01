@@ -124,7 +124,7 @@ TEST_CASE("NVN compute shader census", "[.compute-census]") {
         std::string row = fmt::format(
             "{}\t{}\t{}x{}x{}\t{}\t{}\t{}\t{}\t{}\t{}\t", index, Clean(shader.source),
             control->thread_group[0], control->thread_group[1], control->thread_group[2],
-            layout.push_constant_words, layout.uniform_count, layout.storage_count,
+            layout.TotalPushConstantWords(), layout.uniform_count, layout.storage_count,
             layout.texture_count, layout.image_count, control->shared_memory_bytes);
         out << fmt::format("B\t{}\n", index);
         out.flush();

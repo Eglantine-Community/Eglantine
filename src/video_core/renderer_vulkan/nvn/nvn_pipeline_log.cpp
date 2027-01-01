@@ -220,7 +220,7 @@ std::string ComputeStateJson(const ComputeKey& key, const PipelineBase* pipeline
     out += fmt::format(
         ",\"driver_bank\":{{\"push_constant_words\":{},\"uniform_count\":{},\"storage_count\":{},"
         "\"texture_count\":{},\"image_count\":{},\"declared_total\":{}}}",
-        layout.push_constant_words, layout.uniform_count, layout.storage_count,
+        layout.TotalPushConstantWords(), layout.uniform_count, layout.storage_count,
         layout.texture_count, layout.image_count, layout.declared_total);
     return out + "}";
 }

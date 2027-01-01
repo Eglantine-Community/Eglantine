@@ -20,6 +20,8 @@
 
 namespace VideoCommon::Nvn {
 
+inline constexpr u64 VIRTUAL_POOL_BASE = 0x80'0000'0000ULL;
+
 struct PoolDesc {
     u64 serial;
     u64 guest_address;

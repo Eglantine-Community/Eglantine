@@ -112,6 +112,88 @@ private:
 
 }
 
+TEST_CASE("NVN virtual input: an alias part keeps one target per address", "[nvn]") {
+    using Vulkan::Nvn::AliasPart;
+    std::vector<AliasPart> parts;
+    Runs gaps;
+    Vulkan::Nvn::AddAliasPart(parts, {0x2000, 0x3000, 0x10000, 0}, gaps);
+    Vulkan::Nvn::AddAliasPart(parts, {0x5000, 0x6000, 0x20000, 1}, gaps);
+    REQUIRE(gaps.empty());
+    Vulkan::Nvn::AddAliasPart(parts, {0x1000, 0x5800, 0x30000, 2}, gaps);
+    CHECK(gaps == Runs{{0x2000, 0x3000}, {0x5000, 0x5800}});
+    CHECK(parts == std::vector<AliasPart>{{0x1000, 0x2000, 0x30000, 2},
+                                          {0x2000, 0x3000, 0x10000, 0},
+                                          {0x3000, 0x5000, 0x32000, 2},
+                                          {0x5000, 0x6000, 0x20000, 1}});
+    gaps.clear();
+    Vulkan::Nvn::AddAliasPart(parts, {0x2000, 0x6000, 0x40000, 3}, gaps);
+    CHECK(gaps == Runs{{0x2000, 0x3000}, {0x3000, 0x5000}, {0x5000, 0x6000}});
+    CHECK(parts.size() == 4);
+}
+
+TEST_CASE("NVN virtual input: a window takes in every window it overlaps", "[nvn]") {
+    using Vulkan::Nvn::PlanVirtualInputWindow;
+    using Vulkan::Nvn::VirtualInputWindow;
+    constexpr u64 mib = u64{1} << 20;
+    CHECK(PlanVirtualInputWindow(5 * mib, 9 * mib, 64 * mib, {}) ==
+          VirtualInputWindow{4 * mib, 10 * mib});
+    CHECK(PlanVirtualInputWindow(mib, 3 * mib, 3 * mib, {}) == VirtualInputWindow{0, 3 * mib});
+    const std::vector<VirtualInputWindow> live{{8 * mib, 16 * mib}, {20 * mib, 24 * mib}};
+    CHECK(PlanVirtualInputWindow(2 * mib, 4 * mib, 64 * mib, live) ==
+          VirtualInputWindow{2 * mib, 4 * mib});
+    CHECK(PlanVirtualInputWindow(14 * mib, 18 * mib, 64 * mib, live) ==
+          VirtualInputWindow{8 * mib, 20 * mib});
+    CHECK(PlanVirtualInputWindow(14 * mib, 22 * mib, 64 * mib, live) ==
+          VirtualInputWindow{8 * mib, 24 * mib});
+}
+
+TEST_CASE("NVN virtual input: only changed pieces go stale", "[nvn]") {
+    using Vulkan::Nvn::VirtualInput;
+    Vulkan::Nvn::Pool first;
+    Vulkan::Nvn::Pool second;
+    VirtualInput copy;
+    copy.end = 4 * PAGE;
+    copy.pages = MirrorPages{copy.Size()};
+    copy.wanted = MirrorPages{copy.Size()};
+    copy.sources.push_back({.pool = &first});
+    copy.sources.push_back({.pool = &second});
+    const VirtualInput::Piece low{.offset = 0, .size = 2 * PAGE, .pool = &first};
+    const VirtualInput::Piece high{.offset = 2 * PAGE, .size = 2 * PAGE, .pool = &second};
+    copy.SetPieces({low, high});
+    CHECK(copy.Covers(PAGE, 2 * PAGE));
+    CHECK_FALSE(copy.Covers(PAGE, 4 * PAGE));
+    CHECK(copy.PiecesIn(PAGE, PAGE).size() == 1);
+    CHECK(copy.PiecesIn(PAGE, 2 * PAGE).size() == 2);
+    copy.pages.Set(0, copy.Size());
+
+    copy.InvalidatePool(second, PAGE, 1);
+    CHECK(copy.pages.AllValid(0, 3 * PAGE));
+    CHECK_FALSE(copy.pages.AllValid(3 * PAGE, PAGE));
+    copy.pages.Set(0, copy.Size());
+
+    VirtualInput::Piece moved = high;
+    moved.pool_offset = PAGE;
+    copy.SetPieces({low, moved});
+    CHECK(copy.pages.AllValid(0, 2 * PAGE));
+    CHECK_FALSE(copy.pages.AllValid(2 * PAGE, PAGE));
+    copy.pages.Set(0, copy.Size());
+
+    copy.written_through = true;
+    copy.alias_gaps = {{PAGE, 2 * PAGE}};
+    copy.NoteRawWrite(true);
+    CHECK(copy.pages.AllValid(0, PAGE));
+    CHECK_FALSE(copy.pages.AllValid(PAGE, PAGE));
+    copy.NoteRawWrite(false);
+    CHECK_FALSE(copy.pages.AllValid(0, PAGE));
+
+    copy.ForgetPool(first);
+    CHECK(copy.layout_stale);
+    CHECK_FALSE(copy.Covers(0, PAGE));
+    copy.pages.Set(0, copy.Size());
+    copy.InvalidatePool(second, PAGE, 1);
+    CHECK_FALSE(copy.pages.AllValid(2 * PAGE, PAGE));
+}
+
 TEST_CASE("NVN pool mirror pages: the first use takes every page it touches, once", "[nvn]") {
     MirrorPages pages{16 * PAGE};
     REQUIRE_FALSE(pages.AllValid(0, 1));

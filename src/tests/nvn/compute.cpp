@@ -337,7 +337,7 @@ TEST_CASE("NVN compute driver bank holds separate textures and samplers", "[nvn]
 
 TEST_CASE("NVN compute driver bank follows the control-derived layout", "[nvn][compute]") {
     ComputeDriverLayout layout;
-    layout.push_constant_words = 3;
+    layout.push_constant_words[0] = 3;
     layout.uniform_offset = 0x20;
     layout.uniform_count = 2;
     layout.storage_offset = 0x40;
@@ -385,4 +385,40 @@ TEST_CASE("NVN compute driver bank follows the control-derived layout", "[nvn][c
     CHECK(u32_at(0x58) == 0x8);
     CHECK(u32_at(0x60) == 0x00300007);
     CHECK(u32_at(0x68) == 0x11);
+}
+
+TEST_CASE("NVN compute driver bank holds every push constant table", "[nvn][compute]") {
+    ComputeDriverLayout layout;
+    layout.push_constant_words[0] = 14;
+    layout.push_constant_words[1] = 12;
+    layout.push_constant_words[7] = 2;
+    CHECK(layout.PushConstantTableOffset(0) == 0x10);
+    CHECK(layout.PushConstantTableOffset(1) == 0x50);
+    CHECK(layout.PushConstantTableOffset(2) == 0x80);
+    CHECK(layout.PushConstantTableOffset(7) == 0x80);
+    CHECK(layout.PushConstantTableOffset(8) == 0x90);
+    CHECK(layout.TotalPushConstantWords() == 28);
+
+    CHECK(layout.PushConstantByte(0x10, 4) == 0U);
+    CHECK(layout.PushConstantByte(0x44, 4) == 0x34U);
+    CHECK_FALSE(layout.PushConstantByte(0x44, 8).has_value());
+    CHECK_FALSE(layout.PushConstantByte(0x48, 4).has_value());
+    CHECK(layout.PushConstantByte(0x50, 8) == 0x100U);
+    CHECK(layout.PushConstantByte(0x78, 8) == 0x128U);
+    CHECK(layout.PushConstantByte(0x80, 8) == 0x700U);
+    CHECK_FALSE(layout.PushConstantByte(0x88, 4).has_value());
+    CHECK_FALSE(layout.PushConstantByte(0xc, 4).has_value());
+
+    layout.uniform_offset = 0x90;
+    layout.end_offset = 0x90;
+    std::array<u8, PushConstantBankSize> push{};
+    for (size_t i = 0; i < push.size(); ++i) {
+        push[i] = static_cast<u8>(i / PushConstantTableSize * 0x20 + i % 0x20 + 1);
+    }
+    const auto bank = BuildComputeDriverBank(layout, ComputeBankInputs{.push_constants = push});
+    REQUIRE(bank.size() == 0x90);
+    for (u32 offset = 0x10; offset < 0x90; ++offset) {
+        const auto byte = layout.PushConstantByte(offset, 1);
+        CHECK(bank[offset] == (byte ? push[*byte] : 0));
+    }
 }

@@ -19,6 +19,7 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/buffer_cache/raw_coverage.h"
 #include "video_core/nvn/nvn_types.h"
+#include "video_core/nvn/shader/nvn_compute_bank.h"
 #include "video_core/nvn/shader/nvn_handle_program.h"
 #include "video_core/pathdiff.h"
 #include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
@@ -466,6 +467,23 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
         return std::nullopt;
     }
     const bool compute = binding.stage == VC::ShaderStage::Compute;
+    if (compute && kind == VC::HandleWordKind::Texture && binding.count == 1 &&
+        binding.handle_program.size() == 6) {
+        const auto& bound = stages[stage];
+        const auto it = resources.compute_controls.find(bound.program_serial);
+        if (it != resources.compute_controls.end() && it->second.control &&
+            it->second.control->has_compute_counts) {
+            const auto& control = it->second.control->compute;
+            if (control.total_matches && control.texture_count == 0 &&
+                control.separate_sampler_count == 0) {
+                if (const auto handle = VC::FixedComputeSamplerHandle(
+                        binding.handle_program, control.HandleTables(), bound.separate_texture,
+                        sampler_pool_base)) {
+                    return handle;
+                }
+            }
+        }
+    }
     static thread_local std::array<u8, DRIVER_BANK_SIZE> compute_bank;
     VC::ComputeHandleTables tables{};
     bool have_bank = false;
@@ -494,10 +512,8 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
                             return 0;
                         }
                         const auto& control = it->second.control->compute;
-                        const u32 relative = offset - control.push_constant_offset;
-                        if (offset >= control.push_constant_offset &&
-                            relative + sizeof(u32) <= u64{control.push_constant_words} * 4) {
-                            return read_word(PushConstants(true), relative);
+                        if (const auto byte = control.PushConstantByte(offset, sizeof(u32))) {
+                            return read_word(ComputePushConstantTables(), *byte);
                         }
                         tables = control.HandleTables();
                         FillComputeBank(control, compute_bank.data());
@@ -721,7 +737,7 @@ std::unique_ptr<TextureOracle> DrawContext::FreezeOracle(
                 std::fill(uniform.readable.begin(), uniform.readable.end(), u8{1});
                 all_readable = true;
             } else {
-                if (memory->Read(binding.address, uniform.bytes.data(), size)) {
+                if (impl.ReadGuest(binding.address, uniform.bytes.data(), size)) {
                     std::fill(uniform.readable.begin(), uniform.readable.end(), u8{1});
                     all_readable = true;
                 } else {
@@ -729,8 +745,8 @@ std::unique_ptr<TextureOracle> DrawContext::FreezeOracle(
                         const u64 begin = chunk * FROZEN_CHUNK;
                         const u64 length = (std::min)(FROZEN_CHUNK, size - begin);
                         uniform.readable[chunk] =
-                            memory->Read(binding.address + begin, uniform.bytes.data() + begin,
-                                         length)
+                            impl.ReadGuest(binding.address + begin, uniform.bytes.data() + begin,
+                                           length)
                                 ? 1
                                 : 0;
                         if (uniform.readable[chunk] != 0) {
@@ -744,8 +760,8 @@ std::unique_ptr<TextureOracle> DrawContext::FreezeOracle(
                         }
                         for (const auto& [lo, hi] :
                              {std::pair{begin, split}, std::pair{split, begin + length}}) {
-                            if (memory->Read(binding.address + lo, uniform.bytes.data() + lo,
-                                             hi - lo)) {
+                            if (impl.ReadGuest(binding.address + lo, uniform.bytes.data() + lo,
+                                               hi - lo)) {
                                 uniform.inline_written.emplace_back(lo, hi);
                             }
                         }
@@ -1311,6 +1327,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 }
                 if (alias_table->device) {
                     raw_flight.keepalive.push_back(alias_table->device);
+                    raw_flight.keepalive.insert(raw_flight.keepalive.end(),
+                                                alias_table->inputs.begin(),
+                                                alias_table->inputs.end());
                 }
             }
         }
@@ -1495,8 +1514,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 } else {
                     if (const u8* source = impl.GuestPointer(binding.address, size)) {
                         std::memcpy(pointer, source, size);
-                    } else if (VC::GuestMemory* memory = impl.guest.load(std::memory_order_acquire);
-                               !memory || !memory->Read(binding.address, pointer, size)) {
+                    } else if (!impl.ReadGuest(binding.address, pointer, size)) {
                         std::memset(pointer, 0, size);
                     }
                     impl.ApplyPendingInlineWrites(binding.address, pointer, size, current_seq);
@@ -1708,6 +1726,16 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                         if (binding.stage == VC::ShaderStage::Compute) {
                             const u64 acceleration_generation =
                                 pipe.compute_layout.acceleration_count ? AccelerationGeneration() : 0;
+                            std::optional<std::array<u32, 2>> pool_bases;
+                            if (layout.uses_bindless_table) {
+                                if (VC::ComputeBankSize(pipe.compute_layout) >
+                                    Shader::BINDLESS_DRIVER_TEXTURE_BASE) {
+                                    host->HostUnsupported(
+                                        "Dispatch", "compute driver data overlaps pool bases");
+                                    return false;
+                                }
+                                pool_bases = std::array{texture_pool_base, sampler_pool_base};
+                            }
                             ComputeBankCache& cache = compute_driver_bank;
                             if (cache.seq != seq || cache.uniform_gen != compute_uniform_gen ||
                                 cache.storage_gen != storage_gen[STAGE_COMPUTE] ||
@@ -1717,13 +1745,19 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 cache.coverage_ring != coverage_ring ||
                                 cache.alias_gen != alias_generation ||
                                 cache.acceleration_gen != acceleration_generation ||
-                                cache.groups != compute_groups ||
+                                cache.pool_bases != pool_bases || cache.groups != compute_groups ||
                                 cache.layout != pipe.compute_layout) {
                                 u8* destination = nullptr;
                                 cache.ref = AllocArena(DRIVER_BANK_SIZE, 256, &destination);
                                 u8* const pointer = bank.data();
                                 ++counters.driver_bank_uploads;
                                 FillComputeBank(pipe.compute_layout, pointer);
+                                if (pool_bases) {
+                                    static_assert(Shader::BINDLESS_DRIVER_SAMPLER_BASE ==
+                                                  Shader::BINDLESS_DRIVER_TEXTURE_BASE + 4);
+                                    std::memcpy(pointer + Shader::BINDLESS_DRIVER_TEXTURE_BASE,
+                                                pool_bases->data(), 2 * sizeof(u32));
+                                }
                                 if (raw_table != nullptr) {
                                     WriteRawGlobalTable(raw_table->device.get(), coverage_ring,
                                                         std::span<u8>{pointer, DRIVER_BANK_SIZE},
@@ -1740,6 +1774,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 cache.coverage_ring = coverage_ring;
                                 cache.alias_gen = alias_generation;
                                 cache.acceleration_gen = acceleration_generation;
+                                cache.pool_bases = pool_bases;
                                 cache.groups = compute_groups;
                                 cache.layout = pipe.compute_layout;
                             }
@@ -3659,6 +3694,11 @@ bool DrawContext::BindDescriptors(PipelineBase& pipe, VkPipelineBindPoint bind_p
     const bool built = BuildDescriptors(pipe, plan, bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS);
     diag_bindings = false;
     if (!built) {
+        return false;
+    }
+    if (pipe.descriptors.uses_bindless_table &&
+        !BindlessPrepare(plan, pipe.descriptors.bindless_types_mask)) {
+        host->HostUnsupported("Dispatch", "the bindless texture table cannot be created");
         return false;
     }
     if (!PrepareOutsidePass(plan)) {

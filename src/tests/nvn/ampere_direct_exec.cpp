@@ -175,9 +175,11 @@ std::array<u32, 2> Rel50(s64 byte_offset) {
 
 class CustomComputeRig {
 public:
-    static std::unique_ptr<CustomComputeRig> Create() {
-        auto vulkan = MakeHeadlessVulkan();
-        if (!vulkan) {
+    static std::unique_ptr<CustomComputeRig> Create(bool raw_global_memory = false) {
+        auto vulkan = MakeHeadlessVulkan({.nvn_hle = raw_global_memory});
+        if (!vulkan || (raw_global_memory && (!vulkan->device->IsBufferDeviceAddressSupported() ||
+                                              !vulkan->device->IsShaderInt64Supported() ||
+                                              !vulkan->device->IsDescriptorAliasingSupported()))) {
             return nullptr;
         }
         return std::unique_ptr<CustomComputeRig>(new CustomComputeRig(std::move(vulkan)));
@@ -190,7 +192,7 @@ public:
     bool Run(std::span<const Inst> instructions, std::span<const u32> c1_words, u32 thread_x,
              u32 dispatch_x, std::span<const u32> init_words, std::span<u32> out_words,
              u32 reg_count = 32, u32 shared_bytes = 0, u32 local_bytes = 0,
-             u8 push_constant_words = 0) {
+             u8 push_constant_words = 0, std::span<const u32> second_table = {}) {
         using namespace std::chrono_literals;
         const u32 inst_bytes = static_cast<u32>(instructions.size() * sizeof(Inst));
         const u32 c1_offset = (inst_bytes + 0xffU) / 0x100U * 0x100U;
@@ -210,9 +212,12 @@ public:
         Put32(control, 0x60, 1);
         Put32(control, 0x64, shared_bytes);
         control[0xa9] = push_constant_words;
+        control[0xaa] = static_cast<u8>(second_table.size());
         control[0xb1] = 1;
         control[0xb2] = 1;
-        const u32 end_of_bindings = (0x10 + push_constant_words * 4 + 0xf) / 0x10 * 0x10 + 0x20;
+        const u32 end_of_bindings = (0x10 + push_constant_words * 4 + 0xf) / 0x10 * 0x10 +
+                                    (static_cast<u32>(second_table.size()) * 4 + 0xf) / 0x10 * 0x10 +
+                                    0x20;
         control[0xba] = static_cast<u8>(end_of_bindings);
         control[0xbb] = static_cast<u8>(end_of_bindings >> 8);
 
@@ -244,6 +249,12 @@ public:
         PushRecord(list, VC::Op::BindStorageBuffers,
                    VC::BindBuffersPayload{.stage = 5, .first = 0, .count = 1},
                    {reinterpret_cast<const u8*>(&range), sizeof(range)});
+        if (!second_table.empty()) {
+            const u32 bytes = static_cast<u32>(second_table.size_bytes());
+            PushRecord(list, VC::Op::PushConstants,
+                       VC::PushConstantsPayload{.compute = 1, .size = bytes, .word = 1},
+                       {reinterpret_cast<const u8*>(second_table.data()), bytes});
+        }
         PushRecord(list, VC::Op::Dispatch, VC::DispatchPayload{.x = dispatch_x, .y = 1, .z = 1});
         list.push_back(0);
         auto* end = reinterpret_cast<VC::RecordHeader*>(&list.back());
@@ -268,11 +279,11 @@ public:
         return true;
     }
 
-private:
     static constexpr u64 kPoolVa = 0x5000'0000;
     static constexpr u64 kPoolSize = 4ull * 1024 * 1024;
     static constexpr u64 kStorageOffset = 0x1000;
 
+private:
     explicit CustomComputeRig(std::unique_ptr<HeadlessVulkan> vulkan_) : vulkan(std::move(vulkan_)) {
         data = memory.Add(kPoolVa, kPoolSize);
         context = std::make_unique<Vulkan::Nvn::Context>(

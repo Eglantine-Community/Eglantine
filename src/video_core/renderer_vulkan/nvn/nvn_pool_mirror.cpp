@@ -549,6 +549,7 @@ void Context::Impl::MirrorNoteCopyIns(PoolMirror& mirror, size_t first_new,
 }
 
 void Context::Impl::MirrorInvalidate(Pool& pool, u64 offset, u64 size) {
+    InvalidateVirtualInputs(pool, offset, (std::max<u64>)(size, 1));
     if (pool.vram_mirror) {
         pool.vram_mirror->pages.Invalidate(offset, (std::max<u64>)(size, 1));
         pool.vram_mirror->InvalidateWanted();
@@ -568,6 +569,12 @@ void Context::Impl::MirrorInvalidateReadOnly(bool written_through) {
         }
         if (written_through && mirror.written_through) {
             through_read_only = true;
+            for (const auto& [first, last] : mirror.alias_gaps) {
+                mirror.pages.Invalidate(first, last - first);
+            }
+            if (!mirror.alias_gaps.empty()) {
+                mirror.InvalidateWanted();
+            }
         } else {
             mirror.pages.InvalidateAll();
             mirror.InvalidateWanted();
@@ -583,6 +590,9 @@ void Context::Impl::MirrorInvalidateReadOnly(bool written_through) {
 }
 
 void Context::Impl::MirrorInvalidateAll() {
+    for (const auto& copy : virtual_inputs) {
+        copy->pages.InvalidateAll();
+    }
     if (vram_mirrored.empty()) {
         return;
     }

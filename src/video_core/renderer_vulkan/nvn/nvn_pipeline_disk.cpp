@@ -491,8 +491,11 @@ bool DecodeGraphics(std::span<const u8> payload, GraphicsPipelineRecord& out, bo
 }
 
 void WriteComputeLayout(Writer& w, const VC::ComputeDriverLayout& c) {
-    for (const u32 v : {c.push_constant_offset, c.push_constant_words, c.uniform_offset,
-                        c.uniform_count, c.storage_offset, c.storage_count, c.texture_offset,
+    w.U32(c.push_constant_offset);
+    for (const u32 words : c.push_constant_words) {
+        w.U32(words);
+    }
+    for (const u32 v : {c.uniform_offset, c.uniform_count, c.storage_offset, c.storage_count, c.texture_offset,
                         c.texture_count, c.separate_texture_offset, c.separate_texture_count,
                         c.separate_sampler_offset, c.separate_sampler_count, c.image_offset,
                         c.image_count, c.acceleration_offset, c.acceleration_count, c.end_offset,
@@ -505,7 +508,9 @@ void WriteComputeLayout(Writer& w, const VC::ComputeDriverLayout& c) {
 VC::ComputeDriverLayout ReadComputeLayout(Reader& r) {
     VC::ComputeDriverLayout c;
     c.push_constant_offset = r.U32();
-    c.push_constant_words = r.U32();
+    for (u32& words : c.push_constant_words) {
+        words = r.U32();
+    }
     c.uniform_offset = r.U32();
     c.uniform_count = r.U32();
     c.storage_offset = r.U32();

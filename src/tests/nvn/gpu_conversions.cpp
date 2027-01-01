@@ -633,7 +633,7 @@ TEST_CASE("NVN acceleration structures write the guest layout the ray shaders re
     constexpr u64 TRANSFORM = 0x200;
     constexpr u64 INSTANCES = 0x300;
     constexpr u64 COMPACT = 0x501;
-    constexpr u64 VIRTUAL_COPY = 0x7d00'0000'0000'8000;
+    constexpr u64 VIRTUAL_COPY = 0x80'0000'8000;
 
     GpuRig rig{*vulkan};
     const auto make = [&rig](u64 size, VkBufferUsageFlags usage) {

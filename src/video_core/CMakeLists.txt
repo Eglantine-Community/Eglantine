@@ -359,6 +359,8 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_vertex_stage.h
     renderer_vulkan/nvn/nvn_vertex_stage_gpu.cpp
     renderer_vulkan/nvn/nvn_vertex_stage_gpu.h
+    renderer_vulkan/nvn/nvn_virtual_input.cpp
+    renderer_vulkan/nvn/nvn_virtual_input.h
     renderer_vulkan/nvn/nvn_viewport.h
     renderer_vulkan/nvn/nvn_vtxcov.cpp
     renderer_vulkan/nvn/nvn_vtxcov.h

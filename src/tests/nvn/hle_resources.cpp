@@ -215,7 +215,16 @@ TEST_CASE("nvn hle pool: virtual pools register without storage and MapVirtual v
     constexpr u64 VIRTUAL_SIZE = 0x200000;
     REQUIRE(InitPool(rig, POOL_2, 0, VIRTUAL_SIZE, 0x200));
     REQUIRE(rig.sink.pools.size() == 2);
-    CHECK(rig.sink.pools[1].guest_address >= 0x7D00'0000'0000'0000ULL);
+    CHECK(rig.sink.pools[1].guest_address >= VideoCommon::Nvn::VIRTUAL_POOL_BASE);
+    for (const u64 offset : {u64{0}, u64{0x100}, VIRTUAL_SIZE - 0x100}) {
+        for (const u64 size : {u64{0x10}, u64{0x200}, u64{0x10000}}) {
+            const u64 address = rig.sink.pools[1].guest_address + offset;
+            const u64 handle = rig.Call("nvnDeviceGetUniformBufferHandle",
+                                        {Rig::I(0xDE), Rig::I(address), Rig::I(size)});
+            CHECK((handle & ((u64{1} << 45) - 1)) << 4 == address);
+            CHECK((handle >> 45) * 16 == size);
+        }
+    }
     CHECK(rig.sink.pools[1].guest_address % 0x200000 == 0);
     CHECK(rig.Call("nvnMemoryPoolGetBufferAddress", {Rig::I(POOL_2)}) ==
           rig.sink.pools[1].guest_address);

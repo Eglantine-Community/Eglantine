@@ -1282,10 +1282,33 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         };
         env_options.mesh_registers = mesh_registers;
         environments[stage] = std::make_unique<VC::NvnEnvironment>(lowered_program, env_options);
+        if (stage == STAGE_COMPUTE && lowered_program->control.has_compute_counts) {
+            const auto& layout = lowered_program->control.compute;
+            if (layout.total_matches && layout.texture_count == 0 && layout.separate_sampler_count == 0) {
+                current_host_info.nvn_separate_texture_offset = layout.separate_texture_offset;
+                current_host_info.nvn_separate_texture_count = layout.separate_texture_count;
+            }
+        }
+        if (stage == STAGE_COMPUTE && current_host_info.nvn_bindless_table) {
+            const auto& control = lowered_program->control;
+            const auto& layout = control.compute;
+            current_host_info.nvn_bindless_table =
+                control.has_compute_counts && layout.texture_count == 0 &&
+                layout.separate_texture_count == 0 && layout.separate_sampler_count == 0;
+        }
         const char* phase = "translate";
         try {
             programs[stage] = VC::TranslateNvnStage(ThreadPools(), *environments[stage],
                                                     current_host_info);
+            const auto& info = programs[stage].info;
+            if (stage == STAGE_COMPUTE &&
+                (info.constant_buffer_mask & (1u << VC::HandleBank)) != 0 &&
+                std::ranges::any_of(info.texture_descriptors,
+                                    &Shader::TextureDescriptor::bindless)) {
+                reject(source.hash, stage, phase,
+                       "compute bindless sampling with pre-rebased handle bank words");
+                return false;
+            }
             MaskLegendsZAPadding(programs[stage], Settings::GetCurrentProgramID(),
                                  lowered_program->native_key);
         } catch (const Shader::NotImplementedException& e) {

@@ -837,14 +837,29 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
 `MapVirtual` (ordered with submissions). The replay keeps a table of runs per pool.
 - A buffer range resolves (`ResolveBuffer`) to the physical pool and offset behind it when one
   physical range covers it. Mappings adjacent in both pools count as one. For vertex streams and
-  direct index bindings, replay can also gather fully mapped scattered runs into a device-local
-  buffer before the draw. It orders each source against pending writes and uploads, then copies
-  the runs in virtual address order. Consecutive runs from one source buffer share one copy
-  command. A later binding ending at the same address may reuse a suffix
-  within the command segment until a potentially overlapping write or remap. All gathers in one
-  submission share a 64 MiB staging budget including alignment allowances. The `virtual draw inputs`
-  counters report ranges and bytes gathered, cached binds and budget skips. Holes, missing physical
-  storage and requests that cannot be gathered still fail and increment `virtual_unresolved`.
+  index bindings, replay also serves fully mapped scattered runs, from a device-local copy
+  (`VirtualInput`, `nvn_virtual_input.cpp`) of a window of the virtual pool. A binding anywhere in
+  the window is an offset into the copy, and the copy lasts across submissions. Windows are 2 MiB
+  aligned; a request that overlaps windows without fitting in one replaces them with one larger
+  window.
+  - Each window keeps the mapped runs it covers as pieces and one CPU write tracker per physical
+    pool. Only 4 KiB pages that a binding asked for and that are stale are copied. CPU writes, GPU
+    writes to the physical pool (also earlier ones in the open render pass), shadow writes, a remap
+    that changes a run and a replaced or destroyed pool make the affected pages stale. Pending
+    writes to the requested range are flushed before the copy.
+  - Raw global stores that are written through also store into the copy: `RawStoreAliasTable` has one
+    target per guest address, chosen in the order storage mirror home, split pool, window,
+    read-only mirror. Parts that an earlier owner holds are gaps of the later one (`alias_gaps`)
+    and go stale on every raw store. Raw stores that are not written through make every page stale.
+  - The submissions that read a copy keep its buffer alive. Windows together are limited to half of
+    the pool mirror budget and at most 1 GiB. Windows the current submission does not use are
+    dropped first, oldest first; a window unused for 600 presents is dropped as well.
+  - Runs that cannot be tracked or are not page-congruent with the window, and windows that cannot
+    be allocated, fall back to gathering the range for the current command segment. That copy is
+    refilled after an overlapping write or remap. No binding is dropped for a budget.
+  The `virtual draw inputs` counters report copies and bytes gathered, cached binds and failed
+  allocations. Holes and missing physical storage in a requested range still fail and increment
+  `virtual_unresolved`.
   A buffer copy whose source or destination is split over several runs is recorded as one copy per
   run: bytes written to a hole are discarded and bytes read from a hole are zero. A copy that lies
   in a hole completely still fails.
@@ -1189,7 +1204,12 @@ buffers keep their host fallback.
 
 - A full level clear in the storage format uses `vkCmdClearColorImage`. A partial clear
   uses `vkCmdClearAttachments` in a pass with `LOAD`. Integer clears use the unsigned union.
-  Depth and stencil clears take the draw path. Replay currently ignores the recorded channel mask.
+  Depth and stencil clears take the draw path. The record's channel mask is reduced to the channels
+  the cleared format has (`ColorChannelsOf`): none left clears nothing, all of them is a plain clear
+  (a red-only mask on a one-channel image stays `vkCmdClearColorImage`). Any other mask loads the
+  image and draws the masked-clear triangle with that `colorWriteMask`, one pass per layer or slice,
+  outside the game's sample counters. Integer formats use a fragment shader with the matching output
+  type (`ClearOutputOf`), for a masked `ClearColor` as well.
   A 2D color clear uses the format set in the command's view, then the texture format if the
   view leaves it unset. A compatible mutable format that differs from storage uses an
   attachment even for a full clear, so the clear value is packed in the requested format.

@@ -2203,7 +2203,7 @@ TEST_CASE("nvn memory: a new image that other images fill needs no upload", "[nv
     constexpr u64 PHYSICAL_POOL = 5;
     constexpr u64 VIRTUAL_POOL = 6;
     constexpr u64 PHYSICAL_VA = 0x3000'0000;
-    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
     constexpr u32 WIDTH = 64;
     constexpr u32 HEIGHT = 128;
     const bool hidden = GENERATE(true, false);
@@ -2406,7 +2406,7 @@ TEST_CASE("nvn memory: virtual pool ranges resolve through MapVirtual", "[nvn]")
     constexpr u64 PHYSICAL_POOL = 5;
     constexpr u64 VIRTUAL_POOL = 6;
     constexpr u64 PHYSICAL_VA = 0x3000'0000;
-    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
     Rig rig{*vulkan, allow_import};
     u8* physical = rig.memory.Add(PHYSICAL_VA, 1_MiB);
     for (size_t i = 0; i < 1_MiB; ++i) {
@@ -2445,6 +2445,56 @@ TEST_CASE("nvn memory: virtual pool ranges resolve through MapVirtual", "[nvn]")
     REQUIRE(rig.context.Stats().ops_failed == 1);
 }
 
+TEST_CASE("nvn memory: a CPU read through a virtual pool returns the mapped bytes", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 PAGE = 64_KiB;
+    constexpr u64 PHYSICAL_VA = 0x3000'0000;
+    constexpr u64 OTHER_VA = 0x7F'FF00'0000;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
+    STATIC_REQUIRE(OTHER_VA + 2 * PAGE <= VIRTUAL_VA);
+    FakeMemory memory;
+    u8* const first = memory.Add(PHYSICAL_VA, 4 * PAGE);
+    u8* const second = memory.Add(OTHER_VA, 2 * PAGE);
+    for (size_t i = 0; i < 4 * PAGE; ++i) {
+        first[i] = static_cast<u8>(i * 31 + (i >> 8) + (i >> 16) * 7);
+    }
+    for (size_t i = 0; i < 2 * PAGE; ++i) {
+        second[i] = static_cast<u8>(i * 13 + (i >> 9) + 101);
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.allow_host_import = false, .background_backing = false});
+    impl.guest.store(&memory);
+    impl.CreatePoolNow({.serial = 1, .guest_address = PHYSICAL_VA, .size = 4 * PAGE,
+                        .flags = POOL_CPU_CACHED});
+    impl.CreatePoolNow({.serial = 2, .guest_address = OTHER_VA, .size = 2 * PAGE,
+                        .flags = POOL_CPU_CACHED});
+    impl.CreatePoolNow({.serial = 3, .guest_address = VIRTUAL_VA, .size = 8 * PAGE,
+                        .flags = POOL_VIRTUAL});
+    impl.MapVirtualNow(3, {{0, 1, 3 * PAGE, PAGE}, {PAGE, 2, PAGE, PAGE}, {3 * PAGE, 1, 0, PAGE}});
+
+    std::vector<u8> out(PAGE);
+    REQUIRE(impl.ReadGuest(VIRTUAL_VA, out.data(), PAGE));
+    CHECK(std::memcmp(out.data(), first + 3 * PAGE, PAGE) == 0);
+    REQUIRE(impl.ReadGuest(VIRTUAL_VA + PAGE / 2, out.data(), PAGE));
+    CHECK(std::memcmp(out.data(), first + 3 * PAGE + PAGE / 2, PAGE / 2) == 0);
+    CHECK(std::memcmp(out.data() + PAGE / 2, second + PAGE, PAGE / 2) == 0);
+    REQUIRE(impl.ReadGuest(PHYSICAL_VA + 8, out.data(), 16));
+    CHECK(std::memcmp(out.data(), first + 8, 16) == 0);
+
+    u32 word = 0;
+    CHECK_FALSE(impl.ReadGuest(VIRTUAL_VA + 2 * PAGE - 2, &word, sizeof(word)));
+    CHECK_FALSE(impl.ReadGuest(VIRTUAL_VA + 2 * PAGE, &word, sizeof(word)));
+    CHECK_FALSE(impl.ReadGuest(VIRTUAL_VA + 8 * PAGE - 2, &word, sizeof(word)));
+    CHECK_FALSE(impl.ReadGuest(VIRTUAL_VA + 64 * PAGE, &word, sizeof(word)));
+
+    impl.MapVirtualNow(3, {{0, 1, PAGE, PAGE}});
+    REQUIRE(impl.ReadGuest(VIRTUAL_VA + 4, &word, sizeof(word)));
+    CHECK(std::memcmp(&word, first + PAGE + 4, sizeof(word)) == 0);
+}
+
 TEST_CASE("nvn memory: a buffer copy follows scattered virtual mappings", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
@@ -2454,7 +2504,7 @@ TEST_CASE("nvn memory: a buffer copy follows scattered virtual mappings", "[nvn]
     constexpr u64 PHYSICAL_POOL = 5;
     constexpr u64 VIRTUAL_POOL = 6;
     constexpr u64 PHYSICAL_VA = 0x3000'0000;
-    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
     constexpr u64 PAGE = 0x10000;
     Rig rig{*vulkan, allow_import};
     u8* physical = rig.memory.Add(PHYSICAL_VA, 1_MiB);
@@ -2501,7 +2551,7 @@ TEST_CASE("nvn memory: a texture in a virtual pool reads the mapped bytes", "[nv
     constexpr u64 PHYSICAL_POOL = 5;
     constexpr u64 VIRTUAL_POOL = 6;
     constexpr u64 PHYSICAL_VA = 0x3000'0000;
-    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
     constexpr u32 SIZE = 32;
     Rig rig{*vulkan, true};
     u8* physical = rig.memory.Add(PHYSICAL_VA, 1_MiB);
@@ -2540,7 +2590,7 @@ TEST_CASE("nvn memory: a large sparse texture is bound and uploaded tile by tile
     constexpr u64 PHYSICAL_POOL = 5;
     constexpr u64 VIRTUAL_POOL = 6;
     constexpr u64 PHYSICAL_VA = 0x3000'0000;
-    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
     constexpr u32 NVN_FORMAT_R8 = 0x01;
     constexpr u32 WIDTH = 4096;
     constexpr u32 HEIGHT = 2048;
@@ -2823,7 +2873,7 @@ TEST_CASE("nvn save state: GPU-written sparse tiles survive a load", "[nvn][mkw]
     constexpr u64 PHYSICAL_POOL = 5;
     constexpr u64 VIRTUAL_POOL = 6;
     constexpr u64 PHYSICAL_VA = 0x3000'0000;
-    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
     constexpr u32 NVN_FORMAT_R8 = 0x01;
     constexpr u64 TILE = 0x10000;
     constexpr size_t TEXELS = 256 * 256;
@@ -2953,7 +3003,7 @@ TEST_CASE("MKW sparse row binds preserve distinct neighboring tiles", "[nvn][mkw
     constexpr u64 PHYSICAL_POOL = 5;
     constexpr u64 VIRTUAL_POOL = 6;
     constexpr u64 PHYSICAL_VA = 0x3000'0000;
-    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
     constexpr u32 SIZE = 256;
     constexpr u64 TILE = 64_KiB;
     Rig rig{*vulkan, true};
@@ -3331,7 +3381,7 @@ TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
     }
     constexpr u64 VIRTUAL_BYTES = 2_GiB;
     impl.CreatePoolNow({.serial = 6,
-                        .guest_address = 0x7D00'0000'0000'0000ULL,
+                        .guest_address = VC::VIRTUAL_POOL_BASE,
                         .size = VIRTUAL_BYTES,
                         .flags = POOL_VIRTUAL});
     VC::TextureDesc desc = MakeTexture(10, 6, 0, 0x80, 8192, 8192);
@@ -3420,7 +3470,7 @@ TEST_CASE("MKW BC6H lightmaps keep high layers and GPU-written unmapped coarse l
     constexpr u64 PHYSICAL_POOL = 5;
     constexpr u64 VIRTUAL_POOL = 6;
     constexpr u64 PHYSICAL_VA = 0x3000'0000;
-    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
     constexpr u32 FORMAT = 0x50;
     Rig rig{*vulkan, true};
     rig.context.SetTitleId(Settings::MarioKartWorldProgramId);
@@ -9266,7 +9316,7 @@ TEST_CASE("NVN tracked textures upload straight from imported guest memory",
     constexpr u64 READBACK_POOL = 7;
     constexpr u64 PHYSICAL_VA = 0x3000'0000;
     constexpr u64 READBACK_VA = 0x2000'0000;
-    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
     constexpr u64 TILE = 64_KiB;
     constexpr u64 SIZE = 4_MiB;
     constexpr u64 FIRST_RUN = 17 * TILE;
@@ -9389,7 +9439,7 @@ TEST_CASE("nvn save state: GPU-only pool bytes, textures and mappings move to a 
     constexpr u64 GPU_POOL = 5;
     constexpr u64 VIRTUAL_POOL = 6;
     constexpr u64 GPU_VA = 0x3000'0000;
-    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 VIRTUAL_VA = VC::VIRTUAL_POOL_BASE;
     constexpr u32 SIZE = 64;
     struct Block {
         VC::GpuContentHeader header;

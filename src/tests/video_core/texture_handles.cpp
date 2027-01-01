@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "shader_recompiler/bindless_table.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/breadth_first_search.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
@@ -32,6 +33,10 @@ public:
     u32 format_reads{};
     u32 expected_handle{0xabc};
     std::map<std::pair<u32, u32>, u32> cbuf_values{{{0, 0}, 0xabc}};
+
+    void SetComputeStage() {
+        stage = Shader::Stage::Compute;
+    }
 
     u64 ReadInstruction(u32) override { throw std::logic_error("Unexpected instruction read"); }
     u32 ReadCbufValue(u32 index, u32 offset) override {
@@ -267,6 +272,61 @@ TEST_CASE("NVN graphics keeps a guarded per-primitive texture word in the shader
     CHECK(uses(instance));
 }
 
+TEST_CASE("NVN graphics evaluates shifted and masked texture handle expressions",
+          "[video_core][texture_handles][shifted-handle]") {
+    enum class Form { Shift, Mask, Pair, Varying };
+    const Form form = GENERATE(Form::Shift, Form::Mask, Form::Pair, Form::Varying);
+    HandleProgram shader;
+    shader.env.nvn_hle = true;
+    const Value word{shader.Emit(Opcode::GetCbufU32, {Value{4U}, Value{4U}})};
+    Value handle = form == Form::Mask
+                       ? shader.Emit(Opcode::BitwiseAnd32, {word, Value{0xffff0U}})
+                       : shader.Emit(Opcode::ShiftLeftLogical32, {word, Value{4U}});
+    if (form == Form::Pair) {
+        const Value texture{shader.Emit(Opcode::GetCbufU32, {Value{3U}, Value{0U}})};
+        handle = shader.Emit(Opcode::BitwiseOr32, {texture, handle});
+    } else if (form == Form::Varying) {
+        const Value lane{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+        handle = shader.Add(handle, lane);
+    }
+    auto& sample = shader.Sample(handle);
+    Shader::HostTranslateInfo host;
+    host.nvn_bindless_table = true;
+    Shader::Optimization::TexturePass(shader.env, shader.program, host);
+
+    const auto& descriptor = shader.Descriptor(sample);
+    CHECK(shader.env.format_reads == 0);
+    if (form == Form::Varying) {
+        REQUIRE(descriptor.bindless);
+        const auto match = [&](const IR::Inst* inst) -> std::optional<bool> {
+            return inst == handle.InstRecursive() ? std::optional{true} : std::nullopt;
+        };
+        CHECK(IR::BreadthFirstSearch(sample.Arg(0), match).has_value());
+        return;
+    }
+    REQUIRE_FALSE(descriptor.bindless);
+    REQUIRE(descriptor.handle_program < shader.program.info.handle_programs.size());
+    const auto& code = shader.program.info.handle_programs[descriptor.handle_program];
+    for (const u32 value : {0x7d1U, 0x12345678U, 0xf0000001U}) {
+        const auto uniform = [value](u32 bank, u32 offset) {
+            if (bank == 3) {
+                REQUIRE(offset == 0);
+                return 7U;
+            }
+            REQUIRE(bank == 4);
+            REQUIRE(offset == 4);
+            return value;
+        };
+        const auto storage = [](u32, u32) -> u32 {
+            throw std::logic_error("Unexpected storage read");
+        };
+        const u32 expected = form == Form::Mask ? value & 0xffff0U
+                             : form == Form::Pair ? (value << 4) | 7U
+                                                  : value << 4;
+        CHECK(Shader::EvaluateHandleProgram(code, uniform, storage) == expected);
+    }
+}
+
 TEST_CASE("NVN graphics keeps the texture when tracking finds only a separate sampler",
           "[video_core][texture_handles][sampler-only]") {
     enum class Form { Varying, Reversed, Joined, UniformPair, TextureOnly, NonNvn };
@@ -312,6 +372,154 @@ TEST_CASE("NVN graphics keeps the texture when tracking finds only a separate sa
             return inst == value.InstRecursive() ? std::optional{true} : std::nullopt;
         };
         CHECK(IR::BreadthFirstSearch(sample.Arg(0), match).has_value());
+    }
+}
+
+TEST_CASE("NVN graphics preserves guarded material handles and rebases only guest fields",
+          "[video_core][texture_handles][material-gradient]") {
+    enum class Form {
+        BoundGradient, ImmediateGradient, Implicit2D, Implicit3D, UnrelatedGuard,
+        Implicit1D, Selected1D, SelectedGradient, MixedImmediate,
+    };
+    const Form form = GENERATE(Form::BoundGradient, Form::ImmediateGradient, Form::Implicit2D,
+                               Form::Implicit3D, Form::UnrelatedGuard, Form::Implicit1D,
+                               Form::Selected1D, Form::SelectedGradient, Form::MixedImmediate);
+    const bool ramp = form == Form::Implicit1D || form == Form::Selected1D;
+    const bool selected_first = form == Form::Selected1D || form == Form::SelectedGradient ||
+                                form == Form::MixedImmediate;
+    const bool bound = form == Form::BoundGradient;
+    const bool volume = form == Form::Implicit3D || form == Form::UnrelatedGuard;
+    const bool implicit = form == Form::Implicit2D || volume || ramp;
+    const bool reversed = GENERATE(false, true);
+    CAPTURE(static_cast<int>(form), reversed);
+    HandleProgram shader;
+    shader.env.nvn_hle = true;
+    const u32 bank = implicit && !ramp ? 4U : 17U;
+    shader.env.cbuf_values[{bank, 4}] = 2;
+    shader.env.cbuf_values[{2, 0x568}] = 288U << 20;
+    shader.env.cbuf_values[{0, Shader::BINDLESS_DRIVER_TEXTURE_BASE}] = 64;
+    shader.env.cbuf_values[{0, Shader::BINDLESS_DRIVER_SAMPLER_BASE}] = 32;
+    const Value index{shader.Emit(Opcode::GetCbufU32, {Value{bank}, Value{4U}})};
+    const Value base{shader.Emit(Opcode::ShiftLeftLogical32, {index, Value{4U}})};
+    const Value offset{shader.Add(base, Value{100U})};
+    const Value inside{shader.Emit(Opcode::ULessThan, {offset, Value{512U}})};
+    const Value loaded{shader.Emit(Opcode::LoadStorage32, {Value{0U}, offset})};
+    const Value guarded{shader.Emit(Opcode::SelectU32, {inside, loaded, Value{0U}})};
+    const Value id{implicit || form == Form::MixedImmediate
+                       ? guarded
+                       : shader.Phi(guarded, shader.Storage(104))};
+    const Value delta{shader.Add(id, Value{0xffffff00U})};
+    const Value outside{shader.Emit(Opcode::UGreaterThan, {delta, Value{32511U}})};
+    const Value valid{shader.Emit(Opcode::LogicalNot, {outside})};
+    const auto combine = [&](Value texture, Value sampler) {
+        return reversed ? shader.Emit(Opcode::BitwiseOr32, {sampler, texture})
+                        : shader.Emit(Opcode::BitwiseOr32, {texture, sampler});
+    };
+    Value handle;
+    if (bound || selected_first) {
+        const Value texture = reversed && !bound
+                                  ? shader.Emit(Opcode::SelectU32, {outside, Value{256U}, id})
+                                  : shader.Emit(Opcode::SelectU32, {valid, id, Value{256U}});
+        const Value sampler = bound ? shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x568U}})
+                                    : Value{(260U << 20) | (form == Form::MixedImmediate ? 1U : 0U)};
+        handle = combine(texture, sampler);
+    } else {
+        Value combined{combine(id, Value{260U << 20})};
+        const Value fallback{(260U << 20) | 256U};
+        const Value enabled{shader.Emit(Opcode::IEqual, {index, Value{2U}})};
+        if (volume) {
+            combined = shader.Emit(Opcode::SelectU32, {enabled, combined, index});
+        }
+        handle = reversed ? shader.Emit(Opcode::SelectU32, {outside, fallback, combined})
+                          : shader.Emit(Opcode::SelectU32, {valid, combined, fallback});
+        if (volume) {
+            handle = shader.Emit(Opcode::SelectU32, {enabled, handle, combined});
+            shader.Emit(Opcode::ConditionRef, {form == Form::UnrelatedGuard ? inside : enabled});
+            shader.block.AddBranch(&shader.left);
+            shader.block.AddBranch(&shader.merge);
+            shader.left.AddBranch(&shader.merge);
+            shader.program.blocks = {&shader.block, &shader.left, &shader.merge};
+            shader.program.post_order_blocks = {&shader.merge, &shader.left, &shader.block};
+            shader.insertion_block = &shader.left;
+        }
+    }
+    IR::IREmitter ir{*shader.insertion_block};
+    IR::TextureInstInfo flags{};
+    flags.type.Assign(ramp ? Shader::TextureType::Color1D
+                           : volume ? Shader::TextureType::Color3D : Shader::TextureType::Color2D);
+    const auto zero = ir.Imm32(0.0f);
+    const Value coords = ramp ? Value{zero}
+                              : volume ? ir.CompositeConstruct(zero, zero, zero)
+                                       : ir.CompositeConstruct(zero, zero);
+    const auto derivatives = ir.CompositeConstruct(ir.Imm32(1.0f), zero, zero, ir.Imm32(1.0f));
+    auto& sample = *(implicit ? ir.ImageSampleImplicitLod(handle, coords, {}, {}, {}, flags)
+                             : ir.ImageGradient(handle, coords, derivatives, {}, {}, flags)).Inst();
+    REQUIRE(sample.GetOpcode() == (implicit ? Opcode::BindlessImageSampleImplicitLod
+                                            : Opcode::BindlessImageGradient));
+    shader.env.expected_handle = 2;
+    Shader::HostTranslateInfo host;
+    host.nvn_bindless_table = true;
+    Shader::Optimization::TexturePass(shader.env, shader.program, host);
+
+    REQUIRE(sample.GetOpcode() == (implicit ? Opcode::ImageSampleImplicitLod : Opcode::ImageGradient));
+    const u32 descriptor{sample.Flags<IR::TextureInstInfo>().descriptor_index};
+    REQUIRE(descriptor < shader.program.info.texture_descriptors.size());
+    if (form == Form::UnrelatedGuard || form == Form::MixedImmediate) {
+        CHECK_FALSE(shader.program.info.texture_descriptors[descriptor].bindless);
+        return;
+    }
+    REQUIRE(shader.program.info.texture_descriptors[descriptor].bindless);
+    const auto match = [&](const IR::Inst* inst) -> std::optional<bool> {
+        return inst == handle.InstRecursive() ? std::optional{true} : std::nullopt;
+    };
+    CHECK(IR::BreadthFirstSearch(sample.Arg(0), match).has_value());
+    CHECK(shader.env.format_reads == 0);
+    CHECK(shader.program.info.handle_programs.empty());
+
+    for (const u32 guest : {255U, 256U, 2001U, 32767U, 32768U}) {
+        CAPTURE(guest);
+        const auto eval = [&](const auto& self, const Value& value) -> u32 {
+            if (value.IsImmediate()) {
+                return value.U32();
+            }
+            const auto* inst = value.InstRecursive();
+            const auto arg = [&](size_t i) { return self(self, inst->Arg(i)); };
+            switch (inst->GetOpcode()) {
+            case Opcode::GetCbufU32:
+                return shader.env.ReadCbufValue(arg(0), arg(1));
+            case Opcode::LoadStorage32:
+                REQUIRE(inst == loaded.InstRecursive());
+                return guest;
+            case Opcode::Phi:
+                return arg(0);
+            case Opcode::IAdd32:
+                return arg(0) + arg(1);
+            case Opcode::ULessThan:
+                return arg(0) < arg(1);
+            case Opcode::UGreaterThan:
+                return arg(0) > arg(1);
+            case Opcode::IEqual:
+                return arg(0) == arg(1);
+            case Opcode::LogicalNot:
+                return !arg(0);
+            case Opcode::SelectU32:
+                return arg(0) ? arg(1) : arg(2);
+            case Opcode::BitwiseAnd32:
+                return arg(0) & arg(1);
+            case Opcode::BitwiseOr32:
+                return arg(0) | arg(1);
+            case Opcode::ShiftLeftLogical32:
+                return arg(0) << arg(1);
+            case Opcode::ShiftRightLogical32:
+                return arg(0) >> arg(1);
+            default:
+                throw std::logic_error("Unexpected bindless material index operation");
+            }
+        };
+        const u32 packed = eval(eval, sample.Arg(0));
+        const u32 selected = guest >= 256 && guest <= 32767 ? guest : 256U;
+        CHECK((packed & 0xfffffU) == selected + 64U);
+        CHECK((packed >> 20) == (bound ? 288U : 260U + 32U));
     }
 }
 
@@ -1042,6 +1250,183 @@ TEST_CASE("Handle tracking skips the floating-point math a reused register leads
 
     CHECK(shader.Descriptor(sample).handle_program != ~0U);
     CHECK(shader.Evaluate(sample) == 0x1234);
+}
+
+TEST_CASE("NVN compute preserves fixed separate textures with guest sampler literals",
+          "[video_core][texture_handles][fixed-compute-sampler]") {
+    namespace VC = VideoCommon::Nvn;
+    HandleProgram shader;
+    shader.env.SetComputeStage();
+    shader.program.stage = Shader::Stage::Compute;
+    shader.env.nvn_hle = true;
+    Shader::HostTranslateInfo host;
+    host.nvn_separate_texture_offset = 0x40;
+    host.nvn_separate_texture_count = 1;
+    const bool reverse = GENERATE(false, true);
+    const bool outside = GENERATE(false, true);
+    const u32 offset = outside ? 0x48U : 0x40U;
+    shader.env.cbuf_values[{0, offset}] = shader.env.expected_handle;
+    const Value texture{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{offset}})};
+    const auto sample = [&](u32 literal) -> IR::Inst& {
+        const Value sampler{literal};
+        return shader.Sample(reverse ? shader.Emit(Opcode::BitwiseOr32, {sampler, texture})
+                                     : shader.Emit(Opcode::BitwiseOr32, {texture, sampler}));
+    };
+    auto& first = sample(0x10100000U);
+    auto& second = sample(0x10b00000U);
+    auto& mixed = sample(0x10100001U);
+    Shader::Optimization::TexturePass(shader.env, shader.program, host);
+    REQUIRE(shader.Descriptor(mixed).handle_program == ~0U);
+    REQUIRE_FALSE(shader.Descriptor(first).bindless);
+    REQUIRE_FALSE(shader.Descriptor(second).bindless);
+    if (outside) {
+        REQUIRE(shader.Descriptor(first).handle_program == ~0U);
+        REQUIRE(shader.Descriptor(second).handle_program == ~0U);
+        return;
+    }
+    VC::ComputeHandleTables tables{};
+    tables.separate_texture_offset = 0x40;
+    tables.separate_texture_count = 1;
+    const std::array<u64, 1> slots{
+        VC::RebaseHandleWord(0x3360U, VC::HandleWordKind::Texture, 0x100U, 0x20U)};
+    const auto verify = [&](IR::Inst& op, u32 sampler) {
+        const auto& desc = shader.Descriptor(op);
+        REQUIRE(desc.cbuf_index == 0);
+        REQUIRE(desc.cbuf_offset == offset);
+        REQUIRE(desc.handle_program < shader.program.info.handle_programs.size());
+        const auto& code = shader.program.info.handle_programs[desc.handle_program];
+        CHECK(VC::FixedComputeSamplerHandle(code, tables, slots, 0x20U) ==
+              VC::MakeHandle(0x3460U, sampler + 0x20U));
+        CHECK(VC::FixedComputeSamplerHandle(code, tables, slots, 0U) ==
+              VC::MakeHandle(0x3460U, sampler));
+    };
+    verify(first, 257U);
+    verify(second, 267U);
+}
+
+TEST_CASE("NVN compute preserves a shared texture handle through the native descriptor table",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    shader.env.SetComputeStage();
+    shader.program.stage = Shader::Stage::Compute;
+    shader.env.nvn_hle = true;
+    Shader::HostTranslateInfo host;
+    host.nvn_bindless_table = true;
+    host.support_handle_table_arrays = true;
+
+    const Value lane{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+    const Value offset{shader.Emit(Opcode::IMul32, {lane, Value{32U}})};
+    const Value id{shader.Emit(Opcode::LoadSharedU32, {shader.Add(offset, Value{8U})})};
+    const Value valid{shader.Emit(Opcode::ULessThan, {id, Value{1024U}})};
+    const Value combined{shader.Emit(Opcode::BitwiseOr32, {id, Value{0x200000U}})};
+    const Value handle{shader.Emit(Opcode::SelectU32, {valid, combined, Value{0x200001U}})};
+    const auto type{GENERATE(Shader::TextureType::Color2D, Shader::TextureType::Color3D)};
+    IR::IREmitter ir{shader.block};
+    IR::TextureInstInfo flags{};
+    flags.type.Assign(type);
+    const auto zero{ir.Imm32(0.0f)};
+    const Value coords{type == Shader::TextureType::Color2D
+                           ? ir.CompositeConstruct(zero, zero)
+                           : ir.CompositeConstruct(zero, zero, zero)};
+    auto& sample{*ir.ImageSampleExplicitLod(handle, coords, zero, {}, flags).Inst()};
+
+    SECTION("native compute table") {
+        Shader::Optimization::TexturePass(shader.env, shader.program, host);
+        const auto& descriptor{shader.Descriptor(sample)};
+        REQUIRE(descriptor.bindless);
+        CHECK(descriptor.type == type);
+        CHECK(shader.program.info.handle_programs.empty());
+        CHECK(shader.env.format_reads == 0);
+        const auto match = [&](const IR::Inst* inst) -> std::optional<bool> {
+            return inst == handle.InstRecursive() ? std::optional{true} : std::nullopt;
+        };
+        CHECK(IR::BreadthFirstSearch(sample.Arg(0), match).has_value());
+    }
+    SECTION("emulated graphics table only") {
+        host.nvn_bindless_table = false;
+        host.emulated_bindless_table = true;
+        CHECK_THROWS_AS(Shader::Optimization::TexturePass(shader.env, shader.program, host),
+                        Shader::NotImplementedException);
+    }
+    SECTION("non-NVN compute") {
+        shader.env.nvn_hle = false;
+        CHECK_THROWS_AS(Shader::Optimization::TexturePass(shader.env, shader.program, host),
+                        Shader::NotImplementedException);
+    }
+}
+
+TEST_CASE("NVN compute requires guest words on every runtime texture handle path",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    shader.env.SetComputeStage();
+    shader.program.stage = Shader::Stage::Compute;
+    shader.env.nvn_hle = true;
+    Shader::HostTranslateInfo host;
+    host.nvn_bindless_table = true;
+    host.support_handle_table_arrays = true;
+    const Value lane{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+    const Value inside{shader.Emit(Opcode::ULessThan, {lane, Value{64U}})};
+    const Value word{shader.Emit(Opcode::LoadStorage32, {Value{0U}, lane})};
+
+    SECTION("select two guest loads before adding a sampler") {
+        const Value pair{shader.Emit(Opcode::CompositeConstructU32x2, {lane, Value{1U}})};
+        const Value pointer{shader.Emit(Opcode::PackUint2x32, {pair})};
+        const Value other{shader.Emit(Opcode::LoadGlobal32, {pointer})};
+        const Value choice{shader.Emit(Opcode::SelectU32, {inside, word, other})};
+        const Value handle{shader.Emit(Opcode::BitwiseOr32, {choice, Value{0x300000U}})};
+        auto& sample = shader.Sample(handle);
+        Shader::Optimization::TexturePass(shader.env, shader.program, host);
+        REQUIRE(shader.Descriptor(sample).bindless);
+        const auto match = [&](const IR::Inst* inst) -> std::optional<bool> {
+            return inst == choice.InstRecursive() ? std::optional{true} : std::nullopt;
+        };
+        CHECK(IR::BreadthFirstSearch(sample.Arg(0), match).has_value());
+    }
+    SECTION("a driver bounds check guards a guest texture handle") {
+        const bool joined = GENERATE(false, true);
+        const bool fallback_first = GENERATE(false, true);
+        const Value bound{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0x24U}})};
+        const Value in_range{shader.Emit(Opcode::ULessThan, {lane, bound})};
+        const Value pair{shader.Emit(Opcode::CompositeConstructU32x2, {lane, Value{1U}})};
+        const Value pointer{shader.Emit(Opcode::PackUint2x32, {pair})};
+        const Value loaded{shader.Emit(Opcode::LoadGlobal32, {pointer})};
+        const Value guarded{shader.Emit(Opcode::SelectU32, {in_range, loaded, Value{0U}})};
+        const Value id{joined ? shader.Phi(guarded, word) : guarded};
+        const Value valid{shader.Emit(Opcode::UGreaterThan, {id, Value{255U}})};
+        const Value combined{shader.Emit(Opcode::BitwiseOr32, {id, Value{0x10400000U}})};
+        const Value fallback{0x10400100U};
+        const Value handle{shader.Emit(Opcode::SelectU32,
+                                       {valid, fallback_first ? fallback : combined,
+                                        fallback_first ? combined : fallback})};
+        auto& sample = shader.Sample(handle);
+        Shader::Optimization::TexturePass(shader.env, shader.program, host);
+        REQUIRE(shader.Descriptor(sample).bindless);
+        CHECK(shader.env.format_reads == 0);
+        CHECK(shader.program.info.handle_programs.empty());
+        const auto match = [&](const IR::Inst* inst) -> std::optional<bool> {
+            return inst == handle.InstRecursive() ? std::optional{true} : std::nullopt;
+        };
+        CHECK(IR::BreadthFirstSearch(sample.Arg(0), match).has_value());
+    }
+    SECTION("a phi carrying a driver or handle word is not a guest handle") {
+        const u32 bank = GENERATE(0U, 2U);
+        const bool reversed = GENERATE(false, true);
+        shader.env.cbuf_values[{bank, 0x100U}] = shader.env.expected_handle;
+        const Value slot{shader.Emit(Opcode::GetCbufU32, {Value{bank}, Value{0x100U}})};
+        const Value id{shader.Phi(reversed ? slot : word, reversed ? word : slot)};
+        auto& sample = shader.Sample(id);
+        Shader::Optimization::TexturePass(shader.env, shader.program, host);
+        CHECK_FALSE(shader.Descriptor(sample).bindless);
+    }
+    SECTION("a selection containing part of a driver or handle bank word is ineligible") {
+        const u32 bank = GENERATE(0U, 2U);
+        const bool reversed = GENERATE(false, true);
+        const Value slot{shader.Emit(Opcode::GetCbufU16, {Value{bank}, Value{0x100U}})};
+        shader.Sample(shader.Emit(Opcode::SelectU32,
+                                  {inside, reversed ? slot : word, reversed ? word : slot}));
+        CHECK_THROWS_AS(Shader::Optimization::TexturePass(shader.env, shader.program, host),
+                        Shader::NotImplementedException);
+    }
 }
 
 TEST_CASE("A spilled shared index reads its handle table as a descriptor array",

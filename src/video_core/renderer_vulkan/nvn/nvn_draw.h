@@ -447,6 +447,9 @@ public:
     [[nodiscard]] std::span<const u8> PushConstants(bool compute) const {
         return std::span{push_constants[compute ? 1 : 0]}.first(VC::PushConstantTableSize);
     }
+    [[nodiscard]] std::span<const u8> ComputePushConstantTables() const {
+        return push_constants[1];
+    }
     [[nodiscard]] const DrawCounters& Counters() const {
         return counters;
     }
@@ -1356,6 +1359,7 @@ private:
         u64 coverage_ring{};
         u64 alias_gen{};
         u64 acceleration_gen{};
+        std::optional<std::array<u32, 2>> pool_bases;
         std::array<u32, 3> groups{};
         VC::ComputeDriverLayout layout{};
         BufferRef ref;

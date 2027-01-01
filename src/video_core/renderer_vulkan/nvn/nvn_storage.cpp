@@ -1517,9 +1517,11 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
             runs.emplace(begin, Pool::VirtualRun{mapping.size, mapping.physical_pool_serial,
                                                  mapping.physical_offset});
         }
-        if ((!index && !acceleration) || SnapshotRuns(runs, begin, end, physical_pools) == before) {
+        if ((!index && !acceleration && pool.virtual_inputs.empty()) ||
+            SnapshotRuns(runs, begin, end, physical_pools) == before) {
             continue;
         }
+        RemapVirtualInputs(pool, begin, end);
         if (acceleration) {
             acceleration->Forget(pool.address + begin, mapping.size);
         }

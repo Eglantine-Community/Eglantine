@@ -5,7 +5,7 @@
 - Resources and storage: `src/video_core/renderer_vulkan/nvn/nvn_resources.cpp`,
   `nvn_storage.cpp`, `nvn_storage_pressure.h`, `nvn_memory_policy.h`, `nvn_upload.cpp`,
   `nvn_upload.h`, `nvn_host_import.cpp`, `nvn_host_import.h`,
-  `nvn_pool_mirror.cpp`, `nvn_pool_mirror.h`, `nvn_write_back.cpp`,
+  `nvn_pool_mirror.cpp`, `nvn_pool_mirror.h`, `nvn_virtual_input.cpp`, `nvn_virtual_input.h`, `nvn_write_back.cpp`,
   `nvn_write_back.h`, `nvn_alias_gpu.cpp`, `nvn_gpu_writes.h`,
   `nvn_backing_log.h`, `nvn_fault_ranges.h`, `nvn_line_guard.cpp`, `nvn_line_guard.h`
 - Texture formats and layouts: `nvn_texture_layout.cpp`,

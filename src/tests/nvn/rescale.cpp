@@ -17,6 +17,7 @@
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/object_pool.h"
+#include "video_core/renderer_vulkan/nvn/nvn_bindless.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_plan.h"
 #include "video_core/renderer_vulkan/nvn/nvn_fsr3_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
@@ -399,6 +400,23 @@ TEST_CASE("Rescale: which image of a storage holds the newest pixels", "[nvn][re
     CHECK(Rescale::TwinIsCurrent(state));
     state = Rescale::AfterNativeWrite();
     CHECK_FALSE(Rescale::TwinIsCurrent(state));
+}
+
+TEST_CASE("Rescale: bindless sampling refreshes a stale native view after the scaled pass",
+          "[nvn][rescale][bindless]") {
+    State state = Rescale::AfterScaledWrite();
+    const auto read = [&](bool matching_layout, bool target) {
+        return PlanBindlessRead(matching_layout, false, Rescale::NativeIsStale(state), target);
+    };
+    CHECK(read(true, true) == BindlessRead::Deferred);
+    CHECK(read(false, true) == BindlessRead::Deferred);
+    CHECK(read(true, false) == BindlessRead::Contents);
+    CHECK(read(false, false) == BindlessRead::Contents);
+
+    state = Rescale::AfterBlit();
+    CHECK(read(true, false) == BindlessRead::Ready);
+    CHECK(read(false, false) == BindlessRead::LayoutOnly);
+    CHECK(PlanBindlessRead(true, true, false, false) == BindlessRead::Contents);
 }
 
 TEST_CASE("Rescale: the words that tell a shader which bindings are twins", "[nvn][rescale]") {

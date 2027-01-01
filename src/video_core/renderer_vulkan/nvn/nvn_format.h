@@ -44,6 +44,8 @@ struct HostFormat {
 
 [[nodiscard]] u32 HostTexelBytes(const HostFormat& host);
 
+[[nodiscard]] u32 ColorChannelsOf(VideoCore::Surface::PixelFormat format);
+
 [[nodiscard]] VkFormat SrgbStorageViewFormat(VkFormat format);
 
 [[nodiscard]] std::optional<HostFormat> ResolveHostFormat(const Device& device, s32 nvn_format);
