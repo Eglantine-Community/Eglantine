@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/settings_enums.h"
@@ -31,8 +32,14 @@ DECLARE_ENUM_FLAG_OPERATORS(MemoryPermission)
 void OverrideColdHintMode(Settings::ColdHintMode mode);
 
 [[nodiscard]] bool MemoryIsLow();
+[[nodiscard]] bool ShouldPageOut(Settings::ColdHintMode mode);
 
 enum class ColdHintAction { None, MarkedCold, PagedOut };
+
+struct ColdHintResult {
+    ColdHintAction action{};
+    size_t bytes{};
+};
 
 class HostMemory {
 public:
@@ -68,8 +75,7 @@ public:
     bool PinHostRange(const void* host, size_t length);
     void UnpinHostRange(const void* host, size_t length);
 
-    ColdHintAction HintCold(size_t physical_offset, size_t length,
-                            std::optional<size_t> virtual_offset) const;
+    ColdHintResult HintCold(size_t physical_offset, size_t length) const;
     void MarkUsed(size_t physical_offset, size_t length);
 
     [[nodiscard]] std::span<u8> UsedSpanAround(const void* host, size_t length,
@@ -138,7 +144,8 @@ private:
     class PinState;
     void PinBackingRange(size_t physical_offset, size_t length);
     void UnpinBackingRange(size_t physical_offset, size_t length);
-    [[nodiscard]] bool IsBackingPinnedLocked(size_t begin, size_t end);
+    [[nodiscard]] std::optional<std::pair<size_t, size_t>> FirstPinnedRangeLocked(
+        size_t begin, size_t end) const;
 
     std::unique_ptr<PinState> pin_state;
 };

@@ -109,6 +109,20 @@ public:
         held += size;
     }
 
+    size_t TrimIdle(u64 budget, std::span<Buffer> dropped) {
+        size_t count = 0;
+        while (held > budget && count < dropped.size() && entries[count].idle) {
+            held -= entries[count].size;
+            dropped[count] = std::move(entries[count].buffer);
+            ++count;
+        }
+        entries.erase(entries.begin(), entries.begin() + count);
+        for (auto& entry : entries) {
+            entry.idle = true;
+        }
+        return count;
+    }
+
     void Clear() {
         entries.clear();
         held = 0;
@@ -122,6 +136,7 @@ private:
     struct Entry {
         Buffer buffer;
         u64 size{};
+        bool idle{};
     };
 
     std::vector<Entry> entries;

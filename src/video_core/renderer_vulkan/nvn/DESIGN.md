@@ -351,6 +351,12 @@ setting `Renderer/debug=true`; `rundiag.py syncval`): no hazard key that the set
 
 ## Memory pools
 
+The host memory budget and the lifetime of cold hints are described in
+[ADR 0061](../../../../docs/adr/0061-nvn-host-memory-pressure.mdx).
+Live direct imports keep their physical pins until retirement. Under pressure,
+NVN first drops completed staging buffers, unused host windows and idle
+host images that can be reconstructed from guest memory.
+
 GPU address == guest VA, so a buffer address resolves to `(pool, offset)` by range lookup in
 `pools_by_address`.
 
@@ -2506,14 +2512,16 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   GRAPHICS / COMPUTE records; a bad record - frame, checksum or payload - ends parsing and the
   valid prefix is kept, the tail is cut before appending, a bad header discards the file, and
   `nvn_pipelines.vkcache` (driver blob shared by all builds, validated by the driver, rewritten
-  atomically at most every 60 s and at shutdown). Setting `use_disk_shader_cache` off gives the cache
+  atomically at most every 60 s and at shutdown if memory permits). The loader
+  streams frames through a reusable buffer and releases decoded record arrays
+  after queueing their last consumers. Interrupted reads and allocation failures
+  leave the file intact. A checkpoint that lacks headroom or receives incomplete
+  driver data leaves the dirty count for a retry. Setting `use_disk_shader_cache` off gives the cache
   no directory (nothing is read, written or created, as the emulated GPU without
   `LoadDiskResources`); `use_vulkan_driver_pipeline_cache` off (`PipelineCacheOptions::
   driver_cache_file`) keeps the pipeline file but never reads, writes or creates the `.vkcache`
-  (the driver's cache still serves the run in memory). Unlike the emulated GPU
-  (`DriverCachesPipelines`: no `.vkcache` on NVIDIA / AMD proprietary drivers, where it copied the
-  whole blob at each save and stalled frames), this path keeps writing it by default on every
-  driver: no stall was seen here (Main's decision, 2026-11-06).
+  (the driver's cache still serves the run in memory). Drivers that cannot safely
+  read the cache during compilation wait for shutdown.
   Decoder bounds of enum fields must cover the whole enum (the reader once stopped at
   `R16G16B16A16_SNORM` and rejected every file with a `B10G11R11_FLOAT` texture query; the tests
   encode every enumerator). A background loader rebuilds the pipelines on worker threads;

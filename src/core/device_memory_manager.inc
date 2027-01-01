@@ -200,7 +200,6 @@ void DeviceMemoryManager<Traits>::HintColdRanges(
     std::span<const std::pair<DAddr, u64>> ranges) {
     struct Run {
         u64 physical_offset;
-        VAddr virtual_address;
         u64 size;
     };
     if (Common::ColdHintModeInEffect() == Settings::ColdHintMode::Off || ranges.empty()) {
@@ -220,18 +219,14 @@ void DeviceMemoryManager<Traits>::HintColdRanges(
                 continue;
             }
             const u64 physical = u64{compressed - 1} << Memory::YUZU_PAGEBITS;
-            const VAddr vaddr = ExtractCPUBacking(page).second;
             if (!runs.empty()) {
                 Run& last = runs.back();
-                const bool contiguous_view =
-                    last.virtual_address == 0 ? vaddr == 0
-                                              : last.virtual_address + last.size == vaddr;
-                if (last.physical_offset + last.size == physical && contiguous_view) {
+                if (last.physical_offset + last.size == physical) {
                     last.size += Memory::YUZU_PAGESIZE;
                     continue;
                 }
             }
-            runs.push_back({physical, vaddr, Memory::YUZU_PAGESIZE});
+            runs.push_back({physical, Memory::YUZU_PAGESIZE});
         }
     }
     if (runs.empty()) {
@@ -247,12 +242,8 @@ void DeviceMemoryManager<Traits>::HintColdRanges(
         static auto logged = std::chrono::steady_clock::now();
         const auto begin = std::chrono::steady_clock::now();
         for (const Run& run : runs) {
-            const auto action = device_memory_ptr->buffer.HintCold(
-                run.physical_offset, run.size,
-                run.virtual_address != 0 ? std::optional<size_t>{run.virtual_address}
-                                         : std::nullopt);
-            (action == Common::ColdHintAction::PagedOut ? paged : marked) +=
-                action == Common::ColdHintAction::None ? 0 : run.size;
+            const auto result = device_memory_ptr->buffer.HintCold(run.physical_offset, run.size);
+            (result.action == Common::ColdHintAction::PagedOut ? paged : marked) += result.bytes;
         }
         const auto now = std::chrono::steady_clock::now();
         busy += now - begin;

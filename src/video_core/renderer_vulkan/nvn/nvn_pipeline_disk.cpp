@@ -6,6 +6,8 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <memory>
+#include <new>
 #include <random>
 #include <system_error>
 
@@ -422,8 +424,12 @@ bool DecodeShader(std::span<const u8> payload, ShaderRecord& out) {
     out.spirv.resize(spirv_words);
     const std::span<u8> output{reinterpret_cast<u8*>(out.spirv.data()),
                                size_t{spirv_words} * sizeof(u32)};
-    if (Common::Compression::DecompressDataZSTD(compressed, output) != output.size() ||
-        out.spirv[0] != SPIRV_MAGIC) {
+    bool out_of_memory{};
+    const auto bytes = Common::Compression::DecompressDataZSTD(compressed, output, &out_of_memory);
+    if (out_of_memory) {
+        throw std::bad_alloc{};
+    }
+    if (bytes != output.size() || out.spirv[0] != SPIRV_MAGIC) {
         return false;
     }
     const u32 layout_size = r.U32();
@@ -720,6 +726,9 @@ std::vector<u8> EncodeShader(const ShaderRecord& record) {
     w.Words(record.program_constants);
     const std::vector<u8> compressed = Common::Compression::CompressDataZSTDDefault(
         reinterpret_cast<const u8*>(record.spirv.data()), record.spirv.size() * sizeof(u32));
+    if (compressed.empty()) {
+        return {};
+    }
     w.U32(static_cast<u32>(record.spirv.size()));
     w.U32(static_cast<u32>(compressed.size()));
     w.Raw(compressed.data(), compressed.size());
@@ -775,12 +784,32 @@ bool DeserializeDescriptorLayout(std::span<const u8> bytes, VC::DescriptorLayout
     return ReadLayout(r, out) && r.AtEnd();
 }
 
-LoadResult Parse(std::span<const u8> bytes, const Header& expected, Contents& contents) {
+namespace {
+
+constexpr size_t MAX_HEADER_BYTES = VideoCommon::NVN_PIPELINE_CACHE_MAGIC.size() +
+                                    7 * sizeof(u32) + 2 * sizeof(u64) + MAX_REVISION_BYTES +
+                                    MAX_KEY_BYTES;
+
+LoadResult InterruptedLoad(size_t input_bytes, const char* reason = "unreadable") {
     LoadResult result;
-    result.input_bytes = bytes.size();
-    if (bytes.empty()) {
-        result.status = LoadStatus::Missing;
+    result.status = LoadStatus::Rejected;
+    result.input_bytes = input_bytes;
+    result.reason = reason;
+    result.interrupted = true;
+    return result;
+}
+
+template <typename Read>
+LoadResult ParseRecords(size_t input_bytes, const Header& expected, Contents& contents, Read read) {
+    LoadResult result;
+    result.input_bytes = input_bytes;
+    if (input_bytes == 0) {
         return result;
+    }
+    const size_t header_bytes = std::min(input_bytes, MAX_HEADER_BYTES);
+    const auto bytes = read(0, header_bytes);
+    if (bytes.size() != header_bytes) {
+        return InterruptedLoad(input_bytes);
     }
     ParsedHeader parsed;
     std::string reason;
@@ -819,13 +848,17 @@ LoadResult Parse(std::span<const u8> bytes, const Header& expected, Contents& co
     result.status = LoadStatus::Loaded;
     size_t pos = parsed.size;
     result.valid_bytes = pos;
-    while (pos < bytes.size()) {
-        const size_t remaining = bytes.size() - pos;
+    while (pos < input_bytes) {
+        const size_t remaining = input_bytes - pos;
         if (remaining < FRAME_BYTES) {
             result.reason = "truncated record frame";
             break;
         }
-        Reader frame{bytes.subspan(pos, FRAME_BYTES)};
+        const auto frame_bytes = read(pos, FRAME_BYTES);
+        if (frame_bytes.size() != FRAME_BYTES) {
+            return InterruptedLoad(input_bytes);
+        }
+        Reader frame{frame_bytes};
         const u32 tag = frame.U32();
         const u32 type = frame.U32();
         const u32 size = frame.U32();
@@ -838,11 +871,12 @@ LoadResult Parse(std::span<const u8> bytes, const Header& expected, Contents& co
             result.reason = "record larger than the rest of the file";
             break;
         }
-        const auto payload = bytes.subspan(pos + FRAME_BYTES, size);
-        Writer crc_input;
-        crc_input.U32(type);
-        crc_input.U32(size);
-        if (Crc32(payload, Crc32(crc_input.data)) != crc) {
+        const u32 frame_crc = Crc32(frame_bytes.subspan(sizeof(u32), 2 * sizeof(u32)));
+        const auto payload = read(pos + FRAME_BYTES, size);
+        if (payload.size() != size) {
+            return InterruptedLoad(input_bytes);
+        }
+        if (Crc32(payload, frame_crc) != crc) {
             result.reason = "record checksum mismatch";
             break;
         }
@@ -878,6 +912,8 @@ LoadResult Parse(std::span<const u8> bytes, const Header& expected, Contents& co
             default:
                 break;
             }
+        } catch (const std::bad_alloc&) {
+            throw;
         } catch (const std::exception&) {
             decoded = false;
         }
@@ -894,33 +930,76 @@ LoadResult Parse(std::span<const u8> bytes, const Header& expected, Contents& co
     return result;
 }
 
+}
+
+LoadResult Parse(std::span<const u8> bytes, const Header& expected, Contents& contents) {
+    return ParseRecords(bytes.size(), expected, contents, [bytes](size_t offset, size_t count) {
+        return bytes.subspan(offset, count);
+    });
+}
+
 LoadResult LoadFile(const std::filesystem::path& path, const Header& expected,
                     Contents& contents) {
-    LoadResult result;
     std::error_code error;
     const auto size = std::filesystem::file_size(path, error);
-    if (error || size == 0) {
-        return result;
+    if (error) {
+        return error == std::errc::no_such_file_or_directory ? LoadResult{} : InterruptedLoad(0);
     }
+    if (size == 0) {
+        return {};
+    }
+    const size_t input_bytes = static_cast<size_t>(size);
     if (size > (std::numeric_limits<u32>::max)() * size_t{4}) {
+        LoadResult result;
         result.status = LoadStatus::Rejected;
-        result.input_bytes = static_cast<size_t>(size);
+        result.input_bytes = input_bytes;
         result.reason = "implausible file size";
         return result;
     }
-    std::vector<u8> bytes(static_cast<size_t>(size));
-    {
-        std::ifstream file(path, std::ios::binary);
-        if (!file.is_open() ||
-            !file.read(reinterpret_cast<char*>(bytes.data()),
-                       static_cast<std::streamsize>(bytes.size()))) {
-            result.status = LoadStatus::Rejected;
-            result.input_bytes = bytes.size();
-            result.reason = "unreadable";
-            return result;
-        }
+    std::ifstream file(path, std::ios::binary);
+    if (!file.is_open()) {
+        return InterruptedLoad(input_bytes);
     }
-    return Parse(bytes, expected, contents);
+    return LoadStream(file, input_bytes, expected, contents);
+}
+
+LoadResult LoadStream(std::istream& file, size_t input_bytes, const Header& expected,
+                      Contents& contents) {
+    size_t position{};
+    size_t capacity{};
+    std::unique_ptr<u8[]> buffer;
+    const auto read = [&](size_t offset, size_t count) -> std::span<const u8> {
+        if (position != offset && !file.seekg(static_cast<std::streamoff>(offset))) {
+            return {};
+        }
+        if (count > capacity) {
+            buffer.reset();
+            buffer = std::make_unique_for_overwrite<u8[]>(count);
+            capacity = count;
+        }
+        if (!file.read(reinterpret_cast<char*>(buffer.get()), static_cast<std::streamsize>(count))) {
+            return {};
+        }
+        position = offset + count;
+        return {buffer.get(), count};
+    };
+    const auto shaders = contents.shaders.size();
+    const auto graphics = contents.graphics.size();
+    const auto compute = contents.compute.size();
+    LoadResult result;
+    try {
+        result = ParseRecords(input_bytes, expected, contents, read);
+    } catch (const std::bad_alloc&) {
+        result = InterruptedLoad(input_bytes, "out of memory");
+    } catch (const std::ios_base::failure&) {
+        result = InterruptedLoad(input_bytes);
+    }
+    if (result.interrupted) {
+        contents.shaders.resize(shaders);
+        contents.graphics.resize(graphics);
+        contents.compute.resize(compute);
+    }
+    return result;
 }
 
 bool WriteFileAtomic(const std::filesystem::path& path, std::span<const u8> data,
@@ -962,6 +1041,9 @@ bool WriteFileAtomic(const std::filesystem::path& path, std::span<const u8> data
 
 bool PrepareFile(const std::filesystem::path& path, const Header& header,
                  const LoadResult& load) {
+    if (load.interrupted) {
+        return false;
+    }
     if (load.status != LoadStatus::Loaded) {
         return WriteFileAtomic(path, EncodeHeader(header));
     }

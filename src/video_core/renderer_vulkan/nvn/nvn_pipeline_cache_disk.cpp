@@ -28,6 +28,7 @@ void PipelineCache::Impl::PostBytes(std::vector<u8> bytes) {
         if (appender.Append(bytes)) {
             ++stat_disk_written;
         } else {
+            writer.SetState(DiskWriter::State::Disabled);
             LOG_ERROR(Render_Vulkan, "[nvn] pipeline cache: appending to {} failed",
                       disk_path.string());
         }
@@ -35,16 +36,16 @@ void PipelineCache::Impl::PostBytes(std::vector<u8> bytes) {
 }
 
 void PipelineCache::Impl::PostShader(const StageArtifact& artifact) {
-    {
-        std::scoped_lock lock{written_mutex};
-        if (!written_shaders.insert(artifact.record->id).second) {
-            return;
-        }
+    std::scoped_lock lock{written_mutex};
+    if (!written_shaders.insert(artifact.record->id).second) {
+        return;
     }
     writer.Post([this, record = artifact.record] {
-        if (appender.Append(Disk::EncodeShader(*record))) {
+        const auto bytes = Disk::EncodeShader(*record);
+        if (!bytes.empty() && appender.Append(bytes)) {
             ++stat_disk_written;
         } else {
+            writer.SetState(DiskWriter::State::Disabled);
             LOG_ERROR(Render_Vulkan, "[nvn] pipeline cache: appending to {} failed",
                       disk_path.string());
         }
@@ -81,14 +82,22 @@ void PipelineCache::Impl::PostComputeRecord(const Disk::ComputePipelineRecord& r
     PostBytes(std::move(bytes));
 }
 
-std::vector<u8> PipelineCache::Impl::ReadVkCacheBlob() const {
+std::vector<u8> PipelineCache::Impl::ReadVkCacheBlob() {
     std::ifstream file(vk_cache_path, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
+        std::error_code error;
+        if (std::filesystem::exists(vk_cache_path, error) || error) {
+            vk_cache_path.clear();
+        }
         return {};
     }
     const auto end = file.tellg();
     constexpr size_t HEADER = VK_CACHE_MAGIC.size() + sizeof(u32) + sizeof(u64) + sizeof(u32);
-    if (end < 0 || static_cast<size_t>(end) < HEADER) {
+    if (end < 0) {
+        vk_cache_path.clear();
+        return {};
+    }
+    if (static_cast<size_t>(end) < HEADER) {
         return {};
     }
     file.seekg(0);
@@ -100,15 +109,36 @@ std::vector<u8> PipelineCache::Impl::ReadVkCacheBlob() const {
     file.read(reinterpret_cast<char*>(&version), sizeof(version));
     file.read(reinterpret_cast<char*>(&size), sizeof(size));
     file.read(reinterpret_cast<char*>(&crc), sizeof(crc));
-    if (!file || magic != VK_CACHE_MAGIC || version != VK_CACHE_VERSION ||
+    if (!file) {
+        vk_cache_path.clear();
+        return {};
+    }
+    if (magic != VK_CACHE_MAGIC || version != VK_CACHE_VERSION ||
         size != static_cast<u64>(end) - HEADER) {
         LOG_WARNING(Render_Vulkan, "[nvn] driver pipeline cache {} discarded (header)",
                     vk_cache_path.string());
         return {};
     }
-    std::vector<u8> data(static_cast<size_t>(size));
+    if (!Disk::CanStageDriverCache(Common::GetHostMemoryBudget(), size,
+                                   Disk::DriverCacheOperation::Load)) {
+        LOG_INFO(Render_Vulkan, "[nvn] leaving {} byte driver cache on disk to limit memory use",
+                 size);
+        vk_cache_path.clear();
+        return {};
+    }
+    std::vector<u8> data;
+    try {
+        data.resize(static_cast<size_t>(size));
+    } catch (const std::bad_alloc&) {
+        vk_cache_path.clear();
+        return {};
+    }
     file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    if (!file || Disk::Crc32(data) != crc) {
+    if (!file) {
+        vk_cache_path.clear();
+        return {};
+    }
+    if (Disk::Crc32(data) != crc) {
         LOG_WARNING(Render_Vulkan, "[nvn] driver pipeline cache {} discarded (checksum)",
                     vk_cache_path.string());
         return {};
@@ -116,19 +146,26 @@ std::vector<u8> PipelineCache::Impl::ReadVkCacheBlob() const {
     return data;
 }
 
-void PipelineCache::Impl::WriteVkCache() {
-    if (vk_cache_path.empty()) {
+void PipelineCache::Impl::WriteVkCache(Disk::DriverCacheOperation operation) {
+    const u64 claimed = new_since_vk_write.load();
+    if (vk_cache_path.empty() || claimed == 0 ||
+        !Disk::CanStageDriverCache(Common::GetHostMemoryBudget(), 0, operation)) {
         return;
     }
-    const u64 claimed = new_since_vk_write.load();
     size_t size = 0;
-    if (vk_cache.Read(&size, nullptr) != VK_SUCCESS || size == 0) {
+    if (vk_cache.Read(&size, nullptr) != VK_SUCCESS || size == 0 ||
+        !Disk::CanStageDriverCache(Common::GetHostMemoryBudget(), size, operation)) {
         return;
     }
     constexpr size_t HEADER = VK_CACHE_MAGIC.size() + sizeof(u32) + sizeof(u64) + sizeof(u32);
-    std::vector<u8> file(HEADER + size);
+    std::vector<u8> file;
+    try {
+        file.resize(HEADER + size);
+    } catch (const std::bad_alloc&) {
+        return;
+    }
     const VkResult result = vk_cache.Read(&size, file.data() + HEADER);
-    if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
+    if (result != VK_SUCCESS || size == 0 || size > file.size() - HEADER) {
         return;
     }
     file.resize(HEADER + size);
@@ -158,13 +195,15 @@ void PipelineCache::Impl::MaybeWriteVkCache() {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
-    const std::chrono::steady_clock::time_point last{
-        std::chrono::steady_clock::duration{last_vk_write_ticks.load()}};
-    if (now - last < VK_CACHE_WRITE_INTERVAL) {
+    auto ticks = last_vk_write_ticks.load();
+    const std::chrono::steady_clock::time_point last{std::chrono::steady_clock::duration{ticks}};
+    constexpr auto checkpoint = Disk::DriverCacheOperation::Checkpoint;
+    if (now - last < VK_CACHE_WRITE_INTERVAL ||
+        !Disk::CanStageDriverCache(Common::GetHostMemoryBudget(), 0, checkpoint) ||
+        !last_vk_write_ticks.compare_exchange_strong(ticks, now.time_since_epoch().count())) {
         return;
     }
-    last_vk_write_ticks = now.time_since_epoch().count();
-    writer.Post([this] { WriteVkCache(); });
+    writer.Post([this] { WriteVkCache(Disk::DriverCacheOperation::Checkpoint); });
 }
 
 void PipelineCache::Impl::NotePreloadStep() {
@@ -869,6 +908,11 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
         case Disk::LoadStatus::Missing:
             break;
         case Disk::LoadStatus::Rejected:
+            if (result.interrupted) {
+                LOG_WARNING(Render_Vulkan, "[nvn] pipeline cache {} left intact after read failure: {}",
+                            disk_path.string(), result.reason);
+                break;
+            }
             ++stat_disk_rejected;
             contents = {};
             LOG_WARNING(Render_Vulkan, "[nvn] pipeline cache {} rejected ({}); starting fresh",
@@ -894,8 +938,11 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
             writer.SetState(DiskWriter::State::Ready);
         }
 
+        const auto shader_count = contents.shaders.size();
+        const auto graphics_count = contents.graphics.size();
+        const auto compute_count = contents.compute.size();
         std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash> shaders;
-        shaders.reserve(contents.shaders.size());
+        shaders.reserve(shader_count);
         auto observations = ReadObservedInputs(prepared);
         for (Disk::ShaderRecord& record : contents.shaders) {
             if (device.GetDriverID() != VK_DRIVER_ID_NVIDIA_PROPRIETARY ||
@@ -912,6 +959,7 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
             artifact.record = std::make_shared<const Disk::ShaderRecord>(std::move(record));
             shaders[id] = std::move(artifact);
         }
+        std::vector<Disk::ShaderRecord>{}.swap(contents.shaders);
         {
             std::scoped_lock lock{written_mutex};
             for (const auto& [id, artifact] : shaders) {
@@ -922,8 +970,10 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
             Disk::CanonicalizeState(record.state, vertex_input_mode);
         }
         const auto preload_start = std::chrono::steady_clock::now();
-        if (options.preload && workers && !stop.stop_requested()) {
-            const size_t total = contents.graphics.size() + contents.compute.size();
+        const bool preload = options.preload && workers && !stop.stop_requested();
+        const bool warm_shader_parts = preload && GplEnabled() && !LinkPreload();
+        if (preload) {
+            const size_t total = graphics_count + compute_count;
             if (options.load_progress != nullptr && total != 0) {
                 preload_total = total;
                 preload_reporting = true;
@@ -966,19 +1016,23 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
                 }
                 queue_compute(*compute_record);
             }
-            mark_queued();
-            workers->WaitForRequests(stop);
         } else {
-            {
-                std::scoped_lock lock{written_mutex};
-                for (const auto& record : contents.graphics) {
-                    written_pipelines.insert(SignatureOf(Disk::EncodeGraphicsPipeline(record)));
-                }
-                for (const auto& record : contents.compute) {
-                    written_pipelines.insert(SignatureOf(Disk::EncodeComputePipeline(record)));
-                }
+            std::scoped_lock lock{written_mutex};
+            for (const auto& record : contents.graphics) {
+                written_pipelines.insert(SignatureOf(Disk::EncodeGraphicsPipeline(record)));
             }
-            mark_queued();
+            for (const auto& record : contents.compute) {
+                written_pipelines.insert(SignatureOf(Disk::EncodeComputePipeline(record)));
+            }
+        }
+        mark_queued();
+        std::vector<Disk::ComputePipelineRecord>{}.swap(contents.compute);
+        if (!warm_shader_parts) {
+            std::vector<Disk::GraphicsPipelineRecord>{}.swap(contents.graphics);
+            shaders.clear();
+        }
+        if (preload) {
+            workers->WaitForRequests(stop);
         }
         if (preload_reporting) {
             options.load_progress->Report(VideoCore::LoadCallbackStage::Complete, 0, 0);
@@ -987,7 +1041,7 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
         if (options.preload && workers && !observations.empty()) {
             PrepareObservedInputs(observations, stop);
         }
-        if (options.preload && workers && GplEnabled() && !LinkPreload() && !stop.stop_requested()) {
+        if (warm_shader_parts && !stop.stop_requested()) {
             QueueWarmShaderParts(contents.graphics, shaders);
         }
         if (!stop.stop_requested()) {
@@ -995,7 +1049,7 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
                 LOG_INFO(Render_Vulkan,
                          "[nvn] pipeline cache preload: {} shader, {} graphics, {} compute "
                          "records read, {} ms",
-                         contents.shaders.size(), contents.graphics.size(), contents.compute.size(),
+                         shader_count, graphics_count, compute_count,
                          std::chrono::duration_cast<std::chrono::milliseconds>(
                              std::chrono::steady_clock::now() - preload_start)
                              .count());

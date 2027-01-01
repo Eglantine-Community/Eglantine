@@ -1,0 +1,59 @@
+---
+title: "ADR 0061: NVN host memory pressure"
+sidebar_label: "0061 NVN host memory pressure"
+---
+
+# ADR 0061: NVN host memory pressure
+
+- Status: Proposed
+- Date: 2027-01-01
+
+## Context
+
+Linux can throttle an emulator in a cgroup while the rest of the machine has
+several GiB free. Guest RAM uses shared backing, and Vulkan can hold references
+to individual pages across submissions. Each fallback mirror can add memory,
+copies and pass breaks. On a 15 GiB host with an 11 GiB process limit, applying
+the physical 14 GiB cutoff directly to the process limit disabled every direct
+import and approximately halved uncapped throughput in a Hyrule Field run.
+
+## Decision
+
+Sample host memory every half second on demand. On Linux, walk the process's
+cgroup v2 ancestors under the standard mount. Limit capacity by each finite
+`memory.max`. For each ancestor, subtract its working set from its own limit,
+allowing for reclaimable inactive file cache. Use the least remaining headroom
+across those limits and the host. Treat proximity to `memory.high` and memory
+pressure stalls as reasons to throttle optional work.
+
+Keep bounded demand imports on capable discrete GPUs with at least 14 GiB
+of physical RAM and at least 10 GiB of effective capacity. Reuse current
+windows before considering larger mappings. Keep import reservations and
+physical pin references until retirement. Prefault large aligned hot host
+imports with `MADV_POPULATE_READ` where available, falling back to page reads.
+
+Stop speculative warming and periodic driver cache writes first. Drop
+idle upload and download buffers, unreferenced host windows and idle,
+reconstructible host images in bounded batches. Large staging buffers must
+stay unused across two sweeps. A buffer returns to its cache only after GPU
+completion. Release the selected buffers after unlocking the cache.
+During pressure the glibc heartbeat trims free heap pages every two seconds
+on hosts with up to 16 GiB of effective capacity. The reporting interval
+stays at ten seconds. Unified GPUs also reduce spare image retention. On Linux, low memory
+starts below one fifth of capacity, bounded to 2 through 4 GiB. In the default
+mode page-out needs less than one tenth, bounded to 768 MiB through 2 GiB.
+The **Always** setting still requests page-out explicitly.
+
+Defer cold hints against physical backing only. Confirm the pin intervals
+immediately before each advice call, including pins acquired after queueing.
+An import overlaps an active hint only until that piece finishes. Limit NVN
+hint work before translating guest pages. Retry a busy queue from the same
+position during the next uploaded-range sweep.
+
+## Consequences
+
+The kernel can decline advice. Counters describe accepted requests, which
+can exceed actual reclamation. The memory sampler can lag a burst. A driver
+cache too large to stage safely stays on disk. Pipeline records still need
+space for decoded data, while the input buffer grows only to the largest
+record. Read and allocation failures disable repairs for that load.

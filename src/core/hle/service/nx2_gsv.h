@@ -1699,18 +1699,17 @@ private:
     u32 m_next_memory_handle{1};
     std::array<bool, 64> m_devices{};
 
-    void HintColdBacking() {
+    void HintColdBacking(std::stop_token stop) {
         const auto mode = Common::ColdHintModeInEffect();
         if (mode == Settings::ColdHintMode::Off) {
             m_cold_hinted.clear();
             return;
         }
-        const bool marking_only =
-            mode == Settings::ColdHintMode::WhenRamIsLow && !Common::MemoryIsLow();
+        const bool marking_only = !Common::ShouldPageOut(mode);
         struct Range {
             u64 physical_offset;
-            u64 virtual_address;
             u64 size;
+            std::pair<u64, const void*> id;
         };
         std::vector<Range> ranges;
         {
@@ -1722,12 +1721,9 @@ private:
                 if (marking_only && m_cold_hinted.contains(id)) {
                     continue;
                 }
-                m_cold_hinted.insert(id);
-                u64 virtual_address = region.cpu_address;
                 for (const auto& block : *region.pages) {
                     ranges.push_back({GetInteger(block.GetAddress()) - Core::DramMemoryMap::Base,
-                                      virtual_address, block.GetSize()});
-                    virtual_address += block.GetSize();
+                                      block.GetSize(), id});
                 }
             }
             std::erase_if(m_cold_hinted, [&](const auto& id) { return !present.contains(id); });
@@ -1736,11 +1732,33 @@ private:
         u64 marked{};
         u64 paged{};
         auto& buffer = system.DeviceMemory().buffer;
-        for (const Range& range : ranges) {
-            const auto action =
-                buffer.HintCold(range.physical_offset, range.size, range.virtual_address);
-            (action == Common::ColdHintAction::PagedOut ? paged : marked) +=
-                action == Common::ColdHintAction::None ? 0 : range.size;
+        constexpr u64 piece = 2 * 1024 * 1024;
+        bool complete = true;
+        auto slice_start = begin;
+        for (size_t i = 0; i < ranges.size(); ++i) {
+            const auto& range = ranges[i];
+            for (u64 offset = 0; offset < range.size; offset += piece) {
+                if (stop.stop_requested()) {
+                    return;
+                }
+                const u64 bytes = (std::min)(piece, range.size - offset);
+                const auto result = buffer.HintCold(range.physical_offset + offset, bytes);
+                (result.action == Common::ColdHintAction::PagedOut ? paged : marked) += result.bytes;
+                complete &= result.bytes == bytes;
+                if (result.action == Common::ColdHintAction::PagedOut &&
+                    std::chrono::steady_clock::now() - slice_start >= std::chrono::milliseconds{2}) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{2});
+                    slice_start = std::chrono::steady_clock::now();
+                }
+            }
+            if (i + 1 == ranges.size() || ranges[i + 1].id != range.id) {
+                if (complete) {
+                    m_cold_hinted.insert(range.id);
+                } else {
+                    m_cold_hinted.erase(range.id);
+                }
+                complete = true;
+            }
         }
         if (marked != 0 || paged != 0) {
             LOG_INFO(Service, "Cold hints for GPU-only regions: {} MiB marked cold, {} MiB paged "
@@ -1760,7 +1778,7 @@ private:
                 std::this_thread::sleep_for(std::chrono::seconds{1});
             }
             if (!stop.stop_requested()) {
-                HintColdBacking();
+                HintColdBacking(stop);
             }
         }
     }};

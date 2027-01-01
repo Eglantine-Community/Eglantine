@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdlib>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,7 +31,14 @@ using Nvn::MemoryPolicy;
 
 TEST_CASE("NVN limits guest page imports on Linux hosts with little physical memory",
           "[nvn][host-import-budget]") {
-    const auto limit = MemoryPolicy::HostImportLimit;
+    const auto limit = [](bool linux_host, bool discrete, u64 physical, u64 device, bool override) {
+        return MemoryPolicy::HostImportLimit(linux_host, discrete, physical, device, override,
+                                             physical);
+    };
+    CHECK(MemoryPolicy::HostImportLimit(true, true, 15_GiB, 8_GiB, false, 11_GiB) == 512_MiB);
+    CHECK(MemoryPolicy::HostImportLimit(true, true, 64_GiB, 8_GiB, false, 12_GiB) == 512_MiB);
+    CHECK(MemoryPolicy::HostImportLimit(true, true, 15_GiB, 8_GiB, false, 9_GiB) == 0);
+    CHECK_FALSE(MemoryPolicy::HostImportLimit(true, true, 64_GiB, 8_GiB, true, 12_GiB));
     CHECK(limit(true, true, 16_GiB, 8188_MiB, false) == 512_MiB);
     CHECK(limit(true, true, 14_GiB, 7_GiB, false) == 512_MiB);
     CHECK(limit(true, true, 14_GiB - 1, 7_GiB, false) == 0);
@@ -42,6 +50,22 @@ TEST_CASE("NVN limits guest page imports on Linux hosts with little physical mem
     CHECK_FALSE(limit(true, true, 16_GiB + 1, 8_GiB, false));
     CHECK_FALSE(limit(true, true, 16_GiB, 7_GiB - 1, false));
     CHECK_FALSE(limit(true, true, 16_GiB, 8_GiB, true));
+}
+
+TEST_CASE("NVN import preloading and pool spill respect host headroom",
+          "[nvn][host-import-budget]") {
+    Common::HostMemoryBudget host{.capacity = 12_GiB, .available = 3_GiB + 16_MiB, .known = true};
+    CHECK(MemoryPolicy::CanWarmImport(host, 16_MiB));
+    CHECK_FALSE(MemoryPolicy::CanWarmImport(host, 16_MiB + 1));
+    host.stalled = true;
+    CHECK_FALSE(MemoryPolicy::CanWarmImport(host, 16_MiB));
+    CHECK(MemoryPolicy::CanSpillPool(host, 256_MiB));
+    host.available = 896_MiB;
+    CHECK(MemoryPolicy::CanSpillPool(host, 128_MiB));
+    CHECK_FALSE(MemoryPolicy::CanSpillPool(host, 128_MiB + 1));
+    CHECK_FALSE(MemoryPolicy::CanSpillPool(host, ~u64{0}));
+    CHECK_FALSE(MemoryPolicy::CanWarmImport({}, 16_MiB));
+    CHECK(MemoryPolicy::CanSpillPool({}, 16_MiB));
 }
 
 TEST_CASE("NVN demand imports return unused capacity after failure and retirement",
@@ -80,6 +104,48 @@ TEST_CASE("NVN demand imports return unused capacity after failure and retiremen
     large.Release();
     CHECK_FALSE(budget->Overlaps(base, 4));
     CHECK(budget->Remaining() == 192_MiB);
+}
+
+TEST_CASE("Cold sweeps resume inside long ranges and retry rejected slices",
+          "[nvn][cold-hint]") {
+    constexpr std::array ranges{
+        Nvn::ColdSpan{1_GiB, 1_GiB + 96_MiB},
+        Nvn::ColdSpan{2_GiB, 2_GiB + 64_KiB},
+    };
+    u64 total = 0;
+    const auto accept = [&](u64 begin, u64 size) {
+        CHECK(begin == (total < 96_MiB ? 1_GiB + total : 2_GiB));
+        CHECK(size <= 8_MiB);
+        total += size;
+        return true;
+    };
+    u64 cursor = Nvn::VisitColdSlices(ranges, 0, accept);
+    REQUIRE(cursor == 1_GiB + 32_MiB);
+    CHECK(Nvn::VisitColdSlices(ranges, cursor, [](u64, u64) { return false; }) == cursor);
+    cursor = Nvn::VisitColdSlices(ranges, cursor, accept);
+    REQUIRE(cursor == 1_GiB + 64_MiB);
+    cursor = Nvn::VisitColdSlices(ranges, cursor, accept);
+    REQUIRE(cursor == 2_GiB);
+    CHECK(Nvn::VisitColdSlices(ranges, cursor, accept) == 0);
+    CHECK(total == 96_MiB + 64_KiB);
+}
+
+TEST_CASE("Host pressure reduces retained unified images in bounded steps", "[nvn][nvn-memory-policy]") {
+    const auto normal = Nvn::PlanHostTrim(Common::MemoryPressure::Normal);
+    const auto low = Nvn::PlanHostTrim(Common::MemoryPressure::Low);
+    const auto critical = Nvn::PlanHostTrim(Common::MemoryPressure::Critical);
+    CHECK(normal.max_entries == 0);
+    CHECK(low.max_entries > normal.max_entries);
+    CHECK(critical.max_entries > low.max_entries);
+    CHECK(normal.AcceptSpare(256_MiB, 256_MiB, 1_MiB, 1024));
+    CHECK_FALSE(low.AcceptSpare(256_MiB, 128_MiB, 1_MiB, 128));
+    CHECK(low.AcceptSpare(256_MiB, 63_MiB, 1_MiB, 128));
+    CHECK_FALSE(low.AcceptSpare(32_MiB, 32_MiB, 1_MiB, 128));
+    CHECK_FALSE(low.AcceptSpare(64_MiB, 0, 1_MiB, 512));
+    CHECK_FALSE(critical.AcceptSpare(64_MiB, 0, 1, 0));
+    CHECK(critical.idle < low.idle);
+    CHECK(low.spare_bytes < normal.spare_bytes);
+    CHECK(critical.spare_bytes == 0);
 }
 
 struct Card {
@@ -324,6 +390,9 @@ TEST_CASE("NVN memory policy places pools and compressed images by a pretend bud
     REQUIRE(impl.LimitedVram());
 
     const auto properties = vulkan->device->GetPhysical().GetMemoryProperties().memoryProperties;
+    const bool separate_host_heap = std::ranges::any_of(
+        std::span{properties.memoryHeaps, properties.memoryHeapCount},
+        [](const VkMemoryHeap& heap) { return !(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT); });
     const auto device_local = [&](const Vulkan::vk::Buffer& buffer) {
         return (properties.memoryTypes[buffer.Location().memory_type].propertyFlags &
                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
@@ -356,7 +425,7 @@ TEST_CASE("NVN memory policy places pools and compressed images by a pretend bud
     const auto small_pool = impl.CreatePoolMirrorBuffer(0x1000, 16_MiB);
     CHECK(device_local(small_pool));
     const auto large_pool = impl.CreatePoolMirrorBuffer(0x2000, 900_MiB);
-    CHECK_FALSE(device_local(large_pool));
+    CHECK(device_local(large_pool) == !separate_host_heap);
 
     const auto early = make_image(VK_FORMAT_BC7_UNORM_BLOCK, 11);
     CHECK(image_spills() == 0);
@@ -373,10 +442,12 @@ TEST_CASE("NVN memory policy places pools and compressed images by a pretend bud
     const auto target = make_image(VK_FORMAT_R8G8B8A8_UNORM, 1);
     CHECK(image_spills() == 0);
     const auto late = make_image(VK_FORMAT_BC7_UNORM_BLOCK, 11);
-    CHECK(image_spills() == 1);
+    CHECK(late.IsDeviceLocal() == !separate_host_heap);
+    CHECK(image_spills() == (separate_host_heap ? 1 : 0));
     impl.allocator->SetLimitedMemory(false);
     const auto off = make_image(VK_FORMAT_BC7_UNORM_BLOCK, 11);
-    CHECK(image_spills() == 1);
+    CHECK(off.IsDeviceLocal());
+    CHECK(image_spills() == (separate_host_heap ? 1 : 0));
 }
 
 TEST_CASE("NVN shadow cache keeps separate scratch sizes within its free budget",

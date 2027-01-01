@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <memory>
 #include <zstd.h>
+#include <zstd_errors.h>
 
 #include "common/zstd_compression.h"
 
@@ -100,9 +101,13 @@ std::optional<std::vector<u8>> TryDecompressDataZSTD(std::span<const u8> compres
     return decompressed;
 }
 
-std::size_t DecompressDataZSTD(std::span<const u8> compressed, std::span<u8> output) {
+std::size_t DecompressDataZSTD(std::span<const u8> compressed, std::span<u8> output,
+                                bool* out_of_memory) {
     const std::size_t result =
         ZSTD_decompress(output.data(), output.size(), compressed.data(), compressed.size());
+    if (out_of_memory) {
+        *out_of_memory = ZSTD_getErrorCode(result) == ZSTD_error_memory_allocation;
+    }
     return ZSTD_isError(result) ? 0 : result;
 }
 

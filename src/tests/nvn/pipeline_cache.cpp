@@ -22,6 +22,7 @@
 #include <random>
 #include <set>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -1348,6 +1349,119 @@ TEST_CASE("Disk cache rejects a damaged or foreign header", "[nvn]") {
         REQUIRE(result.status == Disk::LoadStatus::Rejected);
         REQUIRE(CountContents(contents) == 0);
     }
+}
+
+TEST_CASE("Disk cache streaming keeps the prefix before an invalid record", "[nvn]") {
+    TempDirectory directory;
+    const auto path = directory.path / "nvn_pipelines.bin";
+    auto header = MakeHeader();
+    header.revision.assign(256, 'r');
+    header.translation_key.assign(512, 'k');
+    auto image = MakeImage(header);
+    const size_t prefix = image.record_ends[1];
+    std::string expected_reason = "record larger than the rest of the file";
+    SECTION("hostile length") {
+        const u32 size = ~0U;
+        std::memcpy(image.bytes.data() + prefix + 2 * sizeof(u32), &size, sizeof(size));
+    }
+    SECTION("truncated payload") {
+        image.bytes.resize(image.record_ends[2] - 1);
+    }
+    SECTION("incomplete frame") {
+        image.bytes.resize(prefix + Disk::FRAME_BYTES - 1);
+        expected_reason = "truncated record frame";
+    }
+    SECTION("bad checksum followed by valid records") {
+        image.bytes[prefix + Disk::FRAME_BYTES] ^= 1;
+        expected_reason = "record checksum mismatch";
+    }
+    WriteBytes(path, image.bytes);
+    Disk::Contents contents;
+    const auto load = Disk::LoadFile(path, header, contents);
+    REQUIRE(load.HasBadTail());
+    REQUIRE(load.reason == expected_reason);
+    REQUIRE(load.input_bytes == image.bytes.size());
+    REQUIRE(load.valid_bytes == prefix);
+    REQUIRE(load.records == 2);
+    REQUIRE(CountContents(contents) == 2);
+    REQUIRE(contents.shaders.size() == 2);
+    REQUIRE(contents.shaders[0].id == image.vertex.id);
+    REQUIRE(contents.shaders[1].id == image.fragment.id);
+    REQUIRE(Disk::PrepareFile(path, header, load));
+    REQUIRE(std::filesystem::file_size(path) == prefix);
+    Disk::Contents again;
+    const auto repaired = Disk::LoadFile(path, header, again);
+    REQUIRE(repaired.status == Disk::LoadStatus::Loaded);
+    REQUIRE_FALSE(repaired.HasBadTail());
+    REQUIRE(repaired.records == 2);
+}
+
+TEST_CASE("Disk cache writer drains after an allocation failure", "[nvn]") {
+    Vulkan::Nvn::Detail::DiskWriter writer;
+    std::atomic<bool> wrote{};
+    writer.Post([] { throw std::bad_alloc{}; });
+    writer.Post([&] { wrote.store(true); });
+    writer.SetState(Vulkan::Nvn::Detail::DiskWriter::State::Ready);
+    writer.Flush();
+    CHECK_FALSE(wrote.load());
+}
+
+TEST_CASE("Disk cache rolls back short reads after valid records", "[nvn]") {
+    TempDirectory directory;
+    const auto path = directory.path / "nvn_pipelines.bin";
+    auto header = MakeHeader();
+    header.revision.assign(256, 'r');
+    header.translation_key.assign(512, 'k');
+    const auto image = MakeImage(header);
+    WriteBytes(path, image.bytes);
+    for (const size_t cut : {image.record_ends[1] + 4, image.record_ends[2] - 1}) {
+        std::istringstream input{std::string{reinterpret_cast<const char*>(image.bytes.data()), cut}};
+        Disk::Contents contents;
+        contents.shaders.push_back(image.vertex);
+        const auto load = Disk::LoadStream(input, image.bytes.size(), header, contents);
+        REQUIRE(load.interrupted);
+        REQUIRE_FALSE(load.HasBadTail());
+        REQUIRE(CountContents(contents) == 1);
+        REQUIRE(contents.shaders.front().id == image.vertex.id);
+        REQUIRE_FALSE(Disk::PrepareFile(path, header, load));
+        REQUIRE(std::filesystem::file_size(path) == image.bytes.size());
+    }
+}
+
+TEST_CASE("Disk cache defers driver checkpoints before consuming scarce headroom", "[nvn]") {
+    using enum Disk::DriverCacheOperation;
+    constexpr u64 MiB = u64{1} << 20;
+    constexpr u64 bytes = 250 * MiB;
+    Common::HostMemoryBudget host{.capacity = 16 * 1024 * MiB, .available = 3400 * MiB, .known = true};
+    CHECK(Disk::CanStageDriverCache(host, 0, Checkpoint));
+    CHECK_FALSE(Disk::CanStageDriverCache(host, bytes, Checkpoint));
+    CHECK(Disk::CanStageDriverCache(host, bytes, Load));
+    CHECK(Disk::CanStageDriverCache(host, bytes, Shutdown));
+    host.available = 4096 * MiB;
+    CHECK(Disk::CanStageDriverCache(host, bytes, Checkpoint));
+    host.stalled = true;
+    CHECK_FALSE(Disk::CanStageDriverCache(host, 0, Checkpoint));
+    host.available = 500 * MiB;
+    CHECK_FALSE(Disk::CanStageDriverCache(host, bytes, Shutdown));
+    CHECK_FALSE(Disk::CanStageDriverCache(host, bytes, Load));
+    CHECK_FALSE(Disk::CanStageDriverCache({}, ~u64{0}, Load));
+}
+
+TEST_CASE("Disk cache skips repair after a file access error", "[nvn]") {
+    TempDirectory directory;
+    const auto path = directory.path / "nvn_pipelines.bin";
+    const auto header = MakeHeader();
+    std::filesystem::create_directory(path);
+    Disk::Contents contents;
+    const auto load = Disk::LoadFile(path, header, contents);
+    REQUIRE(load.status == Disk::LoadStatus::Rejected);
+    REQUIRE(load.interrupted);
+    REQUIRE_FALSE(load.HasBadTail());
+    std::filesystem::remove(path);
+    const auto image = MakeImage(header);
+    WriteBytes(path, image.bytes);
+    REQUIRE_FALSE(Disk::PrepareFile(path, header, load));
+    REQUIRE(std::filesystem::file_size(path) == image.bytes.size());
 }
 
 TEST_CASE("Disk cache file helpers append, cut a bad tail and replace rejected files", "[nvn]") {

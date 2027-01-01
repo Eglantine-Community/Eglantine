@@ -52,6 +52,7 @@
 #endif
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <iterator>
@@ -74,6 +75,7 @@
 #include "common/free_region_manager.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
+#include "common/memory_pressure.h"
 #include "common/settings.h"
 #include "common/switches.h"
 
@@ -799,6 +801,9 @@ private:
 class HostMemory::PinState {
 public:
     std::mutex mutex;
+    std::condition_variable advice_finished;
+    size_t advice_begin{};
+    size_t advice_end{};
     std::map<std::pair<size_t, size_t>, u32> counts;
     std::map<size_t, size_t> merged;
     bool dirty{false};
@@ -922,62 +927,6 @@ const char* ColdHintModeName(Settings::ColdHintMode mode) {
     return "?";
 }
 
-bool ReadMemoryIsLow() {
-#ifdef _WIN32
-    MEMORYSTATUSEX status{};
-    status.dwLength = sizeof(status);
-    if (!GlobalMemoryStatusEx(&status)) {
-        return false;
-    }
-    const u64 floor = std::max<u64>(u64{1} << 30, status.ullTotalPhys / 10);
-    return status.ullAvailPhys < floor;
-#elif defined(__linux__)
-    const auto read_file = [](const char* path) {
-        std::string text;
-        if (FILE* const file = std::fopen(path, "r")) {
-            char buffer[4096];
-            const size_t size = std::fread(buffer, 1, sizeof(buffer) - 1, file);
-            std::fclose(file);
-            text.assign(buffer, size);
-        }
-        return text;
-    };
-    const auto stalled = [&](const std::string& path) {
-        const std::string pressure = read_file(path.c_str());
-        const size_t at = pressure.find("some avg10=");
-        return at != std::string::npos && std::strtod(pressure.c_str() + at + 11, nullptr) > 5.0;
-    };
-    static const std::string cgroup_pressure = [&] {
-        const std::string self = read_file("/proc/self/cgroup");
-        const size_t at = self.find("0::");
-        if (at == std::string::npos) {
-            return std::string{};
-        }
-        const size_t end = self.find('\n', at);
-        return "/sys/fs/cgroup" + self.substr(at + 3, end - at - 3) + "/memory.pressure";
-    }();
-    if ((!cgroup_pressure.empty() && stalled(cgroup_pressure)) ||
-        stalled("/proc/pressure/memory")) {
-        return true;
-    }
-    const std::string meminfo = read_file("/proc/meminfo");
-    const auto field = [&](const char* name) -> u64 {
-        const size_t at = meminfo.find(name);
-        return at == std::string::npos
-                   ? 0
-                   : std::strtoull(meminfo.c_str() + at + std::strlen(name), nullptr, 10) * 1024;
-    };
-    const u64 total = field("MemTotal:");
-    const u64 available = field("MemAvailable:");
-    if (total == 0 || available == 0) {
-        return false;
-    }
-    const u64 low_floor = std::clamp<u64>(total / 5, u64{2} << 30, u64{4} << 30);
-    return available < low_floor;
-#else
-    return false;
-#endif
-}
 }
 
 Settings::ColdHintMode ColdHintModeInEffect() {
@@ -992,67 +941,95 @@ void OverrideColdHintMode(Settings::ColdHintMode mode) {
 }
 
 bool MemoryIsLow() {
-    using Clock = std::chrono::steady_clock;
-    static std::atomic<s64> checked_at{};
-    static std::atomic<bool> low{};
-    const s64 now = Clock::now().time_since_epoch().count();
-    const s64 last = checked_at.load(std::memory_order_relaxed);
-    if (last == 0 || now - last >= std::chrono::nanoseconds{std::chrono::seconds{1}}.count()) {
-        checked_at.store(now, std::memory_order_relaxed);
-        const bool is_low = ReadMemoryIsLow();
-        if (is_low != low.exchange(is_low, std::memory_order_relaxed)) {
-            LOG_INFO(Common_Memory, "System memory {}", is_low ? "low" : "no longer low");
-        }
+#if defined(__linux__)
+    const bool low = ClassifyMemoryPressure(GetHostMemoryBudget()) != MemoryPressure::Normal;
+#elif defined(_WIN32)
+    const auto budget = GetHostMemoryBudget();
+    const bool low = budget.known && budget.available < (std::max)(u64{1} << 30, budget.capacity / 10);
+#else
+    return false;
+#endif
+#if defined(__linux__) || defined(_WIN32)
+    static std::atomic<bool> previous{};
+    if (previous.load(std::memory_order_relaxed) != low &&
+        previous.exchange(low, std::memory_order_relaxed) != low) {
+        LOG_INFO(Common_Memory, "System memory {}", low ? "low" : "no longer low");
     }
-    return low.load(std::memory_order_relaxed);
+    return low;
+#endif
 }
 
-ColdHintAction HostMemory::HintCold(size_t physical_offset, size_t length,
-                                    std::optional<size_t> virtual_offset) const {
-    if (length == 0 || backing_base == nullptr) {
-        return ColdHintAction::None;
+bool ShouldPageOut(Settings::ColdHintMode mode) {
+    if (mode != Settings::ColdHintMode::WhenRamIsLow) {
+        return mode == Settings::ColdHintMode::Always;
     }
-    const Settings::ColdHintMode mode = ColdHintModeInEffect();
+#ifdef __linux__
+    return ClassifyMemoryPressure(GetHostMemoryBudget()) == MemoryPressure::Critical;
+#else
+    return MemoryIsLow();
+#endif
+}
+
+ColdHintResult HostMemory::HintCold(size_t physical_offset, size_t length) const {
+#if defined(_WIN32) || (defined(__linux__) && defined(MADV_COLD) && defined(MADV_PAGEOUT))
+    if (!length || !backing_base || !pin_state || physical_offset >= backing_size ||
+        length > backing_size - physical_offset) {
+        return {};
+    }
+    const auto mode = ColdHintModeInEffect();
     if (mode == Settings::ColdHintMode::Off) {
-        return ColdHintAction::None;
+        return {};
     }
-    const bool page_out = mode == Settings::ColdHintMode::Always || MemoryIsLow();
-#if defined(_WIN32)
-    if (!page_out) {
-        return ColdHintAction::None;
-    }
-#elif !defined(__linux__) || !defined(MADV_COLD) || !defined(MADV_PAGEOUT)
-    return ColdHintAction::None;
-#endif
-    static constexpr size_t Piece = size_t{8} << 20;
-    static constexpr auto Budget = std::chrono::milliseconds{2};
-    const auto hint = [page_out](u8* address, size_t bytes) {
-        auto slice_start = std::chrono::steady_clock::now();
-        for (size_t done = 0; done < bytes;) {
-            const size_t size = std::min(Piece, bytes - done);
+    const bool page_out = ShouldPageOut(mode);
 #ifdef _WIN32
-            VirtualUnlock(address + done, size);
-#elif defined(__linux__) && defined(MADV_COLD) && defined(MADV_PAGEOUT)
-            madvise(address + done, size, page_out ? MADV_PAGEOUT : MADV_COLD);
+    if (!page_out) {
+        return {};
+    }
+    constexpr size_t page = PageAlignment;
+#else
+    static const size_t page = static_cast<size_t>(getpagesize());
 #endif
-            done += size;
-            if (page_out && std::chrono::steady_clock::now() - slice_start >= Budget) {
-                std::this_thread::sleep_for(std::chrono::milliseconds{2});
-                slice_start = std::chrono::steady_clock::now();
+    const size_t end = AlignDown(physical_offset + length, page);
+    constexpr size_t Piece = size_t{2} << 20;
+    size_t advised = 0;
+    for (size_t cursor = AlignUp(physical_offset, page); cursor < end;) {
+        std::unique_lock lock{pin_state->mutex, std::try_to_lock};
+        if (!lock || pin_state->advice_end != 0) {
+            break;
+        }
+        size_t next = cursor + (std::min)(Piece, end - cursor);
+        if (const auto pin = FirstPinnedRangeLocked(cursor, next)) {
+            next = AlignDown(pin->first, page);
+            if (next <= cursor) {
+                cursor = AlignUp(pin->second, page);
+                continue;
             }
         }
-    };
+        const size_t count = next - cursor;
+        pin_state->advice_begin = cursor;
+        pin_state->advice_end = next;
+        lock.unlock();
 #ifdef _WIN32
-    ForEachBackingView(physical_offset, length, [&](size_t offset, size_t part) {
-        hint(backing_base + offset, part);
-    });
+        ForEachBackingView(cursor, count, [&](size_t offset, size_t part) {
+            VirtualUnlock(backing_base + offset, part);
+        });
+        advised += count;
 #else
-    hint(backing_base + physical_offset, length);
+        if (madvise(backing_base + cursor, count, page_out ? MADV_PAGEOUT : MADV_COLD) == 0) {
+            advised += count;
+        }
 #endif
-    if (virtual_offset && virtual_base != nullptr && *virtual_offset + length <= virtual_size) {
-        hint(virtual_base + *virtual_offset, length);
+        lock.lock();
+        pin_state->advice_end = 0;
+        lock.unlock();
+        pin_state->advice_finished.notify_all();
+        cursor = next;
     }
-    return page_out ? ColdHintAction::PagedOut : ColdHintAction::MarkedCold;
+    if (advised != 0) {
+        return {page_out ? ColdHintAction::PagedOut : ColdHintAction::MarkedCold, advised};
+    }
+#endif
+    return {};
 }
 
 std::optional<HostMemory::BackingFileRange> HostMemory::FindBackingFileRange(
@@ -1114,9 +1091,13 @@ void HostMemory::PinBackingRange(size_t physical_offset, size_t length) {
         return;
     }
     length = (std::min)(length, backing_size - physical_offset);
-    std::scoped_lock lock{pin_state->mutex};
+    std::unique_lock lock{pin_state->mutex};
     ++pin_state->counts[{physical_offset, physical_offset + length}];
     pin_state->dirty = true;
+    pin_state->advice_finished.wait(lock, [&] {
+        return physical_offset >= pin_state->advice_end ||
+               physical_offset + length <= pin_state->advice_begin;
+    });
 }
 
 void HostMemory::UnpinBackingRange(size_t physical_offset, size_t length) {
@@ -1139,9 +1120,10 @@ void HostMemory::UnpinBackingRange(size_t physical_offset, size_t length) {
     }
 }
 
-bool HostMemory::IsBackingPinnedLocked(size_t begin, size_t end) {
+std::optional<std::pair<size_t, size_t>> HostMemory::FirstPinnedRangeLocked(size_t begin,
+                                                                          size_t end) const {
     if (pin_state->counts.empty()) {
-        return false;
+        return std::nullopt;
     }
     if (pin_state->dirty) {
         pin_state->merged.clear();
@@ -1164,10 +1146,13 @@ bool HostMemory::IsBackingPinnedLocked(size_t begin, size_t end) {
     if (it != pin_state->merged.begin()) {
         const auto previous = std::prev(it);
         if (previous->second > begin) {
-            return true;
+            return *previous;
         }
     }
-    return it != pin_state->merged.end() && it->first < end;
+    if (it != pin_state->merged.end() && it->first < end) {
+        return *it;
+    }
+    return std::nullopt;
 }
 
 void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 fill_value) {
@@ -1198,7 +1183,7 @@ void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 f
 #ifdef __linux__
             if (whole && punch && impl) {
                 std::scoped_lock lock{pin_state->mutex};
-                cleared = !IsBackingPinnedLocked(granule_begin, granule_end) &&
+                cleared = !FirstPinnedRangeLocked(granule_begin, granule_end) &&
                           impl->PunchHole(granule_begin, granule_end - granule_begin);
             }
 #endif

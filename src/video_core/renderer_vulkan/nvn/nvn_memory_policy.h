@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/memory_pressure.h"
 #include "video_core/renderer_vulkan/nvn/nvn_storage_pressure.h"
 
 namespace Vulkan::Nvn {
@@ -35,12 +36,26 @@ struct MemoryPolicy {
     static constexpr u64 IMPORT_HEADROOM = 768 * MIB;
 
     [[nodiscard]] static constexpr std::optional<u64> HostImportLimit(
-        bool linux_host, bool discrete, u64 host_ram, u64 device_ram, bool switch_set) {
-        if (!linux_host || !discrete || host_ram > (u64{16} << 30) || device_ram < (u64{7} << 30) ||
-            switch_set) {
+        bool linux_host, bool discrete, u64 host_ram, u64 device_ram, bool switch_set,
+        u64 capacity) {
+        if (!linux_host || !discrete || (std::min)(host_ram, capacity) > (u64{16} << 30) ||
+            device_ram < (u64{7} << 30) || switch_set) {
             return std::nullopt;
         }
-        return host_ram >= (u64{14} << 30) ? 512 * MIB : 0;
+        return host_ram >= (u64{14} << 30) && capacity >= (u64{10} << 30) ? 512 * MIB : 0;
+    }
+
+    [[nodiscard]] static constexpr bool CanWarmImport(const Common::HostMemoryBudget& host,
+                                                       u64 bytes) {
+        return host.known && host.capacity != 0 && host.available >= bytes &&
+               host.available - bytes >= host.capacity / 4 &&
+               Common::ClassifyMemoryPressure(host) == Common::MemoryPressure::Normal;
+    }
+
+    [[nodiscard]] static constexpr bool CanSpillPool(const Common::HostMemoryBudget& host,
+                                                     u64 bytes) {
+        return !host.known || (host.available >= bytes &&
+                               host.available - bytes >= IMPORT_HEADROOM);
     }
 
     [[nodiscard]] static constexpr bool Limited(u64 heap, u64 budget, bool was_limited,

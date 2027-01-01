@@ -327,7 +327,11 @@ private:
             queue.pop_front();
             busy = true;
             lock.unlock();
-            job();
+            try {
+                job();
+            } catch (const std::bad_alloc&) {
+                SetState(State::Disabled);
+            }
             lock.lock();
             busy = false;
             idle.notify_all();
@@ -677,8 +681,8 @@ struct PipelineCache::Impl {
     void PostComputeRecord(const Disk::ComputePipelineRecord& record);
     void PostBytes(std::vector<u8> bytes);
     void MaybeWriteVkCache();
-    void WriteVkCache();
-    std::vector<u8> ReadVkCacheBlob() const;
+    void WriteVkCache(Disk::DriverCacheOperation operation = Disk::DriverCacheOperation::Shutdown);
+    std::vector<u8> ReadVkCacheBlob();
     void RunLoader(std::stop_token stop);
     void NotePreloadStep();
     template <typename Map, typename Key>

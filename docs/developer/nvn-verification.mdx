@@ -214,6 +214,16 @@ byte count. On Linux, compare `Pss_Shmem` and total `Pss` from
 `/proc/<pid>/smaps_rollup` at the same scene. RSS can count the same guest
 pages through multiple mappings.
 
+For host pressure changes, also run
+`[memory_detect],[cold-hint],[nvn][host-import-budget],[nvn][nvn-storage-pressure],[nvn][untile-staging],Disk cache*`.
+Compare the same route with matched portable discovery records, driver cache and
+AOT profile. The pipeline cache key includes its loader sources. Verify the runtime
+compile counts and imported versus mirrored pool counts before attributing a change
+in throughput to lower memory use. Capture major faults, process swap and cgroup
+`memory.events` at the start and end. Record a guard termination separately.
+
+[ADR 0061](../adr/0061-nvn-host-memory-pressure) describes the admission and reclamation order.
+
 To run one tag expression on every local device:
 
 ```sh

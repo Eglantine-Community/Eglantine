@@ -109,6 +109,7 @@ add_executable(tests
     common/settings_restart.cpp
     common/background_writer.cpp
     common/host_memory.cpp
+    common/memory_detect.cpp
     common/page_table.cpp
     common/progress_counter.cpp
     common/param_package.cpp

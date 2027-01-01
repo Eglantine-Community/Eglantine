@@ -983,12 +983,19 @@ void Context::Impl::KeepRetiredImage(const ImageRecycleKey& key, vk::Image image
         stats.images_too_large_to_spare.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    stats.images_kept_after_retire.fetch_add(1, std::memory_order_relaxed);
-    KeepSpareImage(key, std::move(image), bytes, retired_spare_capacity);
+    if (KeepSpareImage(key, std::move(image), bytes, retired_spare_capacity)) {
+        stats.images_kept_after_retire.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
-void Context::Impl::KeepSpareImage(const ImageRecycleKey& key, vk::Image image, u64 bytes,
-                                   u64 capacity) {
+bool Context::Impl::KeepSpareImage(const ImageRecycleKey& key, vk::Image image, u64 bytes,
+                                  u64 capacity) {
+    const auto host = PlanHostTrim(device.IsIntegrated()
+                                       ? Common::ClassifyMemoryPressure(Common::GetHostMemoryBudget())
+                                       : Common::MemoryPressure::Normal);
+    if (!host.AcceptSpare(capacity, image_recycle_bytes, bytes, recycled_images.size())) {
+        return false;
+    }
     const u64 presents = stats.presents.load(std::memory_order_relaxed);
     const auto node = recycled_images.insert(recycled_images.end(), RecycledImage{
         .key = key,
@@ -998,14 +1005,20 @@ void Context::Impl::KeepSpareImage(const ImageRecycleKey& key, vk::Image image, 
     });
     image_recycle_pool[key].push_back(node);
     image_recycle_bytes += bytes;
-    TrimRecycledImages(capacity, presents);
+    if (host.max_entries) {
+        stats.spare_image_bytes.store(image_recycle_bytes, std::memory_order_relaxed);
+    } else {
+        TrimRecycledImages(capacity, presents);
+    }
+    return true;
 }
 
-void Context::Impl::TrimRecycledImages(u64 capacity, u64 presents) {
+void Context::Impl::TrimRecycledImages(u64 capacity, u64 presents, size_t limit) {
     const bool roomy = capacity >= StorageTrimPlan::FULL_RECYCLE_BUDGET;
     const size_t max_spares = roomy ? 1024 : 512;
     const u64 max_age = roomy ? 3600 : StorageTrimPlan::BUDGET_IDLE;
-    while (!recycled_images.empty()) {
+    while (!recycled_images.empty() && limit != 0) {
+        --limit;
         const auto& oldest = recycled_images.front();
         if (image_recycle_bytes <= capacity && recycled_images.size() <= max_spares &&
             (presents < oldest.present || presents - oldest.present < max_age)) {
@@ -1874,9 +1887,18 @@ void Context::Impl::NotifyTextureWrittenNow(u64 texture_serial, u32 replacement_
     NoteBindlessStorageChanged(storage);
 }
 
-void Context::Impl::HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) const {
-    if (size == 0 || offset >= pool.size || pool.backing == Pool::Backing::Imported ||
-        !pool.split_runs.empty()) {
+namespace {
+
+bool CanHintPool(const Pool& pool) {
+    return !pool.pending.load(std::memory_order_acquire) &&
+           !pool.released.load(std::memory_order_acquire) &&
+           pool.backing != Pool::Backing::Imported && pool.split_runs.empty();
+}
+
+}
+
+void Context::Impl::HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) {
+    if (size == 0 || offset >= pool.size || !CanHintPool(pool)) {
         return;
     }
     const u64 clamped = (std::min)(size, pool.size - offset);
@@ -1887,9 +1909,16 @@ void Context::Impl::HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) co
     if (!mem) {
         return;
     }
+    const u64 present = stats.presents.load(std::memory_order_relaxed);
+    if (present != cold_upload_present) {
+        cold_upload_present = present;
+        cold_upload_remaining = u64{32} << 20;
+    }
     const auto emit_cold = [&](u64 va, u64 len) {
-        if (va != 0 && len >= (u64{64} << 10) && !OverlapsImportedGuestRange(va, len)) {
-            mem->HintCold(va, len);
+        len = (std::min)(len, cold_upload_remaining);
+        if (va && len >= (u64{64} << 10) && !OverlapsImportedGuestRange(va, len) &&
+            mem->HintCold(va, len)) {
+            cold_upload_remaining -= len;
         }
     };
     if (!pool.IsVirtual()) {
@@ -1899,8 +1928,7 @@ void Context::Impl::HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) co
     Pool* physical = nullptr;
     u64 phys_off = 0;
     if (ResolveVirtualRange(pool, offset, clamped, physical, phys_off)) {
-        if (physical && physical->address != 0 && physical->backing != Pool::Backing::Imported &&
-            physical->split_runs.empty()) {
+        if (physical && physical->address != 0 && CanHintPool(*physical)) {
             emit_cold(physical->address + phys_off, clamped);
         }
         return;
@@ -1916,8 +1944,7 @@ void Context::Impl::HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) co
     for (u64 pos = offset, end = offset + clamped; pos < end;) {
         const u64 step = (std::min)(kChunk, end - pos);
         if (ResolveVirtualRange(pool, pos, step, physical, phys_off) && physical &&
-            physical->address != 0 && physical->backing != Pool::Backing::Imported &&
-            physical->split_runs.empty()) {
+            physical->address != 0 && CanHintPool(*physical)) {
             const u64 va = physical->address + phys_off;
             if (run_len != 0 && run_va + run_len == va) {
                 run_len += step;
@@ -1950,10 +1977,6 @@ void Context::Impl::HintColdUploadedGuestRanges(u64 presents) {
         return;
     }
 
-    struct ColdSpan {
-        u64 va;
-        u64 end;
-    };
     std::vector<ColdSpan> spans;
     spans.reserve(storage_cache.size() + pools.size());
     const auto push_va = [&](u64 va, u64 size) {
@@ -1966,6 +1989,9 @@ void Context::Impl::HintColdUploadedGuestRanges(u64 presents) {
         if (end > va) {
             spans.push_back({va, end});
         }
+    };
+    const auto eligible = [](const Pool* pool) {
+        return pool && pool->address && CanHintPool(*pool);
     };
     const auto push_pool_span = [&](const Pool& pool, u64 offset, u64 size) {
         if (size == 0 || offset >= pool.size) {
@@ -1982,7 +2008,7 @@ void Context::Impl::HintColdUploadedGuestRanges(u64 presents) {
         Pool* physical = nullptr;
         u64 phys_off = 0;
         if (ResolveVirtualRange(pool, offset, clamped, physical, phys_off)) {
-            if (physical) {
+            if (eligible(physical)) {
                 push_va(physical->address + phys_off, clamped);
             }
             return;
@@ -1990,8 +2016,7 @@ void Context::Impl::HintColdUploadedGuestRanges(u64 presents) {
         constexpr u64 kChunk = u64{64} << 10;
         for (u64 pos = offset, end = offset + clamped; pos < end;) {
             const u64 step = (std::min)(kChunk, end - pos);
-            if (ResolveVirtualRange(pool, pos, step, physical, phys_off) && physical &&
-                physical->address != 0) {
+            if (ResolveVirtualRange(pool, pos, step, physical, phys_off) && eligible(physical)) {
                 push_va(physical->address + phys_off, step);
             }
             pos += step;
@@ -1999,13 +2024,9 @@ void Context::Impl::HintColdUploadedGuestRanges(u64 presents) {
     };
 
     for (const auto& [serial, pool_ptr] : pools) {
-        if (!pool_ptr || pool_ptr->IsVirtual() || pool_ptr->backing == Pool::Backing::None ||
-            pool_ptr->backing == Pool::Backing::Imported || !pool_ptr->split_runs.empty() ||
-            pool_ptr->size < (u64{64} << 10)) {
-            continue;
-        }
-        if ((pool_ptr->flags &
-             (PoolFlag::CpuNoAccess | PoolFlag::Compressible | PoolFlag::ShaderCode)) == 0) {
+        if (!eligible(pool_ptr.get()) || pool_ptr->IsVirtual() ||
+            pool_ptr->backing != Pool::Backing::DeviceLocal || pool_ptr->upload_pending ||
+            pool_ptr->size < (u64{64} << 10) || !(pool_ptr->flags & PoolFlag::CpuNoAccess)) {
             continue;
         }
         push_va(pool_ptr->address, pool_ptr->size);
@@ -2016,7 +2037,9 @@ void Context::Impl::HintColdUploadedGuestRanges(u64 presents) {
             continue;
         }
         const Storage& s = *s_ptr;
-        if (s.sparse || s.dynamic || !s.image || !s.contents_valid ||
+        if (s.sparse || s.dynamic || !s.image || !s.contents_valid || s.baseline_pending ||
+            s.force_upload || s.force_check || s.linear_writeback_seq != 0 ||
+            presents < s.last_used_present || presents - s.last_used_present < StorageTrimPlan::MIN_IDLE ||
             s.layout.size < (u64{64} << 10)) {
             continue;
         }
@@ -2025,9 +2048,7 @@ void Context::Impl::HintColdUploadedGuestRanges(u64 presents) {
             continue;
         }
         const auto pool_it = pools.find(s.pool_serial);
-        if (pool_it == pools.end() || !pool_it->second ||
-            pool_it->second->backing == Pool::Backing::Imported ||
-            !pool_it->second->split_runs.empty()) {
+        if (pool_it == pools.end() || !pool_it->second || !CanHintPool(*pool_it->second)) {
             continue;
         }
         push_pool_span(*pool_it->second, s.pool_offset, s.layout.size);
@@ -2049,29 +2070,10 @@ void Context::Impl::HintColdUploadedGuestRanges(u64 presents) {
         }
     }
     spans.resize(out);
-    auto start_it = std::lower_bound(spans.begin(), spans.end(), cold_hint_va_cursor,
-                                     [](const ColdSpan& s, u64 cursor) { return s.va < cursor; });
-    size_t idx = static_cast<size_t>(start_it - spans.begin());
-    if (idx == spans.size()) {
-        idx = 0;
-    }
-    size_t emitted = 0;
-    u64 emitted_bytes = 0;
-    for (; idx < spans.size() && emitted < 64 && emitted_bytes < (u64{512} << 20); ++idx) {
-        const u64 len = spans[idx].end - spans[idx].va;
-        if (len >= (u64{64} << 10) && !OverlapsImportedGuestRange(spans[idx].va, len)) {
-            mem->HintCold(spans[idx].va, len);
-            ++emitted;
-            emitted_bytes += len;
-        }
-    }
-    if (idx < spans.size()) {
-        cold_hint_va_cursor = spans[idx].va;
-        cold_hint_next_present = presents + 30;
-    } else {
-        cold_hint_va_cursor = 0;
-        cold_hint_next_present = presents + 300;
-    }
+    cold_hint_va_cursor = VisitColdSlices(spans, cold_hint_va_cursor, [&](u64 va, u64 length) {
+        return OverlapsImportedGuestRange(va, length) || mem->HintCold(va, length);
+    });
+    cold_hint_next_present = presents + (cold_hint_va_cursor != 0 ? 30 : 300);
 }
 
 void Context::Impl::PoolIndex::Insert(Storage& storage) {
@@ -2350,6 +2352,76 @@ void Context::Impl::NoteStorageUse() {
     stats.storage_spilled_bytes.store(spilled_bytes, std::memory_order_relaxed);
 }
 
+void Context::Impl::TrimIdleHostStorage(const HostTrimPlan& plan, u64 presents) {
+    size_t remaining = plan.max_entries;
+    if (remaining == 0) {
+        return;
+    }
+    const auto trim_staging = [&](std::mutex& mutex, auto& large, auto& small) {
+        std::array<vk::Buffer, 4> dropped;
+        std::unique_lock lock{mutex, std::try_to_lock};
+        if (!lock || !remaining) {
+            return;
+        }
+        const size_t limit = (std::min)(remaining, dropped.size());
+        size_t count = large.TrimIdle(plan.spare_bytes, std::span{dropped}.first(limit));
+        const size_t keep = plan.spare_bytes ? 4 : 2;
+        size_t retained = 0;
+        for (auto& buffer : small) {
+            if (buffer && ++retained > keep && count < limit) {
+                dropped[count++] = std::move(buffer);
+            }
+        }
+        remaining -= count;
+    };
+    trim_staging(staging_cache_mutex, large_staging_cache, staging_cache);
+    trim_staging(download_cache_mutex, large_download_cache, download_cache);
+    {
+        std::vector<std::shared_ptr<ImportedChunk>> dropped;
+        std::unique_lock lock{host_windows_mutex, std::try_to_lock};
+        if (lock) {
+            std::erase_if(host_windows, [&](auto& window) {
+                if (window.use_count() != 1 || remaining == 0) {
+                    return false;
+                }
+                dropped.push_back(std::move(window));
+                --remaining;
+                return true;
+            });
+        }
+    }
+    const bool unified = device.IsIntegrated();
+    if (unified) {
+        retired_spare_capacity = (std::min)(retired_spare_capacity, plan.spare_bytes);
+        const size_t before = recycled_images.size();
+        TrimRecycledImages(retired_spare_capacity, presents, remaining);
+        remaining -= before - recycled_images.size();
+    }
+    const u64 completed = completed_seq.load(std::memory_order_acquire);
+    size_t evicted = 0;
+    for (size_t i = resident_count; i > 0 && evicted < remaining; --i) {
+        const auto entry = storage_entries[i - 1];
+        const auto& storage = entry->second;
+        if (storage.use_count() != 1 || (storage->device_local && !unified) ||
+            storage->origin != StorageOrigin::Cpu || storage->sparse || storage->scaled ||
+            storage->scale_owner || storage->bindless_active_count != 0 ||
+            storage->linear_writeback_seq != 0 || !storage->views.expired() ||
+            storage->InUseAfter(completed) || presents < storage->last_used_present ||
+            presents - storage->last_used_present < plan.idle) {
+            continue;
+        }
+        UncacheStorage(*storage);
+        RemoveStorageSpan(*storage);
+        storage_cache.erase(entry);
+        ++evicted;
+    }
+    if (evicted) {
+        stats.storages_evicted.fetch_add(evicted, std::memory_order_relaxed);
+        stats.storages_pressure_evicted.fetch_add(evicted, std::memory_order_relaxed);
+        stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
+    }
+}
+
 void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     constexpr u64 PASS_INTERVAL_PRESENTS = 120;
     constexpr u64 DEMOTE_INTERVAL_PRESENTS = 8;
@@ -2357,6 +2429,12 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     constexpr u64 SOFT_PRESSURE_INTERVAL_PRESENTS = 4;
     constexpr u64 ALLOCATION_PRESSURE_CREDIT_COOLDOWN = 120;
     const u64 presents = stats.presents.load(std::memory_order_relaxed);
+    const auto host = PlanHostTrim(at_present || device.IsIntegrated()
+                                       ? Common::ClassifyMemoryPressure(Common::GetHostMemoryBudget())
+                                       : Common::MemoryPressure::Normal);
+    if (at_present && !trim_legacy && presents % 30 == 0) {
+        TrimIdleHostStorage(host, presents);
+    }
     const bool over_budget = storage_cache_bytes > storage_cache_budget;
     std::optional<Device::DeviceMemoryPressure> memory;
     bool superseded_only = false;
@@ -2373,9 +2451,10 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         }
     } else if (at_present) {
         if (draw_resources) {
-            draw_resources->TrimScratchImages(presents, trim_device_excess != 0
-                                                           ? StorageTrimPlan::PRESSURE_IDLE
-                                                           : StorageTrimPlan::BUDGET_IDLE);
+            const u64 idle = trim_device_excess != 0 || (device.IsIntegrated() && host.max_entries)
+                                 ? StorageTrimPlan::PRESSURE_IDLE
+                                 : StorageTrimPlan::BUDGET_IDLE;
+            draw_resources->TrimScratchImages(presents, idle);
         }
         HintColdUploadedGuestRanges(presents);
         if (presents >= storage_use_next_present) {
@@ -2459,8 +2538,11 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     if (presents < trim_slack_credit_resume_present) {
         plan.recycle_budget = 0;
     }
-    retired_spare_capacity = plan.hard ? 0 : plan.recycle_budget;
     TrimRecycledImages(plan.recycle_budget, presents);
+    if (device.IsIntegrated()) {
+        plan.recycle_budget = (std::min)(plan.recycle_budget, host.spare_bytes);
+    }
+    retired_spare_capacity = plan.hard ? 0 : plan.recycle_budget;
     const u64 cached_before = storage_cache_bytes;
     const u64 created = trim_created_targets;
     const bool incomplete = TrimResidentImages(plan, at_present, retire_seq);
