@@ -218,64 +218,78 @@ struct CommandStream::Impl {
     static void VKAPI_CALL CopyImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
                                      VkImage dst, VkImageLayout dst_layout, u32 count,
                                      const VkImageCopy* regions) {
-        Array<&DispatchTable::vkCmdCopyImage>(count, regions, cmd, src, src_layout, dst,
-                                              dst_layout);
+        constexpr u32 limit = static_cast<u32>(MAX_DATA / sizeof(VkImageCopy));
+        for (u32 first = 0; first < count; first += limit) {
+            Array<&DispatchTable::vkCmdCopyImage>((std::min)(limit, count - first),
+                                                  regions + first, cmd, src, src_layout, dst,
+                                                  dst_layout);
+        }
     }
 
     static void VKAPI_CALL ResolveImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
                                         VkImage dst, VkImageLayout dst_layout, u32 count,
                                         const VkImageResolve* regions) {
-        Array<&DispatchTable::vkCmdResolveImage>(count, regions, cmd, src, src_layout, dst,
-                                                 dst_layout);
+        constexpr u32 limit = static_cast<u32>(MAX_DATA / sizeof(VkImageResolve));
+        for (u32 first = 0; first < count; first += limit) {
+            Array<&DispatchTable::vkCmdResolveImage>((std::min)(limit, count - first),
+                                                     regions + first, cmd, src, src_layout, dst,
+                                                     dst_layout);
+        }
     }
 
     static void VKAPI_CALL BlitImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
                                      VkImage dst, VkImageLayout dst_layout, u32 count,
                                      const VkImageBlit* regions, VkFilter filter) {
+        constexpr u32 limit = static_cast<u32>(MAX_DATA / sizeof(VkImageBlit));
         const auto fn = current->direct.vkCmdBlitImage;
-        if (count > MAX_DATA / sizeof(VkImageBlit)) {
-            current->queue.Drain();
-            fn(cmd, src, src_layout, dst, dst_layout, count, regions, filter);
-            return;
+        for (u32 first = 0; first < count; first += limit) {
+            const u32 part = (std::min)(limit, count - first);
+            auto* data = current->queue.Record(
+                [=](const std::byte* p) {
+                    fn(cmd, src, src_layout, dst, dst_layout, part,
+                       reinterpret_cast<const VkImageBlit*>(p), filter);
+                },
+                part * sizeof(VkImageBlit));
+            Copy(data, regions + first, part);
         }
-        auto* data = current->queue.Record(
-            [=](const std::byte* p) {
-                fn(cmd, src, src_layout, dst, dst_layout, count,
-                   reinterpret_cast<const VkImageBlit*>(p), filter);
-            },
-            count * sizeof(VkImageBlit));
-        Copy(data, regions, count);
     }
 
     template <auto Field, typename Value>
     static void VKAPI_CALL ClearImage(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
                                       const Value* value, u32 count,
                                       const VkImageSubresourceRange* ranges) {
+        constexpr u32 limit = static_cast<u32>(MAX_DATA / sizeof(VkImageSubresourceRange));
         const auto fn = current->direct.*Field;
-        if (count > MAX_DATA / sizeof(VkImageSubresourceRange)) {
-            current->queue.Drain();
-            fn(cmd, image, layout, value, count, ranges);
-            return;
+        for (u32 first = 0; first < count; first += limit) {
+            const u32 part = (std::min)(limit, count - first);
+            auto* data = current->queue.Record(
+                [=, clear = *value](const std::byte* p) {
+                    fn(cmd, image, layout, &clear, part,
+                       reinterpret_cast<const VkImageSubresourceRange*>(p));
+                },
+                part * sizeof(VkImageSubresourceRange));
+            Copy(data, ranges + first, part);
         }
-        auto* data = current->queue.Record(
-            [=, clear = *value](const std::byte* p) {
-                fn(cmd, image, layout, &clear, count,
-                   reinterpret_cast<const VkImageSubresourceRange*>(p));
-            },
-            count * sizeof(VkImageSubresourceRange));
-        Copy(data, ranges, count);
     }
 
     static void VKAPI_CALL CopyBufferToImage(VkCommandBuffer cmd, VkBuffer src, VkImage dst,
                                              VkImageLayout layout, u32 count,
                                              const VkBufferImageCopy* regions) {
-        Array<&DispatchTable::vkCmdCopyBufferToImage>(count, regions, cmd, src, dst, layout);
+        constexpr u32 limit = static_cast<u32>(MAX_DATA / sizeof(VkBufferImageCopy));
+        for (u32 first = 0; first < count; first += limit) {
+            Array<&DispatchTable::vkCmdCopyBufferToImage>((std::min)(limit, count - first),
+                                                          regions + first, cmd, src, dst, layout);
+        }
     }
 
     static void VKAPI_CALL CopyImageToBuffer(VkCommandBuffer cmd, VkImage src, VkImageLayout layout,
                                              VkBuffer dst, u32 count,
                                              const VkBufferImageCopy* regions) {
-        Array<&DispatchTable::vkCmdCopyImageToBuffer>(count, regions, cmd, src, layout, dst);
+        constexpr u32 limit = static_cast<u32>(MAX_DATA / sizeof(VkBufferImageCopy));
+        for (u32 first = 0; first < count; first += limit) {
+            Array<&DispatchTable::vkCmdCopyImageToBuffer>((std::min)(limit, count - first),
+                                                          regions + first, cmd, src, layout, dst);
+        }
     }
 
     static void VKAPI_CALL SetBlendConstants(VkCommandBuffer cmd, const float* values) {

@@ -6,6 +6,11 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+### NVN (VTX-HLE)
+
+- Split long NVN image copy, resolve, blit and clear region lists into bounded
+  encoder chunks instead of draining the recording queue.
+
 ## [1.3.0] - 2026-12-31
 
 ### Highlights
