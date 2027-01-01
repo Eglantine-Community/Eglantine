@@ -12,6 +12,7 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ### Performance
 
+- NVN (VTX-HLE) shares immutable flat command lists with replay instead of copying them at every submission and records Vulkan commands into an inline, lock-free encoder queue. This cuts command submission allocations, encoder worker CPU and marker latency while preserving submit-time snapshots, save-state boundaries and queue order.
 - NVN streams pipeline records and defers large driver cache saves under memory pressure.
   Linux now accounts for process memory limits when warming imports and reclaiming uploaded
   guest memory. Active imports keep their backing through GPU retirement.

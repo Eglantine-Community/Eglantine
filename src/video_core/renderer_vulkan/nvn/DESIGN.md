@@ -53,6 +53,33 @@ worker drains and exits with the replay thread. If the worker cannot start, repl
 `FlushSubmitBatchAsync` puts a prepared batch in the stream after its commands, so
 `vkEndCommandBuffer` and `vkQueueSubmit` run on `NvnEncode` in recording order, under
 `submit_mutex`. Early pieces, event-wait flushes and the flush at a fence use it.
+The stream's chunks hold each recorded command and its payload inline; an atomic publication
+sequence and completion sequence replace the old per-command stride and progress counter. A
+16 KiB chunk is published to the encoder with release ordering, the worker advances its
+completion sequence after executing it, and the fixed 32-chunk ring waits before reusing a chunk
+that is still in flight. `Drain` executes a chunk still owned by the submit thread inline and
+waits for earlier published chunks. If the worker cannot start, replay records inline.
+
+### Command publication (`video_core/nvn/sink.h`, `recorder.cpp`, `nvn_pass_segments.h`)
+
+`Submission::lists` holds `SubmittedList` owners rather than fresh word vectors. A flat root
+list with no expansion records and a terminating End word is published as an aliasing shared
+pointer to the recorder's immutable list, so replay reads the recorded bytes without a copy.
+Expanded lists still copy their expanded words at submit; one `SubmittedList` owns the recycled
+pool allocation and returns it when replay, the pass scanner and completion release it. Submit
+still captures actions, object references, texture and sampler tables, uniform snapshot bytes
+and optional submit hashes before the guest can mutate its lists. The pass scanner retains the
+submitted word owners while it scans and for a cancelled scan that may still be running; it
+releases them when stopped before the worker starts.
+
+The recorder validates a saved recording's index boundary and drops trailing actions after the
+End record on finish and restore. Parallel expansion keeps the coarse bounded plan: it descends
+into child lists only when the root has at most `MAX_PLANNED_CALLS` expansion entries, splits
+units every `EXPAND_UNIT_CALLS`, helper threads resolve nested calls, and worker results are
+copied once into the recycled output. Synthetic lists, missing helpers and disabled batching
+take the serial path. Covered by
+`[nvn][nvn-publication]` in `recorder.cpp` and `pass_state.cpp`, `[nvn][nvn-encode]` in
+`command_stream.cpp`, and `[nvn][nvn-uniform]` in `uniform_snapshot.cpp`.
 A submission that fences a sync is handed over at once, in every game: the game may be waiting for
 that sync, and a batch otherwise stays open until the replay queue is empty or the present.
 `FlushSubmitBatch` stays synchronous and joins the worker first: presents, immediate submits,

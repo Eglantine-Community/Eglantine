@@ -41,20 +41,25 @@ surface as a later replay crash, hang or stale pixels.
 ## Tests, tags, and files
 
 - `src/tests/nvn/recorder.cpp`: mostly `[nvn]`, with focused tags
-  `[nvn][recorder]`, `[nvn][mkw]`, `[nvn][nvn-scalar]`,
+  `[nvn][recorder]`, `[nvn][nvn-publication]`, `[nvn][mkw]`, `[nvn][nvn-scalar]`,
   `[nvn][nvn-bind-arrays]`, `[nvn][nvn-word-recycle]`. Covers object tags and
   serials, descriptor snapshots, recording sequences, copied data, nested
   lists, re-recording, object lifetime, synthetic lists, deferred handles,
   completion order, present order, stale objects, ClearTexture masks, buffer
   spans, texture/sampler retention, duplicate program bytecode and expanded
-  command storage.
+  command storage, immutable flat-list publication, restored End boundaries and
+  parallel expansion against serial output.
 - `src/tests/nvn/queue_sync.cpp`: `[nvn]` wait modes, model signals, CPU
   changes, guest word reads, DK two-queue ping-pong, pump-order independence,
   submission order rules, blocked queue isolation, timeout progress, release
   order, later signals, EQUAL/ADD waits, present behind blocked submission and
   Clear.
 - `src/tests/nvn/command_stream.cpp`: `[nvn][nvn-encode]` command stream
-  payload ownership and draining before direct calls.
+  payload ownership, inline encoder publication and draining before direct calls.
+- `src/tests/nvn/pass_state.cpp`: `[nvn][nvn-publication]` borrowed and owned
+  pass scans retain submitted words through cancellation.
+- `src/tests/nvn/compute_vulkan.cpp`: `[nvn][pipeline-lookahead]` builds its
+  second list before publishing it and checks both lists keep their words.
 - `src/tests/nvn/uniform_snapshot.cpp`: `[nvn]` and `[nvn][nvn-uniform]` bytes
   of submit calls, merging per pool, nested lists, off-by-default behavior,
   sorted bindings around GPU writes, duplicate bindings, stale slots, reuse,
@@ -77,6 +82,7 @@ surface as a later replay crash, hang or stale pixels.
 ```sh
 ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn][recorder]"
+./build/bin/tests "[nvn][nvn-publication]"
 ./build/bin/tests "[nvn][nvn-encode]"
 ./build/bin/tests "[nvn][nvn-uniform]"
 ./build/bin/tests "[nvn][mkw]"

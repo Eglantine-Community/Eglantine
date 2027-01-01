@@ -277,7 +277,7 @@ public:
     [[nodiscard]] virtual PassSegmentCursor HostPassSegments() {
         return {};
     }
-    [[nodiscard]] virtual std::span<const std::vector<u64>> HostFollowingLists() {
+    [[nodiscard]] virtual std::span<const VC::SubmittedList> HostFollowingLists() {
         return {};
     }
     virtual void HostDumpImage(Storage& storage, u32 level, u32 layer, VkImageAspectFlags aspect,

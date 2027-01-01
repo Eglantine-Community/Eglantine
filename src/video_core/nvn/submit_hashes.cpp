@@ -86,9 +86,9 @@ bool HashGuestRange(GuestMemory& memory, u64 address, u64 size, u64& hash) {
 }
 
 std::shared_ptr<const SubmitHashList> CaptureSubmitHashes(
-    const std::vector<std::vector<u64>>& lists, GuestMemory& memory) {
+    const std::vector<SubmittedList>& lists, GuestMemory& memory) {
     std::vector<std::pair<u64, u64>> ranges;
-    for (const std::vector<u64>& list : lists) {
+    for (const SubmittedList& list : lists) {
         RecordReader reader{list.data(), list.size()};
         while (const RecordHeader* header = reader.Next()) {
             switch (RecordOp(header)) {

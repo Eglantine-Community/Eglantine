@@ -1514,7 +1514,7 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     PushEnd(first);
     auto submission = MakeSubmission(1, std::move(first), {VERTEX_PROGRAM, 10, 11, 1, 2});
 
-    auto& next = submission.lists.emplace_back();
+    std::vector<u64> next;
     const u32 update = 0x4567;
     Push(next, VC::Op::UpdateUniformBuffer, VC::UpdateUniformBufferPayload{POOL_VA + 0x3000, 4},
          {reinterpret_cast<const u8*>(&update), sizeof(update)});
@@ -1532,6 +1532,7 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     readback.region = {0, 0, 0, 1, 1, 1};
     Push(next, VC::Op::CopyTextureToBuffer, readback);
     PushEnd(next);
+    submission.lists.push_back(std::move(next));
     context.Submit(std::move(submission));
     REQUIRE(context.Wait(1, 60s));
     CHECK(context.Stats().ops_failed == 0);

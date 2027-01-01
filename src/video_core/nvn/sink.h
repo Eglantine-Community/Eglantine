@@ -140,20 +140,61 @@ struct UniformSnapshot {
 
 class RecordedWordPool;
 
-struct Submission {
-    Submission() = default;
-    Submission(Submission&&) noexcept = default;
-    Submission& operator=(Submission&&) noexcept = default;
-    Submission(const Submission&) = default;
-    Submission& operator=(const Submission&) = default;
-    ~Submission();
+class SubmittedList {
+public:
+    using Words = std::vector<u64>;
 
+    SubmittedList(Words words) : storage{std::make_shared<const Words>(std::move(words))} {}
+    SubmittedList(Words words, const std::shared_ptr<RecordedWordPool>& pool);
+    explicit SubmittedList(std::shared_ptr<const Words> words) : storage{std::move(words)} {}
+
+    [[nodiscard]] operator const Words&() const noexcept {
+        return *storage;
+    }
+    [[nodiscard]] const u64* data() const noexcept {
+        return storage->data();
+    }
+    [[nodiscard]] size_t size() const noexcept {
+        return storage->size();
+    }
+    [[nodiscard]] size_t capacity() const noexcept {
+        return storage->capacity();
+    }
+    [[nodiscard]] bool empty() const noexcept {
+        return storage->empty();
+    }
+    [[nodiscard]] const u64& front() const noexcept {
+        return storage->front();
+    }
+    [[nodiscard]] const u64& back() const noexcept {
+        return storage->back();
+    }
+    [[nodiscard]] const u64& operator[](size_t index) const noexcept {
+        return (*storage)[index];
+    }
+    [[nodiscard]] auto begin() const noexcept {
+        return storage->begin();
+    }
+    [[nodiscard]] auto end() const noexcept {
+        return storage->end();
+    }
+    [[nodiscard]] bool operator==(const SubmittedList& other) const noexcept {
+        return storage == other.storage || *storage == *other.storage;
+    }
+    [[nodiscard]] bool operator==(const Words& other) const noexcept {
+        return *storage == other;
+    }
+
+private:
+    std::shared_ptr<const Words> storage;
+};
+
+struct Submission {
     u64 seq{};
     u64 completed_seq{};
     u32 queue{};
     bool may_wait_sync{true};
-    std::vector<std::vector<u64>> lists;
-    std::weak_ptr<RecordedWordPool> word_pool;
+    std::vector<SubmittedList> lists;
     std::vector<u64> retained_serials;
     IdSnapshot texture_pool_snapshot;
     IdSnapshot sampler_pool_snapshot;

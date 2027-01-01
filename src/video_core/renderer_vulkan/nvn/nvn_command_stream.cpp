@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <new>
@@ -30,8 +31,7 @@ void RaiseReplayPriority() {
 namespace {
 
 using DispatchTable = vk::DeviceDispatch;
-using Counter = Common::ProgressCounter;
-constexpr size_t CHUNKS = 32;
+constexpr u32 CHUNKS = 32;
 constexpr size_t CHUNK_SIZE = 16 * 1024;
 constexpr size_t MAX_DATA = CHUNK_SIZE / 2;
 constexpr size_t MIN_BATCH = 4 * 1024;
@@ -70,8 +70,7 @@ const T* Copy(std::byte*& dst, const T* src, size_t count) {
 
 struct alignas(64) Chunk {
     struct alignas(8) Header {
-        void (*invoke)(const std::byte*);
-        size_t stride;
+        const std::byte* (*invoke)(const std::byte*);
     };
     alignas(8) std::byte bytes[CHUNK_SIZE];
     size_t used{};
@@ -79,10 +78,37 @@ struct alignas(64) Chunk {
     void Execute() const {
         for (const auto* p = bytes; p != bytes + used;) {
             const auto& header = *std::launder(reinterpret_cast<const Header*>(p));
-            header.invoke(p + sizeof(Header));
-            p += header.stride;
+            p = header.invoke(p + sizeof(Header));
         }
     }
+};
+
+class alignas(64) Sequence {
+public:
+    u32 Load() const {
+        return value.load(std::memory_order_acquire);
+    }
+
+    void Advance(u32 next) {
+        value.store(next, std::memory_order_release);
+        value.notify_one();
+    }
+
+    void WaitForChange(u32 previous, std::chrono::microseconds spin) const {
+        const auto deadline = std::chrono::steady_clock::now() + spin;
+        do {
+            for (u32 i = 0; i < 64; ++i) {
+                if (Load() != previous) {
+                    return;
+                }
+                Common::CpuRelax();
+            }
+        } while (std::chrono::steady_clock::now() < deadline);
+        value.wait(previous, std::memory_order_acquire);
+    }
+
+private:
+    std::atomic<u32> value{};
 };
 
 class RecordingQueue {
@@ -90,35 +116,40 @@ public:
     RecordingQueue() : worker{[this] { Run(); }} {}
     ~RecordingQueue() {
         Drain();
-        published.Cancel();
+        Publish();
         worker.join();
     }
 
     template <typename F>
-    std::byte* Record(F call, size_t payload_size = 0) {
-        static_assert(std::is_trivially_copyable_v<F> && alignof(F) <= 8);
-        constexpr size_t body = Align(sizeof(F));
-        constexpr size_t prefix = sizeof(Chunk::Header) + body;
-        static_assert(prefix + MAX_DATA <= CHUNK_SIZE);
+    void Record(F call) {
+        Append(
+            [call](const std::byte* end) {
+                call(end);
+                return end;
+            },
+            0);
+    }
+
+    template <typename F>
+    std::byte* Record(F call, size_t payload_size) {
         ASSERT(payload_size <= MAX_DATA);
-        const size_t stride = prefix + Align(payload_size);
-        if (cursor + stride > CHUNK_SIZE || (cursor >= MIN_BATCH && done.Reached(tail))) {
-            Publish();
-        }
-        std::byte* p = chunks[tail % CHUNKS].bytes + cursor;
-        cursor += stride;
-        new (p) Chunk::Header{[](const std::byte* data) {
-                                  (*std::launder(reinterpret_cast<const F*>(data)))(data + body);
-                              },
-                              stride};
-        new (p + sizeof(Chunk::Header)) F(call);
-        return p + prefix;
+        const size_t size = Align(payload_size);
+        return Append(
+            [call, size](const std::byte* payload) {
+                call(payload);
+                return payload + size;
+            },
+            size);
     }
 
     void Drain() {
-        if (!done.Reached(tail)) {
+        u32 completed = done.Load();
+        if (completed != tail) {
             const Common::FrameStats::Scope wait{Common::FrameStats::Cause::EncodeWait};
-            done.WaitFor(tail);
+            do {
+                done.WaitForChange(completed, Common::ProgressCounter::DefaultSpin);
+                completed = done.Load();
+            } while (completed != tail);
         }
         if (cursor) {
             auto& chunk = chunks[tail % CHUNKS];
@@ -135,12 +166,32 @@ public:
     }
 
 private:
+    template <typename F>
+    std::byte* Append(F call, size_t payload_size) {
+        static_assert(std::is_trivially_copyable_v<F> && alignof(F) <= 8);
+        constexpr size_t body = Align(sizeof(F));
+        constexpr size_t prefix = sizeof(Chunk::Header) + body;
+        static_assert(prefix + MAX_DATA <= CHUNK_SIZE);
+        const size_t stride = prefix + payload_size;
+        if (cursor + stride > CHUNK_SIZE || (cursor >= MIN_BATCH && done.Load() == tail)) {
+            Publish();
+        }
+        std::byte* p = chunks[tail % CHUNKS].bytes + cursor;
+        cursor += stride;
+        new (p) Chunk::Header{[](const std::byte* data) {
+            return (*std::launder(reinterpret_cast<const F*>(data)))(data + body);
+        }};
+        new (p + sizeof(Chunk::Header)) F(call);
+        return p + prefix;
+    }
+
     void Publish() {
         chunks[tail % CHUNKS].used = std::exchange(cursor, 0);
         published.Advance(++tail);
-        if (tail >= CHUNKS && !done.Reached(tail - CHUNKS + 1)) {
+        const u32 completed = done.Load();
+        if (tail - completed == CHUNKS) {
             const Common::FrameStats::Scope wait{Common::FrameStats::Cause::EncodeWait};
-            done.WaitFor(tail - CHUNKS + 1);
+            done.WaitForChange(completed, Common::ProgressCounter::DefaultSpin);
         }
     }
 
@@ -148,17 +199,24 @@ private:
         Common::SetCurrentThreadName("NvnEncode");
         const Common::NvnPinnedThread pinned_thread{Common::NvnPinnedThread::Encode};
         RaiseReplayPriority();
-        constexpr std::chrono::microseconds spin{100};
-        for (u64 n = 0; published.WaitFor(n + 1, spin) == Counter::WaitResult::Reached; ++n) {
-            chunks[n % CHUNKS].Execute();
+        constexpr std::chrono::microseconds spin{10};
+        for (u32 n = 0;; ++n) {
+            if (published.Load() == n) {
+                published.WaitForChange(n, spin);
+            }
+            const auto& chunk = chunks[n % CHUNKS];
+            if (!chunk.used) {
+                return;
+            }
+            chunk.Execute();
             done.Advance(n + 1);
         }
     }
 
     Chunk chunks[CHUNKS];
-    alignas(64) Counter published;
-    alignas(64) Counter done;
-    alignas(64) u64 tail{};
+    Sequence published;
+    Sequence done;
+    alignas(64) u32 tail{};
     size_t cursor{};
     std::thread worker;
 };

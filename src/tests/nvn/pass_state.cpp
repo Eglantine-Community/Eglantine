@@ -6,11 +6,13 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <memory>
 #include <random>
+#include <semaphore>
 #include <set>
 #include <span>
 #include <thread>
@@ -1135,6 +1137,49 @@ TEST_CASE("NVN vertex staging: a scan ahead stops before its records go away",
         worker.join();
     }
     CHECK(list.words.size() > 200000);
+}
+
+TEST_CASE("NVN scan cancellation retains published words until the scanner exits",
+          "[nvn][pass_state][nvn-publication]") {
+    Records records;
+    records.Draws(2);
+    records.End();
+    auto words = std::make_shared<const std::vector<u64>>(std::move(records.words));
+    std::weak_ptr<const std::vector<u64>> observer = words;
+    std::vector<VC::SubmittedList> submitted;
+    submitted.emplace_back(std::move(words));
+    auto segments = std::make_shared<Vulkan::Nvn::PassSegments>(submitted, NO_INDICES);
+    submitted.clear();
+    SECTION("cancelled before the worker starts") {
+        segments->Stop();
+        CHECK(observer.expired());
+        segments->Run(KeepsPass);
+        CHECK_FALSE(segments->DrawCount());
+    }
+    SECTION("cancelled during the scan") {
+        std::binary_semaphore entered{0};
+        std::binary_semaphore resume{0};
+        bool released = false;
+        std::thread worker{[&, scan = segments] {
+            bool first = true;
+            scan->Run([&](VC::Op op) {
+                if (std::exchange(first, false)) {
+                    entered.release();
+                    released = resume.try_acquire_for(std::chrono::seconds{5});
+                }
+                return KeepsPass(op);
+            });
+        }};
+        const bool started = entered.try_acquire_for(std::chrono::seconds{5});
+        Vulkan::Nvn::PassSegmentsHold{std::move(segments)}.Release();
+        const bool retained = !observer.expired();
+        resume.release();
+        worker.join();
+        REQUIRE(started);
+        CHECK(released);
+        CHECK(retained);
+        CHECK(observer.expired());
+    }
 }
 
 TEST_CASE("NVN vertex staging: a malformed or missing list stops the scan", "[nvn][pass_state]") {
