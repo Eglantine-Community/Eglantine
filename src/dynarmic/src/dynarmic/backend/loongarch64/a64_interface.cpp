@@ -277,6 +277,10 @@ bool Jit::CompileAhead(std::uint64_t) {
     return false;
 }
 
+std::size_t Jit::CodeCacheUsed() const {
+    return 0;
+}
+
 std::string Jit::Disassemble() const {
     return impl->Disassemble();
 }

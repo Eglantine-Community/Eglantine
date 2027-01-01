@@ -282,6 +282,10 @@ public:
         return emitter.GetBasicBlock(descriptor).has_value();
     }
 
+    std::size_t CodeCacheUsed() const {
+        return block_of_code.SpaceUsed();
+    }
+
     bool CompileAhead(IR::LocationDescriptor descriptor) {
         if (is_executing || code_generation_failed ||
             !PerformRequestedCacheInvalidation(
@@ -589,6 +593,10 @@ bool Jit::HasBlock(u64 descriptor) const {
 
 bool Jit::CompileAhead(u64 descriptor) {
     return impl->CompileAhead(IR::LocationDescriptor{descriptor});
+}
+
+std::size_t Jit::CodeCacheUsed() const {
+    return impl->CodeCacheUsed();
 }
 
 std::string Jit::Disassemble() const {
