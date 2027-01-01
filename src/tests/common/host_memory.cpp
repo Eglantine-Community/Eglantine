@@ -368,7 +368,7 @@ TEST_CASE("HostMemory: backing is views of BackingViewSize back to back; ranges 
             SCOPE_EXIT {
                 Common::OverrideColdHintMode(previous);
             };
-            REQUIRE(mem.HintCold(View - 64_KiB, 128_KiB).action ==
+            REQUIRE(mem.HintCold(View - 64_KiB, 128_KiB, 0x100000).action ==
                     Common::ColdHintAction::PagedOut);
         }
         volatile u8* const guest = mem.VirtualBasePointer() + 0x100000 + 64_KiB - 32;

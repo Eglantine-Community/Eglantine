@@ -46,9 +46,13 @@ The **Always** setting still requests page-out explicitly.
 
 Defer cold hints against physical backing only. Confirm the pin intervals
 immediately before each advice call, including pins acquired after queueing.
-An import overlaps an active hint only until that piece finishes. Limit NVN
-hint work before translating guest pages. Retry a busy queue from the same
-position during the next uploaded-range sweep.
+Advise both the backing view and the guest view where both exist, so Windows
+`VirtualUnlock` covers each mapping. Accepted cold slices run to completion on
+the background worker rather than expiring at a deadline, so a sweep does not
+skip pages that were never advised. An import overlaps an active hint only
+until that piece finishes. Limit NVN hint work before translating guest pages.
+Retry a busy queue from the same position during the next uploaded-range
+sweep.
 
 ## Consequences
 

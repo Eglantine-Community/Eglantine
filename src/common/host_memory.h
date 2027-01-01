@@ -75,7 +75,8 @@ public:
     bool PinHostRange(const void* host, size_t length);
     void UnpinHostRange(const void* host, size_t length);
 
-    ColdHintResult HintCold(size_t physical_offset, size_t length) const;
+    ColdHintResult HintCold(size_t physical_offset, size_t length,
+                            std::optional<size_t> virtual_offset = std::nullopt) const;
     void MarkUsed(size_t physical_offset, size_t length);
 
     [[nodiscard]] std::span<u8> UsedSpanAround(const void* host, size_t length,

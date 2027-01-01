@@ -207,8 +207,6 @@ public:
             --pending_cold_jobs;
             pending_cold_bytes -= bytes;
         });
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{250};
-
         struct PhysicalRun {
             size_t offset;
             size_t length;
@@ -242,12 +240,11 @@ public:
         }
 
         EnsureColdWorker().QueueWork(
-            [this, pending = std::move(runs), held = std::move(reservation), deadline] {
+            [this, pending = std::move(runs), held = std::move(reservation)] {
                 for (const PhysicalRun& run : pending) {
                     constexpr size_t piece = 2 * 1024 * 1024;
                     for (size_t offset = 0; offset < run.length; offset += piece) {
-                        if (stopped.load(std::memory_order_relaxed) ||
-                            std::chrono::steady_clock::now() >= deadline) {
+                        if (stopped.load(std::memory_order_relaxed)) {
                             return;
                         }
                         host_memory.HintCold(run.offset + offset, std::min(piece, run.length - offset));

@@ -18,6 +18,17 @@ TEST_CASE("Host pressure separates speculative allocations from page-out", "[com
         host.available = host.capacity / 5;
         CHECK(ClassifyMemoryPressure(host) == MemoryPressure::Normal);
     }
+    {
+        Common::HostMemoryBudget host{.capacity = 32ULL << 30, .known = true};
+        host.available = 2048 * MiB - 1;
+        CHECK(ClassifyMemoryPressure(host) == MemoryPressure::Critical);
+        host.available = 2048 * MiB;
+        CHECK(ClassifyMemoryPressure(host) == MemoryPressure::Low);
+        host.available = 4096 * MiB - 1;
+        CHECK(ClassifyMemoryPressure(host) == MemoryPressure::Low);
+        host.available = 4096 * MiB;
+        CHECK(ClassifyMemoryPressure(host) == MemoryPressure::Normal);
+    }
     CHECK(ClassifyMemoryPressure({.capacity = 64ULL << 30, .available = 2048 * MiB, .known = true}) ==
           MemoryPressure::Low);
 }

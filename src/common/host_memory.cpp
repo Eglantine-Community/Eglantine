@@ -970,7 +970,8 @@ bool ShouldPageOut(Settings::ColdHintMode mode) {
 #endif
 }
 
-ColdHintResult HostMemory::HintCold(size_t physical_offset, size_t length) const {
+ColdHintResult HostMemory::HintCold(size_t physical_offset, size_t length,
+                                    std::optional<size_t> virtual_offset) const {
 #if defined(_WIN32) || (defined(__linux__) && defined(MADV_COLD) && defined(MADV_PAGEOUT))
     if (!length || !backing_base || !pin_state || physical_offset >= backing_size ||
         length > backing_size - physical_offset) {
@@ -1009,15 +1010,31 @@ ColdHintResult HostMemory::HintCold(size_t physical_offset, size_t length) const
         pin_state->advice_begin = cursor;
         pin_state->advice_end = next;
         lock.unlock();
+        const auto advise_guest = [&] {
+            if (!virtual_offset || !virtual_base) {
+                return;
+            }
+            const size_t guest = *virtual_offset + (cursor - physical_offset);
+            if (guest > virtual_size || count > virtual_size - guest) {
+                return;
+            }
+#ifdef _WIN32
+            VirtualUnlock(virtual_base + guest, count);
+#else
+            madvise(virtual_base + guest, count, page_out ? MADV_PAGEOUT : MADV_COLD);
+#endif
+        };
 #ifdef _WIN32
         ForEachBackingView(cursor, count, [&](size_t offset, size_t part) {
             VirtualUnlock(backing_base + offset, part);
         });
+        advise_guest();
         advised += count;
 #else
         if (madvise(backing_base + cursor, count, page_out ? MADV_PAGEOUT : MADV_COLD) == 0) {
             advised += count;
         }
+        advise_guest();
 #endif
         lock.lock();
         pin_state->advice_end = 0;

@@ -37,6 +37,8 @@ TEST_CASE("NVN limits guest page imports on Linux hosts with little physical mem
     };
     CHECK(MemoryPolicy::HostImportLimit(true, true, 15_GiB, 8_GiB, false, 11_GiB) == 512_MiB);
     CHECK(MemoryPolicy::HostImportLimit(true, true, 64_GiB, 8_GiB, false, 12_GiB) == 512_MiB);
+    CHECK(MemoryPolicy::HostImportLimit(true, true, 32_GiB, 8_GiB, false, 12_GiB) == 512_MiB);
+    CHECK_FALSE(MemoryPolicy::HostImportLimit(true, true, 32_GiB, 8_GiB, false, 32_GiB));
     CHECK(MemoryPolicy::HostImportLimit(true, true, 15_GiB, 8_GiB, false, 9_GiB) == 0);
     CHECK_FALSE(MemoryPolicy::HostImportLimit(true, true, 64_GiB, 8_GiB, true, 12_GiB));
     CHECK(limit(true, true, 16_GiB, 8188_MiB, false) == 512_MiB);
@@ -66,6 +68,10 @@ TEST_CASE("NVN import preloading and pool spill respect host headroom",
     CHECK_FALSE(MemoryPolicy::CanSpillPool(host, ~u64{0}));
     CHECK_FALSE(MemoryPolicy::CanWarmImport({}, 16_MiB));
     CHECK(MemoryPolicy::CanSpillPool({}, 16_MiB));
+    Common::HostMemoryBudget large{.capacity = 32_GiB, .available = 8_GiB + 16_MiB, .known = true};
+    CHECK(MemoryPolicy::CanWarmImport(large, 16_MiB));
+    CHECK_FALSE(MemoryPolicy::CanWarmImport(large, 16_MiB + 1));
+    CHECK(MemoryPolicy::CanSpillPool(large, 4_GiB));
 }
 
 TEST_CASE("NVN demand imports return unused capacity after failure and retirement",

@@ -1708,6 +1708,7 @@ private:
         const bool marking_only = !Common::ShouldPageOut(mode);
         struct Range {
             u64 physical_offset;
+            u64 virtual_address;
             u64 size;
             std::pair<u64, const void*> id;
         };
@@ -1721,9 +1722,11 @@ private:
                 if (marking_only && m_cold_hinted.contains(id)) {
                     continue;
                 }
+                u64 virtual_address = region.cpu_address;
                 for (const auto& block : *region.pages) {
                     ranges.push_back({GetInteger(block.GetAddress()) - Core::DramMemoryMap::Base,
-                                      block.GetSize(), id});
+                                      virtual_address, block.GetSize(), id});
+                    virtual_address += block.GetSize();
                 }
             }
             std::erase_if(m_cold_hinted, [&](const auto& id) { return !present.contains(id); });
@@ -1742,7 +1745,8 @@ private:
                     return;
                 }
                 const u64 bytes = (std::min)(piece, range.size - offset);
-                const auto result = buffer.HintCold(range.physical_offset + offset, bytes);
+                const auto result = buffer.HintCold(range.physical_offset + offset, bytes,
+                                                     range.virtual_address + offset);
                 (result.action == Common::ColdHintAction::PagedOut ? paged : marked) += result.bytes;
                 complete &= result.bytes == bytes;
                 if (result.action == Common::ColdHintAction::PagedOut &&
