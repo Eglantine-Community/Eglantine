@@ -874,6 +874,9 @@ struct Recorder::Impl {
     }
 
     void AddRef(CommandBufferObject& cb, u64 serial) {
+        if (cb.index.end <= cb.words.size()) {
+            return;
+        }
         u64& cached = cb.RefSlot(serial);
         if (cached == serial) {
             return;

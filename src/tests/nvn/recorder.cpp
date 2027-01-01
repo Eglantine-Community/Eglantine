@@ -1645,6 +1645,7 @@ TEST_CASE("NVN publication stops at the first end of a restored recording",
         REQUIRE(r.QueueSubmitCommands(Fixture::QUEUE, std::array{root}) == 1);
         const auto& list = f.sink.submissions.at(0).lists.at(0);
         CHECK(list == cb.words);
+        CHECK(f.sink.submissions.at(0).retained_serials.empty());
         CHECK_FALSE(r.GetSyncState(Obj(12))->fenced);
         f.sink.Complete(1);
         CHECK(r.EventGetValue(Obj(10)).value() == 0);

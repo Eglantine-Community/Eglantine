@@ -4596,6 +4596,22 @@ bool RestoreListChunk(Recorder::Impl& im, std::span<const u8> raw, RecorderListS
         list->index.expand.assign(expand.begin(), expand.end());
         list->index.uniforms.assign(uniforms.begin(), uniforms.end());
         RebuildStorageIndex(list->words, list->index.end, list->index.storages);
+        std::vector<u64> callees;
+        for (const size_t offset : list->index.expand) {
+            if (offset >= list->index.end) {
+                continue;
+            }
+            const auto* record = reinterpret_cast<const RecordHeader*>(&list->words[offset]);
+            if (RecordOp(record) == Op::CallList) {
+                const u64 callee = RecordPayload<CallListPayload>(record)->handle;
+                if (callee >= SYNTHETIC_BASE) {
+                    callees.push_back(callee);
+                }
+            }
+        }
+        std::sort(callees.begin(), callees.end());
+        callees.erase(std::unique(callees.begin(), callees.end()), callees.end());
+        list->callees = std::move(callees);
         list->actions.reserve(actions.size());
         for (const RecorderSaveState::Action& action : actions) {
             if (action.word >= list->index.end) {

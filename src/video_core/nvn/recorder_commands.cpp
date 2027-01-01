@@ -395,6 +395,9 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     }
     if (list->index.has_calls) {
         for (size_t offset : list->index.expand) {
+            if (offset >= list->index.end) {
+                continue;
+            }
             const auto* header = reinterpret_cast<const RecordHeader*>(&list->words[offset]);
             if (RecordOp(header) == Op::CallList) {
                 const u64 callee = RecordPayload<CallListPayload>(header)->handle;
