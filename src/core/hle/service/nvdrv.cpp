@@ -33,7 +33,6 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/common_types.h"
-#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "common/range_sets.h"
 #include "common/range_sets.inc"
@@ -1203,7 +1202,6 @@ void nvdisp_disp0::Composite(std::span<const Nvnflinger::HwcLayer> sorted_layers
     }
 
     system.GPU().RequestComposite(std::move(output_layers), std::move(output_fences));
-    Common::FrameStats::NoteGuestPresent(std::chrono::steady_clock::now());
     Common::ADPF::ReportFrameInterval();
     system.GetPerfStats().EndSystemFrame();
     system.GetPerfStats().BeginSystemFrame();

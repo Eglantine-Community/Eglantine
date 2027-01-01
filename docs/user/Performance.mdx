@@ -217,6 +217,8 @@ six per second; the next line gives the number that were left out. A `[frame] la
 line gives the frame-time percentiles and the mean time per frame for each cause. The causes run
 on several threads and can contain each other, so they do not add up to the frame time.
 `pipeline` includes the time that replay waited for a pipeline that another thread was compiling.
+For a Switch 1 game a frame is a new picture from the game's display queue, and the causes that belong
+to NVN replay are missing. The CSV described below works the same way.
 
 `replay_draw`, `replay_dispatch`, `replay_copy`, `replay_sync` and `replay_submit` split
 `replay_exec` by the kind of command; what they leave over is state binding and list walking.
