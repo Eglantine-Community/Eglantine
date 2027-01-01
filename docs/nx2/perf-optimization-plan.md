@@ -882,6 +882,27 @@ the remaining alias, view, write, report and layout checks. The late
 fallbacks cost about 0.009 and 0.021 ms per present in those two scopes.
 The traces give little reason to relax any of these checks.
 
+#### Incremental graphics descriptors
+
+At pipeline creation, `UniformPatchPlan` maps ordinary uniform slots to
+buffer entries in the Vulkan descriptor template. The plan excludes
+layouts where a uniform can select a texture, sampler or storage range,
+as well as writable, raw and bindless layouts. A draw can reuse the last
+successful template in the same pass when its pipeline, flight, target,
+image and buffer dependencies still match. Read-only depth passes also
+recheck the current depth and stencil write state.
+
+When only uniform bindings change, replay resolves the changed slots
+against the current imported pool or uploaded snapshot. It updates the
+buffer ranges, checks mirrors, registers the new reads and binds the
+resulting descriptors. Both paths check pending counter reports against
+the final buffer ranges, including the new vertex and index reads. A change
+of backing, an overlapping inline write or ordered report, a required
+mirror upload or a failed image check takes the full preparation path.
+The `patched_descriptors` counter counts completed patches separately
+from identical draws in `repeated_descriptors`. Use `[nvn][uniform-patch]`
+for the GPU sample-count test and `[nvn][image-set]` for layout eligibility.
+
 #### Read-only uniform mirrors
 
 The Field page tracker recorded about 298 dirty notifications per present.

@@ -23,6 +23,7 @@ using Vulkan::Nvn::InFlight;
 using Vulkan::Nvn::ServedVertexRanges;
 using Vulkan::Nvn::Storage;
 using Vulkan::Nvn::Texture;
+using Vulkan::Nvn::UniformPatchPlan;
 
 struct Fixture {
     std::unordered_map<u32, std::shared_ptr<Texture>> textures;
@@ -191,6 +192,139 @@ TEST_CASE("NVN combined slots reject an irregular image", "[nvn][image-set]") {
     CHECK(reads.count == 0);
     CHECK(reads.trailing == 0);
     CHECK(reads.Pending(layout.bindings, true).size() == layout.bindings.size());
+}
+
+TEST_CASE("NVN uniform patches follow scratch buffer element order", "[nvn][image-set]") {
+    namespace VC = VideoCommon::Nvn;
+    VC::DescriptorLayout layout;
+    auto& driver = layout.bindings.emplace_back();
+    driver.role = VC::DescriptorRole::DriverTable;
+    auto& uniforms = layout.bindings.emplace_back();
+    uniforms.slot = 3;
+    uniforms.count = 2;
+    auto& image = layout.bindings.emplace_back();
+    image.kind = VC::DescriptorKind::CombinedImageSampler;
+    image.role = VC::DescriptorRole::Texture;
+    image.texture.source = VC::HandleSource::Combined;
+    auto& storage = layout.bindings.emplace_back();
+    storage.kind = VC::DescriptorKind::StorageBuffer;
+    storage.role = VC::DescriptorRole::StorageBuffer;
+    storage.storage_source = VC::StorageSource::DriverTable;
+    storage.slot = VC::StorageBufferSlots - 2;
+    storage.count = 2;
+    layout.bindings.emplace_back().role = VC::DescriptorRole::ProgramConstants;
+    layout.bindings.emplace_back().role = VC::DescriptorRole::HandleTable;
+    auto& last = layout.bindings.emplace_back();
+    last.stage = VC::ShaderStage::Mesh;
+    last.slot = VC::PushConstantBank - VC::FirstUniformBank;
+
+    const auto reads = Vulkan::Nvn::CombinedImageReads::From(layout);
+    REQUIRE(reads.count == 1);
+    CHECK(UniformPatchPlan::From(layout, {}).slots.empty());
+    const auto plan = UniformPatchPlan::From(layout, reads);
+    REQUIRE(plan.slots.size() == 3);
+    CHECK(plan.slots[0].stage == Vulkan::Nvn::STAGE_VERTEX);
+    CHECK(plan.slots[0].slot == 3);
+    CHECK(plan.slots[0].info == 1);
+    CHECK(plan.slots[1].slot == 4);
+    CHECK(plan.slots[1].info == 2);
+    CHECK(plan.slots[2].stage == Vulkan::Nvn::STAGE_MESH);
+    CHECK(plan.slots[2].slot == last.slot);
+    CHECK(plan.slots[2].info == 7);
+}
+
+TEST_CASE("NVN uniform patches discard the entire plan for unsafe layouts", "[nvn][image-set]") {
+    namespace VC = VideoCommon::Nvn;
+    VC::DescriptorLayout layout;
+    layout.bindings.resize(2);
+    auto& binding = layout.bindings.back();
+    REQUIRE(UniformPatchPlan::From(layout, {}).slots.size() == 2);
+    SECTION("unsupported layout") {
+        layout.unsupported_count = 1;
+    }
+    SECTION("unsupported binding") {
+        binding.supported = false;
+    }
+    SECTION("bindless") {
+        layout.uses_bindless_table = true;
+    }
+    SECTION("raw reads") {
+        layout.uses_raw_global_memory = true;
+    }
+    SECTION("raw writes") {
+        layout.stores_raw_global_memory = true;
+    }
+    SECTION("compute") {
+        binding.stage = VC::ShaderStage::Compute;
+    }
+    SECTION("invalid stage") {
+        binding.stage = static_cast<VC::ShaderStage>(VC::ShaderStageCount);
+    }
+    SECTION("wrong role") {
+        binding.role = VC::DescriptorRole::StorageBuffer;
+    }
+    SECTION("empty array") {
+        binding.count = 0;
+    }
+    SECTION("overflowing slot") {
+        binding.slot = ~0U;
+        binding.count = 2;
+    }
+    SECTION("uniform array crosses the last bank") {
+        binding.slot = VC::PushConstantBank - VC::FirstUniformBank;
+        binding.count = 2;
+    }
+    SECTION("overflowing constant count") {
+        binding.role = VC::DescriptorRole::ProgramConstants;
+        binding.count = ~0U;
+    }
+    SECTION("excessive cumulative count") {
+        layout.bindings.resize(Vulkan::Nvn::GRAPHICS_STAGE_COUNT *
+                                   (Vulkan::Nvn::LOG_MAX_CBUFS + VC::StorageBufferSlots) +
+                               1);
+    }
+    SECTION("texel buffer") {
+        binding.kind = VC::DescriptorKind::UniformTexelBuffer;
+        binding.role = VC::DescriptorRole::TexelBuffer;
+    }
+    SECTION("storage image") {
+        binding.kind = VC::DescriptorKind::StorageImage;
+        binding.role = VC::DescriptorRole::Image;
+    }
+    SECTION("sampled image") {
+        binding.kind = VC::DescriptorKind::CombinedImageSampler;
+        binding.role = VC::DescriptorRole::Texture;
+        binding.texture.source = VC::HandleSource::Combined;
+        SECTION("uniform handle") {
+            binding.texture.source = VC::HandleSource::UniformBuffer;
+        }
+        SECTION("handle program") {
+            binding.handle_program.push_back(1);
+        }
+    }
+    SECTION("storage buffer") {
+        binding.kind = VC::DescriptorKind::StorageBuffer;
+        binding.role = VC::DescriptorRole::StorageBuffer;
+        binding.storage_source = VC::StorageSource::DriverTable;
+        SECTION("indirect") {
+            binding.storage_source = VC::StorageSource::UniformBufferWord;
+        }
+        SECTION("writable") {
+            binding.is_written = true;
+        }
+        SECTION("atomic") {
+            binding.is_atomic_target = true;
+        }
+        SECTION("raw table") {
+            binding.is_raw_global_table = true;
+        }
+        SECTION("array crosses the driver table boundary") {
+            binding.slot = VC::StorageBufferSlots - 1;
+            binding.count = 2;
+        }
+    }
+    const auto reads = Vulkan::Nvn::CombinedImageReads::From(layout);
+    CHECK(UniformPatchPlan::From(layout, reads).slots.empty());
 }
 
 TEST_CASE("NVN texture table: live entries keep their original handle words",

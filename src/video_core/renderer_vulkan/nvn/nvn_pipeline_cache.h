@@ -333,6 +333,91 @@ struct CombinedImageReads {
     u32 trailing{};
 };
 
+struct UniformPatchPlan {
+    struct Slot {
+        u8 stage;
+        u8 slot;
+        u16 info;
+    };
+    std::vector<Slot> slots;
+
+    [[nodiscard]] static UniformPatchPlan From(const VC::DescriptorLayout& layout,
+                                               const CombinedImageReads& images) {
+        if (!layout.AllSupported() || layout.uses_bindless_table || layout.bindless_types_mask ||
+            layout.uses_raw_global_memory || layout.stores_raw_global_memory ||
+            layout.raw_stores_written_through || !layout.raw_pointers.empty()) {
+            return {};
+        }
+        constexpr u32 uniform_slots = LOG_MAX_CBUFS - VC::FirstUniformBank;
+        constexpr u32 max_buffers = GRAPHICS_STAGE_COUNT * (LOG_MAX_CBUFS + VC::StorageBufferSlots);
+        static_assert(max_buffers <= UINT16_MAX);
+        UniformPatchPlan plan;
+        u32 info = 0;
+        u32 image = 0;
+        for (const auto& binding : layout.bindings) {
+            const auto stage = static_cast<u8>(binding.stage);
+            if (!binding.supported || binding.is_written || binding.is_atomic_target ||
+                binding.is_raw_global_table || !binding.handle_program.empty() ||
+                stage >= VC::ShaderStageCount || binding.stage == VC::ShaderStage::Compute ||
+                binding.count == 0) {
+                return {};
+            }
+            if (binding.kind == VC::DescriptorKind::CombinedImageSampler) {
+                if (binding.role != VC::DescriptorRole::Texture || image >= images.count ||
+                    image >= images.slots.size() || binding.count != 1 ||
+                    binding.texture.source != VC::HandleSource::Combined ||
+                    binding.sampler.source != VC::HandleSource::None) {
+                    return {};
+                }
+                const auto& read = images.slots[image++];
+                if (read.stage != stage || read.index != binding.texture.slot ||
+                    read.type != static_cast<u32>(binding.type) ||
+                    read.is_integer != binding.is_integer) {
+                    return {};
+                }
+                continue;
+            }
+            if (binding.count > max_buffers - info ||
+                binding.texture.source != VC::HandleSource::None ||
+                binding.sampler.source != VC::HandleSource::None) {
+                return {};
+            }
+            const auto fits = [&](u32 limit) {
+                return binding.slot < limit && binding.count <= limit - binding.slot;
+            };
+            if (binding.kind == VC::DescriptorKind::StorageBuffer) {
+                if (binding.role != VC::DescriptorRole::StorageBuffer ||
+                    binding.storage_source != VC::StorageSource::DriverTable ||
+                    !fits(VC::StorageBufferSlots)) {
+                    return {};
+                }
+            } else if (binding.kind == VC::DescriptorKind::UniformBuffer) {
+                if (binding.role == VC::DescriptorRole::UniformBuffer) {
+                    if (!fits(uniform_slots)) {
+                        return {};
+                    }
+                    for (u32 i = 0; i < binding.count; ++i) {
+                        plan.slots.push_back(
+                            {stage, static_cast<u8>(binding.slot + i), static_cast<u16>(info + i)});
+                    }
+                } else if ((binding.role != VC::DescriptorRole::DriverTable &&
+                            binding.role != VC::DescriptorRole::ProgramConstants &&
+                            binding.role != VC::DescriptorRole::HandleTable) ||
+                           binding.slot != 0 || binding.count > LOG_MAX_CBUFS) {
+                    return {};
+                }
+            } else {
+                return {};
+            }
+            info += binding.count;
+        }
+        if (image != images.count) {
+            return {};
+        }
+        return plan;
+    }
+};
+
 struct PipelineBase {
     std::shared_ptr<const SharedPipelineLayout> shared_layout;
     std::shared_ptr<const void> linked_library_cache;
@@ -365,6 +450,7 @@ struct PipelineBase {
 };
 
 struct GraphicsPipeline : PipelineBase {
+    UniformPatchPlan uniform_patches;
     VkRenderPass render_pass{VK_NULL_HANDLE};
     u32 viewport_count{1};
     u32 attributes_read{};

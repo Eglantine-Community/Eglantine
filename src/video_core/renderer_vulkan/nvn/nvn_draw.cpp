@@ -718,9 +718,16 @@ void DrawContext::BindBuffers(const VC::RecordHeader* header, bool uniform) {
     auto& table = uniform ? stages[p->stage].uniform : stages[p->stage].storage;
     bool changed = false;
     for (u32 i = 0; i < ranges.size() && p->first + i < table.size(); ++i) {
-        changed |= table[p->first + i].address != ranges[i].address ||
-                   table[p->first + i].size != ranges[i].size;
-        table[p->first + i] = {ranges[i].address, ranges[i].size};
+        const u32 slot = p->first + i;
+        if (table[slot].address == ranges[i].address && table[slot].size == ranges[i].size) {
+            continue;
+        }
+        changed = true;
+        if (uniform && descriptors_kept && p->stage != STAGE_COMPUTE) {
+            static_assert(std::tuple_size_v<decltype(StageBindings::uniform)> <= 32);
+            changed_uniforms[p->stage] |= 1u << slot;
+        }
+        table[slot] = {ranges[i].address, ranges[i].size};
     }
     if (uniform) {
         if (p->stage == STAGE_COMPUTE && (Debug::Get().no_state_elide || changed)) {
@@ -4182,8 +4189,13 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     }
 
     DrawPlan& plan = draw_plan;
-    bool repeats = !active->mesh_emulation && RepeatsDescriptors(*active, plan);
-    if (repeats) {
+    dbg_notes.clear();
+    const bool capture_sampled_now = impl.debug_capture && CaptureWantsSampled();
+    diag_bindings = Common::DiagRequest::TextureBudget().Active() || capture_sampled_now;
+    u32 snapshot_binds = 0;
+    auto reuse = active->mesh_emulation ? DescriptorReuse::Rebuild
+                                        : ReuseDescriptors(*active, plan, snapshot_binds);
+    if (reuse != DescriptorReuse::Rebuild) {
         plan.ranges.resize(kept_ranges);
     } else {
         descriptors_kept = false;
@@ -4193,15 +4205,12 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         }
         extra_uses.clear();
     }
-    dbg_notes.clear();
-    const bool capture_sampled_now = impl.debug_capture && CaptureWantsSampled();
-    diag_bindings = Common::DiagRequest::TextureBudget().Active() || capture_sampled_now;
     size_t mesh_buffers = 0;
     if (active->mesh_emulation) {
         mesh_buffers = active->mesh_emulation->has_task ? 4 : 1;
     }
     const bool descriptors_built =
-        repeats || BuildDescriptors(*active, plan, true, mesh_buffers);
+        reuse != DescriptorReuse::Rebuild || BuildDescriptors(*active, plan, true, mesh_buffers);
     if (diag_bindings) {
         diag_bindings = false;
         if (descriptors_built) {
@@ -4223,7 +4232,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         host->HostUnsupported("Draw", "the bindless texture table cannot be created");
         return false;
     }
-    const size_t descriptor_ranges = plan.ranges.size();
+    size_t descriptor_ranges = plan.ranges.size();
     if (!active->mesh && (vertex_layout_dirty || vertex_input_read != active->attributes_read ||
                           vertex_input_types != active->input_types)) {
         vertex_issues.clear();
@@ -4343,8 +4352,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         }
     }
 
-    if (repeats && !RepeatedDrawStaysInPass(plan)) {
-        repeats = false;
+    if (reuse != DescriptorReuse::Rebuild && !RepeatedDrawStaysInPass(plan, reuse)) {
+        reuse = DescriptorReuse::Rebuild;
         descriptors_kept = false;
         const std::vector<DrawPlan::RangeUse> input_ranges(
             plan.ranges.begin() + static_cast<std::ptrdiff_t>(descriptor_ranges),
@@ -4354,12 +4363,13 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             ++counters.draws_skipped;
             return false;
         }
+        descriptor_ranges = plan.ranges.size();
         for (const DrawPlan::RangeUse& use : input_ranges) {
             plan.UseRange(use.pool, use.offset, use.size, false, DrawPlan::RangeUse::NO_INFO, false,
                           false, use.direct_imported);
         }
     }
-    if (!repeats) {
+    if (reuse == DescriptorReuse::Rebuild) {
         const bool suspended = host->HostSuspendCondition();
         if (pass_open && pass_read_only_depth != plan.read_only_depth) {
             EndPass(BreakCause::LayoutChange);
@@ -4663,13 +4673,19 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         cmd.SetScissor(0, std::span{empty.data(), (std::max)(active->viewport_count, 1u)});
         dynamic_dirty |= DIRTY_SCISSOR;
     }
-    if (repeats) {
+    if (reuse == DescriptorReuse::Repeat) {
+        kept_descriptors.uniform_gen = graphics_uniform_gen;
+        changed_uniforms.fill(0);
         ++counters.repeated_descriptors;
         ++counters.elided_descriptors;
     } else {
         if (!PushPlan(*active, plan, VK_PIPELINE_BIND_POINT_GRAPHICS)) {
             ++counters.draws_skipped;
             return false;
+        }
+        if (reuse == DescriptorReuse::Patch) {
+            ++counters.patched_descriptors;
+            counters.uniform_snapshot_binds += snapshot_binds;
         }
         KeepDescriptors(*active, plan, descriptor_ranges);
     }

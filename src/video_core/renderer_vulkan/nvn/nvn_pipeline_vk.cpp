@@ -774,6 +774,8 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         pipeline->push_constant_size = layout->push_constant_size;
         pipeline->push_constant_stages = push_stages;
         pipeline->combined_images = CombinedImageReads::From(pipeline->descriptors);
+        pipeline->uniform_patches =
+            UniformPatchPlan::From(pipeline->descriptors, pipeline->combined_images);
         FillStages(*pipeline, ordered);
         return pipeline;
     } catch (const vk::Exception& e) {

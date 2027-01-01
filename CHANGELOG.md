@@ -6,6 +6,11 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+### NVN (VTX-HLE)
+
+- Reuse prepared graphics descriptors when a draw changes only eligible uniform
+  buffers. Read-only depth passes can also reuse descriptors after checking write state.
+
 ## [1.3.0] - 2026-12-31
 
 ### Highlights
