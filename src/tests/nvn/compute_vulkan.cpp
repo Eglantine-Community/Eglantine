@@ -5224,6 +5224,13 @@ struct VertexMirrorRig {
     void CpuSetVertex(u64 offset, u32 bits) {
         memory.CpuWrite(VERTEX_POOL_VA + offset, &bits, sizeof(bits));
     }
+    void FlushCommands() {
+        ++seq;
+        std::vector<u64> list;
+        PushEnd(list);
+        context.Submit(MakeSubmission(seq, std::move(list), {}));
+        REQUIRE(context.Wait(seq, 60s));
+    }
     static void BindVertices(std::vector<u64>& list, u32 offset = 0, u32 stride = 4) {
         const u32 attribute = NVN_FORMAT_R32F | (offset << 8);
         Push(list, VC::Op::BindVertexAttribs, VC::BindVertexAttribsPayload{.first = 0, .count = 1},
@@ -8562,6 +8569,7 @@ TEST_CASE("NVN draw: a changed uniform moves to another imported pool without re
     constexpr u64 SECOND = POOL_VA;
     std::memcpy(rig.report, &F32_ONE_64TH, sizeof(F32_ONE_64TH));
     rig.SetVertex(BASE / 4, F32_ONE_64TH);
+    rig.FlushCommands();
     Vulkan::Nvn::DrawContextTest test{rig.context};
     Vulkan::Nvn::Pool* pool{};
     u64 offset{};
@@ -8603,6 +8611,7 @@ TEST_CASE("NVN draw: a changed read-only storage binding patches without rebuild
     rig.context.CreateProgram(MakeVertexProgram(PROGRAM_STORAGE_READ, program));
     rig.SetVertex(FIRST / 4, F32_FIVE);
     rig.SetVertex(SECOND / 4, F32_ONE_64TH);
+    rig.FlushCommands();
     Vulkan::Nvn::DrawContextTest test{rig.context};
     Vulkan::Nvn::Pool* pool{};
     u64 offset{};
