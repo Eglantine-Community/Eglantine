@@ -116,7 +116,8 @@ struct GuestRenderPassKey {
     u32 samples{1};
 };
 
-[[nodiscard]] std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet);
+[[nodiscard]] std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet,
+                                                                          bool native_mesh);
 
 struct DynamicFixedState {
     struct StencilFace {

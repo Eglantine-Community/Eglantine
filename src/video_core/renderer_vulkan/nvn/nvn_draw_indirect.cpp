@@ -501,18 +501,6 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
     }
     if (converted_in_pass) {
         NoteIndirectReads(&args, args_size, nullptr);
-        const VkMemoryBarrier barrier{
-            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-            .pNext = nullptr,
-            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-            .dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT |
-                             VK_ACCESS_UNIFORM_READ_BIT,
-        };
-        host->HostCmd().PipelineBarrier(
-            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
-            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_TASK_SHADER_BIT_EXT |
-                VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT,
-            0, barrier);
         bound_pipeline = VK_NULL_HANDLE;
         bound_state.Reset();
         dynamic_dirty = ~0u;

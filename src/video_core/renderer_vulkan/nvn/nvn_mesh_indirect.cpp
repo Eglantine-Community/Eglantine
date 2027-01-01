@@ -7,7 +7,6 @@
 #include <span>
 
 #include "video_core/host_shaders/nvn_mesh_indirect_comp_spv.h"
-#include "video_core/host_shaders/nvn_mesh_indirect_frag_spv.h"
 #include "video_core/host_shaders/nvn_mesh_indirect_vert_spv.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
@@ -158,14 +157,6 @@ MeshIndirectGpu::MeshIndirectGpu(const Device& device_) : device{device_} {
         .codeSize = static_cast<u32>(vertex_code.size_bytes()),
         .pCode = vertex_code.data(),
     });
-    const std::span<const u32> fragment_code = NVN_MESH_INDIRECT_FRAG_SPV;
-    fragment_module = logical.CreateShaderModule({
-        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .pNext = nullptr,
-        .flags = 0,
-        .codeSize = static_cast<u32>(fragment_code.size_bytes()),
-        .pCode = fragment_code.data(),
-    });
 }
 
 MeshIndirectGpu::~MeshIndirectGpu() = default;
@@ -227,26 +218,15 @@ VkPipeline MeshIndirectGpu::GraphicsPipelineFor(VkRenderPass render_pass, u32 co
             return *entry.pipeline;
         }
     }
-    const std::array<VkPipelineShaderStageCreateInfo, 2> stages{{
-        {
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .stage = VK_SHADER_STAGE_VERTEX_BIT,
-            .module = *vertex_module,
-            .pName = "main",
-            .pSpecializationInfo = nullptr,
-        },
-        {
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-            .module = *fragment_module,
-            .pName = "main",
-            .pSpecializationInfo = nullptr,
-        },
-    }};
+    const VkPipelineShaderStageCreateInfo vertex_stage{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .stage = VK_SHADER_STAGE_VERTEX_BIT,
+        .module = *vertex_module,
+        .pName = "main",
+        .pSpecializationInfo = nullptr,
+    };
     const VkPipelineVertexInputStateCreateInfo vertex_input{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .pNext = nullptr,
@@ -335,8 +315,8 @@ VkPipeline MeshIndirectGpu::GraphicsPipelineFor(VkRenderPass render_pass, u32 co
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
         .pNext = nullptr,
         .flags = 0,
-        .stageCount = static_cast<u32>(stages.size()),
-        .pStages = stages.data(),
+        .stageCount = 1,
+        .pStages = &vertex_stage,
         .pVertexInputState = &vertex_input,
         .pInputAssemblyState = &input_assembly,
         .pTessellationState = nullptr,
@@ -414,6 +394,17 @@ bool MeshIndirectGpu::RecordGraphicsConvert(vk::CommandBuffer cmd, VkRenderPass 
     cmd.PushConstants(*graphics_pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants),
                       &constants);
     cmd.Draw(draws, 1, 0, 0);
+    if (device.IsExtMeshShaderSupported()) {
+        constexpr auto& dependency = MESH_CONVERT_DEPENDENCY;
+        constexpr VkMemoryBarrier barrier{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = dependency.srcAccessMask,
+            .dstAccessMask = dependency.dstAccessMask,
+        };
+        cmd.PipelineBarrier(dependency.srcStageMask, dependency.dstStageMask,
+                            dependency.dependencyFlags, barrier);
+    }
     return true;
 }
 

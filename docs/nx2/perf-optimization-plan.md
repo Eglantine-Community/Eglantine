@@ -919,6 +919,14 @@ a later shader write even when the mirror was already current.
 Run `[nvn][pass-dependencies]` to check pass counts, split causes, index
 contents and samples for single and counted indirect draws.
 
+On devices with native task and mesh shaders, a separate subpass dependency
+covers the vertex shader that converts indirect mesh arguments. Its writes
+must reach the indirect command reader and both shader stages. The barrier
+inside the pass uses this same dependency, including when the external
+dependencies are disabled. The converter discards rasterization and uses
+only a vertex shader. The in-pass mesh conversion test uses the same render
+pass dependencies as replay.
+
 #### Read-only uniform mirrors
 
 The Field page tracker recorded about 298 dirty notifications per present.

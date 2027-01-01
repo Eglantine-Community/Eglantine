@@ -204,14 +204,17 @@ third add nothing to the middle one: a pipeline barrier recorded after `vkCmdEnd
 whole pass in its first scope and everything after it in its second, with the same stage and access
 masks.
 
-With `nvn_sync_diet` (the default; `PipelineCacheOptions::sync_diet`) `RenderPassDependencies` returns only the by-region self-dependency
-(texture/attachment feedback inside a pass), so Vulkan's implicit external dependencies apply
-(`TOP_OF_PIPE -> ALL_COMMANDS` at the start: waits for nothing; `ALL_COMMANDS -> BOTTOM_OF_PIPE` at
-the end: blocks nothing), and the explicit barrier is the one sync at the boundary. It stays the
-full barrier: NVN gives no order at a pass boundary (a render target change is not a barrier; only
-the guest's `Barrier` op orders shader/ROP/texture-cache traffic, see the `Op::Barrier` comment in
-`nvn_draw.cpp`), so the sync belongs to the replay's own splitting of one NVN stream into Vulkan
-passes and copies and has to cover everything those ops do between them. The segment-start barrier
+With `nvn_sync_diet` enabled by default, `RenderPassDependencies` retains the by-region
+self-dependency for texture and attachment feedback. On devices with native mesh and task shaders
+it also retains the global self-dependency for mesh indirect conversion. The discarded vertex
+draw writes indirect commands and parameters, and the following mesh draw can read them from
+any framebuffer region. The barrier and the self-dependency use the same stages, accesses and flags
+from `MESH_CONVERT_DEPENDENCY`. The attachment layouts stay the same throughout these
+render passes, so there are no automatic transitions that would supply implicit external
+dependencies. The recorder's explicit barrier orders work across the boundary. NVN gives
+no order at a render target change. The guest's `Barrier` op orders shader, ROP and texture
+cache traffic. Replay must also order the Vulkan passes and copies it introduces when
+splitting one NVN stream. The segment-start barrier
 (`BeginSegment`) stays: command buffers of one queue have no implicit memory dependency, and it merges
 with the first op's barrier. A typed barrier (source stages tracked from what the ops since the last
 one did, destination from the consumer) is not done: it needs per-resource hazard tracking to stay

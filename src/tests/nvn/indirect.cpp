@@ -16,10 +16,12 @@
 #include <atomic>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/literals.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "tests/nvn/vulkan_fixture.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/sink.h"
@@ -27,11 +29,11 @@
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
 #include "video_core/renderer_vulkan/nvn/nvn_counters.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
+#include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
-#include "video_core/vulkan_common/vma.h"
-#include "tests/nvn/vulkan_fixture.h"
 
 namespace {
 
@@ -1429,9 +1431,11 @@ TEST_CASE("NVN indirect: a timestamp report inside an open render pass is writte
 }
 
 TEST_CASE("NVN mesh indirect: in-pass graphics conversion writes commands and parameters",
-          "[nvn]") {
+          "[nvn][pass-dependencies]") {
     using namespace Vulkan;
-    auto vulkan = MakeHeadlessVulkan();
+    const bool sync_diet = GENERATE(false, true);
+    CAPTURE(sync_diet);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1530,6 +1534,8 @@ TEST_CASE("NVN mesh indirect: in-pass graphics conversion writes commands and pa
         .preserveAttachmentCount = 0,
         .pPreserveAttachments = nullptr,
     };
+    const auto dependencies =
+        Nvn::RenderPassDependencies(sync_diet, device.IsExtMeshShaderSupported());
     vk::RenderPass render_pass = logical.CreateRenderPass({
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
         .pNext = nullptr,
@@ -1538,8 +1544,8 @@ TEST_CASE("NVN mesh indirect: in-pass graphics conversion writes commands and pa
         .pAttachments = &attachment,
         .subpassCount = 1,
         .pSubpasses = &subpass,
-        .dependencyCount = 0,
-        .pDependencies = nullptr,
+        .dependencyCount = static_cast<u32>(dependencies.size()),
+        .pDependencies = dependencies.data(),
     });
     const VkImageView attachment_view = *view;
     vk::Framebuffer framebuffer = logical.CreateFramebuffer({

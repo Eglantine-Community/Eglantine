@@ -16,6 +16,17 @@ namespace Vulkan::Nvn {
 
 inline constexpr u32 MESH_TASKS_1D_COMMAND_SIZE = 8;
 inline constexpr u32 MESH_TASKS_3D_COMMAND_SIZE = 12;
+inline constexpr VkSubpassDependency MESH_CONVERT_DEPENDENCY{
+    .srcSubpass = 0,
+    .dstSubpass = 0,
+    .srcStageMask = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+    .dstStageMask = VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_TASK_SHADER_BIT_EXT |
+                    VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT,
+    .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+    .dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT |
+                     VK_ACCESS_UNIFORM_READ_BIT,
+    .dependencyFlags = 0,
+};
 
 class MeshIndirectGpu {
 public:
@@ -52,7 +63,6 @@ private:
     vk::DescriptorSetLayout graphics_set_layout;
     vk::PipelineLayout graphics_pipeline_layout;
     vk::ShaderModule vertex_module;
-    vk::ShaderModule fragment_module;
     std::vector<GraphicsPipeline> graphics_pipelines;
 };
 
