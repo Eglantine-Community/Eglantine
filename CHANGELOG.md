@@ -6,6 +6,10 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+- On Linux x86-64, ScarletNX can reuse ahead-of-time compiled code when a game
+  loads at a new address. It also processes up to four code windows at once
+  during startup and compresses saved code to reduce disk use.
+
 ## [1.3.0] - 2026-12-31
 
 ### Highlights

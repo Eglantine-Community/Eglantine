@@ -94,23 +94,27 @@ effective budget.
 For the separate loader A/B, leave the budget unset in both runs. On Linux
 x86-64 the in-process loader is used by default when the host personality is
 safe; set `EDEN_SCARLETNX_INPROCESS_LOADER=0` to force `dlopen` and `=1` to
-require the in-process path. Newly linked incremental modules can then bypass
-`dlopen`. The loader accepts only internal linker metadata, and it uses
-anonymous mappings finalized as R, RX and RW without an executable/writable
-alias. It does not load cached files, and without disk-backed RX fresh modules it
-links are not written to the persistent module cache. Incremental loads require a verified host
-personality without `READ_IMPLIES_EXEC`, even on a cache hit. With that policy
-verified, cache hits still use `dlopen`. A fresh rejection fails compilation
-without retrying the image or writing it to the cache. Both loader paths accept
-the descriptor before saving a linked module.
-Anonymous executable pages are not registered with the dynamic loader and
-may change RSS and swap behavior; measure both alongside boot time.
+require the in-process path. Both fresh and cached in-process images require a
+verified host personality without `READ_IMPLIES_EXEC`. The loader validates
+the R, RX and RW layout and descriptor, keeps writable data private and
+publishes code only after finalizing protections.
+
+On Linux x86-64, `sail-rebased-aot.patch` adds a content-addressed module
+cache for AArch64 AOT windows. Eglantine supplies its bundled zstd headers
+and library. Compiler relocations identify guest addresses so the loader
+can apply the current guest base before publishing code. Only a bounded
+single-window AOT image is persisted. Demand deltas stay in memory. Use
+`EDEN_SCARLETNX_DISK_CACHE=0` to disable the persisted code and saved profile.
+The default AOT backing is a sealed memfd where supported, with anonymous
+RX as a fallback. The cache is private to the local user. See
+[the AOT decision](../../docs/adr/0060-scarletnx-rebased-aot.mdx) for the
+trust boundary and invalidation rules.
+
 On Linux x86-64, fresh incremental native modules link only the runtime
 helpers and data they reference, including dependencies between helpers, with either loader.
 Set `EDEN_SCARLETNX_PRUNE_HELPERS=0` to compare against full helper copies.
 The in-memory native object cache is disabled: published modules already hold
-executable copies, and the `dlopen` loader or disk-backed RX can still look
-linked modules up on disk. Set `EDEN_SCARLETNX_UNIT_CACHE=1` to restore
+executable copies, and the module caches can reuse linked code. Set `EDEN_SCARLETNX_UNIT_CACHE=1` to restore
 ScarletNX's upstream object cache for comparison. `EDEN_SCARLETNX_PROFILE=1`
 reports its retained bytes and hits.
 
@@ -129,15 +133,15 @@ concurrent invalidation.
 
 For the RX backing A/B, enable in-process loading and
 leave the budget unset in both runs. Set `EDEN_SCARLETNX_FILE_RX=1` only for
-treatment. Fresh incremental text then maps from unnamed private inodes in
+treatment. Fresh and cached text then maps from unnamed private inodes in
 `scarletnx-sail` under Eglantine's cache directory. Place that directory
 on a trusted, actually disk-backed ext4, XFS, Btrfs or F2FS mount that allows
 executable mappings. The loader refuses tmpfs and other unsupported filesystems,
 symlinked cache directories, and directories writable by another group or user.
 Read-only executable mappings retain no file descriptor and can be attributed
 by inode in `/proc/<pid>/maps`. Constants and writable data stay anonymous.
-Cache hits still use the existing loader. A fresh RX backing failure fails the
-compile rather than retrying or caching the image.
+Explicit disk RX remains mandatory on hits and misses. A failure to map the
+fresh text fails the compile.
 
 - Stage fields are `calls/successes/wall_ms/bytes`. A dispatch miss here is a
   generated-code lookup that reached the host resolver callback after its
