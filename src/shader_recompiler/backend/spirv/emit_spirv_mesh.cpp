@@ -405,10 +405,28 @@ void EmitIsbeWriteMapU8(EmitContext& ctx, Id address, Id value) {
 }
 
 void EmitIsbeWriteMapU32(EmitContext& ctx, const IR::Value& address, Id value) {
-    if (ctx.stage != Stage::Mesh || !address.IsImmediate() || address.U32() != 3) {
-        throw NotImplementedException("32-bit stage buffer map write");
+    if (ctx.stage != Stage::Mesh) {
+        throw NotImplementedException("Stage buffer map write outside mesh programs");
     }
-    ctx.OpStore(ctx.mesh_primitive_count, value);
+    if (address.IsImmediate() && address.U32() == 3) {
+        ctx.OpStore(ctx.mesh_primitive_count, value);
+        return;
+    }
+    const Id last{ctx.Def(address)};
+    if (!address.IsImmediate()) {
+        If(ctx, ctx.OpIEqual(ctx.U1, last, ctx.Const(3U)),
+           [&] { ctx.OpStore(ctx.mesh_primitive_count, value); });
+    }
+    const Id index_bytes{ctx.Const(ctx.mesh_map_bytes - 4U)};
+    for (u32 byte = 0; byte < 4; ++byte) {
+        const Id index{byte == 0 ? last : ctx.OpISub(ctx.U32[1], last, ctx.Const(byte))};
+        const Id offset{ctx.OpISub(ctx.U32[1], index, ctx.Const(4U))};
+        If(ctx, ctx.OpULessThan(ctx.U1, offset, index_bytes), [&] {
+            const Id element{ctx.OpBitFieldUExtract(ctx.U32[1], value, ctx.Const(8U * byte),
+                                                     ctx.Const(8U))};
+            ctx.OpStore(SharedWord(ctx, ctx.mesh_map, index), element);
+        });
+    }
 }
 
 void EmitMeshPrologue(EmitContext& ctx) {

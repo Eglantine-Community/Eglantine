@@ -70,6 +70,8 @@ VkFormat EmptyStorageTexelFormat(const Device& device, const VC::DescriptorBindi
             return VK_FORMAT_R32G32_UINT;
         case Shader::ImageFormat::R32G32B32A32_UINT:
             return VK_FORMAT_R32G32B32A32_UINT;
+        case Shader::ImageFormat::R64_UINT:
+            return VK_FORMAT_R64_UINT;
         }
         return VK_FORMAT_R32_UINT;
     }();
@@ -1036,9 +1038,20 @@ const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
         if (!own_format && texture.host.storage_view != VK_FORMAT_UNDEFINED) {
             key.format = texture.host.storage_view;
         }
+        const bool can_store = own_format || texture.host.storage_view != VK_FORMAT_UNDEFINED ||
+                               (wide_atomic && texture.host.storage_alias);
         if (((s.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0 && !s.can_upgrade_storage) ||
-            s.astc_gpu || (!own_format && texture.host.storage_view == VK_FORMAT_UNDEFINED)) {
+            s.astc_gpu || !can_store) {
             compatible = false;
+        }
+        if (wide_atomic) {
+            compatible = compatible && !s.sparse && s.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
+                         s.samples == VK_SAMPLE_COUNT_1_BIT && HostTexelBytes(s.host) == 8 &&
+                         VideoCore::Surface::BytesPerBlock(texture.host.pixel_format) == 8 &&
+                         !VideoCore::Surface::IsPixelFormatBCn(texture.host.pixel_format) &&
+                         impl.device.IsImageInt64AtomicsSupported();
+            key.format = VK_FORMAT_R64_UINT;
+            key.levels = 1;
         }
     }
     if (s.host.bc_standin && !ViewsBcStandin(key.format, s.host.format)) {
@@ -1969,7 +1982,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 if (texture && texture->storage && !texture->storage->image_failed &&
                     !pair_type_mismatch) {
                     Storage& s = *texture->storage;
-                    const DescriptorView& desc = ViewOf(*texture, s, binding.type, is_image);
+                    const DescriptorView& desc = ViewOf(
+                        *texture, s, binding.type, is_image,
+                        binding.image_format == Shader::ImageFormat::R64_UINT);
                     const ViewKey& key = desc.key;
                     view_anisotropy = desc.anisotropy;
                     if (desc.compatible) {
@@ -2231,10 +2246,12 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     } else {
                         NoteFallback(graphics, DescReason::TextureIncompatible, detail);
                     }
-                    info.imageView = resources.DummyView(DummyViewType(binding.type));
-                    info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                     if (is_image) {
                         info.imageView = VK_NULL_HANDLE;
+                        info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                    } else {
+                        info.imageView = resources.DummyView(DummyViewType(binding.type));
+                        info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                     }
                 }
                 u64 noted_sampler = 0;
@@ -2337,6 +2354,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             break;
         }
         case VC::DescriptorKind::StorageTexelBuffer: {
+            if (binding.image_format == Shader::ImageFormat::R64_UINT) {
+                return false;
+            }
             bool usable = true;
             storage_texel_writes.clear();
             storage_texel_written.clear();
@@ -3450,13 +3470,20 @@ void DrawContext::FinishImages(DrawPlan& plan) {
         ++counters.descriptors_unsupported;
         NoteFallback(plan.graphics, DescReason::TextureNoView);
         info.imageView = binding.is_image ? VK_NULL_HANDLE : resources.DummyView(binding.dummy_type);
-        info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        info.imageLayout = binding.is_image ? VK_IMAGE_LAYOUT_GENERAL
+                                            : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
 }
 
 bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoint bind_point) {
     if (!plan.images_resolved) {
         FinishImages(plan);
+    }
+    if (!impl.device.HasNullDescriptor() &&
+        std::ranges::any_of(scratch_images, [](const VkDescriptorImageInfo& image) {
+            return image.imageView == VK_NULL_HANDLE && image.imageLayout == VK_IMAGE_LAYOUT_GENERAL;
+        })) {
+        return false;
     }
     vk::CommandBuffer cmd = host->HostCmd();
     if (pipe.descriptors.uses_bindless_table) {

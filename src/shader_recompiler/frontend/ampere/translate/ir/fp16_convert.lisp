@@ -426,12 +426,8 @@
          ((is-rr bool) (= (alu-form) Sm86::AluForm::RR))
          ((mode-v u32) (band (word 2) (bnot (if is-ur #x08000000U 0U))))
          ((half bool) (and is-rr (= (band mode-v (bnot #xc100U)) #x00103000U)))
-         ((small bool) (= mode-v #x00212800U))
-         ((floor-m bool) (= (band mode-v (bnot #x10100U)) #x00207000U))
-         ((nearest bool) (= (band mode-v (bnot #x10100U)) #x00203000U))
-         ((round-up bool) (= (band mode-v (bnot #x10100U)) #x0020b000U))
+         ((short-word bool) (= (band mode-v (bnot #x1c100U)) #x00202800U))
          ((signed-byte bool) (and is-rr (= mode-v #x0021e100U)))
-         ((short-trunc bool) (and is-rr (= (band mode-v (bnot #x100U)) #x0021e800U)))
          ((unsigned-byte bool) (and is-rr (= (band mode-v (bnot #x10000U)) #x0020e000U)))
          ((is-signed bool) (nz? (bits 72 1)))
          ((ftz bool) (nz? (bits 80 1))))
@@ -450,10 +446,7 @@
             (set! abs-v (and (not is-ur) (nz? (slot1-abs))))
             (set! neg-v (and (not is-ur) (nz? (slot1-neg))))
             (set! op-a (as-f32 (ir-fp-abs-neg base abs-v neg-v)))))
-      (let (((round-mode u32)
-             (if half
-                 (bits 78 2)
-                 (if (or small nearest) 0U (if floor-m 1U (if round-up 2U 3U))))))
+      (let (((round-mode u32) (bits 78 2)))
         (unless half
           (let* (((base-bits ir-u32) (ir-bitcast ir-u32 base))
                  ((exp-zero ir-u1) (ir-i-equal (ir-bitwise-and base-bits (ir-imm32 #x7f800000U)) (ir-imm32 0U)))
@@ -490,7 +483,7 @@
                  (set! result (as-u32 (ir-select (ir-fp-is-nan op-a) (ir-imm32 0U) (ir-convert-f-to-i 32 true clamped))))))
               ((not is-signed)
                (let (((clean ir-f32) (as-f32 (ir-select (ir-fp-is-nan op-a) (ir-imm32 0.0f) op-a))))
-                 (if (or small short-trunc)
+                 (if short-word
                      (let* (((rounded ir-f32) (RoundFloat32 ir clean round-mode fmz))
                             ((clamped ir-f32) (as-f32 (ir-fp-clamp rounded (ir-imm32 0.0f) (ir-imm32 65535.0f)))))
                        (set! result (as-u32 (ir-convert-f-to-i 32 false clamped))))
@@ -502,7 +495,7 @@
                        (set! result (as-u32 (ir-select overflow (ir-imm32 #xffffffffU) (ir-convert-f-to-i 32 false clamped))))))))
               (t
                (let (((rounded ir-f32) (RoundFloat32 ir op-a round-mode fmz)))
-                 (if short-trunc
+                 (if short-word
                      (let (((clamped ir-f32) (as-f32 (ir-fp-clamp rounded (ir-imm32 -32768.0f) (ir-imm32 32767.0f)))))
                        (set! result (as-u32 (ir-select (ir-fp-is-nan op-a) (ir-imm32 0U) (ir-convert-f-to-i 32 true clamped)))))
                      (let* (((overflow ir-u1) (ir-fp-greater-than-equal rounded (ir-imm32 (bit-cast f32 #x4f000000U))))

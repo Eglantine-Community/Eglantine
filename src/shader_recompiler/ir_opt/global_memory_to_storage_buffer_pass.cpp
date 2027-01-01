@@ -1549,10 +1549,10 @@ bool IsMemoryLoad(const IR::Inst* inst) noexcept {
     }
 }
 
-std::optional<StorageBufferAddr> NvnTrack(const IR::Value& value, const Bias* bias,
-                                       std::unordered_set<const IR::Inst*>& exhausted,
-                                       bool stop_at_loads) {
-    const auto pred{[bias](const IR::Inst* inst) -> std::optional<StorageBufferAddr> {
+std::optional<StorageBufferAddr> NvnTrack(Environment& env, const IR::Value& value, const Bias* bias,
+                                         std::unordered_set<const IR::Inst*>& exhausted,
+                                         bool stop_at_loads) {
+    const auto pred{[bias, &env](const IR::Inst* inst) -> std::optional<StorageBufferAddr> {
         if (inst->GetOpcode() != IR::Opcode::GetCbufU32 &&
             inst->GetOpcode() != IR::Opcode::GetCbufU32x2) {
             return std::nullopt;
@@ -1575,6 +1575,11 @@ std::optional<StorageBufferAddr> NvnTrack(const IR::Value& value, const Bias* bi
             return std::nullopt;
         }
         if (bias && !MeetsBias(storage_buffer, *bias)) {
+            return std::nullopt;
+        }
+        if (storage_buffer.index == 0 && env.IsNvnHleProgram() &&
+            env.ShaderStage() != Stage::Compute &&
+            !env.IsCbufStorageBufferPointer(storage_buffer.index, storage_buffer.offset)) {
             return std::nullopt;
         }
         return storage_buffer;
@@ -1707,14 +1712,14 @@ void NvnCollectStorageBuffers(IR::Block& block, IR::Inst& inst, NvnStorageInfo& 
     }
     const auto cached_track = [&](const Bias* bias, auto& cache, auto& exhausted) {
         if (low_addr.IsImmediate()) {
-            return NvnTrack(low_addr, bias, exhausted, raw_global_memory);
+            return NvnTrack(env, low_addr, bias, exhausted, raw_global_memory);
         }
         const IR::Inst* const start{low_addr.InstRecursive()};
         if (const auto it = cache.find(start); it != cache.end()) {
             return it->second;
         }
         const std::optional<StorageBufferAddr> result{
-            NvnTrack(low_addr, bias, exhausted, raw_global_memory)};
+            NvnTrack(env, low_addr, bias, exhausted, raw_global_memory)};
         cache.emplace(start, result);
         return result;
     };

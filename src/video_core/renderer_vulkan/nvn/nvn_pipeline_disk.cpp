@@ -274,7 +274,7 @@ bool ReadLayout(Reader& r, VC::DescriptorLayout& out) {
         r.Words(b.handle_program, MAX_HANDLE_PROGRAM_WORDS);
         b.type = r.Enum<Shader::TextureType>(static_cast<u32>(Shader::TextureType::Color2DRect));
         b.image_format = r.Enum<Shader::ImageFormat>(
-            static_cast<u32>(Shader::ImageFormat::R32G32B32A32_UINT));
+            static_cast<u32>(Shader::ImageFormat::R64_UINT));
         const u8 flags = r.U8();
         b.is_depth = (flags & 1) != 0;
         b.is_multisample = (flags & 2) != 0;

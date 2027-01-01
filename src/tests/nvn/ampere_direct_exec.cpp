@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -20,6 +21,7 @@
 #include "common/settings.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
 #include "video_core/native_tensor_programs.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 
 namespace {
 
@@ -179,6 +181,10 @@ public:
             return nullptr;
         }
         return std::unique_ptr<CustomComputeRig>(new CustomComputeRig(std::move(vulkan)));
+    }
+
+    const Vulkan::Device& Device() const {
+        return *vulkan->device;
     }
 
     bool Run(std::span<const Inst> instructions, std::span<const u32> c1_words, u32 thread_x,
@@ -549,6 +555,273 @@ TEST_CASE("Direct Ampere GPU execution: SHF shifts a constant buffer value by a 
     }
 }
 
+TEST_CASE("Direct Ampere GPU execution: constant buffers named by a handle in uniform registers",
+          "[nvn][ampere_direct_exec]") {
+    auto rig = CustomComputeRig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 Handle = 6;
+    constexpr u32 HandleBit = 1U << 27;
+    const auto handle_cbuf = [](u32 offset) { return Handle | (offset << 6); };
+    const std::array<Inst, 23> shader{{
+        MovC0(2, 0x20),
+        MovC0(3, 0x24),
+        {{0xff087819U, 4U, 0x00011602U, Sched}},
+        MovImm(9, 2U << 13),
+        R2ur(Handle, 8),
+        R2ur(Handle + 1, 9),
+        MovImm(5, 100U),
+        {{0xff0a7624U, handle_cbuf(4), 0x078e00ffU | HandleBit, Sched}},
+        {{0x050b7a10U, handle_cbuf(0x1c), 0x07ffe0ffU | HandleBit, Sched}},
+        {{0x050c7625U, handle_cbuf(8), 0x078e0005U | HandleBit, Sched}},
+        {{0x050e7a10U, handle_cbuf(0x20), 0x07ffe0ffU | HandleBit, Sched}},
+        {{0xff0f7a21U, handle_cbuf(0x10), HandleBit, Sched}},
+        {{0x00107b08U, handle_cbuf(0x10), 0x00001000U | HandleBit, Sched}},
+        {{0x00117a45U, handle_cbuf(4), 0x00201000U | HandleBit, Sched}},
+        Stg(2, 0x40U, 10U),
+        Stg(2, 0x44U, 11U),
+        Stg(2, 0x48U, 12U),
+        Stg(2, 0x4cU, 13U),
+        Stg(2, 0x50U, 14U),
+        Stg(2, 0x54U, 15U),
+        Stg(2, 0x58U, 16U),
+        Stg(2, 0x5cU, 17U),
+        Exit,
+    }};
+    const std::array<u32, 24> input{0xa0U, 0xb1U, 0xffffffffU, 0x7U, 0x40490fdbU, 0U,
+                                    0U,    0x55U, 0x99999999U};
+    std::array<u32, 24> out{};
+    REQUIRE(rig->Run(shader, {}, 1, 1, input, out));
+    CHECK(out[16] == 0xb1U);
+    CHECK(out[17] == 0x55U + 100U);
+    CHECK(out[18] == 9999U);
+    CHECK(out[19] == 8U);
+    CHECK(out[20] == 100U);
+    CHECK(out[21] == 0x40490fdbU);
+    CHECK(std::abs(std::bit_cast<f32>(out[22]) - 0.318309886f) < 1.0e-6f);
+    CHECK(std::bit_cast<f32>(out[23]) == 177.0f);
+}
+
+TEST_CASE("Direct Ampere GPU execution: constant loads through a handle read every width",
+          "[nvn][ampere_direct_exec]") {
+    auto rig = CustomComputeRig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 Handle = 6;
+    constexpr u32 HandleBit = 1U << 27;
+    const auto ldc = [](u32 rd, u32 index, u32 offset, u32 width) -> Inst {
+        return {{0x00007582U | (rd << 16) | (Handle << 24), offset << 6,
+                 index | (width << 9) | HandleBit, Sched}};
+    };
+    const auto uldc = [](u32 urd, u32 offset, u32 width) -> Inst {
+        return {{0x00007ab9U | (urd << 16) | (Handle << 24), offset << 6, (width << 9) | HandleBit,
+                 Sched}};
+    };
+    std::vector<Inst> shader{
+        MovC0(2, 0x20),
+        MovC0(3, 0x24),
+        {{0xff087819U, 4U, 0x00011602U, Sched}},
+        MovImm(9, 2U << 13),
+        R2ur(Handle, 8),
+        R2ur(Handle + 1, 9),
+        MovImm(5, 12U),
+        MovImm(4, 0xfffffff0U),
+        ldc(10, ZeroGpr, 3, 0),
+        ldc(11, ZeroGpr, 3, 1),
+        ldc(12, ZeroGpr, 2, 2),
+        ldc(13, ZeroGpr, 2, 3),
+        ldc(14, ZeroGpr, 4, 4),
+        ldc(16, ZeroGpr, 8, 5),
+        ldc(18, 5, 4, 4),
+        ldc(19, 4, 0x18, 4),
+        ldc(20, ZeroGpr, 0x20, 4),
+        ldc(21, 5, 0x14, 4),
+        uldc(8, 0x14, 4),
+        uldc(10, 0x18, 5),
+        MovFromUr(22, 8),
+        MovFromUr(24, 10),
+        MovFromUr(25, 11),
+        {{0x001a7a02U, Handle | (0x1cU << 6), 0x00000f00U | HandleBit, Sched}},
+    };
+    constexpr std::array<u32, 15> registers{10, 11, 12, 13, 14, 16, 17, 18,
+                                            19, 20, 21, 22, 24, 25, 26};
+    for (u32 i = 0; i < registers.size(); ++i) {
+        shader.push_back(Stg(2, 0x40U + i * 4, registers[i]));
+    }
+    shader.push_back(Exit);
+    const std::array<u32, 31> input{0x8091a2b3U, 0x11111111U, 0x22222222U, 0x33333333U, 0x44444444U,
+                                    0x55555555U, 0x66666666U, 0x77777777U, 0x99999999U};
+    std::array<u32, 31> out{};
+    REQUIRE(rig->Run(shader, {}, 1, 1, input, out));
+    constexpr std::array<u32, 15> expected{
+        0x80U,       0xffffff80U, 0x8091U, 0xffff8091U, 0x11111111U, 0x22222222U, 0x33333333U,
+        0x44444444U, 0x22222222U, 0U,      0U,          0x55555555U, 0x66666666U, 0x77777777U,
+        0x77777777U};
+    for (size_t i = 0; i < expected.size(); ++i) {
+        CAPTURE(i);
+        CHECK(out[16 + i] == expected[i]);
+    }
+}
+
+TEST_CASE("Direct Ampere GPU execution: global atomics take their address from uniform registers",
+          "[nvn][ampere_direct_exec]") {
+    auto rig = CustomComputeRig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 Address = 8;
+    const auto atomic = [](u32 operation, u32 rd, u32 offset, u32 data) -> Inst {
+        return {{0xff0079a8U | (rd << 16), data | (offset << 8),
+                 0x081ee140U | (operation << 23) | Address, Sched}};
+    };
+    constexpr std::array<u32, 7> operations{0, 1, 2, 5, 6, 7, 8};
+    constexpr u32 initial = 0x0000ff0fU;
+    constexpr u32 operand = 0x000100f1U;
+    std::vector<Inst> shader{
+        MovC0(2, 0x20), MovC0(3, 0x24), R2ur(Address, 2), R2ur(Address + 1, 3), MovImm(5, operand),
+    };
+    for (u32 i = 0; i < operations.size(); ++i) {
+        shader.push_back(atomic(operations[i], 10 + i, i * 4, 5));
+        shader.push_back(Stg(2, 0x20 + i * 4, 10 + i));
+    }
+    shader.push_back(Exit);
+    std::array<u32, 16> input{};
+    std::fill_n(input.begin(), operations.size(), initial);
+    std::array<u32, 16> out{};
+    REQUIRE(rig->Run(shader, {}, 1, 1, input, out));
+    constexpr std::array<u32, 7> expected{initial + operand, initial,           operand,
+                                          initial & operand, initial | operand, initial ^ operand,
+                                          operand};
+    for (size_t i = 0; i < operations.size(); ++i) {
+        CAPTURE(operations[i]);
+        CHECK(out[i] == expected[i]);
+        CHECK(out[8 + i] == initial);
+    }
+}
+
+TEST_CASE("Direct Ampere GPU execution: a second push constant table sits before the buffers",
+          "[nvn][ampere_direct_exec]") {
+    auto rig = CustomComputeRig::Create(true);
+    if (!rig) {
+        SKIP("no Vulkan device with raw global memory");
+    }
+    constexpr u32 Handle = 6;
+    const auto ldc = [](u32 rd, u32 offset) -> Inst {
+        return {{0x00007582U | (rd << 16) | (Handle << 24), offset << 6,
+                 ZeroGpr | (4U << 9) | (1U << 27), Sched}};
+    };
+    const std::array<Inst, 16> shader{{
+        MovC0(2, 0x50),
+        MovC0(3, 0x54),
+        MovC0(4, 0x30),
+        MovC0(5, 0x34),
+        MovC0(6, 0x38),
+        MovC0(7, 0x3c),
+        R2ur(Handle, 6),
+        R2ur(Handle + 1, 7),
+        Ldg(8, 4, 4),
+        ldc(9, 8),
+        ldc(10, 0x10),
+        Stg(2, 0x10, 7),
+        Stg(2, 0x14, 8),
+        Stg(2, 0x18, 9),
+        Stg(2, 0x1c, 10),
+        Exit,
+    }};
+    constexpr u64 address = CustomComputeRig::kPoolVa + CustomComputeRig::kStorageOffset;
+    constexpr u64 handle = (address >> 4) | (u64{1} << 45);
+    const std::array<u32, 4> second_table{static_cast<u32>(address),
+                                          static_cast<u32>(address >> 32),
+                                          static_cast<u32>(handle),
+                                          static_cast<u32>(handle >> 32)};
+    const std::array<u32, 8> input{1U, 0xabcdU, 0x1234U, 4U, 5U};
+    std::array<u32, 8> out{};
+    REQUIRE(rig->Run(shader, {}, 1, 1, input, out, 32, 0, 0, 7, second_table));
+    CHECK(out[4] == second_table[3]);
+    CHECK(out[5] == 0xabcdU);
+    CHECK(out[6] == 0x1234U);
+    CHECK(out[7] == 0U);
+}
+
+TEST_CASE("Direct Ampere GPU execution: compare-exchange reaches memory through a loaded pointer",
+          "[nvn][ampere_direct_exec]") {
+    auto rig = CustomComputeRig::Create(true);
+    if (!rig) {
+        SKIP("no Vulkan device with raw global memory");
+    }
+    const auto compare_exchange = [](u32 rd, u32 offset, u32 comparator, u32 value) -> Inst {
+        return {{0x080073a9U | (rd << 16), comparator | (offset << 8), 0x001ee100U | value, Sched}};
+    };
+    const std::array<Inst, 13> shader{{
+        MovC0(2, 0x20),
+        MovC0(3, 0x24),
+        Ldg(8, 2, 0),
+        Ldg(9, 2, 4),
+        MovImm(4, 100U),
+        MovImm(5, 200U),
+        compare_exchange(10, 8, 4, 5),
+        compare_exchange(11, 12, 4, 5),
+        compare_exchange(12, 8, 5, 4),
+        Stg(2, 0x10, 10),
+        Stg(2, 0x14, 11),
+        Stg(2, 0x18, 12),
+        Exit,
+    }};
+    constexpr u64 address = CustomComputeRig::kPoolVa + CustomComputeRig::kStorageOffset;
+    const std::array<u32, 8> input{static_cast<u32>(address), static_cast<u32>(address >> 32), 100U,
+                                   101U};
+    std::array<u32, 8> out{};
+    REQUIRE(rig->Run(shader, {}, 1, 1, input, out));
+    CHECK(out[2] == 100U);
+    CHECK(out[3] == 101U);
+    CHECK(out[4] == 100U);
+    CHECK(out[5] == 101U);
+    CHECK(out[6] == 200U);
+}
+
+TEST_CASE("Direct Ampere GPU execution: F2I to 16 bits rounds and saturates in every mode",
+          "[nvn][ampere_direct_exec]") {
+    auto rig = Rig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+    const auto convert = [](u32 rd, u32 rounding, bool is_signed) -> Inst {
+        return {{0x00007305U | (rd << 16), 8U,
+                 0x00202800U | (rounding << 14) | (is_signed ? 0x100U : 0U), Sched}};
+    };
+    const std::array<Inst, 8> prog{{
+        convert(16, 0, false), convert(17, 1, false), convert(18, 2, false), convert(19, 3, false),
+        convert(20, 0, true), convert(21, 1, true), convert(22, 2, true), convert(23, 3, true),
+    }};
+    const std::array<f32, 7> values{0.0f, 2.25f, 2.75f, -2.75f, 65535.5f, 1.0e9f, -1.0e9f};
+    std::vector<Words> cases;
+    for (const f32 value : values) {
+        cases.push_back({std::bit_cast<u32>(value)});
+    }
+    cases.push_back({0x7fc00000U});
+    const std::array<std::array<s32, 8>, 8> expected{{
+        {0, 0, 0, 0, 0, 0, 0, 0},
+        {2, 2, 3, 2, 2, 2, 3, 2},
+        {3, 2, 3, 2, 3, 2, 3, 2},
+        {0, 0, 0, 0, -3, -3, -2, -2},
+        {65535, 65535, 65535, 65535, 32767, 32767, 32767, 32767},
+        {65535, 65535, 65535, 65535, 32767, 32767, 32767, 32767},
+        {0, 0, 0, 0, -32768, -32768, -32768, -32768},
+        {0, 0, 0, 0, 0, 0, 0, 0},
+    }};
+    const auto res = rig->Run(prog, cases);
+    INFO(res.error);
+    REQUIRE(res.error.empty());
+    for (size_t i = 0; i < cases.size(); ++i) {
+        for (size_t mode = 0; mode < prog.size(); ++mode) {
+            CAPTURE(i, mode);
+            CHECK(static_cast<s32>(res.outputs[i][mode]) == expected[i][mode]);
+        }
+    }
+}
+
 TEST_CASE("Direct Ampere GPU execution: PRMT selects every byte with any selector",
           "[nvn][ampere_direct_exec][prmt]") {
     auto rig = Rig::Create();
@@ -722,6 +995,99 @@ TEST_CASE("Direct Ampere GPU execution: multi-lane warp ops and BRXU jump table"
         CHECK(out[3] == 10U);
         CHECK(out[4] == 0xfffffc00U);
         CHECK(out[5] == 0x77U);
+    }
+
+    SECTION("Predicated REDUX leaves out the lanes its predicate turns off") {
+        const std::array<Inst, 26> shader{{
+            S2R(4, 33),
+            MovC0(2, 0x20),
+            MovC0(3, 0x24),
+            ImadImm(5, 4, 3, ZeroGpr),
+            {{0x0000780cU | (4U << 24), 10U, (7U << 23) | (7U << 20) | (0U << 17) | (6U << 12), Sched}},
+            {{0x0000780cU | (4U << 24), 100U, (7U << 23) | (7U << 20) | (1U << 17) | (6U << 12), Sched}},
+            UMovImm(4, 0x11U),
+            UMovImm(5, 0x22U),
+            UMovImm(6, 0x33U),
+            UMovImm(7, 0x44U),
+            Redux(4, 5, 0x10000U, 0U),
+            Redux(5, 5, 0x14000U, 8U),
+            Redux(6, 5, 0xc000U, 8U),
+            Redux(7, 5, 0x10000U, 1U),
+            LeaReg(6, 4, 2, ZeroGpr, 4U, false, false, false, 1U),
+            Iadd3Reg(7, 3, ZeroGpr, ZeroGpr, false, false, false, 7U, 7U, true, 1U),
+            MovFromUr(9, 4U), Stg(6, 0U, 9U),
+            MovFromUr(9, 5U), Stg(6, 4U, 9U),
+            MovFromUr(9, 6U), Stg(6, 8U, 9U),
+            MovFromUr(9, 7U), Stg(6, 12U, 9U),
+            Exit,
+            Exit,
+        }};
+        std::vector<u32> out(32 * 4, 0);
+        REQUIRE(rig->Run(shader, {}, 32, 1, {}, out));
+        for (u32 lane = 0; lane < 32; ++lane) {
+            CAPTURE(lane);
+            CHECK(out[lane * 4] == 30U);
+            CHECK(out[lane * 4 + 1] == 27U);
+            CHECK(out[lane * 4 + 2] == 135U);
+            CHECK(out[lane * 4 + 3] == 0x44U);
+        }
+    }
+
+    SECTION("Predicated REDUX.OR and REDUX.XOR preserve destinations for empty masks") {
+        const auto& device = rig->Device();
+        const auto profile = Vulkan::Nvn::MakeProfile(device);
+        const bool native = device.HasFixedGuestWarpSize() &&
+                            (device.GetSubgroupSupportedStages() & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
+                            device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_ARITHMETIC_BIT);
+        CHECK(profile.support_compute_subgroup_reduce == native);
+
+        constexpr u32 lanes = 19;
+        constexpr u32 split = 15;
+        constexpr u32 base = 0xa501ffe0U;
+        const std::array shader{
+            S2R(4, 33),
+            MovC0(2, 0x20),
+            MovC0(3, 0x24),
+            MovImm(5, base),
+            Add(5, 4, 5),
+            MovImm(10, split),
+            MovImm(11, lanes),
+            IsetpReg(6U, 0U, false, 0U, 7U, 4U, 10U),
+            IsetpReg(6U, 0U, false, 1U, 7U, 4U, 11U),
+            UMovImm(4, 0x11U),
+            UMovImm(5, 0x22U),
+            UMovImm(6, 0x33U),
+            UMovImm(7, 0x44U),
+            Redux(4, 5, 0x4000U, 8U),
+            Redux(5, 5, 0x8000U, 0U),
+            Redux(6, 5, 0x4000U, 1U),
+            Redux(7, 5, 0x8000U, 1U),
+            LeaReg(6, 4, 2, ZeroGpr, 4U, false, false, false, 1U),
+            Iadd3Reg(7, 3, ZeroGpr, ZeroGpr, false, false, false, 7U, 7U, true, 1U),
+            MovFromUr(9, 4U), Stg(6, 0U, 9U),
+            MovFromUr(9, 5U), Stg(6, 4U, 9U),
+            MovFromUr(9, 6U), Stg(6, 8U, 9U),
+            MovFromUr(9, 7U), Stg(6, 12U, 9U),
+            Exit,
+        };
+        std::array<u32, lanes * 4> out{};
+        REQUIRE(rig->Run(shader, {}, lanes, 1, {}, out));
+        u32 expected_or = 0;
+        u32 expected_xor = 0;
+        for (u32 lane = 0; lane < lanes; ++lane) {
+            if (lane < split) {
+                expected_or |= base + lane;
+            } else {
+                expected_xor ^= base + lane;
+            }
+        }
+        for (u32 lane = 0; lane < lanes; ++lane) {
+            CAPTURE(lane);
+            CHECK(out[lane * 4] == expected_or);
+            CHECK(out[lane * 4 + 1] == expected_xor);
+            CHECK(out[lane * 4 + 2] == 0x33U);
+            CHECK(out[lane * 4 + 3] == 0x44U);
+        }
     }
 
     SECTION("BRXU uniform jump table with c1 targets") {
@@ -1264,6 +1630,50 @@ TEST_CASE("Amberlith SM86 HMMA.F32 matches its integer matrix reference",
         }
     }
     CHECK(total == -176);
+}
+
+TEST_CASE("Direct Ampere GPU execution: MATCH.ANY returns the running lanes with the same value",
+          "[nvn][ampere_direct_exec]") {
+    auto rig = CustomComputeRig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+    const std::array<Inst, 15> shader{{
+        S2R(4, 33),
+        MovC0(2, 0x20),
+        MovC0(3, 0x24),
+        {{0x0400780cU, 27U, (7U << 23) | (7U << 20) | (1U << 17) | (6U << 12), Sched}},
+        LeaReg(6, 4, 2, ZeroGpr, 4U, false, false, false, 0U),
+        Iadd3Reg(7, 3, ZeroGpr, ZeroGpr, false, false, false, 7U, 7U, true, 0U),
+        Ldg(8, 6, 0),
+        Ldg(9, 6, 4),
+        {{0x0000194dU, 0U, 0x03800000U, Sched}},
+        {{0x080a73a1U, 0U, 0x000e8000U, Sched}},
+        {{0x080b73a1U, 0U, 0x000e8200U, Sched}},
+        Stg(6, 8, 10),
+        Stg(6, 12, 11),
+        Exit,
+        Exit,
+    }};
+    std::vector<u32> init(32 * 4, 0U);
+    for (u32 lane = 0; lane < 32; ++lane) {
+        init[lane * 4] = lane % 3U == 0U ? 0x80000001U : lane % 3U == 1U ? 0x80000000U : 0U;
+        init[lane * 4 + 1] = lane / 8U * 0x40000000U;
+    }
+    std::vector<u32> out(32 * 4, 0U);
+    REQUIRE(rig->Run(shader, {}, 32, 1, init, out));
+    for (u32 lane = 0; lane < 32; ++lane) {
+        u32 low = 0;
+        u32 both = 0;
+        for (u32 other = 0; lane < 27 && other < 27; ++other) {
+            const bool same = init[other * 4] == init[lane * 4];
+            low |= u32{same} << other;
+            both |= u32{same && init[other * 4 + 1] == init[lane * 4 + 1]} << other;
+        }
+        CAPTURE(lane);
+        CHECK(out[lane * 4 + 2] == low);
+        CHECK(out[lane * 4 + 3] == both);
+    }
 }
 
 TEST_CASE("Direct Ampere GPU execution: Batch B3 SHFL, MATCH.ALL, MOVM, LDSM, and HMMA",

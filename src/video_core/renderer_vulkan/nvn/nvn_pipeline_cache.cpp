@@ -308,6 +308,7 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     buf.Add(profile.support_demote_to_helper_invocation);
     buf.Add(profile.support_typeless_image_loads);
     buf.Add(profile.supported_subgroup_stages);
+    buf.Add(profile.support_compute_subgroup_reduce);
     if (profile.has_broken_spirv_fragment_shuffle) {
         buf.Add(profile.has_broken_spirv_fragment_shuffle);
     }

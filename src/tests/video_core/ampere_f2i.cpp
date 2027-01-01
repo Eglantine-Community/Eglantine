@@ -121,6 +121,38 @@ TEST_CASE("Ampere F2I signed byte clamps after conversion", "[video_core][ampere
     CHECK(HasOpcode(program, Shader::IR::Opcode::FPClamp32));
 }
 
+TEST_CASE("Ampere F2I to 16 bits takes every source, sign and rounding", "[video_core][ampere]") {
+    const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
+    for (u32 rounding = 0; rounding < 4; ++rounding) {
+        for (const u32 flags : {0U, 0x100U, 0x10000U, 0x10100U}) {
+            const u32 mode = 0x00202800U | (rounding << 14) | flags;
+            CAPTURE(mode);
+            CHECK(static_cast<bool>(AnalyzeProgram(
+                std::array{Instruction{{0x00017305, 0x00000001, mode, 0}}, exit})));
+            CHECK(static_cast<bool>(AnalyzeProgram(
+                std::array{Instruction{{0x00077b05, 0x00c05c00, mode, 0}}, exit})));
+            CHECK(static_cast<bool>(AnalyzeProgram(
+                std::array{Instruction{{0x00077d05, 0x00000004, mode | 0x08000000U, 0}}, exit})));
+        }
+    }
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(
+        std::array{Instruction{{0x00017305, 0x00000001, 0x00201800U, 0}}, exit})));
+}
+
+TEST_CASE("Ampere constant buffer handles need an aligned uniform register pair",
+          "[video_core][ampere]") {
+    const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
+    const auto accepts = [&](u32 address) {
+        return static_cast<bool>(AnalyzeProgram(
+            std::array{Instruction{{0x0b117a10, address, 0x0fffe0ff, Sched}}, exit}));
+    };
+    CHECK(accepts(0x00000106));
+    CHECK_FALSE(accepts(0x00000107));
+    CHECK_FALSE(accepts(0x0000013f));
+    CHECK_FALSE(accepts(0x00000146));
+    CHECK_FALSE(accepts(0x00400106));
+}
+
 TEST_CASE("Ampere F2I applies abs and neg to constant-buffer sources", "[video_core][ampere]") {
     const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
     const Instruction ptr0{{0xff107624, 0x20U << 6, 0x078e00ff, Sched}};

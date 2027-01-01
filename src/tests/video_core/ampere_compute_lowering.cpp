@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "shader_recompiler/environment.h"
+#include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ampere/control_flow.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
 #include "shader_recompiler/frontend/ampere/translate_program.h"
@@ -63,7 +64,8 @@ struct IrPools {
 
 Shader::IR::Program TranslateDirect(
     IrPools& pools, std::span<const Instruction> code,
-    Shader::TexturePixelFormat format = Shader::TexturePixelFormat::A8B8G8R8_UNORM) {
+    Shader::TexturePixelFormat format = Shader::TexturePixelFormat::A8B8G8R8_UNORM,
+    Shader::HostTranslateInfo host = {}) {
     const auto analysis = AnalyzeProgram(code);
     INFO(analysis.error);
     REQUIRE(static_cast<bool>(analysis));
@@ -71,7 +73,6 @@ Shader::IR::Program TranslateDirect(
         analysis.required_texture_buffer != ~0U ? analysis.required_texture_buffer : 2U;
     ComputeLoweringEnv env{tex_bound, format};
     Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
-    Shader::HostTranslateInfo host{};
     host.min_ssbo_alignment = 16;
     auto program = Shader::Ampere::TranslateProgram(pools.inst, pools.block, flow_pool, env, code,
                                                     {}, analysis.uses_async_copy,
@@ -136,8 +137,24 @@ TEST_CASE("Ampere surface reductions preserve every U32 atomic operation",
                 IrPools pools;
                 CHECK(HasOpcode(TranslateDirect(pools, code), atomic_ops[op]));
                 auto invalid = instruction;
-                invalid.words[2] |= 2U << 9;
+                invalid.words[2] |= 4U << 9;
                 CHECK_FALSE(static_cast<bool>(AnalyzeProgram(std::array{invalid, Exit})));
+                auto wide = instruction;
+                wide.words[2] |= 2U << 9;
+                const std::array wide_code{wide, Exit};
+                REQUIRE(static_cast<bool>(AnalyzeProgram(wide_code)) == (dimension == 3U));
+                if (dimension == 3U) {
+                    constexpr auto format = Shader::TexturePixelFormat::R32G32_UINT;
+                    IrPools narrow_pools;
+                    CHECK_THROWS_AS(TranslateDirect(narrow_pools, wide_code, format),
+                                    Shader::NotImplementedException);
+                    IrPools wide_pools;
+                    const auto program = TranslateDirect(wide_pools, wide_code, format,
+                                                         {.support_int64 = true});
+                    CHECK(HasOpcode(program, Shader::IR::Opcode::ImageAtomic64));
+                    wide.words[1] |= 1U;
+                    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(std::array{wide, Exit})));
+                }
             }
         }
     }

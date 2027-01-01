@@ -141,10 +141,45 @@ IR::U32 TranslatorVisitor::MeshDriverOffset(u32 bank, u32 offset) {
     return IR::U32{ir.Select(indirect, relative, direct)};
 }
 
-IR::U32 TranslatorVisitor::ReadCbuf32(const Instruction& insn) {
+IR::U32 TranslatorVisitor::ReadBindlessCbuf(u32 handle, const IR::U32& offset, u32 width,
+                                            bool is_signed) {
+    if (handle >= 62U || (handle & 1U) != 0U) {
+        throw RuntimeError("Invalid native constant buffer handle");
+    }
+    const IR::U32 low = UR(handle);
+    const IR::U32 high = UR(handle + 1U);
+    const IR::U32 size{
+        ir.ShiftLeftLogical(ir.ShiftRightLogical(high, ir.Imm32(13U)), ir.Imm32(4U))};
+    const IR::U32 base_low{ir.ShiftLeftLogical(low, ir.Imm32(4U))};
+    const IR::U32 base_high{
+        ir.BitFieldInsert(ir.ShiftRightLogical(low, ir.Imm32(28U)), high, ir.Imm32(4U),
+                          ir.Imm32(13U))};
+    const IR::U64 base = ir.PackUint2x32(ir.CompositeConstruct(base_low, base_high));
+    IR::U64 address = base;
+    if (!offset.IsImmediate()) {
+        address = IR::U64{
+            ir.IAdd(base, ir.PackUint2x32(ir.CompositeConstruct(offset, ir.Imm32(0U))))};
+    } else if (offset.U32() != 0U) {
+        address = IR::U64{ir.IAdd(base, ir.Imm64(u64{offset.U32()}))};
+    }
+    const IR::U32 value = width == 32U ? ir.LoadGlobal32(address)
+                          : width == 16U
+                              ? (is_signed ? ir.LoadGlobalS16(address) : ir.LoadGlobalU16(address))
+                              : (is_signed ? ir.LoadGlobalS8(address) : ir.LoadGlobalU8(address));
+    return IR::U32{ir.Select(ir.ILessThan(offset, size, false), value, ir.Imm32(0U))};
+}
+
+IR::U32 TranslatorVisitor::ReadCbuf32(const Instruction& insn, u32 extra_offset) {
     const u32 bank = CbufBank(insn);
-    const u32 offset = ConstantOffset(insn);
-    if (Sm86::CbufCx(insn) || bank >= 18U || (offset % 4U) != 0U) {
+    if (Sm86::CbufCx(insn)) {
+        const u32 offset = Sm86::CbufOffsetRaw(insn) + extra_offset;
+        if (Sm86::CbufBankRaw(insn) != 0U || (offset % 4U) != 0U) {
+            throw RuntimeError("Invalid native constant buffer handle");
+        }
+        return ReadBindlessCbuf(insn.Bits(32, 6), ir.Imm32(offset), 32U);
+    }
+    const u32 offset = ConstantOffset(insn) + extra_offset;
+    if (bank >= 18U || (offset % 4U) != 0U) {
         throw RuntimeError("Invalid native constant buffer address");
     }
     return ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset));
@@ -180,9 +215,12 @@ IR::U32 TranslatorVisitor::AluSourceU32(const Instruction& insn, u32 which) {
 }
 
 IR::F32 TranslatorVisitor::ReadCbufF32(const Instruction& insn) {
+    if (Sm86::CbufCx(insn)) {
+        return ir.BitCast<IR::F32>(ReadCbuf32(insn));
+    }
     const u32 bank = CbufBank(insn);
     const u32 offset = ConstantOffset(insn);
-    if (Sm86::CbufCx(insn) || bank >= 18U || (offset % 4U) != 0U) {
+    if (bank >= 18U || (offset % 4U) != 0U) {
         throw RuntimeError("Invalid native constant buffer address");
     }
     return ir.GetFloatCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset));
@@ -246,10 +284,8 @@ IR::F64 TranslatorVisitor::AluSourceF64(const Instruction& insn, u32 which) {
         throw RuntimeError("Invalid native double source form {}", Sm86::AluFormBits(insn));
     }
     if (form == (which == 1U ? Sm86::AluForm::CR : Sm86::AluForm::RC)) {
-        const u32 bank = CbufBank(insn);
-        const u32 offset = ConstantOffset(insn);
-        const IR::U32 low = ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset));
-        const IR::U32 high = ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset + 4U));
+        const IR::U32 low = ReadCbuf32(insn);
+        const IR::U32 high = ReadCbuf32(insn, 4U);
         return IR::F64{ir.FPAbsNeg(ir.PackDouble2x32(ir.CompositeConstruct(low, high)),
                                    Sm86::Slot1Abs(insn) != 0U, Sm86::Slot1Neg(insn) != 0U)};
     }

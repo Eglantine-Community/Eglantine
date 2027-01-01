@@ -763,6 +763,7 @@ Shader::Profile MakeReferenceProfile() {
     profile.support_typeless_image_loads = true;
     profile.support_demote_to_helper_invocation = true;
     profile.support_int64_atomics = true;
+    profile.support_image_int64_atomics = true;
     profile.support_shared_int64_atomics = true;
     profile.support_native_ndc = true;
     profile.support_scaled_attributes = true;

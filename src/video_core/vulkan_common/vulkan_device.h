@@ -93,6 +93,7 @@ VK_DEFINE_HANDLE(VmaPool)
             primitive_topology_list_restart)                                                       \
     FEATURE(EXT, ProvokingVertex, PROVOKING_VERTEX, provoking_vertex)                              \
     FEATURE(EXT, Robustness2, ROBUSTNESS_2, robustness2)                                           \
+    FEATURE(EXT, ShaderImageAtomicInt64, SHADER_IMAGE_ATOMIC_INT64, shader_image_atomic_int64)     \
     FEATURE(EXT, TransformFeedback, TRANSFORM_FEEDBACK, transform_feedback)                        \
     FEATURE(EXT, VertexInputDynamicState, VERTEX_INPUT_DYNAMIC_STATE, vertex_input_dynamic_state)  \
     FEATURE(KHR, AccelerationStructure, ACCELERATION_STRUCTURE, acceleration_structure)            \
@@ -585,6 +586,12 @@ FN_MAX_LIMIT_LIST
         return properties.subgroup_properties.supportedStages;
     }
 
+    bool HasFixedGuestWarpSize() const {
+        return properties.subgroup_properties.subgroupSize == GuestWarpSize &&
+               properties.subgroup_size_control.minSubgroupSize == GuestWarpSize &&
+               properties.subgroup_size_control.maxSubgroupSize == GuestWarpSize;
+    }
+
     u32 GetDefaultSubgroupSize() const {
         return properties.subgroup_properties.subgroupSize;
     }
@@ -1019,6 +1026,13 @@ FN_MAX_LIMIT_LIST
 
     bool IsExtShaderAtomicInt64Supported() const {
         return extensions.shader_atomic_int64;
+    }
+
+    bool IsImageInt64AtomicsSupported() const {
+        constexpr VkFormatFeatureFlags features_needed =
+            VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT;
+        return extensions.shader_image_atomic_int64 &&
+               IsFormatSupported(VK_FORMAT_R64_UINT, features_needed, FormatType::Optimal);
     }
 
     bool IsSharedInt64AtomicsSupported() const {

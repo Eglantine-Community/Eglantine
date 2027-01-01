@@ -41,6 +41,12 @@ private:
     std::array<Id, 4> defs{};
 };
 
+struct OpcodeRewrite {
+    u32 result_id;
+    spv::Op opcode;
+    bool reduce{};
+};
+
 struct TextureDefinition {
     Id id;
     Id sampled_type;
@@ -330,6 +336,7 @@ public:
 
     Id image_buffer_type{};
     Id image_u32{};
+    Id image_u64{};
 
     std::array<UniformDefinitions, Info::MAX_CBUFS> cbufs{};
     std::array<StorageDefinitions, Info::MAX_SSBOS> ssbos{};
@@ -465,7 +472,7 @@ public:
     std::optional<CooperativeHmmaTypes> cooperative_hmma;
     std::optional<RayTraversal> ray_traversal;
     std::vector<Id> interfaces;
-    std::vector<std::pair<u32, spv::Op>> opcode_rewrites;
+    std::vector<OpcodeRewrite> opcode_rewrites;
 
     struct MeshLineTarget {
         Id variable;

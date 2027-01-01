@@ -533,6 +533,7 @@ OPCODE(BindlessImageAtomicAnd32,                            U32,            U32,
 OPCODE(BindlessImageAtomicOr32,                             U32,            U32,            Opaque,            U32,                                         )
 OPCODE(BindlessImageAtomicXor32,                            U32,            U32,            Opaque,            U32,                                         )
 OPCODE(BindlessImageAtomicExchange32,                       U32,            U32,            Opaque,            U32,                                         )
+OPCODE(BindlessImageAtomic64,                               Void,           U32,            Opaque,            U64,            U32,         )
 
 OPCODE(BoundImageAtomicIAdd32,                              U32,            U32,            Opaque,            U32,                                         )
 OPCODE(BoundImageAtomicSMin32,                              U32,            U32,            Opaque,            U32,                                         )
@@ -545,6 +546,7 @@ OPCODE(BoundImageAtomicAnd32,                               U32,            U32,
 OPCODE(BoundImageAtomicOr32,                                U32,            U32,            Opaque,            U32,                                         )
 OPCODE(BoundImageAtomicXor32,                               U32,            U32,            Opaque,            U32,                                         )
 OPCODE(BoundImageAtomicExchange32,                          U32,            U32,            Opaque,            U32,                                         )
+OPCODE(BoundImageAtomic64,                                  Void,           U32,            Opaque,            U64,            U32,         )
 
 OPCODE(ImageAtomicIAdd32,                                   U32,            Opaque,            Opaque,            U32,                                      )
 OPCODE(ImageAtomicSMin32,                                   U32,            Opaque,            Opaque,            U32,                                      )
@@ -557,6 +559,7 @@ OPCODE(ImageAtomicAnd32,                                    U32,            Opaq
 OPCODE(ImageAtomicOr32,                                     U32,            Opaque,            Opaque,            U32,                                      )
 OPCODE(ImageAtomicXor32,                                    U32,            Opaque,            Opaque,            U32,                                      )
 OPCODE(ImageAtomicExchange32,                               U32,            Opaque,            Opaque,            U32,                                      )
+OPCODE(ImageAtomic64,                                       Void,           Opaque,         Opaque,            U64,            U32,         )
 
 OPCODE(TensorMulAdd,                                        U32x2,          U32x4,          U32x2,          U32x2,                                          )
 
@@ -565,6 +568,7 @@ OPCODE(VoteAll,                                             U1,             U1, 
 OPCODE(VoteAny,                                             U1,             U1,                                                                             )
 OPCODE(VoteEqual,                                           U1,             U1,                                                                             )
 OPCODE(SubgroupBallot,                                      U32,            U1,                                                                             )
+OPCODE(SubgroupReduce,                                      U32,            U32,            U1,                                                             )
 OPCODE(SubgroupEqMask,                                      U32,                                                                                            )
 OPCODE(SubgroupLtMask,                                      U32,                                                                                            )
 OPCODE(SubgroupLeMask,                                      U32,                                                                                            )

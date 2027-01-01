@@ -20,6 +20,7 @@
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
+#include "video_core/nvn/shader/nvn_driver_layout.h"
 
 namespace {
 using namespace Shader;
@@ -134,7 +135,8 @@ Profile MakeProfile() {
 
 std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
                              Profile profile = MakeProfile(), bool lane_id = false,
-                             bool ballot = false, bool half_word = false, bool draw_id = false) {
+                             bool ballot = false, bool half_word = false, bool draw_id = false,
+                             bool packed_map = false) {
     ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     IR::Program program;
@@ -163,7 +165,13 @@ std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
         program.info.uses_subgroup_invocation_id = lane_id;
         program.info.uses_subgroup_vote = ballot;
         ir.IsbeWriteAttribute(ir.Imm32(0), index);
-        ir.IsbeWriteMapU8(ir.Imm32(4), ir.Imm32(0));
+        if (packed_map) {
+            const IR::U32 offset{ir.ShiftLeftLogical(ir.LocalInvocationIdX(), ir.Imm32(2))};
+            const IR::U32 last{ir.IAdd(ir.Imm32(7), offset)};
+            ir.IsbeWriteMapU32(last, ir.Imm32(0x00010202U));
+        } else {
+            ir.IsbeWriteMapU8(ir.Imm32(4), ir.Imm32(0));
+        }
         ir.IsbeWriteMapU32(ir.Imm32(3), ir.Imm32(1));
     } else {
         ir.IsbeWriteAttribute(ir.Imm32(4), ir.Imm32(1));
@@ -192,9 +200,10 @@ std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
 
 class StubEnvironment final : public Environment {
 public:
-    explicit StubEnvironment(Stage program_stage) {
+    explicit StubEnvironment(Stage program_stage, bool hle = false) : nvn_hle{hle} {
         stage = program_stage;
     }
+    bool IsNvnHleProgram() const override { return nvn_hle; }
     u64 ReadInstruction(u32) override { return 0; }
     u32 ReadCbufValue(u32, u32) override { return 0; }
     TextureType ReadTextureType(u32) override { return {}; }
@@ -210,6 +219,9 @@ public:
         return std::nullopt;
     }
     void Dump(u64, u64) override {}
+
+private:
+    bool nvn_hle;
 };
 
 std::vector<u32> EmitGlobalLoadPair(Stage stage, bool output_parameters = false,
@@ -336,6 +348,69 @@ void RequireNoMeshShading(const std::vector<u32>& code) {
 }
 }
 
+TEST_CASE("Raw mesh first-draw lookup does not imply storage table use",
+          "[video_core][spirv][mesh_fallback][raw_global]") {
+    namespace VC = VideoCommon::Nvn;
+    enum class Access { Read, Table, Slot, Dynamic, OtherIndex, Write, Atomic, Tracked, Legacy, NonHle };
+    const auto collect = [](Stage stage, Access access) {
+        ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        StubEnvironment env{stage, access != Access::NonHle};
+        IR::Program program;
+        program.stage = stage;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        program.info.nvn_raw_global_memory = access != Access::Legacy;
+        program.info.raw_global_table_ssbo = access == Access::Table;
+        const auto bank = ir.Imm32(VC::DriverBank);
+        const auto mode = ir.GetCbuf(bank, ir.Imm32(VC::DriverMeshIndirectOffset));
+        const auto draw = access == Access::OtherIndex ? ir.LocalInvocationIdX()
+                                                       : ir.GetAttributeU32(IR::Attribute::DrawID);
+        const auto relative = ir.IAdd(ir.IMul(draw, ir.Imm32(VC::DriverMeshIndirectStride)),
+                                      ir.Imm32(VC::DriverMeshIndirectTable));
+        const IR::U32 offset{ir.Select(ir.INotEqual(mode, ir.Imm32(0)), relative,
+                                      ir.Imm32(VC::DriverMeshFirstOffset))};
+        const auto first = ir.GetCbuf(bank, offset);
+        const auto address = ir.PackUint2x32(ir.CompositeConstruct(first, ir.Imm32(1)));
+        ir.Reference(ir.LoadGlobalS8(address));
+        if (access == Access::Slot) {
+            const u32 base = VC::StorageBufferBase(VC::ShaderStage::Mesh);
+            ir.Reference(ir.GetCbuf(bank, ir.Imm32(base + 3 * VC::StorageBufferStride)));
+        } else if (access == Access::Dynamic) {
+            ir.Reference(ir.GetCbuf(bank, ir.LocalInvocationIdX()));
+        } else if (access == Access::Write) {
+            ir.WriteGlobal32(address, first);
+        } else if (access == Access::Atomic) {
+            ir.Reference(ir.GlobalAtomicIAdd(address, first));
+        } else if (access == Access::Tracked) {
+            program.info.storage_buffers_descriptors.push_back(
+                {.cbuf_index = 0, .cbuf_offset = 0x770, .count = 1, .is_written = false});
+        }
+        Optimization::CollectShaderInfoPass(env, program);
+        if (access == Access::Table) {
+            Optimization::AddRawGlobalTableDescriptor(program.info);
+            REQUIRE(program.info.storage_buffers_descriptors.size() == 1);
+            CHECK(IsRawGlobalTable(program.info.storage_buffers_descriptors.front()));
+            CHECK(program.info.raw_global_table_index == 0);
+        }
+        CHECK(program.info.constant_buffer_used_sizes[0] == 0x10000);
+        CHECK(program.info.uses_global_memory);
+        return program.info.nvn_buffer_used;
+    };
+    CHECK(collect(Stage::Mesh, Access::Read).none());
+    CHECK(collect(Stage::Mesh, Access::Table).none());
+    CHECK(collect(Stage::Task, Access::Read).none());
+    const auto slots = collect(Stage::Mesh, Access::Slot);
+    CHECK(slots.count() == 1);
+    CHECK(slots.test(3));
+    for (const auto access : {Access::Dynamic, Access::OtherIndex, Access::Write, Access::Atomic,
+                              Access::Tracked, Access::Legacy, Access::NonHle}) {
+        CAPTURE(access);
+        CHECK(collect(Stage::Mesh, access).count() == Info::LEGACY_NVN_BUFFERS);
+    }
+}
+
 TEST_CASE("Mesh fallback reports a sampled raw memory miss once per invocation",
           "[video_core][spirv][mesh_fallback][raw_global]") {
     for (const Stage stage : {Stage::Task, Stage::Mesh}) {
@@ -402,6 +477,51 @@ TEST_CASE("Mesh fallback leaves native task and mesh programs as mesh shaders",
     Dump(task, "native-task");
     REQUIRE(Model(task) == spv::ExecutionModel::TaskEXT);
     REQUIRE(UsesStorageClass(task, spv::StorageClass::TaskPayloadWorkgroupEXT));
+}
+
+TEST_CASE("Packed stage map words write index bytes back from the final byte",
+          "[video_core][spirv][mesh_fallback][isbe]") {
+    for (const bool as_compute : {false, true}) {
+        const auto code = EmitProgram(Stage::Mesh, as_compute, false, MakeProfile(), false, false,
+                                      false, false, true);
+        Dump(code, as_compute ? "packed-map-compute" : "packed-map-mesh");
+        const auto ops = Instructions(code);
+        const auto definition = [&](spv::Op op, u32 id) {
+            const auto it = std::ranges::find_if(ops, [&](const Instruction& inst) {
+                return inst.op == op && inst.operands[1] == id;
+            });
+            REQUIRE(it != ops.end());
+            return it->operands;
+        };
+        const auto literal = [&](u32 id) { return definition(spv::Op::OpConstant, id)[2]; };
+        u32 end_address{};
+        u32 seen{};
+        for (const auto& [op, args] : ops) {
+            if (op != spv::Op::OpBitFieldUExtract) {
+                continue;
+            }
+            REQUIRE(literal(args[2]) == 0x00010202U);
+            REQUIRE(literal(args[4]) == 8U);
+            const u32 shift = literal(args[3]);
+            REQUIRE(shift < 32U);
+            REQUIRE(shift % 8U == 0);
+            const auto store = std::ranges::find_if(ops, [&](const Instruction& inst) {
+                return inst.op == spv::Op::OpStore && inst.operands[1] == args[1];
+            });
+            REQUIRE(store != ops.end());
+            const auto ptr = definition(spv::Op::OpAccessChain, store->operands[0]);
+            REQUIRE(ptr.size() == 4);
+            if (shift == 0) {
+                end_address = ptr[3];
+            } else {
+                const auto sub = definition(spv::Op::OpISub, ptr[3]);
+                CHECK(sub[2] == end_address);
+                CHECK(literal(sub[3]) == shift / 8U);
+            }
+            seen |= 1U << (shift / 8U);
+        }
+        CHECK(seen == 0xfU);
+    }
 }
 
 TEST_CASE("Stage buffer half words update the packed attribute atomically",

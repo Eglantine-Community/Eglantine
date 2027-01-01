@@ -17,7 +17,7 @@
 #include "shader_recompiler/ir_opt/passes.h"
 
 namespace {
-class StubEnvironment final : public Shader::Environment {
+class StubEnvironment : public Shader::Environment {
 public:
     StubEnvironment() { stage = Shader::Stage::Compute; }
     bool native{};
@@ -68,6 +68,60 @@ TEST_CASE("Global address tracking stops at a memory load", "[shader_recompiler]
     REQUIRE(has(IR::Opcode::LoadStorage64));
     REQUIRE(has(IR::Opcode::WriteGlobal32));
     REQUIRE_FALSE(has(IR::Opcode::WriteStorage32));
+}
+
+TEST_CASE("NVN vertex address tracking excludes draw parameters from the storage table",
+          "[shader_recompiler][global_memory][nvn]") {
+    using namespace Shader;
+    struct VertexEnvironment final : StubEnvironment {
+        VertexEnvironment() { stage = Stage::VertexB; }
+        bool IsNativeProgram() const override { return true; }
+        bool IsNvnHleProgram() const override { return true; }
+        bool IsCbufStorageBufferPointer(u32 bank, u32 offset) override {
+            return bank == 0 && offset >= 0x110 && offset < 0x210 && offset % 16 == 0;
+        }
+    } env;
+
+    ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const auto vertex = ir.BitCast<IR::U32>(ir.GetAttribute(IR::Attribute::VertexId));
+    const auto base_vertex = ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x640));
+    const IR::U32 offset{ir.ShiftLeftLogical(ir.ISub(vertex, base_vertex), ir.Imm32(2))};
+    const auto pointer = ir.GetCbuf(ir.Imm32(17), ir.Imm32(0x100), 64, false);
+    const IR::U32 low{ir.CompositeExtract(pointer, 0)};
+    const IR::U32 high{ir.CompositeExtract(pointer, 1)};
+    const auto address = ir.PackUint2x32(ir.CompositeConstruct(ir.IAdd(low, offset), high));
+    static_cast<void>(ir.LoadGlobal64(address));
+
+    const auto slot = ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x110));
+    const auto aligned = ir.BitwiseAnd(slot, ir.Imm32(0xfffffff0U));
+    const auto slot_high = ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x114));
+    static_cast<void>(ir.LoadGlobal32(ir.PackUint2x32(ir.CompositeConstruct(aligned, slot_high))));
+
+    IR::Program program;
+    program.stage = Stage::VertexB;
+    program.post_order_blocks.push_back(&block);
+    HostTranslateInfo host{};
+    host.min_ssbo_alignment = 16;
+    host.nvn_raw_global_memory = true;
+    Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+
+    const auto& descriptors = program.info.storage_buffers_descriptors;
+    REQUIRE(descriptors.size() == 1);
+    CHECK(descriptors.front().cbuf_index == 0);
+    CHECK(descriptors.front().cbuf_offset == 0x110);
+    REQUIRE(program.info.raw_pointers.size() == 1);
+    CHECK(program.info.raw_pointers.front().cbuf_index == 17);
+    CHECK(program.info.raw_pointers.front().cbuf_offset == 0x100);
+    const auto has = [&](IR::Opcode opcode) {
+        return std::ranges::any_of(block.Instructions(), [=](const IR::Inst& inst) {
+            return inst.GetOpcode() == opcode;
+        });
+    };
+    CHECK(has(IR::Opcode::LoadGlobal64));
+    CHECK_FALSE(has(IR::Opcode::LoadStorage64));
+    CHECK(has(IR::Opcode::LoadStorage32));
 }
 
 TEST_CASE("Pointer table entries are charged only for bindings the first pass left free",

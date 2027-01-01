@@ -607,6 +607,16 @@ VkImageView DrawResources::GetView(const Texture& texture, const ViewKey& key,
     if (!texture.storage) {
         return VK_NULL_HANDLE;
     }
+    if (key.format == VK_FORMAT_R64_UINT) {
+        const Storage& storage = *texture.storage;
+        if (for_framebuffer || key.swizzle != 0 || key.aspect != VK_IMAGE_ASPECT_COLOR_BIT ||
+            storage.aspect != VK_IMAGE_ASPECT_COLOR_BIT || HostTexelBytes(storage.host) != 8 ||
+            (storage.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0 ||
+            (storage.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) == 0 ||
+            !storage.FormatListAllows(key.format) || !impl.device.IsImageInt64AtomicsSupported()) {
+            return VK_NULL_HANDLE;
+        }
+    }
     if (texture.storage->host.bc_standin &&
         !ViewsBcStandin(key.format, texture.storage->host.format)) {
         static std::atomic<u32> skipped{0};
@@ -644,9 +654,11 @@ VkImageView DrawResources::GetView(const Texture& texture, const ViewKey& key,
         .pNext = nullptr,
         .usage = texture.storage->usage,
     };
-    if ((usage_info.usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0 &&
-        !impl.device.IsFormatSupported(key.format, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,
-                                       FormatType::Optimal)) {
+    if (key.format == VK_FORMAT_R64_UINT) {
+        usage_info.usage = VK_IMAGE_USAGE_STORAGE_BIT;
+    } else if ((usage_info.usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0 &&
+               !impl.device.IsFormatSupported(key.format, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,
+                                              FormatType::Optimal)) {
         usage_info.usage &= ~VK_IMAGE_USAGE_STORAGE_BIT;
     }
     try {

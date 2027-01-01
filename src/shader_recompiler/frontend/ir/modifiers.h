@@ -34,6 +34,17 @@ struct FpControl {
 };
 static_assert(sizeof(FpControl) <= sizeof(u32));
 
+enum class ImageAtomic64Op : u32 {
+    IAdd,
+    SMin,
+    UMin,
+    SMax,
+    UMax,
+    And,
+    Or,
+    Xor,
+};
+
 union TextureInstInfo {
     u32 raw;
     BitField<0, 16, u32> descriptor_index;

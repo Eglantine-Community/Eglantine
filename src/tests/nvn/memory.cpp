@@ -5350,6 +5350,78 @@ TEST_CASE("NVN storage trim drops exactly the destroyed pool's range", "[nvn][nv
     CHECK(impl.storage_index.empty());
 }
 
+TEST_CASE("NVN 64-bit image atomics use a storage-only view of mutable color images",
+          "[nvn][nvn-views][image-atomic64]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan || !vulkan->device->IsImageInt64AtomicsSupported()) {
+        SKIP("64-bit image atomics unavailable");
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    auto& resources = *impl.draw_resources;
+    constexpr Nvn::ViewKey key{
+        .format = VK_FORMAT_R64_UINT,
+        .type = VK_IMAGE_VIEW_TYPE_2D,
+        .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+        .levels = 1,
+        .layers = 1,
+    };
+    constexpr s32 NVN_FORMAT_RG32UI = 0x17;
+    constexpr s32 NVN_FORMAT_RGBA16F = 0x29;
+    constexpr s32 NVN_FORMAT_R32UI = 0x0B;
+    const auto make_texture = [&](s32 format) {
+        const auto host = Nvn::ResolveHostFormat(*vulkan->device, format);
+        REQUIRE(host);
+        Nvn::Texture texture{.serial = 1, .storage = std::make_shared<Nvn::Storage>()};
+        auto& storage = *texture.storage;
+        storage.host = *host;
+        storage.extent = {4, 4, 1};
+        storage.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+        if (host->attachable) {
+            storage.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        }
+        storage.create_flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+        return texture;
+    };
+    SECTION("a native view and an atomic view coexist") {
+        for (const s32 format : {NVN_FORMAT_RG32UI, NVN_FORMAT_RGBA16F}) {
+            CAPTURE(format);
+            auto texture = make_texture(format);
+            REQUIRE(impl.EnsureImage(*texture.storage));
+            auto native = key;
+            native.format = texture.storage->host.format;
+            const auto ordinary = resources.GetView(texture, native);
+            REQUIRE(ordinary != VK_NULL_HANDLE);
+            const auto atomic = resources.GetView(texture, key);
+            REQUIRE(atomic != VK_NULL_HANDLE);
+            CHECK(atomic != ordinary);
+            CHECK(resources.GetView(texture, key) == atomic);
+            CHECK(resources.GetView(texture, key, true) == VK_NULL_HANDLE);
+        }
+    }
+    SECTION("a narrower image cannot supply an atomic view") {
+        auto texture = make_texture(NVN_FORMAT_R32UI);
+        REQUIRE(impl.EnsureImage(*texture.storage));
+        CHECK(resources.GetView(texture, key) == VK_NULL_HANDLE);
+    }
+    SECTION("a restricted format list must be upgraded first") {
+        if (!vulkan->device->IsKhrImageFormatListSupported()) {
+            SKIP("image format lists unavailable");
+        }
+        auto texture = make_texture(NVN_FORMAT_RG32UI);
+        texture.storage->view_formats[0] = texture.storage->host.format;
+        texture.storage->view_format_count = 1;
+        REQUIRE(impl.EnsureImage(*texture.storage));
+        CHECK(resources.GetView(texture, key) == VK_NULL_HANDLE);
+    }
+    SECTION("a sampled image must gain storage usage first") {
+        auto texture = make_texture(NVN_FORMAT_RG32UI);
+        texture.storage->usage &= ~VK_IMAGE_USAGE_STORAGE_BIT;
+        REQUIRE(impl.EnsureImage(*texture.storage));
+        CHECK(resources.GetView(texture, key) == VK_NULL_HANDLE);
+    }
+}
+
 TEST_CASE("NVN image views share exact keys until the image or last texture retires", "[nvn][nvn-views]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {

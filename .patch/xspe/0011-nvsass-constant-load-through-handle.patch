@@ -1,0 +1,7 @@
+--- a/src/isa/nvsass/gen/sm86-enc.lisp
++++ b/src/isa/nvsass/gen/sm86-enc.lisp
+@@ -398,3 +398,4 @@
+ (defsm86enc ttucctl "................................................................................................................ pred-not:1 pred:3 001111010000" :sail "execute_TTUCCTL" :form 0)
+ (defsm86enc pixld "............................................ pred-d:3 mode:3 ...................................................... rd:8 pred-not:1 pred:3 100100100101" :sail "execute_PIXLD" :form 0)
+ (defsm86enc atomg-cas ".................................................... kind:3 e:1 rc:8 offset:24 rb:8 ra:8 rd:8 pred-not:1 pred:3 001110101001" :sail "execute_ATOMG_CAS" :form 0)
++(defsm86enc ldc-u ".................................... cx:1 ........... mode:2 .. type:3 . rc:8 .......... offset:16 ........ ua:6 rd:8 pred-not:1 pred:3 010110000010" :sail "execute_LDC_U" :form 0)

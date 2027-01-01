@@ -1262,7 +1262,8 @@ private:
     u32 feedback_logged{0};
     std::shared_ptr<GraphicsPipeline> pipeline;
     [[nodiscard]] const DescriptorView& ViewOf(Texture& texture, const Storage& s,
-                                                Shader::TextureType type, bool is_image);
+                                                Shader::TextureType type, bool is_image,
+                                                bool wide_atomic = false);
     struct SamplerSlot {
         u32 id{~0u};
         u64 serial{};

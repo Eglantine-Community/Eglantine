@@ -86,6 +86,8 @@ spv::ImageFormat GetImageFormat(ImageFormat format) {
         return spv::ImageFormat::Rg32ui;
     case ImageFormat::R32G32B32A32_UINT:
         return spv::ImageFormat::Rgba32ui;
+    case ImageFormat::R64_UINT:
+        return spv::ImageFormat::R64ui;
     }
     throw InvalidArgument("Invalid image format {}", format);
 }
@@ -1760,6 +1762,34 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         OpFunctionEnd();
         raw_global_atomic_funcs[index] = func;
     }
+    if ((info.global_atomics & GlobalAtomicBit(IR::Opcode::GlobalAtomicCompareExchange32)) != 0) {
+        const Id func{OpFunction(U32[1], helper_control,
+                                 TypeFunction(U32[1], U64, U32[1], U32[1]))};
+        const Id addr{OpFunctionParameter(U64)};
+        const Id comparator{OpFunctionParameter(U32[1])};
+        const Id value{OpFunctionParameter(U32[1])};
+        AddLabel();
+        const Id scope{Const(static_cast<u32>(spv::Scope::Device))};
+        const Id device{OpFunctionCall(U64, translate, addr)};
+        const Id then_label{OpLabel()};
+        const Id end_label{OpLabel()};
+        const Id mapped{OpINotEqual(U1, device, zero64)};
+        OpSelectionMerge(end_label, spv::SelectionControlMask::MaskNone);
+        OpBranchConditional(mapped, then_label, end_label);
+        AddLabel(then_label);
+        const Id before{OpAtomicCompareExchange(U32[1], OpConvertUToPtr(u32_pointer_type, device),
+                                                scope, zero, zero, value, comparator)};
+        write_through(addr, [&](Id mirror) {
+            OpAtomicCompareExchange(U32[1], OpConvertUToPtr(u32_pointer_type, mirror), scope, zero,
+                                    zero, value, comparator);
+        });
+        OpReturnValue(before);
+        AddLabel(end_label);
+        report(addr, RawCoverage::Op::Atomic);
+        OpReturnValue(ConstantNull(U32[1]));
+        OpFunctionEnd();
+        atomic_cas_global_func_u32 = func;
+    }
 
     raw_global_subword_write_func = OpFunction(void_id, helper_control,
                                                TypeFunction(void_id, U64, U32[1], U32[1], U32[1]));
@@ -2636,12 +2666,17 @@ void EmitContext::DefineTextures(const Info& info, u32& binding, u32& separate_b
     if (info.uses_atomic_image_u32) {
         image_u32 = TypePointer(spv::StorageClass::Image, U32[1]);
     }
+    if (info.uses_atomic_image_u64) {
+        image_u64 = TypePointer(spv::StorageClass::Image, U64);
+    }
 }
 
 void EmitContext::DefineImages(const Info& info, u32& binding, u32& scaling_index) {
     images.reserve(info.image_descriptors.size());
     for (const ImageDescriptor& desc : info.image_descriptors) {
-        const Id sampled_type{desc.is_integer ? U32[1] : F32[1]};
+        const Id sampled_type{desc.format == ImageFormat::R64_UINT ? U64
+                              : desc.is_integer                    ? U32[1]
+                                                                   : F32[1]};
         const Id image_type{ImageType(*this, desc, sampled_type)};
         const Id pointer_type{TypePointer(spv::StorageClass::UniformConstant, image_type)};
         const Id id{AddGlobalVariable(pointer_type, spv::StorageClass::UniformConstant)};

@@ -14,6 +14,7 @@
 #include "shader_recompiler/frontend/ir/value.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/shader_info.h"
+#include "video_core/nvn/shader/nvn_driver_layout.h"
 
 namespace Shader::Optimization {
 namespace {
@@ -537,6 +538,11 @@ void VisitUsages(Info& info, IR::Inst& inst) {
         info.uses_fp32_denorms_preserve = true;
         info.uses_subgroup_invocation_id = true;
         break;
+    case IR::Opcode::SubgroupReduce:
+        info.uses_subgroup_shuffles = true;
+        info.uses_subgroup_vote = true;
+        info.uses_subgroup_invocation_id = true;
+        break;
     case IR::Opcode::LaneId:
         info.uses_subgroup_invocation_id = true;
         break;
@@ -818,9 +824,15 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::ImageAtomicAnd32:
     case IR::Opcode::ImageAtomicOr32:
     case IR::Opcode::ImageAtomicXor32:
-    case IR::Opcode::ImageAtomicExchange32: {
+    case IR::Opcode::ImageAtomicExchange32:
+    case IR::Opcode::ImageAtomic64: {
         const auto flags{inst.Flags<IR::TextureInstInfo>()};
-        info.uses_atomic_image_u32 = true;
+        if (inst.GetOpcode() == IR::Opcode::ImageAtomic64) {
+            info.uses_int64 = true;
+            info.uses_atomic_image_u64 = true;
+        } else {
+            info.uses_atomic_image_u32 = true;
+        }
         info.uses_image_1d |=
             flags.type == TextureType::Color1D || flags.type == TextureType::ColorArray1D;
         break;
@@ -910,10 +922,41 @@ void VisitCbufs(Info& info, IR::Inst& inst) {
     }
 }
 
-void Visit(Info& info, IR::Inst& inst) {
-    VisitUsages(info, inst);
-    VisitFpModifiers(info, inst);
-    VisitCbufs(info, inst);
+bool IsMeshFirstRead(const IR::Inst& inst) {
+    using namespace VideoCommon::Nvn;
+    if (inst.GetOpcode() != IR::Opcode::GetCbufU32 ||
+        inst.Arg(0).Resolve() != IR::Value{DriverBank}) {
+        return false;
+    }
+    const auto* select = inst.Arg(1).TryInstRecursive();
+    if (!select || select->GetOpcode() != IR::Opcode::SelectU32 ||
+        select->Arg(2).Resolve() != IR::Value{DriverMeshFirstOffset}) {
+        return false;
+    }
+    const auto* indirect = select->Arg(0).TryInstRecursive();
+    if (!indirect || indirect->GetOpcode() != IR::Opcode::INotEqual ||
+        indirect->Arg(1).Resolve() != IR::Value{0U}) {
+        return false;
+    }
+    const auto* mode = indirect->Arg(0).TryInstRecursive();
+    if (!mode || mode->GetOpcode() != IR::Opcode::GetCbufU32 ||
+        mode->Arg(0).Resolve() != IR::Value{DriverBank} ||
+        mode->Arg(1).Resolve() != IR::Value{DriverMeshIndirectOffset}) {
+        return false;
+    }
+    const auto* relative = select->Arg(1).TryInstRecursive();
+    if (!relative || relative->GetOpcode() != IR::Opcode::IAdd32 ||
+        relative->Arg(1).Resolve() != IR::Value{DriverMeshIndirectTable}) {
+        return false;
+    }
+    const auto* product = relative->Arg(0).TryInstRecursive();
+    if (!product || product->GetOpcode() != IR::Opcode::IMul32 ||
+        product->Arg(1).Resolve() != IR::Value{DriverMeshIndirectStride}) {
+        return false;
+    }
+    const auto* draw = product->Arg(0).TryInstRecursive();
+    return draw && draw->GetOpcode() == IR::Opcode::GetAttributeU32 &&
+           draw->Arg(0).Resolve() == IR::Value{IR::Attribute::DrawID};
 }
 
 void GatherInfoFromHeader(Environment& env, Info& info) {
@@ -1054,10 +1097,22 @@ void CollectShaderInfoPass(Environment& env, IR::Program& program) {
         info.uses_local_invocation_id = true;
     }
 
+    const bool raw_mesh = hle && (program.stage == Stage::Mesh || program.stage == Stage::Task) &&
+                          info.nvn_raw_global_memory && info.storage_buffers_descriptors.empty();
+    bool mesh_first_read = false;
     for (IR::Block* const block : program.post_order_blocks) {
         for (IR::Inst& inst : block->Instructions()) {
-            Visit(info, inst);
+            VisitUsages(info, inst);
+            VisitFpModifiers(info, inst);
+            if (raw_mesh && IsMeshFirstRead(inst)) {
+                mesh_first_read = true;
+            } else {
+                VisitCbufs(info, inst);
+            }
         }
+    }
+    if (mesh_first_read && (!info.uses_raw_global_memory || info.stores_global_memory)) {
+        SetAllNVNBuffers(info);
     }
     GatherInfoFromHeader(env, info);
 }

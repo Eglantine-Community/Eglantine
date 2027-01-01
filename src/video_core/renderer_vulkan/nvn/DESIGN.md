@@ -604,6 +604,13 @@ texel buffers and storage images then use the unsigned 32-bit sampled type for S
 and the matching `OpImageTexelPointer`. Typeless stores keep the view-dependent type. The
 `[storage-image-type]` regression checks both declarations in one compute shader.
 
+A 64-bit surface reduction on a supported image uses `R64_UINT` and a storage-only view
+of a compatible eight-byte colour texel. The atomic opcode selects this descriptor format
+because the three-bit instruction field already uses all eight values. The emitter checks
+`VK_EXT_shader_image_atomic_int64` support before declaring `Int64ImageEXT` and `Int64Atomics`.
+The renderer rejects wide operations on texel buffers. A wide view needs a single sample,
+a mutable image and a compatible format list. Sparse surfaces stay outside this path.
+
 ## Textures
 
 Per `TextureDesc`: a `Storage` (a `VkImage`, `MUTABLE_FORMAT`, cube-compatible when applicable) with

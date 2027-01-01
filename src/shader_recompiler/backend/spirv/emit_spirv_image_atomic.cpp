@@ -89,6 +89,58 @@ Id EmitImageAtomicExchange32(EmitContext& ctx, IR::Inst* inst, const IR::Value& 
     return ImageAtomicU32(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicExchange);
 }
 
+void EmitImageAtomic64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords, Id value,
+                       const IR::Value& operation) {
+    if (!index.IsImmediate() || index.U32() != 0) {
+        throw NotImplementedException("Image indexing");
+    }
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    if (info.type == TextureType::Buffer) {
+        throw NotImplementedException("64-bit image buffer atomics");
+    }
+    const Id pointer{
+        ctx.OpImageTexelPointer(ctx.image_u64, Image(ctx, info), coords, ctx.Const(0U))};
+    const auto [scope, semantics]{AtomicArgs(ctx)};
+    if (!operation.IsImmediate()) {
+        throw InvalidArgument("Expected a constant surface operation");
+    }
+    switch (static_cast<IR::ImageAtomic64Op>(operation.U32())) {
+    case IR::ImageAtomic64Op::IAdd:
+        ctx.OpAtomicIAdd(ctx.U64, pointer, scope, semantics, value);
+        return;
+    case IR::ImageAtomic64Op::SMin:
+        ctx.OpAtomicSMin(ctx.U64, pointer, scope, semantics, value);
+        return;
+    case IR::ImageAtomic64Op::UMin:
+        ctx.OpAtomicUMin(ctx.U64, pointer, scope, semantics, value);
+        return;
+    case IR::ImageAtomic64Op::SMax:
+        ctx.OpAtomicSMax(ctx.U64, pointer, scope, semantics, value);
+        return;
+    case IR::ImageAtomic64Op::UMax:
+        ctx.OpAtomicUMax(ctx.U64, pointer, scope, semantics, value);
+        return;
+    case IR::ImageAtomic64Op::And:
+        ctx.OpAtomicAnd(ctx.U64, pointer, scope, semantics, value);
+        return;
+    case IR::ImageAtomic64Op::Or:
+        ctx.OpAtomicOr(ctx.U64, pointer, scope, semantics, value);
+        return;
+    case IR::ImageAtomic64Op::Xor:
+        ctx.OpAtomicXor(ctx.U64, pointer, scope, semantics, value);
+        return;
+    }
+    throw InvalidArgument("Invalid 64-bit image atomic {}", operation.U32());
+}
+
+void EmitBindlessImageAtomic64(EmitContext&) {
+    throw NotImplementedException("SPIR-V Instruction");
+}
+
+void EmitBoundImageAtomic64(EmitContext&) {
+    throw NotImplementedException("SPIR-V Instruction");
+}
+
 Id EmitBindlessImageAtomicIAdd32(EmitContext& ctx) {
     return ctx.RejectUnsupportedInstruction();
 }

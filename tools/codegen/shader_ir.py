@@ -821,7 +821,7 @@ class Emitter:
         if hk == "alu-f64":
             return f"{vp}AluSourceF64(insn, {self.emit_expr(args[0])})"
         if hk == "read-cbuf32":
-            return f"{vp}ReadCbuf32(insn)"
+            return f"{vp}ReadCbuf32(insn{''.join(', ' + self.emit_expr(a) for a in args)})"
         if hk == "read-cbuf-f32":
             return f"{vp}ReadCbufF32(insn)"
         if hk == "cbuf-bank":

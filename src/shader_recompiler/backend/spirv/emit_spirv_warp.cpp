@@ -9,9 +9,39 @@
 
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
+#include "shader_recompiler/exception.h"
 
 namespace Shader::Backend::SPIRV {
 namespace {
+struct IntegerReduction {
+    spv::Op opcode;
+    u32 identity;
+    Id (Sirit::Module::*combine)(Id, Id, Id);
+};
+
+IntegerReduction GetIntegerReduction(IR::Opcode op) {
+    switch (op) {
+    case IR::Opcode::IAdd32:
+        return {spv::Op::OpGroupNonUniformIAdd, 0, &Sirit::Module::OpIAdd};
+    case IR::Opcode::BitwiseAnd32:
+        return {spv::Op::OpGroupNonUniformBitwiseAnd, ~0U, &Sirit::Module::OpBitwiseAnd};
+    case IR::Opcode::BitwiseOr32:
+        return {spv::Op::OpGroupNonUniformBitwiseOr, 0, &Sirit::Module::OpBitwiseOr};
+    case IR::Opcode::BitwiseXor32:
+        return {spv::Op::OpGroupNonUniformBitwiseXor, 0, &Sirit::Module::OpBitwiseXor};
+    case IR::Opcode::SMin32:
+        return {spv::Op::OpGroupNonUniformSMin, 0x7fffffffU, &Sirit::Module::OpSMin};
+    case IR::Opcode::SMax32:
+        return {spv::Op::OpGroupNonUniformSMax, 0x80000000U, &Sirit::Module::OpSMax};
+    case IR::Opcode::UMin32:
+        return {spv::Op::OpGroupNonUniformUMin, ~0U, &Sirit::Module::OpUMin};
+    case IR::Opcode::UMax32:
+        return {spv::Op::OpGroupNonUniformUMax, 0, &Sirit::Module::OpUMax};
+    default:
+        throw LogicError("Invalid integer subgroup reduction");
+    }
+}
+
 Id SubgroupScope(EmitContext& ctx) {
     return ctx.Const(static_cast<u32>(spv::Scope::Subgroup));
 }
@@ -214,6 +244,34 @@ Id EmitSubgroupBallot(EmitContext& ctx, Id pred) {
     return WarpExtract(ctx, ballot);
 }
 
+Id EmitSubgroupReduce(EmitContext& ctx, IR::Inst* inst, Id value, Id enabled) {
+    const auto reduction = GetIntegerReduction(inst->Flags<IR::Opcode>());
+    const Id type{ctx.U32[1]};
+    const Id identity{ctx.Const(reduction.identity)};
+    if (!StageSupportsSubgroups(ctx)) {
+        return ctx.OpSelect(type, enabled, value, identity);
+    }
+    if (ctx.stage == Stage::Compute && ctx.profile.support_compute_subgroup_reduce &&
+        ctx.profile.supported_spirv >= 0x00010300 && ctx.profile.max_subgroup_size == 32 &&
+        !ctx.profile.warp_size_potentially_larger_than_guest) {
+        ctx.AddCapability(spv::Capability::GroupNonUniformArithmetic);
+        const Id input{ctx.OpSelect(type, enabled, value, identity)};
+        const Id result{ctx.OpGroupNonUniformShuffleXor(type, SubgroupScope(ctx),
+                                                       ctx.u32_zero_value, input)};
+        ctx.opcode_rewrites.push_back({result.value, reduction.opcode, true});
+        return result;
+    }
+    const Id ballot{EmitSubgroupBallot(ctx, enabled)};
+    Id sum{identity};
+    for (u32 lane = 0; lane < 32; ++lane) {
+        const Id bit{ctx.OpBitwiseAnd(type, ballot, ctx.Const(1U << lane))};
+        const Id active{ctx.OpINotEqual(ctx.U1, bit, ctx.u32_zero_value)};
+        const Id selected{ctx.OpSelect(type, active, BroadcastLane(ctx, value, lane), identity)};
+        sum = (ctx.*reduction.combine)(type, sum, selected);
+    }
+    return sum;
+}
+
 Id EmitSubgroupEqMask(EmitContext& ctx) {
     if (!StageSupportsSubgroups(ctx)) {
         return ctx.Const(1u);
@@ -251,6 +309,19 @@ Id EmitSubgroupGeMask(EmitContext& ctx) {
 
 Id EmitShuffleIndex(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id clamp,
                     Id segmentation_mask) {
+    const IR::Value lane{inst->Arg(1).Resolve()};
+    const IR::Value segment{inst->Arg(3).Resolve()};
+    const IR::Value limit{inst->Arg(2).Resolve()};
+    if (segment.IsImmediate() && segment.U32() == 0 && limit.IsImmediate() && limit.U32() == 31) {
+        SetInBoundsFlag(inst, ctx.true_value);
+        if (!StageSupportsSubgroups(ctx)) {
+            return value;
+        }
+        if (lane.IsImmediate()) {
+            return BroadcastLane(ctx, value, lane.U32() & 31);
+        }
+        return ShuffleAbsolute(ctx, value, HostThreadId(ctx, GuestLane(ctx, index)));
+    }
     const Id not_seg_mask{ctx.OpNot(ctx.U32[1], segmentation_mask)};
     const Id thread_id{EmitLaneId(ctx)};
     const Id min_thread_id{ComputeMinThreadId(ctx, thread_id, segmentation_mask)};
@@ -264,8 +335,6 @@ Id EmitShuffleIndex(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id cla
     if (!StageSupportsSubgroups(ctx)) {
         return value;
     }
-    const IR::Value lane{inst->Arg(1).Resolve()};
-    const IR::Value segment{inst->Arg(3).Resolve()};
     if (lane.IsImmediate() && segment.IsImmediate() && segment.U32() == 0) {
         return ctx.OpSelect(ctx.U32[1], in_range, BroadcastLane(ctx, value, lane.U32() & 31),
                             value);

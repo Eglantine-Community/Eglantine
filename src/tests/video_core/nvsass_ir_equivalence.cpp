@@ -20,6 +20,7 @@
 #include "shader_recompiler/frontend/ampere/translate/translate.h"
 #include "shader_recompiler/frontend/ampere/translate_program.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
+#include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
 #include "shader_recompiler/frontend/maxwell/decode.h"
@@ -297,7 +298,42 @@ std::string TranslateMaxwellFullProgram(std::span<const u64> insns,
     return Shader::IR::DumpProgram(program);
 }
 
+void CheckAndExpandCorpusWarpSum(Shader::IR::Block& block) {
+    namespace IR = Shader::IR;
+    u32 sums{};
+    for (auto it = block.begin(); it != block.end(); ++it) {
+        if (it->GetOpcode() != IR::Opcode::SubgroupReduce) {
+            continue;
+        }
+        REQUIRE(it->Flags<IR::Opcode>() == IR::Opcode::IAdd32);
+        REQUIRE(it->Arg(1).IsImmediate());
+        REQUIRE(it->Arg(1).U1());
+        ++sums;
+        IR::IREmitter ir{block, it};
+        const IR::U32 value{it->Arg(0)};
+        const auto ballot = ir.SubgroupBallot(IR::U1{it->Arg(1)});
+        const auto zero = ir.Imm32(0U);
+        IR::U32 sum{zero};
+        for (u32 lane = 0; lane < 32; ++lane) {
+            const auto read = ir.ShuffleIndex(value, ir.Imm32(lane), ir.Imm32(31U), zero);
+            const auto active = ir.INotEqual(ir.BitwiseAnd(ballot, ir.Imm32(1U << lane)), zero);
+            const IR::U32 addend{ir.Select(active, read, zero)};
+            if (lane != 31) {
+                sum = IR::U32{ir.IAdd(sum, addend)};
+                continue;
+            }
+            it->Invalidate();
+            it->ReplaceOpcode(IR::Opcode::IAdd32);
+            it->SetFlags(0U);
+            it->SetArg(0, sum);
+            it->SetArg(1, addend);
+        }
+    }
+    REQUIRE(sums == 1U);
+}
+
 std::string TranslateAmpereBlockDirect(std::span<const Instruction> code,
+                                       bool check_warp_sum = false,
                                        Shader::Stage stage = Shader::Stage::Compute,
                                        const LoweringOptions& options = {}) {
     AmpereTestEnv env{stage};
@@ -308,6 +344,10 @@ std::string TranslateAmpereBlockDirect(std::span<const Instruction> code,
     const u32 begin = Shader::Ampere::AmpereLocationBase;
     const u32 end = begin + static_cast<u32>(code.size() * sizeof(Instruction));
     TranslateBlock(env, block, code, begin, end, options, false, req_tex, nullptr, false, false);
+    if (check_warp_sum) {
+        MaybeDumpText("ampere_alu_direct.txt", NormalizeIrDump(Shader::IR::DumpBlock(*block)));
+        CheckAndExpandCorpusWarpSum(*block);
+    }
     return Shader::IR::DumpBlock(*block);
 }
 
@@ -624,13 +664,13 @@ TEST_CASE("Ampere classification and IR translation equivalence", "[nvsass][ampe
                       << " tier2=" << std::dec << tier2_count << " h=0x" << std::hex << tier2_hash
                       << " ifconv=0x" << ifconv_hash << " uguard_sup=" << std::dec
                       << uguard_supported_count << " h=0x" << std::hex << uguard_hash);
-        CHECK(tier1_count == 113U);
-        CHECK(tier1_hash == 0xff9357617c96da10ULL);
+        CHECK(tier1_count == 114U);
+        CHECK(tier1_hash == 0x714f644c64e9e9cdULL);
         CHECK(tier2_count == 156U);
         CHECK(tier2_hash == 0xe01e6cb80f4d72e1ULL);
         CHECK(ifconv_hash == 0x16bb299cc6386811ULL);
         CHECK(uguard_supported_count == 33U);
-        CHECK(uguard_hash == 0x30bb8970ff49e624ULL);
+        CHECK(uguard_hash == 0xdf7a76f0137f0a99ULL);
     }
 
     SECTION("Ampere instruction corpus IR") {
@@ -800,9 +840,9 @@ TEST_CASE("Ampere classification and IR translation equivalence", "[nvsass][ampe
             Amp(0x822, 2, 4, 6, 0U),
             Amp(0x311, 2, 0, 4, (2U << 11) | (3U << 16)),
             Amp(0x312, 2, 0, 4, (3U << 11) | (2U << 16)),
-            Amp(0x305, 2, 0, 4, (2U << 11) | (2U << 16)),
-            Amp(0xb05, 2, 0, AmpCbuf(2, 0x10), (2U << 11) | (2U << 16)),
-            Amp(0xd05, 2, 0, 4, (2U << 11) | (2U << 16)),
+            Amp(0x305, 2, 0, 4, (2U << 11) | (3U << 14) | (2U << 16)),
+            Amp(0xb05, 2, 0, AmpCbuf(2, 0x10), (2U << 11) | (3U << 14) | (2U << 16)),
+            Amp(0xd05, 2, 0, 4, (2U << 11) | (3U << 14) | (2U << 16)),
             Amp(0x307, 2, 0, 4, (2U << 11) | (2U << 16)),
             Amp(0xb07, 2, 0, AmpCbuf(2, 0x10), (2U << 11) | (2U << 16)),
             Amp(0x306, 2, 0, 4, (2U << 11) | (2U << 16)),
@@ -865,7 +905,7 @@ TEST_CASE("Ampere classification and IR translation equivalence", "[nvsass][ampe
         };
 
         std::string combined;
-        combined += "=== AMPERE ALU ===\n" + TranslateAmpereBlockDirect(alu_prog);
+        combined += "=== AMPERE ALU ===\n" + TranslateAmpereBlockDirect(alu_prog, true);
         combined += "=== AMPERE FP ===\n" + TranslateAmpereBlockDirect(fp_prog);
         combined += "=== AMPERE MEM_TEX_WARP ===\n" + TranslateAmpereBlockDirect(mem_tex_warp_prog);
         combined += "=== AMPERE CFG_PRED ===\n" + TranslateAmpereFullProgram(cfg_pred_prog);

@@ -2419,6 +2419,81 @@ TEST_CASE("NVN compute: an R32UI image view of an RGB9E5 texture takes the shade
     }
 }
 
+TEST_CASE("NVN compute: a 64-bit surface maximum compares both words of a texel", "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !vulkan->device->IsImageInt64AtomicsSupported()) {
+        SKIP("no Vulkan device with 64-bit image atomics");
+    }
+    FakeMemory memory;
+    u8* data = memory.Add(POOL_VA, 64_KiB);
+    std::memset(data, 0xCD, 64_KiB);
+    u8* texels = memory.Add(TEXTURE_POOL_VA, 1_MiB);
+    constexpr u32 WIDTH = 4;
+    constexpr u64 STORED = 0x0000'0005'0000'0010ULL;
+    constexpr std::array<u64, WIDTH> INITIAL{0x0000'0005'0000'0001ULL, 0x0000'0005'ffff'ffffULL,
+                                             0x8000'0000'0000'0000ULL, 0x0000'0004'ffff'ffffULL};
+    const std::span<const u8> linear{reinterpret_cast<const u8*>(INITIAL.data()), sizeof(INITIAL)};
+    Tegra::Texture::SwizzleTexture({texels, 1_MiB}, linear, sizeof(u64), WIDTH, 1, 1, 0, 0, 0,
+                                   true);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    context.SetGuestMemory(&memory);
+    context.CreatePool(
+        {.serial = 1, .guest_address = POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreatePool(
+        {.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB, .flags = POOL_CPU_CACHED});
+    constexpr s32 NVN_FORMAT_RG32UI = 0x17;
+    VC::TextureDesc texture{};
+    texture.target = 1;
+    texture.format = NVN_FORMAT_RG32UI;
+    texture.width = WIDTH;
+    texture.height = 1;
+    texture.depth = 1;
+    texture.levels = 1;
+    texture.serial = 10;
+    texture.pool_serial = 2;
+    texture.pool_offset = 0;
+    context.CreateTexture(texture);
+
+    constexpr Inst SuredMaxU64{{0x0000759f, 0x60000402, 0x0110e400, 0x000fe200}};
+    const std::array<Inst, 6> program{{S2R(0, SR_CTAID_X), AddImm(1, 255, 0),
+                                       AddImm(2, 255, static_cast<u32>(STORED)),
+                                       AddImm(3, 255, static_cast<u32>(STORED >> 32)), SuredMaxU64,
+                                       Exit}};
+    context.CreateProgram(MakeProgram(PROGRAM, program, {.images = 1}));
+
+    constexpr u32 IMAGE_ID = 5;
+    std::vector<u64> list;
+    Push(list, VC::Op::BindProgram,
+         VC::BindProgramPayload{.program_serial = PROGRAM, .stages = 1u << 5});
+    const u64 handle = IMAGE_ID;
+    Push(list, VC::Op::BindImages, VC::BindHandlesPayload{.stage = 5, .first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&handle), sizeof(handle)});
+    Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = WIDTH, .y = 1, .z = 1});
+    VC::CopyBufferTexturePayload copy{};
+    copy.buffer = POOL_VA + 0x1000;
+    copy.texture = {.serial = 10, .level = 0, .layer = 0};
+    copy.region = {0, 0, 0, static_cast<s32>(WIDTH), 1, 1};
+    Push(list, VC::Op::CopyTextureToBuffer, copy);
+    PushEnd(list);
+    VC::Submission submission = MakeSubmission(1, std::move(list), {PROGRAM, 10, 1, 2});
+    std::vector<u64> ids(IMAGE_ID + 1, 0);
+    ids[IMAGE_ID] = 10;
+    submission.texture_pool_snapshot =
+        VC::IdSnapshot{std::make_shared<const std::vector<u64>>(std::move(ids))};
+    context.Submit(std::move(submission));
+    REQUIRE(context.Wait(1, 60s));
+
+    const Vulkan::Nvn::ContextStats stats = context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    for (u32 x = 0; x < WIDTH; ++x) {
+        CAPTURE(x);
+        const u64 expected = (std::max)(INITIAL[x], STORED);
+        CHECK(WordAt(data, 0x1000 + x * 8) == static_cast<u32>(expected));
+        CHECK(WordAt(data, 0x1004 + x * 8) == static_cast<u32>(expected >> 32));
+    }
+}
+
 namespace {
 
 std::array<Inst, 12> SampleTextureRedProgram() {

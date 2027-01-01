@@ -2075,6 +2075,13 @@ Value IREmitter::ImageAtomicXor(const Value& handle, const Value& coords, const 
     return Inst(op, Flags{info}, handle, coords, value);
 }
 
+void IREmitter::ImageAtomic64(const Value& handle, const Value& coords, const U64& value,
+                              ImageAtomic64Op operation, TextureInstInfo info) {
+    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomic64
+                                         : Opcode::BindlessImageAtomic64};
+    Inst(op, Flags{info}, handle, coords, value, Imm32(static_cast<u32>(operation)));
+}
+
 Value IREmitter::ImageAtomicExchange(const Value& handle, const Value& coords, const Value& value,
                                      TextureInstInfo info) {
     const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicExchange32
@@ -2104,6 +2111,10 @@ U1 IREmitter::VoteEqual(const U1& value) {
 
 U32 IREmitter::SubgroupBallot(const U1& value) {
     return Inst<U32>(Opcode::SubgroupBallot, value);
+}
+
+U32 IREmitter::SubgroupReduce(const U32& value, const U1& enabled, Opcode operation) {
+    return Inst<U32>(Opcode::SubgroupReduce, Flags{operation}, value, enabled);
 }
 
 U32 IREmitter::SubgroupEqMask() {
