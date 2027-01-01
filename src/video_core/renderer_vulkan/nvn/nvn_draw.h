@@ -243,6 +243,7 @@ public:
     virtual bool HostBeginRenderCondition() {
         return true;
     }
+    virtual void HostContinueRenderCondition() {}
     virtual void HostEndRenderCondition() {}
     [[nodiscard]] virtual bool HostConditional() const {
         return false;
@@ -397,6 +398,11 @@ public:
     bool Handle(const VC::RecordHeader* header);
 
     void EndPass(BreakCause cause = BreakCause::Other);
+    void FlushDrawBatch();
+    void DiscardDrawBatch();
+    void NoteNextDrawBatchCandidate(bool value) noexcept {
+        next_draw_batch_candidate = value;
+    }
     [[nodiscard]] bool PassWroteBuffers() const noexcept {
         return pass_buffer_writes;
     }
@@ -569,6 +575,26 @@ private:
     [[nodiscard]] u64 AccelerationGeneration() const noexcept;
     void PushConstantsOp(const VC::RecordHeader* header);
     void UpdateUniformBuffer(const VC::RecordHeader* header);
+    enum class DrawBatchKind : u8 { None, Direct, Indexed };
+    struct DrawBatch {
+        DrawBatchKind kind{DrawBatchKind::None};
+        u32 mode{};
+        u64 index_address{};
+        u32 index_type{};
+        const GraphicsPipeline* pipeline{};
+        std::vector<VkDrawIndirectCommand> direct;
+        std::vector<VkDrawIndexedIndirectCommand> indexed;
+    };
+    DrawBatch draw_batch;
+    bool batch_extending{false};
+    bool next_draw_batch_candidate{false};
+    [[nodiscard]] bool DrawBatchStateReady(const GraphicsPipeline& active, u32 mode) const;
+    [[nodiscard]] bool CanExtendDrawBatch(bool indexed, u32 mode, u64 index_address,
+                                          u32 index_type) const;
+    [[nodiscard]] bool CanStartDrawBatch(const PreparedDraw& prepared, u32 mode) const;
+    void QueueDrawBatch(const PreparedDraw& prepared, bool indexed, u32 mode, u64 index_address,
+                        u32 index_type, u32 first, u32 count, u32 instances, u32 base_instance,
+                        s32 base_vertex);
     void Draw(const VC::DrawPayload& p);
     void OrderIndirectArguments(const BufferRef& args, u64 args_size, const BufferRef& count,
                                 bool has_count, BufferRef* index);
@@ -860,6 +886,7 @@ private:
     DescriptorStamp kept_descriptors;
     std::vector<KeptView> kept_views;
     std::array<u32, BIND_STAGES> changed_uniforms{};
+    std::array<u32, BIND_STAGES> changed_storage{};
     size_t kept_ranges{};
     bool descriptors_kept{false};
     struct BindlessState {
@@ -1145,6 +1172,8 @@ private:
     bool pass_shader_writes{false};
     bool pass_buffer_writes{false};
     PassReadTracker pass_reads;
+    PassReadTracker pass_writes{false};
+    PassReadTracker pass_writes_guest{false};
     [[nodiscard]] bool WritesOrderedPassReads(const DrawPlan& plan);
     void NotePassReads(const DrawPlan& plan, size_t first_range = 0);
     BindingRepeats binding_repeats;

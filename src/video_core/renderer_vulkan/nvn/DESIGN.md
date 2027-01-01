@@ -204,14 +204,17 @@ third add nothing to the middle one: a pipeline barrier recorded after `vkCmdEnd
 whole pass in its first scope and everything after it in its second, with the same stage and access
 masks.
 
-With `nvn_sync_diet` (the default; `PipelineCacheOptions::sync_diet`) `RenderPassDependencies` returns only the by-region self-dependency
-(texture/attachment feedback inside a pass), so Vulkan's implicit external dependencies apply
-(`TOP_OF_PIPE -> ALL_COMMANDS` at the start: waits for nothing; `ALL_COMMANDS -> BOTTOM_OF_PIPE` at
-the end: blocks nothing), and the explicit barrier is the one sync at the boundary. It stays the
-full barrier: NVN gives no order at a pass boundary (a render target change is not a barrier; only
-the guest's `Barrier` op orders shader/ROP/texture-cache traffic, see the `Op::Barrier` comment in
-`nvn_draw.cpp`), so the sync belongs to the replay's own splitting of one NVN stream into Vulkan
-passes and copies and has to cover everything those ops do between them. The segment-start barrier
+With `nvn_sync_diet` enabled by default, `RenderPassDependencies` retains the by-region
+self-dependency for texture and attachment feedback. On devices with native mesh and task shaders
+it also retains the global self-dependency for mesh indirect conversion. The discarded vertex
+draw writes indirect commands and parameters, and the following mesh draw can read them from
+any framebuffer region. The barrier and the self-dependency use the same stages, accesses and flags
+from `MESH_CONVERT_DEPENDENCY`. The attachment layouts stay the same throughout these
+render passes, so there are no automatic transitions that would supply implicit external
+dependencies. The recorder's explicit barrier orders work across the boundary. NVN gives
+no order at a render target change. The guest's `Barrier` op orders shader, ROP and texture
+cache traffic. Replay must also order the Vulkan passes and copies it introduces when
+splitting one NVN stream. The segment-start barrier
 (`BeginSegment`) stays: command buffers of one queue have no implicit memory dependency, and it merges
 with the first op's barrier. A typed barrier (source stages tracked from what the ops since the last
 one did, destination from the consumer) is not done: it needs per-resource hazard tracking to stay
@@ -222,6 +225,33 @@ off). Checked with Vulkan synchronization validation (DK town on the HLE, Kirby 
 hazard that the setting off does not have) and timed with `EDEN_NX2_NVN_GPU_PROFILE=frame` (DK city
 and town, 2 interleaved reps: about 0.45 ms less GPU busy time per frame of 21-26 ms, fps and p99
 unchanged at the 30 fps pace).
+
+### Graphics pass writes
+
+`DrawContext` records the buffer ranges written by graphics draws in each pass,
+keyed by pool offset and guest address. An indirect draw ends the pass for an
+earlier buffer write only when a write overlaps its indirect arguments, count
+or index range; an unknown raw global write still conflicts. Virtual pools and
+unbounded ranges remain unknown and split conservatively.
+
+### Consecutive draw batches
+
+`DrawContext` can defer a successful direct `Draw` or `DrawIndexed` by one
+record. The recorder's lookahead marks the next record as a candidate when it
+is the same direct draw kind, topology and (for indexed draws) index buffer and
+type. Further consecutive draw records join only while the draw keeps the same
+pass, pipeline, descriptor template, vertex streams, index binding, dynamic
+state, fixed state and render condition. `FlushDrawBatch` emits one
+`vkCmdDrawIndirect` or `vkCmdDrawIndexedIndirect` from arena-resident commands
+for a run of two or more, or the ordinary direct call for one draw. Every
+non-draw record, pass end, segment end or incompatible prepared draw flushes
+first; an in-progress batch that would need a rebuild flushes before recording
+state. Conditional rendering opens at the first draw and closes at the flush,
+and `HostContinueRenderCondition` keeps the recorder's gated and uncounted draw
+counters per member. The path is disabled for tracing, capture, GPU profiling,
+cost split, bindless, raw global layouts and devices without multiDrawIndirect.
+`ContextStats` exposes `draw_batches` and `batched_draws`; the tests are
+`[nvn][draw][multi-draw]`.
 
 ### Dispatch ordering (`EDEN_NX2_TRY_DISPATCH_ORDER`)
 
@@ -255,11 +285,16 @@ correct for them. `ORDER_FRAGMENTS` / `ORDER_FRAGMENTS_TILED` order pixel work o
 
 An ordering barrier of the game (`NvnBarrierOrders`) inside an open render pass ends the pass when a
 shader has already written in it. When the pass has only read, the barrier is kept without a pass end,
-and `PassReadTracker` (`nvn_barrier_track.h`) remembers what the draws before it read: one covering
-range per pool (indirect arguments and draw counts included; reads since the last barrier widen one
-range per resource in a 64-entry table, a range goes to a log at a barrier or when another resource
-needs its entry, and the log is joined when a write asks), each storage image, and each sampled
-image in `VK_IMAGE_LAYOUT_GENERAL`. A sampled image in another layout needs none of this: a storage
+and `PassReadTracker` (`nvn_barrier_track.h`) remembers the ranges read from each pool, including
+indirect arguments, draw counts and indices. A 64-entry table combines adjacent and overlapping
+reads. Disjoint ranges and slot collisions spill to a log. A barrier flushes
+the table and marks the current log prefix as ordered. Only this prefix can conflict with writes,
+so a later read cannot fill a gap between two earlier reads. Repeated write checks on a large
+prefix sort and combine its intervals for binary search. A zero-sized vertex binding can still
+fetch vertices and covers the rest of its pool. If the log overflows or a read comes from an
+unknown resource, the next ordering barrier makes every write conflict until the pass ends.
+The tracker also covers each storage image and each sampled image in
+`VK_IMAGE_LAYOUT_GENERAL`. A sampled image in another layout needs none of this: a storage
 write changes its layout, which ends the pass. A barrier that
 only invalidates caches does neither. A later draw of the same pass that writes any of it ends the pass first
 (`BreakCause::Barrier`), so the write waits for those reads. Xenoblade Chronicles 2 needs this: each
@@ -1537,8 +1572,13 @@ condition without the CPU seeing the completion.
     and reset around ~700 draws) ended its pass ~8 times for a full batch (`render_pass_break:
     ResetCounter`, ~15 per gameplay frame).
   - Each report is a 16-byte GPU write, noted for uniform reads, the pending host write-back and the
-    uniform snapshots (`Recorder::NotePoolWrite`). The addresses of one pass are scattered, so no
-    range can be merged. `DrawContext::written_words` (`WrittenWords`) skips a write whose words are
+    uniform snapshots (`Recorder::NotePoolWrite`). An in-pass sample report records its pending pool
+    write, condition-prefetch invalidation and uniform-snapshot note when `ReportCounter` queues it,
+    so private mirror copies and other bypasses see the hazard. Its full pool write, mirror
+    invalidation and descriptor invalidation are issued when `ResolveCounterBatch` records the
+    deferred copy, keeping prepared graphics descriptors current until the report actually writes
+    pool memory. The
+    addresses of one pass are scattered, so no range can be merged. `DrawContext::written_words` (`WrittenWords`) skips a write whose words are
     already in the interval map; `ForgetGpuWrites` clears it with the map. `pending_small`
     (`SmallPendingWrites`) keeps small pending writes as word masks of 512-byte blocks instead of
     list entries, erased with their submission. `NoteHistory` skips pages already noted and is

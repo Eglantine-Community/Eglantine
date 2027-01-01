@@ -8,6 +8,8 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <functional>
+#include <iterator>
 #include <span>
 #include <utility>
 #include <vector>
@@ -156,30 +158,27 @@ public:
     explicit PassReadTracker(bool defer_ = true) : defer{defer_} {}
 
     void NoteRead(const void* resource, u64 begin, u64 end) {
-        if (begin >= end) {
+        if (begin >= end || CoversAllReads()) {
             return;
         }
-        reads_since_barrier = true;
+        const Range read{resource, begin, end};
         if (!defer) {
-            Join(resource, begin, end);
+            if (ranges.size() == ordered || !ranges.back().TryJoin(read)) {
+                Append(read);
+            }
             return;
         }
         const size_t bucket = Bucket(resource);
         const u64 bit = u64{1} << bucket;
-        Deferred& slot = slots[bucket];
+        Range& slot = slots[bucket];
         if ((occupied & bit) != 0) {
-            if (slot.resource == resource) {
-                slot.begin = (std::min)(slot.begin, begin);
-                slot.end = (std::max)(slot.end, end);
+            if (slot.TryJoin(read)) {
                 return;
             }
-            if (deferred.size() >= MAX_DEFERRED) {
-                SettleLog();
-            }
-            deferred.push_back(slot);
+            Append(slot);
         }
         occupied |= bit;
-        slot = {resource, begin, end};
+        slot = read;
     }
 
     [[nodiscard]] bool CoversAllReads() const noexcept {
@@ -191,135 +190,117 @@ public:
     }
 
     void OnBarrier() {
-        if (CoversAllReads()) {
-            unknown_ordered = true;
-            unknown_recent = false;
-            any_ordered = true;
-            return;
+        for (; occupied != 0; occupied &= occupied - 1) {
+            Append(slots[std::countr_zero(occupied)]);
         }
-        if (!std::exchange(reads_since_barrier, false)) {
-            return;
+        if (ordered != ranges.size()) {
+            ordered = ranges.size();
+            indexed = false;
+            queried = false;
         }
-        any_ordered = true;
-        if (defer) {
-            if (deferred.size() >= MAX_DEFERRED) {
-                SettleLog();
-            }
-            LogSlots();
-            deferred.push_back({});
-        } else {
-            OrderRecent();
-        }
+        unknown_ordered = CoversAllReads();
+        unknown_recent = false;
     }
 
     [[nodiscard]] bool AnyOrdered() const noexcept {
-        return any_ordered;
+        return ordered != 0 || unknown_ordered;
     }
 
-    [[nodiscard]] bool WriteConflicts(const void* resource, u64 begin, u64 end) {
-        if (!any_ordered || begin >= end) {
+    [[nodiscard]] bool AnyConflict(const void* resource, u64 begin, u64 end) const noexcept {
+        if (begin >= end) {
             return false;
         }
-        if (unknown_ordered) {
+        if (CoversAllReads()) {
             return true;
         }
-        Settle();
-        for (size_t i = heads[Bucket(resource)]; i != 0; i = resources[i - 1].next) {
-            const Reads& reads = resources[i - 1];
-            if (reads.resource == resource) {
-                return reads.ordered.begin < end && begin < reads.ordered.end;
+        const auto overlaps = [&](const Range& range) {
+            return range.resource == resource && range.begin < end && begin < range.end;
+        };
+        if (std::ranges::any_of(ranges, overlaps)) {
+            return true;
+        }
+        for (u64 bits = occupied; bits != 0; bits &= bits - 1) {
+            if (overlaps(slots[std::countr_zero(bits)])) {
+                return true;
             }
         }
         return false;
     }
 
-    void Clear() noexcept {
-        deferred.clear();
-        occupied = 0;
-        if (!resources.empty()) {
-            heads.fill(0);
-            resources.clear();
+    [[nodiscard]] bool WriteConflicts(const void* resource, u64 begin, u64 end) {
+        if (!AnyOrdered() || begin >= end) {
+            return false;
         }
-        reads_since_barrier = false;
+        if (unknown_ordered) {
+            return true;
+        }
+        const auto overlaps = [&](const Range& range) {
+            return range.resource == resource && range.begin < end && begin < range.end;
+        };
+        if (ordered <= 32 || !queried) {
+            queried = true;
+            return std::ranges::any_of(std::span{ranges}.first(ordered), overlaps);
+        }
+        if (!indexed) {
+            IndexOrdered();
+        }
+        const auto reads = std::span{ranges}.first(ordered);
+        const auto it = std::ranges::lower_bound(reads, Range{resource, end, end}, Range::Before);
+        return it != reads.begin() && overlaps(*std::prev(it));
+    }
+
+    void Clear() noexcept {
+        ranges.clear();
+        occupied = 0;
+        ordered = 0;
         unknown_recent = false;
         unknown_ordered = false;
-        any_ordered = false;
+        indexed = false;
+        queried = false;
     }
 
 private:
-    struct Deferred {
+    struct Range {
         const void* resource{};
         u64 begin{};
         u64 end{};
+
+        static bool Before(const Range& a, const Range& b) noexcept {
+            return a.resource == b.resource ? a.begin < b.begin
+                                            : std::less<const void*>{}(a.resource, b.resource);
+        }
+
+        bool TryJoin(const Range& other) noexcept {
+            if (resource != other.resource || end < other.begin || other.end < begin) {
+                return false;
+            }
+            begin = (std::min)(begin, other.begin);
+            end = (std::max)(end, other.end);
+            return true;
+        }
     };
 
-    void LogSlots() {
-        for (; occupied != 0; occupied &= occupied - 1) {
-            deferred.push_back(slots[std::countr_zero(occupied)]);
+    void Append(const Range& range) {
+        if (ranges.size() == MAX_DEFERRED) {
+            unknown_recent = true;
+        } else {
+            ranges.push_back(range);
         }
     }
 
-    void Settle() {
-        LogSlots();
-        SettleLog();
-    }
-
-    void SettleLog() {
-        for (const Deferred& read : deferred) {
-            if (read.begin < read.end) {
-                Join(read.resource, read.begin, read.end);
-            } else {
-                OrderRecent();
+    void IndexOrdered() {
+        const auto reads = std::span{ranges}.first(ordered);
+        std::ranges::sort(reads, Range::Before);
+        size_t kept = 1;
+        for (const Range& read : reads.subspan(1)) {
+            if (!reads[kept - 1].TryJoin(read)) {
+                reads[kept++] = read;
             }
         }
-        deferred.clear();
+        ranges.erase(ranges.begin() + kept, ranges.begin() + ordered);
+        ordered = kept;
+        indexed = true;
     }
-
-    void Join(const void* resource, u64 begin, u64 end) {
-        const size_t bucket = Bucket(resource);
-        for (size_t i = heads[bucket]; i != 0; i = resources[i - 1].next) {
-            Reads& reads = resources[i - 1];
-            if (reads.resource == resource) {
-                reads.recent.Join(begin, end);
-                return;
-            }
-        }
-        resources.push_back({resource, {begin, end}, {}, heads[bucket]});
-        heads[bucket] = resources.size();
-    }
-
-    void OrderRecent() noexcept {
-        for (Reads& reads : resources) {
-            if (!reads.recent.Empty()) {
-                reads.ordered.Join(reads.recent.begin, reads.recent.end);
-                reads.recent = {};
-            }
-        }
-    }
-
-    struct Span {
-        u64 begin{};
-        u64 end{};
-
-        [[nodiscard]] bool Empty() const noexcept {
-            return begin >= end;
-        }
-        void Join(u64 other_begin, u64 other_end) noexcept {
-            if (Empty()) {
-                begin = other_begin;
-                end = other_end;
-                return;
-            }
-            begin = (std::min)(begin, other_begin);
-            end = (std::max)(end, other_end);
-        }
-    };
-    struct Reads {
-        const void* resource{};
-        Span recent;
-        Span ordered;
-        size_t next{};
-    };
 
     static constexpr size_t BUCKETS = 64;
     static size_t Bucket(const void* resource) noexcept {
@@ -329,16 +310,15 @@ private:
 
     static_assert(BUCKETS == 64);
 
-    std::array<size_t, BUCKETS> heads{};
-    std::array<Deferred, BUCKETS> slots{};
+    std::array<Range, BUCKETS> slots{};
     u64 occupied{};
-    std::vector<Reads> resources;
-    std::vector<Deferred> deferred;
+    std::vector<Range> ranges;
+    size_t ordered{};
     bool defer{true};
-    bool reads_since_barrier{false};
-    bool unknown_recent{false};
-    bool unknown_ordered{false};
-    bool any_ordered{false};
+    bool unknown_recent{};
+    bool unknown_ordered{};
+    bool indexed{};
+    bool queried{};
 };
 
 }

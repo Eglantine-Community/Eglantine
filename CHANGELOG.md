@@ -9,7 +9,24 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 ### NVN (VTX-HLE)
 
 - Reuse prepared graphics descriptors when a draw changes only eligible uniform
-  buffers. Read-only depth passes can also reuse descriptors after checking write state.
+  buffers, move a changed uniform to another imported pool without rebuilding,
+  and patch changed read-only storage bindings. Read-only depth passes can also
+  reuse descriptors after checking write state.
+- Keep compatible graphics draws together after compute work, keep render
+  conditions over consecutive draws, and track reads of mirrored indices across
+  guest barriers before a shader can overwrite them.
+- Pack consecutive graphics draws that share one pass, pipeline, descriptors,
+  vertex state, index state and render condition into one multi-draw indirect
+  call, including draws gated by conditional rendering.
+- Declare the Vulkan dependency for in-pass mesh argument conversion and remove
+  an unused fragment stage from its rasterizer-discard pipeline.
+- Keep a graphics pass open when a shader writes only to the unused space
+  between two buffer ranges read before a guest barrier.
+- Keep an indirect draw in its graphics pass when earlier shader writes do not
+  overlap its indirect arguments, count or index ranges.
+- Keep the pending-write, condition-prefetch and uniform-snapshot hazard of an
+  in-pass occlusion report visible when it is queued, while deferring the pool
+  write and descriptor invalidation of its query batch until it resolves.
 
 ## [1.3.0] - 2026-12-31
 

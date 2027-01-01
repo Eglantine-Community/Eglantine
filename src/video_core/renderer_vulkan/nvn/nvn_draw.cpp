@@ -141,6 +141,7 @@ void DrawContext::BeginSubmission(DrawHost& host_, const VC::Submission& submiss
     compute_thread_group = {};
     last_framebuffer.handle = VK_NULL_HANDLE;
     pass_key_valid = false;
+    DiscardDrawBatch();
     resources.RefreshSamplerSetting();
 
     const u64 frame = impl.stats.presents.load(std::memory_order_relaxed) + 1;
@@ -183,6 +184,7 @@ void DrawContext::BeginSubmission(DrawHost& host_, const VC::Submission& submiss
 }
 
 void DrawContext::EndSubmission() {
+    DiscardDrawBatch();
     if (!capture_buffers.empty()) [[unlikely]] {
         CaptureDropBuffers();
     }
@@ -213,10 +215,13 @@ void DrawContext::EndSubmission() {
 }
 
 void DrawContext::OnSegmentBegin(bool keep_shadows) {
+    DiscardDrawBatch();
     pass_open = false;
     pass_shader_writes = false;
     pass_buffer_writes = false;
     pass_reads.Clear();
+    pass_writes.Clear();
+    pass_writes_guest.Clear();
     binding_repeats.EndPass();
     image_check_repeats.EndPass();
     descriptors_kept = false;
@@ -240,6 +245,7 @@ void DrawContext::OnSegmentBegin(bool keep_shadows) {
 }
 
 void DrawContext::OnSegmentEnd() {
+    FlushDrawBatch();
     EndPass(BreakCause::SegmentEnd);
 }
 
@@ -247,6 +253,9 @@ void DrawContext::OnSegmentEnd() {
 bool DrawContext::Handle(const VC::RecordHeader* header) {
     using VC::Op;
     const auto op = static_cast<Op>(header->op);
+    if (op != Op::Draw && op != Op::DrawIndexed) {
+        FlushDrawBatch();
+    }
     const size_t payload_size = header->size - sizeof(VC::RecordHeader);
     const auto fits = [&](size_t size) {
         if (payload_size < size) {
@@ -723,9 +732,14 @@ void DrawContext::BindBuffers(const VC::RecordHeader* header, bool uniform) {
             continue;
         }
         changed = true;
-        if (uniform && descriptors_kept && p->stage != STAGE_COMPUTE) {
-            static_assert(std::tuple_size_v<decltype(StageBindings::uniform)> <= 32);
-            changed_uniforms[p->stage] |= 1u << slot;
+        if (descriptors_kept && p->stage != STAGE_COMPUTE) {
+            if (uniform) {
+                static_assert(std::tuple_size_v<decltype(StageBindings::uniform)> <= 32);
+                changed_uniforms[p->stage] |= 1u << slot;
+            } else {
+                static_assert(std::tuple_size_v<decltype(StageBindings::storage)> <= 32);
+                changed_storage[p->stage] |= 1u << slot;
+            }
         }
         table[slot] = {ranges[i].address, ranges[i].size};
     }
@@ -799,6 +813,9 @@ void DrawContext::BindAccelerationStructures(const VC::RecordHeader* header) {
         table[p->first + i] = addresses[i];
     }
     if (Debug::Get().no_state_elide || changed) {
+        if (descriptors_kept && p->stage != STAGE_COMPUTE) {
+            changed_storage[p->stage] = ~u32{0};
+        }
         storage_gen[p->stage] = ++bank_clock;
     }
 }
@@ -1655,8 +1672,10 @@ bool DrawContext::BeginPass(bool read_only_depth) {
 
 void DrawContext::EndPass(BreakCause cause) {
     if (!host) {
+        DiscardDrawBatch();
         return;
     }
+    FlushDrawBatch();
     if (!pass_open && pending_clears.Any()) {
         if (impl.device_lost.load(std::memory_order_acquire) || !BeginPass(false)) {
             pending_clears.Reset();
@@ -1709,6 +1728,8 @@ void DrawContext::EndPass(BreakCause cause) {
             host->HostMarkWritten();
         }
         pass_reads.Clear();
+        pass_writes.Clear();
+        pass_writes_guest.Clear();
         binding_repeats.EndPass();
         image_check_repeats.EndPass();
         descriptors_kept = false;
@@ -4166,6 +4187,10 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         }
         return false;
     }
+    if (draw_batch.kind != DrawBatchKind::None &&
+        (!batch_extending || active != draw_batch.pipeline || active->mesh_emulation)) {
+        FlushDrawBatch();
+    }
     if (active->optimize_deferred.load(std::memory_order_relaxed)) {
         resources.Cache().NoteGraphicsUsed(*active);
     }
@@ -4195,6 +4220,9 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     u32 snapshot_binds = 0;
     auto reuse = active->mesh_emulation ? DescriptorReuse::Rebuild
                                         : ReuseDescriptors(*active, plan, snapshot_binds);
+    if (draw_batch.kind != DrawBatchKind::None && reuse != DescriptorReuse::Repeat) {
+        FlushDrawBatch();
+    }
     if (reuse != DescriptorReuse::Rebuild) {
         plan.ranges.resize(kept_ranges);
     } else {
@@ -4332,19 +4360,13 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             return false;
         }
         bool index_arena = false;
-        if (!index_ref.pool) {
+        if (!index_ref.pool || (!index->uploaded &&
+                                try_inpass_mirror_arena(index_ref, index->address, index->bytes))) {
             inpass_arena_index = true;
             index_arena = true;
-        } else if (!index->uploaded) {
-            if (try_inpass_mirror_arena(index_ref, index->address, index->bytes)) {
-                inpass_arena_index = true;
-                index_arena = true;
-            } else {
-                plan.UseRange(index_ref.pool, index_ref.pool_offset, index->bytes, false,
-                              DrawPlan::RangeUse::NO_INFO, false, false, index_ref.direct_imported);
-            }
-        } else if (index_ref.pool->backing == Pool::Backing::Imported) {
-            plan.UseRange(index_ref.pool, index_ref.pool_offset, index->bytes, false);
+        } else {
+            plan.UseRange(index_ref.pool, index_ref.pool_offset, index->bytes, false,
+                          DrawPlan::RangeUse::NO_INFO, false, false, index_ref.direct_imported);
         }
         if (cs_mode != CostSplit::Mode::Count) [[unlikely]] {
             CostSplitNote(CostSplit::Data::Index, index_ref, index->bytes, index_arena);
@@ -4353,6 +4375,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     }
 
     if (reuse != DescriptorReuse::Rebuild && !RepeatedDrawStaysInPass(plan, reuse)) {
+        FlushDrawBatch();
         reuse = DescriptorReuse::Rebuild;
         descriptors_kept = false;
         const std::vector<DrawPlan::RangeUse> input_ranges(
@@ -4515,8 +4538,36 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     if (cs_mode == CostSplit::Mode::NoBind) [[unlikely]] {
         cs_draw_index = cs_pass_draws++;
     }
-    vk::CommandBuffer cmd = host->HostCmd();
     const VkPipeline handle = active->Handle();
+    const bool rasterize = !fixed.rasterizer_discard;
+    if (draw_batch.kind != DrawBatchKind::None) {
+        bool clean = reuse == DescriptorReuse::Repeat && bound_pipeline == handle &&
+                     !vertex_dirty && dynamic_dirty == 0 &&
+                     (!active->dynamic_vertex_input || vertex_input_set);
+        if (clean && rasterize && active->dynamic_fixed) {
+            const DynamicFixedState live = MakeDynamicFixedState(fixed);
+            clean = fixed_state_set && fixed_state == live;
+        }
+        if (clean && active->dynamic_patch_control_points) {
+            const u32 points = fixed.patch_vertices != 0 ? fixed.patch_vertices : 1u;
+            clean = patch_control_points_set && bound_patch_control_points == points;
+        }
+        if (clean && rasterize && active->dynamic_alpha_to_coverage) {
+            const bool live =
+                (active->color_outputs_written & 1u) != 0 &&
+                VC::MultisampleState::AlphaToCoverage(fixed.multisample.data());
+            clean = alpha_to_coverage_set && bound_alpha_to_coverage == live;
+        }
+        if (clean && rasterize && active->dynamic_blend &&
+            active->color_attachment_count > 0) {
+            const DynamicBlendState live = MakeDynamicBlendState(fixed, MakePassKey());
+            clean = live.attachment_count == 0 || (blend_state_set && blend_state == live);
+        }
+        if (!clean) {
+            FlushDrawBatch();
+        }
+    }
+    vk::CommandBuffer cmd = host->HostCmd();
     if (bound_pipeline != handle) {
         cmd.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, handle);
         const bool reset_raster = bound_pipeline == VK_NULL_HANDLE || fixed.rasterizer_discard;
@@ -4542,7 +4593,6 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         vertex_dirty = true;
         bound_state.OnPipelineBind(active->layout, active->descriptors.UsesPushConstants());
     }
-    const bool rasterize = !fixed.rasterizer_discard;
     if (rasterize && active->dynamic_fixed) {
         const DynamicFixedState v = MakeDynamicFixedState(fixed);
         if (!fixed_state_set || fixed_state != v) {
@@ -4676,6 +4726,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     if (reuse == DescriptorReuse::Repeat) {
         kept_descriptors.uniform_gen = graphics_uniform_gen;
         changed_uniforms.fill(0);
+        changed_storage.fill(0);
         ++counters.repeated_descriptors;
         ++counters.elided_descriptors;
     } else {
@@ -4854,14 +4905,187 @@ bool DrawContext::GenerateIndices(const PreparedDraw& prepared, const IndexRange
     return true;
 }
 
+bool DrawContext::DrawBatchStateReady(const GraphicsPipeline& active, u32 mode) const {
+    if (!host || !impl.device.IsMultiDrawIndirectSupported()) {
+        return false;
+    }
+    if (Debug::Tracing() || impl.debug_capture || impl.gpu_profiler || costsplit ||
+        cs_mode != CostSplit::Mode::Count || VideoCommon::PathDiff::Enabled() ||
+        VideoCommon::NvnDrawProbe::Active()) {
+        return false;
+    }
+    if (!pass_open || pass_render_pass == VK_NULL_HANDLE) {
+        return false;
+    }
+    if (!pipeline || pipeline.get() != &active || pipeline_dirty || last_mode != mode ||
+        shader_generation != resources.Cache().ShaderGeneration()) {
+        return false;
+    }
+    if (active.mesh || active.mesh_emulation || active.descriptors.uses_bindless_table ||
+        active.descriptors.uses_raw_global_memory) {
+        return false;
+    }
+    if (!MayRepeatDescriptors(active) || !descriptors_kept || !extra_uses.empty()) {
+        return false;
+    }
+    if (dynamic_dirty != 0 || vertex_dirty || vertex_layout_dirty) {
+        return false;
+    }
+    if (pass_read_only_depth != draw_plan.read_only_depth || NeedsReportResolve(draw_plan)) {
+        return false;
+    }
+    if (bound_pipeline != active.Handle()) {
+        return false;
+    }
+    return CurrentDescriptorStamp(active) == kept_descriptors;
+}
+
+bool DrawContext::CanExtendDrawBatch(bool indexed, u32 mode, u64 index_address,
+                                     u32 index_type) const {
+    if (draw_batch.kind == DrawBatchKind::None || !draw_batch.pipeline) {
+        return false;
+    }
+    const bool batch_indexed = draw_batch.kind == DrawBatchKind::Indexed;
+    if (indexed != batch_indexed || mode != draw_batch.mode) {
+        return false;
+    }
+    if (indexed && (index_address != draw_batch.index_address ||
+                    index_type != draw_batch.index_type)) {
+        return false;
+    }
+    return DrawBatchStateReady(*draw_batch.pipeline, mode);
+}
+
+bool DrawContext::CanStartDrawBatch(const PreparedDraw& prepared, u32 mode) const {
+    if (!prepared.pipeline || prepared.quad_list || prepared.quad_strip || prepared.line_loop) {
+        return false;
+    }
+    return DrawBatchStateReady(*prepared.pipeline, mode);
+}
+
+void DrawContext::QueueDrawBatch(const PreparedDraw& prepared, bool indexed, u32 mode,
+                                 u64 index_address, u32 index_type, u32 first, u32 count,
+                                 u32 instances, u32 base_instance, s32 base_vertex) {
+    if (draw_batch.kind == DrawBatchKind::None) {
+        draw_batch.kind = indexed ? DrawBatchKind::Indexed : DrawBatchKind::Direct;
+        draw_batch.mode = mode;
+        draw_batch.index_address = index_address;
+        draw_batch.index_type = index_type;
+        draw_batch.pipeline = prepared.pipeline;
+        draw_batch.direct.clear();
+        draw_batch.indexed.clear();
+    } else if (draw_batch.pipeline != prepared.pipeline) {
+        FlushDrawBatch();
+        draw_batch.kind = indexed ? DrawBatchKind::Indexed : DrawBatchKind::Direct;
+        draw_batch.mode = mode;
+        draw_batch.index_address = index_address;
+        draw_batch.index_type = index_type;
+        draw_batch.pipeline = prepared.pipeline;
+        draw_batch.direct.clear();
+        draw_batch.indexed.clear();
+    }
+    if (indexed) {
+        draw_batch.indexed.push_back(VkDrawIndexedIndirectCommand{
+            .indexCount = count,
+            .instanceCount = instances,
+            .firstIndex = 0,
+            .vertexOffset = base_vertex,
+            .firstInstance = base_instance,
+        });
+    } else {
+        draw_batch.direct.push_back(VkDrawIndirectCommand{
+            .vertexCount = count,
+            .instanceCount = instances,
+            .firstVertex = first,
+            .firstInstance = base_instance,
+        });
+    }
+}
+
+void DrawContext::DiscardDrawBatch() {
+    draw_batch.kind = DrawBatchKind::None;
+    draw_batch.pipeline = nullptr;
+    draw_batch.direct.clear();
+    draw_batch.indexed.clear();
+    batch_extending = false;
+}
+
+void DrawContext::FlushDrawBatch() {
+    batch_extending = false;
+    if (draw_batch.kind == DrawBatchKind::None) {
+        return;
+    }
+    if (!host) {
+        DiscardDrawBatch();
+        return;
+    }
+    const bool indexed = draw_batch.kind == DrawBatchKind::Indexed;
+    const size_t count = indexed ? draw_batch.indexed.size() : draw_batch.direct.size();
+    if (count == 0) {
+        DiscardDrawBatch();
+        return;
+    }
+    vk::CommandBuffer cmd = host->HostCmd();
+    const auto draw_one = [&](size_t i) {
+        if (indexed) {
+            const auto& draw = draw_batch.indexed[i];
+            cmd.DrawIndexed(draw.indexCount, draw.instanceCount, draw.firstIndex,
+                            draw.vertexOffset, draw.firstInstance);
+        } else {
+            const auto& draw = draw_batch.direct[i];
+            cmd.Draw(draw.vertexCount, draw.instanceCount, draw.firstVertex, draw.firstInstance);
+        }
+    };
+    const bool batched = count > 1 && impl.device.IsMultiDrawIndirectSupported();
+    bool issued = false;
+    if (batched) {
+        const u64 stride = indexed ? sizeof(VkDrawIndexedIndirectCommand)
+                                   : sizeof(VkDrawIndirectCommand);
+        u8* pointer = nullptr;
+        const BufferRef args = AllocArena(static_cast<u64>(count) * stride, 16, &pointer);
+        if (args.buffer) {
+            if (indexed) {
+                std::memcpy(pointer, draw_batch.indexed.data(), count * stride);
+                cmd.DrawIndexedIndirect(args.buffer, args.offset, static_cast<u32>(count),
+                                        static_cast<u32>(stride));
+            } else {
+                std::memcpy(pointer, draw_batch.direct.data(), count * stride);
+                cmd.DrawIndirect(args.buffer, args.offset, static_cast<u32>(count),
+                                 static_cast<u32>(stride));
+            }
+            ++counters.draw_batches;
+            counters.batched_draws += count;
+            issued = true;
+        }
+    }
+    if (!issued) {
+        for (size_t i = 0; i < count; ++i) {
+            draw_one(i);
+        }
+    }
+    host->HostEndRenderCondition();
+    DiscardDrawBatch();
+}
+
 void DrawContext::Draw(const VC::DrawPayload& p) {
     if (p.indirect != 0 || p.count_address != 0) {
+        FlushDrawBatch();
         return DrawIndirect(p);
     }
     if (p.count == 0) {
+        FlushDrawBatch();
         return;
     }
-    if (!host->HostBeginRenderCondition()) {
+    const bool convertible_mode = p.mode == 7 || p.mode == 8 || p.mode == 2;
+    const bool extend = !convertible_mode &&
+                        CanExtendDrawBatch(false, p.mode, 0, 0);
+    const bool continuing = extend && draw_batch.kind != DrawBatchKind::None;
+    if (draw_batch.kind != DrawBatchKind::None && !extend) {
+        FlushDrawBatch();
+    }
+    batch_extending = continuing;
+    if (!continuing && !host->HostBeginRenderCondition()) {
+        FlushDrawBatch();
         return;
     }
     PreparedDraw prepared;
@@ -4879,36 +5103,74 @@ void DrawContext::Draw(const VC::DrawPayload& p) {
     }
     if (PrepareDraw(p.mode, p.count, nullptr, prepared, host_index)) {
         const u32 instances = CostSplitInstances(p.instance_count != 0 ? p.instance_count : 1);
-        vk::CommandBuffer cmd = host->HostCmd();
-        if (prepared.quad_list || prepared.quad_strip || prepared.line_loop) {
-            u32 count = 0;
-            if (GenerateIndices(prepared, nullptr, static_cast<u32>(p.first), p.count, 0,
-                                host_index, count) &&
-                count != 0) {
-                cmd.DrawIndexed(CostSplitCount(count), instances, 0, 0, p.base_instance);
+        const u32 count = CostSplitCount(p.count);
+        bool queued = false;
+        if (draw_batch.kind != DrawBatchKind::None) {
+            if (continuing) {
+                host->HostContinueRenderCondition();
             }
+            QueueDrawBatch(prepared, false, p.mode, 0, 0, static_cast<u32>(p.first), count,
+                           instances, p.base_instance, 0);
+            queued = true;
         } else {
-            cmd.Draw(CostSplitCount(p.count), instances, static_cast<u32>(p.first),
-                     p.base_instance);
+            if (continuing && !host->HostBeginRenderCondition()) {
+                return;
+            }
+            if (!convertible_mode && next_draw_batch_candidate &&
+                CanStartDrawBatch(prepared, p.mode)) {
+                QueueDrawBatch(prepared, false, p.mode, 0, 0, static_cast<u32>(p.first), count,
+                               instances, p.base_instance, 0);
+                queued = true;
+            } else {
+                vk::CommandBuffer cmd = host->HostCmd();
+                if (prepared.quad_list || prepared.quad_strip || prepared.line_loop) {
+                    u32 generated = 0;
+                    if (GenerateIndices(prepared, nullptr, static_cast<u32>(p.first), p.count, 0,
+                                        host_index, generated) &&
+                        generated != 0) {
+                        cmd.DrawIndexed(CostSplitCount(generated), instances, 0, 0,
+                                        p.base_instance);
+                    }
+                } else {
+                    cmd.Draw(count, instances, static_cast<u32>(p.first), p.base_instance);
+                }
+            }
+        }
+        if (!queued) {
+            host->HostEndRenderCondition();
+        }
+    } else {
+        FlushDrawBatch();
+        if (!continuing) {
+            host->HostEndRenderCondition();
         }
     }
-    host->HostEndRenderCondition();
 }
 
 void DrawContext::DrawIndexed(const VC::DrawIndexedPayload& p) {
     if (p.indirect != 0 || p.count_address != 0) {
+        FlushDrawBatch();
         return DrawIndexedIndirect(p);
     }
     if (p.count == 0) {
-        return;
-    }
-    if (!host->HostBeginRenderCondition()) {
+        FlushDrawBatch();
         return;
     }
     const u32 size = IndexSize(p.index_type);
     const IndexRange range{p.index_address, static_cast<u64>(p.count) * size, p.index_type};
     const bool convert = p.mode == 7 || p.mode == 8 || p.mode == 2 ||
                          (p.index_type == 0 && !impl.device.IsExtIndexTypeUint8Supported());
+    const bool extend = !convert &&
+                        CanExtendDrawBatch(true, p.mode, p.index_address, p.index_type);
+    const bool continuing = extend && draw_batch.kind != DrawBatchKind::None;
+    if (draw_batch.kind != DrawBatchKind::None && !extend) {
+        FlushDrawBatch();
+    }
+    batch_extending = continuing;
+    if (!continuing && !host->HostBeginRenderCondition()) {
+        FlushDrawBatch();
+        return;
+    }
     PreparedDraw prepared;
     HostIndex host_index;
     dbg_call = {p.count, p.instance_count != 0 ? p.instance_count : 1, p.base_vertex, true,
@@ -4929,19 +5191,48 @@ void DrawContext::DrawIndexed(const VC::DrawIndexedPayload& p) {
     }
     if (PrepareDraw(p.mode, p.count, convert ? nullptr : &range, prepared, host_index)) {
         const u32 instances = CostSplitInstances(p.instance_count != 0 ? p.instance_count : 1);
-        vk::CommandBuffer cmd = host->HostCmd();
-        if (convert) {
-            u32 count = 0;
-            if (GenerateIndices(prepared, &range, 0, p.count, p.base_vertex, host_index, count) &&
-                count != 0) {
-                cmd.DrawIndexed(CostSplitCount(count), instances, 0, p.base_vertex,
-                                p.base_instance);
+        const u32 count = CostSplitCount(p.count);
+        bool queued = false;
+        if (draw_batch.kind != DrawBatchKind::None) {
+            if (continuing) {
+                host->HostContinueRenderCondition();
             }
+            QueueDrawBatch(prepared, true, p.mode, p.index_address, p.index_type, 0, count,
+                           instances, p.base_instance, p.base_vertex);
+            queued = true;
         } else {
-            cmd.DrawIndexed(CostSplitCount(p.count), instances, 0, p.base_vertex, p.base_instance);
+            if (continuing && !host->HostBeginRenderCondition()) {
+                return;
+            }
+            if (!convert && next_draw_batch_candidate &&
+                CanStartDrawBatch(prepared, p.mode)) {
+                QueueDrawBatch(prepared, true, p.mode, p.index_address, p.index_type, 0, count,
+                               instances, p.base_instance, p.base_vertex);
+                queued = true;
+            } else {
+                vk::CommandBuffer cmd = host->HostCmd();
+                if (convert) {
+                    u32 generated = 0;
+                    if (GenerateIndices(prepared, &range, 0, p.count, p.base_vertex, host_index,
+                                        generated) &&
+                        generated != 0) {
+                        cmd.DrawIndexed(CostSplitCount(generated), instances, 0, p.base_vertex,
+                                        p.base_instance);
+                    }
+                } else {
+                    cmd.DrawIndexed(count, instances, 0, p.base_vertex, p.base_instance);
+                }
+            }
+        }
+        if (!queued) {
+            host->HostEndRenderCondition();
+        }
+    } else {
+        FlushDrawBatch();
+        if (!continuing) {
+            host->HostEndRenderCondition();
         }
     }
-    host->HostEndRenderCondition();
 }
 
 u64 DrawContext::ProfStageHash(u32 stage) const {

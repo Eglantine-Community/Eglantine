@@ -5223,6 +5223,13 @@ struct VertexMirrorRig {
     void CpuSetVertex(u64 offset, u32 bits) {
         memory.CpuWrite(VERTEX_POOL_VA + offset, &bits, sizeof(bits));
     }
+    void FlushCommands() {
+        ++seq;
+        std::vector<u64> list;
+        PushEnd(list);
+        context.Submit(MakeSubmission(seq, std::move(list), {}));
+        REQUIRE(context.Wait(seq, 60s));
+    }
     static void BindVertices(std::vector<u64>& list, u32 offset = 0, u32 stride = 4) {
         const u32 attribute = NVN_FORMAT_R32F | (offset << 8);
         Push(list, VC::Op::BindVertexAttribs, VC::BindVertexAttribsPayload{.first = 0, .count = 1},
@@ -5430,6 +5437,152 @@ TEST_CASE("NVN draw: storage writes survive inline updates to the binding and it
     }
 }
 
+TEST_CASE("NVN draw: ordered indirect index reads split a pass only for overlapping writes",
+          "[nvn][draw][mirror][indirect][pass-dependencies]") {
+    const bool counted = GENERATE(false, true);
+    constexpr u32 INDICES = 0x8800;
+    const u32 destination = GENERATE_COPY(INDICES - 256u, INDICES, INDICES + 256u);
+    const bool unbounded = destination < INDICES && GENERATE(false, true);
+    const bool split = destination == INDICES || unbounded;
+    CAPTURE(counted, destination, unbounded);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (counted && !vulkan->device->IsKhrDrawIndirectCountSupported()) {
+        SKIP("counted draws require VK_KHR_draw_indirect_count");
+    }
+    VertexMirrorRig rig{*vulkan, Vulkan::Nvn::ContextOptions{.allow_host_import = false,
+                                                             .early_submit = false,
+                                                             .pool_mirror = 0,
+                                                             .try_storage_vram = false}};
+    rig.context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, StoreProgram(0, 0x1337)));
+    constexpr u64 ARGS = 0x4000;
+    constexpr u64 COUNT = 0x5000;
+    constexpr std::array<u32, 5> command{1, 1, 0, 0, 0};
+    constexpr u32 draw_count = 1;
+    std::memcpy(rig.report + ARGS, command.data(), sizeof(command));
+    std::memcpy(rig.report + COUNT, &draw_count, sizeof(draw_count));
+    rig.SetVertex(0, F32_FIVE);
+    rig.SetVertex(1, F32_ONE_64TH);
+    rig.SetVertex(INDICES / 4, 1);
+    const auto read_indices = [counted](std::vector<u64>& list, bool unbounded_vertex) {
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_ATTRIBUTE, 0x2000, 256);
+        VertexMirrorRig::BindVertices(list);
+        if (unbounded_vertex) {
+            const VC::BufferRange vertices{VERTEX_POOL_VA, 0};
+            Push(list, VC::Op::BindVertexBuffers,
+                 VC::BindVertexBuffersPayload{.first = 0, .count = 1},
+                 {reinterpret_cast<const u8*>(&vertices), sizeof(vertices)});
+        }
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::DrawIndexed,
+             VC::DrawIndexedPayload{.mode = 0,
+                                    .index_type = 2,
+                                    .count = sizeof(u32),
+                                    .index_address = VERTEX_POOL_VA + INDICES,
+                                    .indirect = POOL_VA + ARGS,
+                                    .count_address = counted ? POOL_VA + COUNT : 0,
+                                    .max_draws = 1});
+    };
+    std::vector<u64> warm;
+    read_indices(warm, false);
+    REQUIRE(rig.SubmitAndCount(warm) == 1);
+    const auto before = rig.context.Stats();
+    REQUIRE(before.pools_mirrored_no_import == 2);
+    const u64 passes = StatRow(rig.context, "render_pass_begins");
+    std::vector<u64> list;
+    read_indices(list, unbounded);
+    Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x1});
+    Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 1});
+    Push(list, VC::Op::BindProgram,
+         VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1});
+    const VC::BufferRange range{VERTEX_POOL_VA + destination, 256};
+    Push(list, VC::Op::BindStorageBuffers,
+         VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&range), sizeof(range)});
+    Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_ATTRIBUTE, VERTEX_PROGRAM, 1, 2}) == 1);
+    const auto after = rig.context.Stats();
+    CHECK(after.ops_failed == 0);
+    CHECK(after.ops_unsupported == 0);
+    CHECK(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(after.mirror_upload_bytes == before.mirror_upload_bytes);
+    CHECK(after.indirect_counted_draws == (counted ? 2u : 0u));
+    CHECK(WordAt(rig.vertex, INDICES) == (destination == INDICES ? 0x1337u : 1u));
+    CHECK(WordAt(rig.vertex, destination) == 0x1337u);
+    CHECK(StatRow(rig.context, "render_pass_break: Barrier") == (split ? 1u : 0u));
+    CHECK(StatRow(rig.context, "render_pass_begins") == passes + (split ? 2u : 1u));
+}
+
+TEST_CASE("NVN draw: an indirect draw keeps its pass when pass writes miss its arguments",
+          "[nvn][draw][indirect][pass-dependencies]") {
+    const bool overlap = GENERATE(false, true);
+    CAPTURE(overlap);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig{*vulkan, Vulkan::Nvn::ContextOptions{.allow_host_import = false,
+                                                             .early_submit = false,
+                                                             .pool_mirror = 0,
+                                                             .try_storage_vram = false}};
+    rig.context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, StoreProgram(0, 1)));
+    constexpr u64 ARGS = 0x4000;
+    constexpr u64 INDICES = 0x8800;
+    const u64 destination = INDICES + (overlap ? 0 : 256);
+    constexpr std::array<u32, 5> command{1, 1, 0, 0, 0};
+    std::memcpy(rig.report + ARGS, command.data(), sizeof(command));
+    rig.SetVertex(0, F32_ONE_64TH);
+    rig.SetVertex(1, F32_ONE_64TH);
+    rig.SetVertex(INDICES / 4, 0);
+    const auto build = [&](std::vector<u64>& list) {
+        Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{0, 0}, {});
+        const VC::ViewportRect viewport{0.0f, 0.0f, 64.0f, 64.0f};
+        Push(list, VC::Op::SetViewports, VC::SetViewportsPayload{.first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&viewport), sizeof(viewport)});
+        Push(list, VC::Op::SetPointSize, VC::F32Payload{.value = 1.0f});
+        Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 1});
+        Push(list, VC::Op::BindProgram,
+             VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1});
+        const VC::BufferRange range{VERTEX_POOL_VA + destination, 256};
+        Push(list, VC::Op::BindStorageBuffers,
+             VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&range), sizeof(range)});
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+        Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 0});
+        Push(list, VC::Op::BindProgram,
+             VC::BindProgramPayload{.program_serial = PROGRAM_ATTRIBUTE, .stages = 1});
+        VertexMirrorRig::BindVertices(list);
+        Push(list, VC::Op::DrawIndexed,
+             VC::DrawIndexedPayload{.mode = 0,
+                                    .index_type = 2,
+                                    .count = sizeof(u32),
+                                    .index_address = VERTEX_POOL_VA + INDICES,
+                                    .indirect = POOL_VA + ARGS,
+                                    .max_draws = 1});
+    };
+    std::vector<u64> warm;
+    build(warm);
+    REQUIRE(rig.SubmitAndCount(warm, {PROGRAM_ATTRIBUTE, VERTEX_PROGRAM, 1, 2}) == 1);
+    const u64 before = StatRow(rig.context, "render_pass_break: indirect after pass buffer writes");
+    const u64 passes = StatRow(rig.context, "render_pass_begins");
+    rig.SetVertex(destination / 4, 0);
+    rig.SetVertex(INDICES / 4, 0);
+    std::vector<u64> list;
+    build(list);
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_ATTRIBUTE, VERTEX_PROGRAM, 1, 2}) == 1);
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(WordAt(rig.vertex, destination) == 1);
+    CHECK(StatRow(rig.context, "render_pass_break: indirect after pass buffer writes") ==
+          before + (overlap ? 1u : 0u));
+    CHECK(StatRow(rig.context, "render_pass_begins") == passes + (overlap ? 2u : 1u));
+}
+
 TEST_CASE("NVN draw: scattered virtual vertices and indices follow GPU writes and remaps",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
@@ -5580,6 +5733,127 @@ TEST_CASE("NVN draw: a draw keeps the descriptors of the one before it only whil
     }
     CHECK(rig.context.Stats().ops_failed == 0);
     CHECK(rig.context.Stats().ops_unsupported == 0);
+}
+
+TEST_CASE("NVN draw: an in-pass sample report keeps the prepared descriptors",
+          "[nvn][draw][uniform-patch]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (!vulkan->device->IsHostQueryResetSupported()) {
+        SKIP("the host cannot keep a query inside an open pass");
+    }
+    VertexMirrorRig rig{
+        *vulkan, Vulkan::Nvn::ContextOptions{.in_pass_queries = true, .early_submit = false}};
+    constexpr u32 BASE = 0x4000;
+    constexpr u32 REPORT = 0x5000;
+    rig.SetVertex(BASE / 4, F32_ONE_64TH);
+    const auto build = [&](std::vector<u64>& list) {
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM, BASE, 256);
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+        Push(list, VC::Op::ReportCounter,
+             VC::ReportCounterPayload{.address = VERTEX_POOL_VA + REPORT,
+                                      .counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    };
+    std::vector<u64> warm;
+    build(warm);
+    REQUIRE(rig.SubmitAndCount(warm, {PROGRAM_UNIFORM, 1, 2}) == 2);
+    const auto before = rig.context.Stats();
+    std::vector<u64> list;
+    build(list);
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_UNIFORM, 1, 2}) == 2);
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(stats.repeated_descriptors >= before.repeated_descriptors + 1);
+}
+
+TEST_CASE("NVN draw: consecutive draws with one state batch into an indirect draw",
+          "[nvn][draw][multi-draw]") {
+    const bool indexed = GENERATE(false, true);
+    CAPTURE(indexed);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (!vulkan->device->IsMultiDrawIndirectSupported()) {
+        SKIP("multiDrawIndirect is unsupported");
+    }
+    VertexMirrorRig rig(*vulkan, false, false);
+    constexpr u32 BASE = 0x4000;
+    constexpr u32 INDEX = 0x8000;
+    constexpr u64 INDEX_VA = VERTEX_POOL_VA + INDEX;
+    rig.SetVertex(BASE / 4, F32_ONE_64TH);
+    const auto before = rig.context.Stats();
+    std::vector<u64> list;
+    VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM, BASE, 256);
+    Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+    if (indexed) {
+        VC::DrawIndexedPayload first{};
+        first.mode = 0;
+        first.index_type = 2;
+        first.count = 1;
+        first.index_address = INDEX_VA;
+        first.instance_count = 1;
+        VC::DrawIndexedPayload second = first;
+        second.base_vertex = 1;
+        second.count = 2;
+        Push(list, VC::Op::DrawIndexed, first);
+        Push(list, VC::Op::DrawIndexed, second);
+    } else {
+        Push(list, VC::Op::Draw,
+             VC::DrawPayload{.mode = 0, .first = 0, .count = 1, .instance_count = 1});
+        Push(list, VC::Op::Draw,
+             VC::DrawPayload{.mode = 0, .first = 1, .count = 2, .instance_count = 1});
+    }
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_UNIFORM, 1, 2}) == 3);
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(stats.draw_batches == before.draw_batches + 1);
+    CHECK(stats.batched_draws == before.batched_draws + 2);
+}
+
+TEST_CASE("NVN draw: conditional consecutive draws stay in one indirect batch",
+          "[nvn][draw][multi-draw]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (!vulkan->device->IsMultiDrawIndirectSupported() ||
+        !vulkan->device->IsExtConditionalRendering()) {
+        SKIP("multiDrawIndirect or conditional rendering is unsupported");
+    }
+    VertexMirrorRig rig(*vulkan, false, false);
+    constexpr u32 BASE = 0x4000;
+    constexpr u64 CONDITION = 1;
+    std::memcpy(rig.report, &CONDITION, sizeof(CONDITION));
+    std::memcpy(rig.report + 16, &CONDITION, sizeof(CONDITION));
+    rig.SetVertex(BASE / 4, F32_ONE_64TH);
+    const auto before = rig.context.Stats();
+    std::vector<u64> list;
+    VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM, BASE, 256);
+    Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+    Push(list, VC::Op::SetRenderCondition,
+         VC::SetRenderConditionPayload{.kind = 0, .mode = 0, .address = POOL_VA});
+    Push(list, VC::Op::Draw,
+         VC::DrawPayload{.mode = 0, .first = 0, .count = 1, .instance_count = 1});
+    Push(list, VC::Op::Draw,
+         VC::DrawPayload{.mode = 0, .first = 1, .count = 2, .instance_count = 1});
+    Push(list, VC::Op::SetRenderCondition, VC::SetRenderConditionPayload{.kind = 1});
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_UNIFORM, 1, 2}) == 3);
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(stats.draw_batches == before.draw_batches + 1);
+    CHECK(stats.batched_draws == before.batched_draws + 2);
+    CHECK(stats.render_ops_gated >= before.render_ops_gated + 2);
 }
 
 TEST_CASE("NVN draw: only a viewport swizzle that changes something is reported",
@@ -6490,6 +6764,64 @@ TEST_CASE("NVN vertex coverage: TRY_VTXCOV_BIGPOOL mirrors a pool over the stora
     rig.CpuSetVertex(4, F32_ONE_64TH);
     REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 3);
     REQUIRE(rig.context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("NVN draw: only writes inside the pass split a later indirect draw",
+          "[nvn][draw][compute][indirect][pass-dependencies]") {
+    const bool graphics_writes_instances = GENERATE(false, true);
+    const bool order_primitives = GENERATE(false, true);
+    const bool allow_import = GENERATE(false, true);
+    CAPTURE(graphics_writes_instances, order_primitives, allow_import);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig{*vulkan, Vulkan::Nvn::ContextOptions{.allow_host_import = allow_import,
+                                                             .early_submit = false,
+                                                             .dispatch_order_by_barriers = true}};
+    rig.context.CreateProgram(
+        MakeProgram(PROGRAM_ARGS, FillProgramBase(0x20, 1), {.uniform = 1, .storage = 1}));
+    rig.context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, StoreProgram(1, 2)));
+    constexpr u32 ARGS = 0x1000;
+    constexpr u32 UNIFORM = 0x4000;
+    rig.SetVertex(UNIFORM / 4, F32_ONE_64TH);
+
+    std::vector<u64> list;
+    Dispatch(list, PROGRAM_ARGS, VERTEX_POOL_VA + ARGS, 256, graphics_writes_instances ? 1 : 2);
+    VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM, UNIFORM, 256);
+    Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+    Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 1});
+    if (graphics_writes_instances) {
+        Push(list, VC::Op::BindProgram,
+             VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1});
+        const VC::BufferRange range{VERTEX_POOL_VA + ARGS, 256};
+        Push(list, VC::Op::BindStorageBuffers,
+             VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&range), sizeof(range)});
+    }
+    Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 0});
+    if (order_primitives) {
+        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x1});
+    }
+    Push(list, VC::Op::BindProgram,
+         VC::BindProgramPayload{.program_serial = PROGRAM_UNIFORM, .stages = 1});
+    Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .indirect = VERTEX_POOL_VA + ARGS});
+
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_ARGS, VERTEX_PROGRAM, PROGRAM_UNIFORM, 1, 2}) == 2);
+    CHECK(WordAt(rig.vertex, ARGS) == 1);
+    CHECK(WordAt(rig.vertex, ARGS + 4) == 2);
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(stats.indirect_draws == 1);
+    CHECK(StatRow(rig.context, "draws") == 2);
+    CHECK(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(StatRow(rig.context, "render_pass_begins") == (graphics_writes_instances ? 2 : 1));
+    CHECK(StatRow(rig.context, "render_pass_break: indirect after pass buffer writes") ==
+          (graphics_writes_instances && !order_primitives ? 1 : 0));
+    CHECK(StatRow(rig.context, "render_pass_break: Barrier") ==
+          (graphics_writes_instances && order_primitives ? 1 : 0));
 }
 
 TEST_CASE("NVN storage VRAM: indirect arguments in a copy shadow are not read from the pool's "
@@ -8223,6 +8555,94 @@ TEST_CASE("NVN draw: patch changed uniforms and rebuild for unaligned or overwri
     }
     CHECK(stats.patched_descriptors == before.patched_descriptors + (unaligned ? 0 : 1));
     CHECK(stats.repeated_descriptors == before.repeated_descriptors + (overwrite ? 0 : 1));
+}
+
+TEST_CASE("NVN draw: a changed uniform moves to another imported pool without rebuilding",
+          "[nvn][draw][uniform-patch]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, false);
+    constexpr u32 BASE = 0x4000;
+    constexpr u64 SECOND = POOL_VA;
+    std::memcpy(rig.report, &F32_ONE_64TH, sizeof(F32_ONE_64TH));
+    rig.SetVertex(BASE / 4, F32_ONE_64TH);
+    rig.FlushCommands();
+    Vulkan::Nvn::DrawContextTest test{rig.context};
+    Vulkan::Nvn::Pool* pool{};
+    u64 offset{};
+    REQUIRE(test.impl.ResolveBuffer(SECOND, 256, pool, offset));
+    if (pool->backing != Vulkan::Nvn::Pool::Backing::Imported) {
+        SKIP("uniform pool was not imported on this device");
+    }
+    const auto before = rig.context.Stats();
+    std::vector<u64> list;
+    VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM, BASE, 256);
+    Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+    Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    const VC::BufferRange range{SECOND, 256};
+    Push(list, VC::Op::BindUniformBuffers,
+         VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&range), sizeof(range)});
+    Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_UNIFORM, 1, 2}) == 2);
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(stats.patched_descriptors == before.patched_descriptors + 1);
+}
+
+TEST_CASE("NVN draw: a changed read-only storage binding patches without rebuilding",
+          "[nvn][draw][uniform-patch]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, false);
+    constexpr u64 PROGRAM_STORAGE_READ = 131;
+    constexpr u32 FIRST = 0x4000;
+    constexpr u32 SECOND = 0x4100;
+    const std::array<Inst, 8> program{
+        {MovC0(2, 0x110), MovC0(3, 0x114), Ldg(0, 2), AddImm(1, 255, 0), AddImm(2, 255, 0),
+         AddImm(3, 255, F32_ONE), AstPositionWord, Exit}};
+    rig.context.CreateProgram(MakeVertexProgram(PROGRAM_STORAGE_READ, program));
+    rig.SetVertex(FIRST / 4, F32_FIVE);
+    rig.SetVertex(SECOND / 4, F32_ONE_64TH);
+    rig.FlushCommands();
+    Vulkan::Nvn::DrawContextTest test{rig.context};
+    Vulkan::Nvn::Pool* pool{};
+    u64 offset{};
+    REQUIRE(test.impl.ResolveBuffer(VERTEX_POOL_VA + FIRST, 256, pool, offset));
+    if (pool->backing != Vulkan::Nvn::Pool::Backing::Imported) {
+        SKIP("storage pool was not imported on this device");
+    }
+    const auto before = rig.context.Stats();
+    std::vector<u64> list;
+    Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{0, 0});
+    const VC::ViewportRect viewport{0.0f, 0.0f, 64.0f, 64.0f};
+    Push(list, VC::Op::SetViewports, VC::SetViewportsPayload{.first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&viewport), sizeof(viewport)});
+    Push(list, VC::Op::SetPointSize, VC::F32Payload{.value = 1.0f});
+    Push(list, VC::Op::BindProgram,
+         VC::BindProgramPayload{.program_serial = PROGRAM_STORAGE_READ, .stages = 1u << 0});
+    const auto draw = [&](u32 address) {
+        const VC::BufferRange range{VERTEX_POOL_VA + address, 256};
+        Push(list, VC::Op::BindStorageBuffers,
+             VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&range), sizeof(range)});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    };
+    Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+    draw(FIRST);
+    draw(SECOND);
+    REQUIRE(rig.SubmitAndCount(list, {PROGRAM_STORAGE_READ, 1, 2}) == 1);
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    CHECK(StatRow(rig.context, "draws_skipped") == 0);
+    CHECK(stats.patched_descriptors == before.patched_descriptors + 1);
 }
 
 TEST_CASE("NVN draw: a rejected second uniform discards the partial snapshot patch",

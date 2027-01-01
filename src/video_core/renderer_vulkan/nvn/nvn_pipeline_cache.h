@@ -116,7 +116,8 @@ struct GuestRenderPassKey {
     u32 samples{1};
 };
 
-[[nodiscard]] std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet);
+[[nodiscard]] std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet,
+                                                                          bool native_mesh);
 
 struct DynamicFixedState {
     struct StencilFace {
@@ -340,6 +341,8 @@ struct UniformPatchPlan {
         u16 info;
     };
     std::vector<Slot> slots;
+    std::vector<Slot> storage_slots;
+    std::array<u32, VC::ShaderStageCount> storage_mask{};
 
     [[nodiscard]] static UniformPatchPlan From(const VC::DescriptorLayout& layout,
                                                const CombinedImageReads& images) {
@@ -391,6 +394,13 @@ struct UniformPatchPlan {
                     !fits(VC::StorageBufferSlots)) {
                     return {};
                 }
+                for (u32 i = 0; i < binding.count; ++i) {
+                    plan.storage_slots.push_back(
+                        {stage, static_cast<u8>(binding.slot + i), static_cast<u16>(info + i)});
+                }
+                plan.storage_mask[stage] |=
+                    (binding.count >= 32 ? ~u32{0} : ((u32{1} << binding.count) - 1u))
+                    << binding.slot;
             } else if (binding.kind == VC::DescriptorKind::UniformBuffer) {
                 if (binding.role == VC::DescriptorRole::UniformBuffer) {
                     if (!fits(uniform_slots)) {

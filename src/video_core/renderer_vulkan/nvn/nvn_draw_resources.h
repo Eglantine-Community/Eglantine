@@ -272,6 +272,8 @@ struct DrawCounters {
     ReplayCounter sampled_in_general{};
     ReplayCounter repeated_descriptors{};
     ReplayCounter patched_descriptors{};
+    ReplayCounter draw_batches{};
+    ReplayCounter batched_draws{};
     ReplayCounter image_set_hits{};
     ReplayCounter image_set_misses{};
     ReplayCounter table_entries_empty{};

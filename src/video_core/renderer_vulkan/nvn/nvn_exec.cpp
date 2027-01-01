@@ -546,6 +546,14 @@ public:
     bool HostBeginRenderCondition() override {
         return BeginRenderCondition();
     }
+    void HostContinueRenderCondition() override {
+        if (!queue.occlusion_counting) {
+            ++queue.uncounted_draws;
+        }
+        if (render_state == RenderState::Conditional && impl.counters_engine) {
+            impl.counters_engine->Stats().ops_gated.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     void HostEndRenderCondition() override {
         EndRenderCondition();
     }
@@ -895,7 +903,9 @@ private:
     MirrorWriteCoverage MirrorPageWrites(Pool& pool, u64 page, MirrorWriteCursor& writes);
     void NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_mirror = true,
                        u64 row_bytes = 0, u64 row_stride = 0, u32 row_count = 0,
-                       bool host_timestamp_write = false, bool direct_imported = false);
+                       bool host_timestamp_write = false, bool direct_imported = false,
+                       bool note_pending = true);
+    void NoteDeferredReportWrite(Pool& pool, u64 offset, u64 size);
     void NoteTouched(const std::shared_ptr<Storage>& storage);
     [[nodiscard]] bool HasLinearWritebackOverlapping(const Pool& pool, u64 begin, u64 end) const;
     void FlushLinearWritebacks(const Pool* filter_pool = nullptr, u64 filter_begin = 0,
@@ -1199,6 +1209,7 @@ void Recorder::BeginSegment(bool keep_shadows) {
 }
 
 void Recorder::EndSegment(bool flush_shadows) {
+    draw.FlushDrawBatch();
     EndRenderCondition();
     EndDrawPass(BreakCause::SegmentEnd);
     if (flush_shadows || segment_signaled) {
@@ -1246,6 +1257,7 @@ void Recorder::EndSegment(bool flush_shadows) {
 void Recorder::Abort() {
     finished = true;
     deferred_barrier = {};
+    draw.DiscardDrawBatch();
     try {
         EndRenderCondition();
         draw.DiscardPendingClears();
@@ -2048,11 +2060,21 @@ void Recorder::UploadRange(Pool& pool, u64 offset, u64 size) {
     UploadRanges(std::span{&span, 1});
 }
 
+void Recorder::NoteDeferredReportWrite(Pool& pool, u64 offset, u64 size) {
+    impl.NoteNonInlinePoolWrite(pool.address + offset, size, flight.seq);
+    condition_prefetch.Invalidate(pool, offset, size);
+    impl.uniform_snapshots.NoteWrite(pool.address + offset, pool.address + offset + size,
+                                     flight.seq);
+}
+
 void Recorder::NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_mirror,
                              u64 row_bytes, u64 row_stride, u32 row_count,
-                             bool host_timestamp_write, bool direct_imported) {
+                             bool host_timestamp_write, bool direct_imported,
+                             bool note_pending) {
     Common::FrameStats::Count(Common::FrameStats::Counter::PoolWrites, 1);
-    impl.NoteNonInlinePoolWrite(pool.address + offset, size, flight.seq);
+    if (note_pending) {
+        impl.NoteNonInlinePoolWrite(pool.address + offset, size, flight.seq);
+    }
     if (impl.mario_kart_world && (pool.flags & PoolFlag::Physical) != 0 &&
         !impl.sparse_virtual_pools.empty()) {
         impl.NotifySparseWrite(pool.address + offset, size);
@@ -2065,8 +2087,10 @@ void Recorder::NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_m
         DiscardGatheredInputs();
     }
     draw.OnPoolWrite(pool, offset, size);
-    condition_prefetch.Invalidate(pool, offset, size);
-    if (invalidate_mirror) {
+    if (note_pending) {
+        condition_prefetch.Invalidate(pool, offset, size);
+    }
+    if (note_pending && invalidate_mirror) {
         impl.uniform_snapshots.NoteWrite(pool.address + offset, pool.address + offset + size,
                                          flight.seq);
     }
@@ -8120,6 +8144,12 @@ void Recorder::ResolveCounterBatch() {
                               GpuProf::Tag{.kind = GpuProf::Kind::Copy,
                                            .count = count,
                                            .hash_a = GpuProf::SUB_COUNTERS}};
+    for (const CounterBatch::Report& report : counter_batch.reports) {
+        Pool* const pool = const_cast<Pool*>(static_cast<const Pool*>(report.pool));
+        if (pool != nullptr) {
+            NotePoolWrite(*pool, report.offset, sizeof(u64), true, 0, 0, 0, true, false, false);
+        }
+    }
     impl.counters_engine->ResolveBatch(cmd, Counters(), counter_batch, queue_index, flight.seq,
                                        false);
     ordered_reports = 0;
@@ -8221,6 +8251,7 @@ void Recorder::ReportCounter(const VC::ReportCounterPayload& p) {
     }
     CounterFlight& counters = Counters();
     bool wrote_memory = false;
+    bool deferred_write = false;
     switch (p.counter_type) {
     case CounterType::SamplesPassed:
         if (in_pass) {
@@ -8230,6 +8261,8 @@ void Recorder::ReportCounter(const VC::ReportCounterPayload& p) {
                 occlusion.reset();
             }
             counter_batch.AddReport(destination, offset, pool);
+            deferred_write = true;
+            NoteDeferredReportWrite(*pool, offset, sizeof(u64));
             if (!draw.PassOpen()) {
                 ordered_reports = counter_batch.reports.size();
             }
@@ -8270,7 +8303,9 @@ void Recorder::ReportCounter(const VC::ReportCounterPayload& p) {
                             p.counter_type));
         break;
     }
-    NotePoolWrite(*pool, offset, sizeof(u64), true, 0, 0, 0, true);
+    if (!deferred_write) {
+        NotePoolWrite(*pool, offset, sizeof(u64), true, 0, 0, 0, true);
+    }
     TimestampReport report;
     report.address = p.address;
     report.host = pool->host ? pool->host + offset : nullptr;
@@ -8919,8 +8954,54 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         ++records_replayed;
         const auto op = static_cast<VC::Op>(header->op);
         draw.NoteRecord(op);
+        if (op != VC::Op::Draw && op != VC::Op::DrawIndexed) {
+            draw.FlushDrawBatch();
+        }
         const void* payload = header + 1;
         const size_t payload_size = header->size - sizeof(VC::RecordHeader);
+        bool next_batch_candidate = false;
+        if ((op == VC::Op::Draw || op == VC::Op::DrawIndexed) && index + words < list.size()) {
+            const auto* next = reinterpret_cast<const VC::RecordHeader*>(&list[index + words]);
+            const size_t next_words = next->size / sizeof(u64);
+            if (next->size >= sizeof(VC::RecordHeader) && next->size % 8 == 0 &&
+                index + words + next_words <= list.size()) {
+                const size_t next_payload = next->size - sizeof(VC::RecordHeader);
+                if (op == VC::Op::Draw && next->op == static_cast<u16>(VC::Op::Draw) &&
+                    payload_size >= sizeof(VC::DrawPayload) &&
+                    next_payload >= sizeof(VC::DrawPayload)) {
+                    const auto& current = *static_cast<const VC::DrawPayload*>(payload);
+                    const auto& following =
+                        *reinterpret_cast<const VC::DrawPayload*>(next + 1);
+                    const bool convertible = current.mode == 7 || current.mode == 8 ||
+                                             current.mode == 2;
+                    next_batch_candidate = !convertible && current.indirect == 0 &&
+                                           current.count_address == 0 && current.count != 0 &&
+                                           following.mode == current.mode &&
+                                           following.indirect == 0 &&
+                                           following.count_address == 0 && following.count != 0;
+                } else if (op == VC::Op::DrawIndexed &&
+                           next->op == static_cast<u16>(VC::Op::DrawIndexed) &&
+                           payload_size >= sizeof(VC::DrawIndexedPayload) &&
+                           next_payload >= sizeof(VC::DrawIndexedPayload)) {
+                    const auto& current =
+                        *static_cast<const VC::DrawIndexedPayload*>(payload);
+                    const auto& following =
+                        *reinterpret_cast<const VC::DrawIndexedPayload*>(next + 1);
+                    const bool convertible =
+                        current.mode == 7 || current.mode == 8 || current.mode == 2 ||
+                        (current.index_type == 0 &&
+                         !impl.device.IsExtIndexTypeUint8Supported());
+                    next_batch_candidate = !convertible && current.indirect == 0 &&
+                                           current.count_address == 0 && current.count != 0 &&
+                                           following.mode == current.mode &&
+                                           following.index_type == current.index_type &&
+                                           following.index_address == current.index_address &&
+                                           following.indirect == 0 &&
+                                           following.count_address == 0 && following.count != 0;
+                }
+            }
+        }
+        draw.NoteNextDrawBatchCandidate(next_batch_candidate);
         const auto cause = ReplayCauseOf(op);
         OpTick op_timing{stats_enabled && cause.has_value(),
                          cause.value_or(Common::FrameStats::Cause::GuestAcquireWait), op_stats};
