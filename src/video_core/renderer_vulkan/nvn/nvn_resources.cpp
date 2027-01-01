@@ -1836,7 +1836,8 @@ void Context::Impl::DestroyNow(u64 serial) {
         std::shared_ptr<Texture> texture = std::move(it->second);
         texture->live = false;
         textures.erase(it);
-        after = (std::max)(after, texture->last_use_seq);
+        after = (std::max)({after, texture->last_use_seq,
+                            replay_seq.load(std::memory_order_relaxed)});
         texture_erased[(texture_epoch - 1) % texture_erased.size()] = serial;
         ++texture_epoch;
         ++texture_change_epoch;
@@ -1865,7 +1866,8 @@ void Context::Impl::DestroyNow(u64 serial) {
     }
     if (samplers.erase(serial) != 0) {
         if (draw_resources) {
-            draw_resources->ReleaseSampler(serial, after);
+            draw_resources->ReleaseSampler(
+                serial, (std::max)(after, replay_seq.load(std::memory_order_relaxed)));
         }
         return;
     }

@@ -5208,6 +5208,57 @@ TEST_CASE("MKW buffer lookup cache follows pool replacement and virtual remaps",
     resolve(0x3fff0, 16, 2, 0xfff0);
 }
 
+TEST_CASE("NVN destroyed texture outlives the submissions replayed before it", "[nvn][nvn-views]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    auto texture = std::make_shared<Nvn::Texture>();
+    const std::weak_ptr<Nvn::Texture> alive = texture;
+    impl.textures.emplace(10, std::move(texture));
+    impl.NoteUse(10, 3);
+    impl.replay_seq = 5;
+    impl.completed_seq = 4;
+    impl.DestroyNow(10);
+    impl.RetireCompleted();
+    CHECK_FALSE(impl.textures.contains(10));
+    CHECK_FALSE(alive.expired());
+    impl.completed_seq = 5;
+    impl.RetireCompleted();
+    CHECK(alive.expired());
+}
+
+TEST_CASE("NVN destroyed sampler outlives the submissions replayed before it", "[nvn][nvn-views]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    VC::SamplerDesc sampler{};
+    sampler.serial = 11;
+    sampler.min_filter = 2;
+    impl.samplers[11] = sampler;
+    REQUIRE(impl.draw_resources != nullptr);
+    REQUIRE(impl.draw_resources->GetSampler(11, false) != VK_NULL_HANDLE);
+    REQUIRE(impl.draw_resources->samplers.contains(11));
+    REQUIRE(impl.retired.empty());
+    impl.NoteUse(11, 3);
+    impl.replay_seq = 5;
+    impl.completed_seq = 4;
+    impl.DestroyNow(11);
+    impl.RetireCompleted();
+    CHECK_FALSE(impl.samplers.contains(11));
+    CHECK_FALSE(impl.draw_resources->samplers.contains(11));
+    REQUIRE(impl.retired.size() == 1);
+    CHECK(impl.retired.front().after_seq == 5);
+    impl.completed_seq = 5;
+    impl.RetireCompleted();
+    CHECK(impl.retired.empty());
+}
+
 TEST_CASE("NVN resource retirement checks new entries even with unchanged completion",
           "[nvn][nvn-views]") {
     auto vulkan = MakeHeadlessVulkan();
