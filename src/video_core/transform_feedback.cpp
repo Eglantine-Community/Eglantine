@@ -9,6 +9,7 @@
 
 #include "common/alignment.h"
 #include "common/assert.h"
+#include "shader_recompiler/exception.h"
 #include "video_core/transform_feedback.h"
 
 namespace VideoCommon {
@@ -68,6 +69,9 @@ std::pair<std::array<Shader::TransformFeedbackVarying, 256>, u32> MakeTransformF
         const auto& locations = state.varyings[buffer];
         const auto& layout = state.layouts[buffer];
         const u32 varying_count = layout.varying_count;
+        if (varying_count > locations.size() * 4) {
+            throw Shader::Exception("Unsupported transform feedback layout");
+        }
         u32 highest = 0;
         for (u32 offset = 0; offset < varying_count; ++offset) {
             const auto get_attribute = [&locations](u32 index) -> u32 {
