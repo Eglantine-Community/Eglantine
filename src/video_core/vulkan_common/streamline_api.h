@@ -32,5 +32,6 @@ struct Api {
 };
 
 [[nodiscard]] const Api& GetApi();
+[[nodiscard]] PFun_slDLSSSetOptions* GetDlssSetOptions();
 
 }

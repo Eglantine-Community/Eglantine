@@ -50,6 +50,7 @@ struct State {
     std::vector<std::string> device_extensions;
     bool started{};
     bool attached{};
+    PFun_slDLSSSetOptions* dlss_set_options{};
 };
 
 State& GetState() {
@@ -438,6 +439,15 @@ bool AttachDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice devic
     hook(dld.vkAcquireNextImageKHR, "vkAcquireNextImageKHR");
     hook(dld.vkQueuePresentKHR, "vkQueuePresentKHR");
     hook(dld.vkDeviceWaitIdle, "vkDeviceWaitIdle");
+    void* found{};
+    const sl::Result result = state.api.get_feature_function(
+        sl::kFeatureDLSS, "slDLSSSetOptions", found);
+    if (result == sl::Result::eOk && found) {
+        state.dlss_set_options = reinterpret_cast<PFun_slDLSSSetOptions*>(found);
+    } else {
+        LOG_ERROR(Render_Vulkan, "Streamline's DLSS has no slDLSSSetOptions (result {})",
+                  static_cast<int>(result));
+    }
     state.attached = true;
     LOG_INFO(Render_Vulkan, "NVIDIA DLSS is available through Streamline");
     return true;
@@ -453,10 +463,16 @@ void Stop() {
     if (!state.started) {
         return;
     }
+    state.dlss_set_options = nullptr;
     const sl::Result result = state.api.shutdown();
     state.started = false;
     state.attached = false;
     LOG_INFO(Render_Vulkan, "NVIDIA Streamline stopped (result {})", static_cast<int>(result));
+}
+
+PFun_slDLSSSetOptions* GetDlssSetOptions() {
+    const State& state = GetState();
+    return state.started && state.attached ? state.dlss_set_options : nullptr;
 }
 
 const Api& GetApi() {
