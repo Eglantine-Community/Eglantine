@@ -1,5 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+// Adapted from https://github.com/zortos293/Lichii/commit/115ab2b87bc4968441a007b85f96fbac5af467a0
 
 /* This file is part of the dynarmic project.
  * Copyright (c) 2022 MerryMage
@@ -91,6 +96,10 @@ void EmitA64Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Po
         code.LDP(Xscratch0, Xscratch1, X2, offsetof(StackLayout, rsb));
 
         code.CMP(X0, Xscratch0);
+        code.B(NE, fail);
+        code.LDR(Xscratch0, X2, offsetof(StackLayout, rsb) + offsetof(RSBEntry, cache_generation));
+        code.MOV(Xscratch2, ctx.conf.cache_generation);
+        code.CMP(Xscratch0, Xscratch2);
         code.B(NE, fail);
         code.BR(Xscratch1);
 

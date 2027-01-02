@@ -1,5 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+// Adapted from https://github.com/zortos293/Lichii/commit/115ab2b87bc4968441a007b85f96fbac5af467a0
 
 /* This file is part of the dynarmic project.
  * Copyright (c) 2022 MerryMage
@@ -189,7 +194,7 @@ static void* EmitExclusiveWriteCallTrampoline(oaknut::CodeGenerator& code, const
 }
 
 A32AddressSpace::A32AddressSpace(const A32::UserConfig& conf)
-        : AddressSpace(conf.code_cache_size)
+        : AddressSpace(conf.code_cache_size, conf.fastmem_pointer)
         , conf(conf) {
     EmitPrelude();
 }
@@ -258,8 +263,11 @@ void A32AddressSpace::EmitPrelude() {
 
         if (conf.HasOptimization(OptimizationFlag::ReturnStackBuffer)) {
             code.LDR(Xscratch0, l_return_to_dispatcher);
+            code.MOV(Xscratch1, std::bit_cast<u64>(&cache_generation));
+            code.LDR(Xscratch1, Xscratch1);
             for (std::size_t i = 0; i < RSBCount; i++) {
                 code.STR(Xscratch0, SP, offsetof(StackLayout, rsb) + offsetof(RSBEntry, code_ptr) + i * sizeof(RSBEntry));
+                code.STR(Xscratch1, SP, offsetof(StackLayout, rsb) + offsetof(RSBEntry, cache_generation) + i * sizeof(RSBEntry));
             }
         }
 
@@ -297,8 +305,11 @@ void A32AddressSpace::EmitPrelude() {
 
         if (conf.HasOptimization(OptimizationFlag::ReturnStackBuffer)) {
             code.LDR(Xscratch0, l_return_to_dispatcher);
+            code.MOV(Xscratch1, std::bit_cast<u64>(&cache_generation));
+            code.LDR(Xscratch1, Xscratch1);
             for (std::size_t i = 0; i < RSBCount; i++) {
                 code.STR(Xscratch0, SP, offsetof(StackLayout, rsb) + offsetof(RSBEntry, code_ptr) + i * sizeof(RSBEntry));
+                code.STR(Xscratch1, SP, offsetof(StackLayout, rsb) + offsetof(RSBEntry, cache_generation) + i * sizeof(RSBEntry));
             }
         }
 
@@ -434,6 +445,8 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
         .coprocessors = conf.coprocessors,
 
         .very_verbose_debugging_output = conf.very_verbose_debugging_output,
+
+        .cache_generation = cache_generation,
     };
 }
 

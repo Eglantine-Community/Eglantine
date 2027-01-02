@@ -1,5 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+// Adapted from https://github.com/zortos293/Lichii/commit/115ab2b87bc4968441a007b85f96fbac5af467a0
 
 /* This file is part of the dynarmic project.
  * Copyright (c) 2022 MerryMage
@@ -24,12 +29,33 @@
 
 namespace Dynarmic::Backend::Arm64 {
 
-AddressSpace::AddressSpace(std::size_t code_cache_size)
+std::shared_ptr<FastmemManager::Records> FastmemManager::RecordsOf(std::optional<u64> arena) {
+    if (!arena) {
+        return std::make_shared<Records>();
+    }
+    static std::mutex mutex;
+    static ::Common::unordered_map<u64, std::weak_ptr<Records>> arenas;
+    std::scoped_lock lock{mutex};
+    auto& entry = arenas[*arena];
+    auto records = entry.lock();
+    if (!records) {
+        records = std::make_shared<Records>();
+        entry = records;
+    }
+    return records;
+}
+
+FastmemManager::FastmemManager(ExceptionHandler& eh, std::optional<u64> arena)
+    : exception_handler(eh)
+    , records(RecordsOf(arena))
+{}
+
+AddressSpace::AddressSpace(std::size_t code_cache_size, std::optional<u64> fastmem_arena)
     : ir_block{IR::LocationDescriptor{0}}
     , code_cache_size(code_cache_size)
     , mem(code_cache_size)
     , code(mem.ptr(), mem.ptr())
-    , fastmem_manager(exception_handler)
+    , fastmem_manager(exception_handler, fastmem_arena)
 {
     ASSERT(code_cache_size <= 128 * 1024 * 1024 && "code_cache_size > 128 MiB not currently supported");
 
@@ -91,6 +117,7 @@ void AddressSpace::InvalidateBasicBlocks(const ::Common::unordered_set<IR::Locat
 }
 
 void AddressSpace::ClearCache() {
+    ++cache_generation;
     block_entries.clear();
     reverse_block_entries.clear();
     block_infos.clear();

@@ -1,5 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+// Adapted from https://github.com/zortos293/Lichii/commit/115ab2b87bc4968441a007b85f96fbac5af467a0
 
 /* This file is part of the dynarmic project.
  * Copyright (c) 2022 MerryMage
@@ -66,6 +71,8 @@ void EmitIR<IR::Opcode::PushRSB>(oaknut::CodeGenerator& code, EmitContext& ctx, 
     code.MOV(Xscratch0, target.Value());
     EmitBlockLinkRelocation(code, ctx, target, BlockRelocationType::MoveToScratch1);
     code.STP(Xscratch0, Xscratch1, Xscratch2, offsetof(StackLayout, rsb));
+    code.MOV(Xscratch0, ctx.conf.cache_generation);
+    code.STR(Xscratch0, Xscratch2, offsetof(StackLayout, rsb) + offsetof(RSBEntry, cache_generation));
 }
 
 template<>
