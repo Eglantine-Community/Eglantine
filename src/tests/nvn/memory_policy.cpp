@@ -19,6 +19,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_memory_policy.h"
+#include "video_core/vulkan_common/spare_memory.h"
 
 namespace {
 
@@ -27,6 +28,63 @@ namespace Nvn = Vulkan::Nvn;
 using Nvn::ImageCacheBudget;
 using Nvn::MemoryFacts;
 using Nvn::MemoryPolicy;
+
+TEST_CASE("Freed device memory is reused within its limits", "[nvn][spare-memory]") {
+    using Vulkan::SpareMemory;
+    const auto device = reinterpret_cast<VkDevice>(u64{1});
+    const auto handle = [](u64 value) { return (VkDeviceMemory)value; };
+    const SpareMemory::Kind local{.device = device, .type = 1};
+    const SpareMemory::Kind upload{.device = device, .type = 2};
+    const auto start = SpareMemory::Clock::now();
+    const auto block = [&](SpareMemory::Kind kind, u64 id, u64 size, bool host = false) {
+        return SpareMemory::Block{kind, handle(id), size, host, start};
+    };
+    CHECK(SpareMemory::Limit(12_GiB, false) == 512_MiB);
+    CHECK(SpareMemory::Limit(4_GiB, false) == 256_MiB);
+    CHECK(SpareMemory::Limit(16_GiB, true) == 128_MiB);
+
+    SpareMemory spares;
+    std::vector<SpareMemory::Block> released;
+    spares.Put(block(local, 1, 36_MiB), 128_MiB, released);
+    spares.Put(block(local, 2, 32_MiB), 128_MiB, released);
+    spares.Put(block(upload, 3, 16_MiB, true), 32_MiB, released);
+    REQUIRE(released.empty());
+    CHECK(spares.HeldBytes(false) == 68_MiB);
+    CHECK_FALSE(spares.Take(local, 16_MiB));
+    CHECK_FALSE(spares.Take(local, 40_MiB));
+    CHECK_FALSE(spares.Take({.device = device, .type = 1, .flags = 2}, 32_MiB));
+    auto taken = spares.Take(local, 32_MiB);
+    REQUIRE(taken);
+    CHECK(taken->memory == handle(2));
+    taken = spares.Take(local, 33_MiB);
+    REQUIRE(taken);
+    CHECK(taken->memory == handle(1));
+    CHECK(taken->size == 36_MiB);
+    CHECK(spares.HeldBytes(false) == 0);
+
+    spares.Put(block(local, 4, 65_MiB), 128_MiB, released);
+    spares.Put(block(local, 5, 512_KiB), 128_MiB, released);
+    REQUIRE(released.size() == 2);
+    released.clear();
+    spares.Put(block(local, 6, 60_MiB), 128_MiB, released);
+    spares.Put(block(local, 7, 60_MiB), 128_MiB, released);
+    spares.Put(block(local, 8, 60_MiB), 128_MiB, released);
+    REQUIRE(released.size() == 1);
+    CHECK(released.front().memory == handle(6));
+    CHECK(spares.HeldBytes(false) == 120_MiB);
+    CHECK(spares.HeldBytes(true) == 16_MiB);
+
+    released.clear();
+    spares.ReleaseLocal(device, released);
+    CHECK(released.size() == 2);
+    CHECK(spares.HeldBytes(false) == 0);
+    released.clear();
+    spares.Expire(start + SpareMemory::MAX_IDLE / 2, released);
+    CHECK(released.empty());
+    spares.Expire(start + SpareMemory::MAX_IDLE, released);
+    CHECK(released.size() == 1);
+    CHECK(spares.Empty());
+}
 
 TEST_CASE("NVN limits guest page imports on Linux hosts with little physical memory",
           "[nvn][host-import-budget]") {

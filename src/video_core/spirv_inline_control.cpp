@@ -17,18 +17,18 @@ constexpr u32 OpFunctionCall = 57;
 constexpr u32 FunctionControlInline = 0x1;
 constexpr u32 FunctionControlDontInline = 0x2;
 constexpr std::size_t HeaderWords = 5;
-}
 
-std::size_t MarkSharedFunctionsDontInline(std::span<u32> words, std::size_t min_instructions,
-                                          std::size_t min_calls) {
+struct Function {
+    std::size_t control_word{};
+    std::size_t instructions{};
+    std::size_t calls{};
+};
+
+template <typename Selected>
+std::size_t MarkDontInline(std::span<u32> words, Selected&& selected) {
     if (words.size() < HeaderWords || words[0] != SpirvMagic) {
         return 0;
     }
-    struct Function {
-        std::size_t control_word{};
-        std::size_t instructions{};
-        std::size_t calls{};
-    };
     std::unordered_set<u32> entry_points;
     std::unordered_map<u32, Function> functions;
     Function* current = nullptr;
@@ -71,15 +71,31 @@ std::size_t MarkSharedFunctionsDontInline(std::span<u32> words, std::size_t min_
     }
     std::size_t marked = 0;
     for (const auto& [id, function] : functions) {
-        if (function.control_word == 0 || entry_points.contains(id) ||
-            function.instructions < min_instructions || function.calls < min_calls) {
+        if (function.control_word == 0 || entry_points.contains(id)) {
             continue;
         }
         u32& control = words[function.control_word];
+        if (!selected(function, control)) {
+            continue;
+        }
         control = (control & ~FunctionControlInline) | FunctionControlDontInline;
         ++marked;
     }
     return marked;
+}
+}
+
+std::size_t MarkSharedFunctionsDontInline(std::span<u32> words, std::size_t min_instructions,
+                                          std::size_t min_calls) {
+    return MarkDontInline(words, [&](const Function& function, u32) {
+        return function.instructions >= min_instructions && function.calls >= min_calls;
+    });
+}
+
+std::size_t KeepInlineFunctionsSeparate(std::span<u32> words, std::size_t min_calls) {
+    return MarkDontInline(words, [&](const Function& function, u32 control) {
+        return (control & FunctionControlInline) != 0 && function.calls >= min_calls;
+    });
 }
 
 }

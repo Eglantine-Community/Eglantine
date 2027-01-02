@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <span>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #define SPV_ENABLE_UTILITY_CODE
 #include <spirv/unified1/spirv.hpp11>
 
@@ -588,6 +590,79 @@ TEST_CASE("ValueNumberingPass collapses bitcast sign-XOR, known bits, and GVN",
     CHECK(CountOpcode(program, Shader::IR::Opcode::BitwiseAnd32) == 0);
     CHECK(CountOpcode(program, Shader::IR::Opcode::ShiftLeftLogical32) == 0);
     CHECK(CountOpcode(program, Shader::IR::Opcode::GetCbufU32) == 1);
+}
+
+TEST_CASE("Raw addresses fold a matched unsigned carry without merging memory accesses",
+          "[ampere_direct][video_core]") {
+    using namespace Shader;
+    using IR::Opcode;
+    enum class Form { Raw, BeforeTracking, OtherHigh, OtherCarry, SharedCarry, Inverted };
+    for (const auto form : {Form::Raw, Form::BeforeTracking, Form::OtherHigh, Form::OtherCarry,
+                            Form::SharedCarry, Form::Inverted}) {
+        CAPTURE(static_cast<int>(form));
+        ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::Program program;
+        program.stage = Stage::Compute;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        program.info.nvn_raw_global_memory = form != Form::BeforeTracking;
+        program.info.raw_coverage = program.info.nvn_raw_global_memory;
+        program.info.raw_pointers.push_back({.cbuf_index = 4, .cbuf_offset = 16});
+        block.SsaSeal();
+
+        IR::IREmitter ir{block};
+        const auto base = ir.GetCbuf(ir.Imm32(4), ir.Imm32(16), 64, false);
+        const auto other = ir.GetCbuf(ir.Imm32(4), ir.Imm32(24), 64, false);
+        const IR::U32 lo{ir.CompositeExtract(base, 0)};
+        const IR::U32 hi{ir.CompositeExtract(form == Form::OtherHigh ? other : base, 1)};
+        const auto offset = ir.GetCbuf(ir.Imm32(4), ir.Imm32(32));
+        const IR::U32 sum{ir.IAdd(lo, offset)};
+        const auto carry = form == Form::OtherCarry ? ir.GetCarryFromOp(ir.IAdd(lo, hi))
+                                                    : ir.GetCarryFromOp(sum);
+        const IR::U32 increment{ir.Select(carry, ir.Imm32(form == Form::Inverted ? 0 : 1),
+                                        ir.Imm32(form == Form::Inverted ? 1 : 0))};
+        const auto address = ir.PackUint2x32(ir.CompositeConstruct(sum, ir.IAdd(hi, increment)));
+        const auto first = ir.LoadGlobal32(address);
+        ir.WriteGlobal32(address, form == Form::SharedCarry
+                                      ? IR::U32{ir.Select(carry, first, offset)}
+                                      : first);
+        ir.DeviceMemoryBarrier();
+        const auto second = ir.LoadGlobal32(address);
+        ir.WriteGlobal32(address, second);
+
+        Optimization::ValueNumberingPass(program);
+        Optimization::DeadCodeEliminationPass(program);
+        Optimization::VerificationPass(program);
+        std::vector<Opcode> effects;
+        for (const auto& inst : block.Instructions()) {
+            const Opcode op = inst.GetOpcode();
+            if (op == Opcode::LoadGlobal32 || op == Opcode::WriteGlobal32 ||
+                op == Opcode::DeviceMemoryBarrier) {
+                effects.push_back(op);
+            }
+        }
+        const std::vector<Opcode> expected{Opcode::LoadGlobal32, Opcode::WriteGlobal32,
+                                           Opcode::DeviceMemoryBarrier, Opcode::LoadGlobal32,
+                                           Opcode::WriteGlobal32};
+        CHECK(effects == expected);
+        REQUIRE(program.info.raw_pointers.size() == 1);
+        CHECK(program.info.raw_pointers.front().cbuf_offset == 16);
+        if (form != Form::Raw) {
+            CHECK(CountOpcode(program, Opcode::IAdd64) == 0);
+            CHECK(CountOpcode(program, Opcode::GetCarryFromOp) == 1);
+            continue;
+        }
+        CHECK(CountOpcode(program, Opcode::GetCarryFromOp) == 0);
+        const auto* add = first.Inst()->Arg(0).InstRecursive();
+        REQUIRE(add->GetOpcode() == Opcode::IAdd64);
+        const auto* packed = add->Arg(0).InstRecursive();
+        const auto* extended = add->Arg(1).InstRecursive();
+        REQUIRE(packed->GetOpcode() == Opcode::PackUint2x32);
+        CHECK(packed->Arg(0) == base);
+        REQUIRE(extended->GetOpcode() == Opcode::ConvertU64U32);
+        CHECK(extended->Arg(0) == offset);
+    }
 }
 
 TEST_CASE("Direct Ampere BRX/BRXU handles interleaved non-clobbering ops and R0/UR0",
@@ -1462,6 +1537,60 @@ TEST_CASE("Direct Ampere exchanges a surface word through a bound handle",
     }
 }
 
+TEST_CASE("A wide surface maximum needs image and atomic Int64 capabilities",
+          "[ampere_direct][video_core][storage-image-type]") {
+    const std::array<Instruction, 4> code{{
+        {{0x00027919U, 0U, 0x25U << 8, Sched}},
+        {{0x00037802U, 1U, 0x00000f00U, Sched}},
+        {{0x0000759fU, 0x60000402U, 0x0110e400U, Sched}},
+        EXIT,
+    }};
+    const auto analysis = AnalyzeProgram(code, {});
+    INFO(analysis.error);
+    REQUIRE(static_cast<bool>(analysis));
+    IrPools pools;
+    TestEnv env{{}, analysis.required_texture_buffer};
+    Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+    auto prog = TranslateProgram(pools.inst, pools.block, flow_pool, env, code, {},
+                                 analysis.uses_async_copy, &analysis.branch_targets, MakeHostInfo());
+    Shader::Optimization::VerificationPass(prog);
+    REQUIRE(prog.info.uses_atomic_image_u64);
+    REQUIRE(prog.info.image_descriptors.size() == 1);
+    CHECK(prog.info.image_descriptors[0].format == Shader::ImageFormat::R64_UINT);
+    auto profile = MakeProfile();
+    Shader::Backend::Bindings bindings;
+    std::vector<u32> words;
+    const auto error = Shader::Backend::SPIRV::TryEmitSPIRV(profile, {}, prog, bindings, words);
+    REQUIRE(error.has_value());
+    CHECK(error->kind == Shader::Backend::SPIRV::EmitError::Kind::NotImplemented);
+    REQUIRE(words.empty());
+    profile.support_image_int64_atomics = true;
+    const auto spirv = Shader::Backend::SPIRV::EmitSPIRV(profile, prog);
+    bool image{};
+    bool atomics{};
+    bool wide{};
+    bool maximum{};
+    for (size_t at = 5; at < spirv.size(); at += spirv[at] >> 16) {
+        const u32 count = spirv[at] >> 16;
+        REQUIRE(count != 0);
+        REQUIRE(count <= spirv.size() - at);
+        const auto op = static_cast<spv::Op>(spirv[at] & 0xffffU);
+        if (op == spv::Op::OpCapability && count == 2) {
+            const auto cap = static_cast<spv::Capability>(spirv[at + 1]);
+            image |= cap == spv::Capability::Int64ImageEXT;
+            atomics |= cap == spv::Capability::Int64Atomics;
+        }
+        if (op == spv::Op::OpTypeImage && count >= 9) {
+            wide |= static_cast<spv::ImageFormat>(spirv[at + 8]) == spv::ImageFormat::R64ui;
+        }
+        maximum |= op == spv::Op::OpAtomicUMax;
+    }
+    CHECK(image);
+    CHECK(atomics);
+    CHECK(wide);
+    CHECK(maximum);
+}
+
 TEST_CASE("Direct Ampere translates surface stores and atomics with a register handle",
           "[ampere_direct][video_core][storage-image-type]") {
     const auto mov_cbuf = [](u32 rd, u32 byte_off) -> Instruction {
@@ -1804,6 +1933,168 @@ TEST_CASE("Direct Ampere translates Batch B3 textures, gathers, fetches, queries
     const auto bad_analysis = AnalyzeProgram(bad_ptp, {});
     CHECK_FALSE(static_cast<bool>(bad_analysis));
     CHECK(bad_analysis.error == "native per-tap gather offset range");
+}
+
+TEST_CASE("Integer warp reductions require a supported 32-lane compute subgroup",
+          "[ampere_direct][video_core][redux]") {
+    using namespace Shader;
+    enum class Path { Native, Unsupported, Wide };
+    const Path path = GENERATE(Path::Native, Path::Unsupported, Path::Wide);
+    auto profile = MakeProfile();
+    profile.support_compute_subgroup_reduce = path != Path::Unsupported;
+    profile.warp_size_potentially_larger_than_guest = path == Path::Wide;
+    profile.max_subgroup_size = path == Path::Wide ? 64 : 32;
+    ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::Program program;
+    program.stage = Stage::Compute;
+    program.workgroup_size = {128, 1, 1};
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
+                           {{}, IR::AbstractSyntaxNode::Type::Return}};
+    program.info.uses_subgroup_invocation_id = true;
+    program.info.uses_subgroup_shuffles = true;
+    program.info.uses_subgroup_vote = true;
+    IR::IREmitter ir{block};
+    const auto lane = ir.LaneId();
+    const auto enabled = ir.INotEqual(lane, ir.Imm32(3U));
+    using Op = spv::Op;
+    struct Case {
+        IR::Opcode ir;
+        Op spirv;
+        u32 identity;
+    };
+    constexpr std::array cases{
+        Case{IR::Opcode::IAdd32, Op::OpGroupNonUniformIAdd, 0U},
+        Case{IR::Opcode::SMin32, Op::OpGroupNonUniformSMin, 0x7fffffffU},
+        Case{IR::Opcode::SMax32, Op::OpGroupNonUniformSMax, 0x80000000U},
+        Case{IR::Opcode::UMin32, Op::OpGroupNonUniformUMin, ~0U},
+        Case{IR::Opcode::UMax32, Op::OpGroupNonUniformUMax, 0U},
+        Case{IR::Opcode::BitwiseAnd32, Op::OpGroupNonUniformBitwiseAnd, ~0U},
+        Case{IR::Opcode::BitwiseOr32, Op::OpGroupNonUniformBitwiseOr, 0U},
+        Case{IR::Opcode::BitwiseXor32, Op::OpGroupNonUniformBitwiseXor, 0U},
+    };
+    std::array<IR::Inst*, cases.size()> results{};
+    for (size_t i = 0; i < cases.size(); ++i) {
+        results[i] = ir.SubgroupReduce(lane, enabled, cases[i].ir).Inst();
+    }
+
+    const auto code = Backend::SPIRV::EmitSPIRV(profile, program);
+    REQUIRE(code.size() > 5);
+    std::vector<std::span<const u32>> definitions(code[3]);
+    size_t groups{}, broadcasts{};
+    bool arithmetic{};
+    for (size_t at = 5; at < code.size();) {
+        const u32 count = code[at] >> 16;
+        REQUIRE(count > 0);
+        REQUIRE(at + count <= code.size());
+        const auto op = static_cast<Op>(code[at] & 0xffffU);
+        if (op == Op::OpCapability && count == 2 &&
+            code[at + 1] == static_cast<u32>(spv::Capability::GroupNonUniformArithmetic)) {
+            arithmetic = true;
+        }
+        if (op == Op::OpGroupNonUniformBroadcast) {
+            ++broadcasts;
+        }
+        if (op >= Op::OpGroupNonUniformIAdd && op <= Op::OpGroupNonUniformBitwiseXor) {
+            ++groups;
+        }
+        bool result{}, type{};
+        spv::HasResultAndType(op, &result, &type);
+        if (result && type) {
+            definitions.at(code[at + 2]) = std::span{code}.subspan(at, count);
+        }
+        at += count;
+    }
+    CHECK(arithmetic == (path == Path::Native));
+    if (path != Path::Native) {
+        CHECK(groups == 0);
+        CHECK(broadcasts == cases.size() * profile.max_subgroup_size);
+        return;
+    }
+    CHECK(groups == cases.size());
+    CHECK(broadcasts == 0);
+    const auto definition = [&](u32 id, Op op, size_t size) {
+        const auto words = definitions.at(id);
+        REQUIRE(words.size() == size);
+        REQUIRE(static_cast<Op>(words[0] & 0xffffU) == op);
+        return words;
+    };
+    for (size_t i = 0; i < cases.size(); ++i) {
+        CAPTURE(i);
+        const auto group = definition(results[i]->Definition<u32>(), cases[i].spirv, 6);
+        const auto scope = definition(group[3], Op::OpConstant, 4);
+        CHECK(scope[3] == static_cast<u32>(spv::Scope::Subgroup));
+        CHECK(group[4] == static_cast<u32>(spv::GroupOperation::Reduce));
+        const auto input = definition(group[5], Op::OpSelect, 6);
+        CHECK(input[3] == enabled.Inst()->Definition<u32>());
+        CHECK(input[4] == lane.Inst()->Definition<u32>());
+        const auto identity = definition(input[5], Op::OpConstant, 4);
+        CHECK(identity[3] == cases[i].identity);
+    }
+}
+
+TEST_CASE("Full-warp index shuffles need no bounds selection", "[ampere_direct][video_core]") {
+    using namespace Shader;
+    ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::Program program;
+    program.stage = Stage::Compute;
+    program.workgroup_size = {128, 1, 1};
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    program.syntax_list = {{{.block = &block}, IR::AbstractSyntaxNode::Type::Block},
+                           {{}, IR::AbstractSyntaxNode::Type::Return}};
+    program.info.uses_subgroup_invocation_id = true;
+    program.info.uses_subgroup_shuffles = true;
+    IR::IREmitter ir{block};
+    const auto lane = ir.LaneId();
+    const IR::U32 index{ir.IAdd(lane, ir.Imm32(32))};
+    const auto fixed = ir.ShuffleIndex(lane, ir.Imm32(35), ir.Imm32(31), ir.Imm32(0));
+    const auto valid = ir.GetInBoundsFromOp(fixed);
+    const auto dynamic = ir.ShuffleIndex(lane, index, ir.Imm32(31), ir.Imm32(0));
+    const auto limited = ir.ShuffleIndex(lane, index, ir.Imm32(15), ir.Imm32(0));
+    const auto segmented = ir.ShuffleIndex(lane, index, ir.Imm32(31), ir.Imm32(16));
+    const auto variable = ir.ShuffleIndex(lane, index, lane, ir.Imm32(0));
+
+    const auto code = Backend::SPIRV::EmitSPIRV(MakeProfile(), program);
+    REQUIRE(code.size() > 5);
+    std::vector<std::span<const u32>> definitions(code[3]);
+    for (size_t at = 5; at < code.size();) {
+        const u32 count = code[at] >> 16;
+        REQUIRE(count > 0);
+        REQUIRE(at + count <= code.size());
+        const auto op = static_cast<spv::Op>(code[at] & 0xffffU);
+        bool result{}, type{};
+        spv::HasResultAndType(op, &result, &type);
+        if (result && type) {
+            definitions.at(code[at + 2]) = std::span{code}.subspan(at, count);
+        }
+        at += count;
+    }
+    const auto definition = [&](u32 id, spv::Op op, size_t size) {
+        const auto words = definitions.at(id);
+        REQUIRE(words.size() == size);
+        REQUIRE(static_cast<spv::Op>(words[0] & 0xffffU) == op);
+        return words;
+    };
+    definition(valid.Inst()->Definition<u32>(), spv::Op::OpConstantTrue, 3);
+    const auto broadcast =
+        definition(fixed.Inst()->Definition<u32>(), spv::Op::OpGroupNonUniformBroadcast, 6);
+    const auto source = definition(broadcast[5], spv::Op::OpConstant, 4);
+    CHECK(source[3] == 3);
+    const auto shuffle =
+        definition(dynamic.Inst()->Definition<u32>(), spv::Op::OpGroupNonUniformShuffle, 6);
+    const auto mask = definition(shuffle[5], spv::Op::OpBitwiseAnd, 5);
+    CHECK(mask[3] == index.Inst()->Definition<u32>());
+    const auto lane_mask = definition(mask[4], spv::Op::OpConstant, 4);
+    CHECK(lane_mask[3] == 31);
+    for (const auto& value : {limited, segmented, variable}) {
+        const auto select = definition(value.Inst()->Definition<u32>(), spv::Op::OpSelect, 6);
+        definition(select[3], spv::Op::OpSLessThanEqual, 5);
+        CHECK(select[5] == lane.Inst()->Definition<u32>());
+    }
 }
 
 TEST_CASE("Direct Ampere translates Batch B3 SHFL, MATCH.ALL, MOVM, LDSM, and HMMA",

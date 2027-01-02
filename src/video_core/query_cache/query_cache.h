@@ -567,7 +567,7 @@ void QueryCacheBase<Traits>::NotifySegment(bool resume) {
 
 template <typename Traits>
 bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
-    std::scoped_lock streamer_lock{streamer_mutex};
+    std::unique_lock streamer_lock{streamer_mutex};
     bool qc_dirty = false;
     const auto gen_lookup = [this, &qc_dirty](GPUVAddr address) -> VideoCommon::LookupData {
         auto cpu_addr_opt = gpu_memory->GpuToCpuAddress(address);
@@ -611,6 +611,19 @@ bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
         };
     };
 
+    const auto compare_values = [&](GPUVAddr first, GPUVAddr second, bool equal_check) {
+        const VideoCommon::LookupData object_1{gen_lookup(first)};
+        const VideoCommon::LookupData object_2{gen_lookup(second)};
+        if (!qc_dirty) {
+            return impl->runtime.HostConditionalRenderingCompareValues(object_1, object_2,
+                                                                       equal_check);
+        }
+        impl->runtime.EndHostConditionalRendering();
+        streamer_lock.unlock();
+        impl->runtime.FlushComparedValues(object_1, object_2);
+        return false;
+    };
+
     auto& regs = maxwell3d->regs;
     if (regs.render_enable_override != Maxwell::Regs::RenderEnable::Override::UseRenderEnable) {
         impl->runtime.EndHostConditionalRendering();
@@ -629,18 +642,10 @@ bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
         VideoCommon::LookupData object_1{gen_lookup(address)};
         return impl->runtime.HostConditionalRenderingCompareValue(object_1, qc_dirty);
     }
-    case ComparisonMode::IfEqual: {
-        VideoCommon::LookupData object_1{gen_lookup(address)};
-        VideoCommon::LookupData object_2{gen_lookup(address + 16)};
-        return impl->runtime.HostConditionalRenderingCompareValues(object_1, object_2, qc_dirty,
-                                                                   true);
-    }
-    case ComparisonMode::IfNotEqual: {
-        VideoCommon::LookupData object_1{gen_lookup(address)};
-        VideoCommon::LookupData object_2{gen_lookup(address + 16)};
-        return impl->runtime.HostConditionalRenderingCompareValues(object_1, object_2, qc_dirty,
-                                                                   false);
-    }
+    case ComparisonMode::IfEqual:
+        return compare_values(address, address + 16, true);
+    case ComparisonMode::IfNotEqual:
+        return compare_values(address, address + 16, false);
     default:
         return false;
     }

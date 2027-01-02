@@ -278,6 +278,7 @@ private:
     void ShowQuickStart();
     void ApplyQuickStartResult(const QuickStartResult& result);
     void ApplyQuickStartController(const QString& device_id);
+    void SelectConnectedController();
 
     void PreventOSSleep();
     void AllowOSSleep();
@@ -628,6 +629,7 @@ private:
     QFileSystemWatcher* controls_reload_watcher = nullptr;
     bool controls_reload_queued = false;
     std::vector<std::size_t> game_input_profile_players;
+    bool keyboard_chosen = false;
 
     struct BootState;
     std::unique_ptr<BootState> boot_state;

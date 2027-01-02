@@ -47,12 +47,14 @@ struct Profile {
     bool support_quad_shuffles{};
     bool support_vote{};
     bool support_shuffle_relative{};
+    bool support_compute_subgroup_reduce{};
     u32 supported_subgroup_stages{0x7F};
     bool support_viewport_index_layer_non_geometry{};
     bool support_viewport_mask{};
     bool support_typeless_image_loads{};
     bool support_demote_to_helper_invocation{};
     bool support_int64_atomics{};
+    bool support_image_int64_atomics{};
     bool support_shared_int64_atomics{};
     bool support_geometry_shader_passthrough{};
     bool support_native_ndc{};

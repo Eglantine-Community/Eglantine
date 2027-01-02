@@ -442,10 +442,8 @@
               (c-hi ir-u32))
           (cond
             (rc-cbuf
-             (let (((bank ir-u32) (ir-imm32 (cbuf-bank)))
-                   ((off u32) (cbuf-offset)))
-               (set! c-lo (ir-get-cbuf bank (ir-imm32 off)))
-               (set! c-hi (ir-get-cbuf bank (ir-imm32 (+ off 4U))))))
+             (set! c-lo (read-cbuf32))
+             (set! c-hi (read-cbuf32 4U)))
             ((= c-reg zero-reg)
              (set! c-lo (ir-imm32 0U))
              (set! c-hi (ir-imm32 0U)))

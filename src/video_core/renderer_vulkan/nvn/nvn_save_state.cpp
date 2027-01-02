@@ -273,6 +273,7 @@ bool Context::Impl::ReloadCpuNoAccessPoolsNow() {
     std::vector<PoolUpload> ranges;
     for (Pool* const pool : LoadedCpuNoAccessPools()) {
         ranges.push_back({pool, 0, pool->size});
+        InvalidateVirtualInputs(*pool, 0, pool->size);
     }
     return ranges.empty() || UploadPoolRanges(ranges, true);
 }
@@ -463,6 +464,7 @@ VC::GpuContentRestore Context::Impl::RestorePoolPagesNow(const VC::GpuContentHea
         std::memcpy(staging.Mapped().data() + used, run.bytes.data(), run.bytes.size());
         copies.push_back(
             {.srcOffset = used, .dstOffset = header.offset + run.offset, .size = run.bytes.size()});
+        InvalidateVirtualInputs(pool, header.offset + run.offset, run.bytes.size());
         used += run.bytes.size();
     }
     staging.Flush();
@@ -602,10 +604,11 @@ void Context::Impl::NoteRestoredImage(Storage& s, const VC::GpuContentHeader& he
         ArmGpuTakeover(s);
         if (header.guest_rewritten != 0) {
             s.gpu_guest_sig = ~s.gpu_guest_sig;
+            s.takeover_lost_writes = ~u64{0};
         }
         s.gpu_write_gen = s.sync_gen = ++write_clock;
         if (const auto index = storage_index.find(s.pool_serial); index != storage_index.end()) {
-            s.pool_gen_seen = ++index->second.write_gen;
+            index->second.NoteWrite(s);
         }
         if (s.scaled) {
             s.scale_state = Rescale::AfterNativeWrite();

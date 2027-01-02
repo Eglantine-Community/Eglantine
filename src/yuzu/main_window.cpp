@@ -32,6 +32,7 @@
 #include "frontend_common/settings_generator.h"
 #include "render/galaxy_mouse_overlay.h"
 #include "render/performance_overlay.h"
+#include "input_common/controller_choice.h"
 #include "input_common/drivers/raw_mouse_win.h"
 #include "render/shader_status_overlay.h"
 #ifdef HAS_RESHADE
@@ -606,6 +607,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     ConnectWidgetEvents();
 
     QtCommon::SetupHID();
+    SelectConnectedController();
     controller_dialog->refreshConfiguration();
     WatchControlsReloadRequests();
 
@@ -1083,6 +1085,8 @@ void MainWindow::ApplyQuickStartResult(const QuickStartResult& result) {
     }
     if (!result.controller_id.isEmpty()) {
         ApplyQuickStartController(result.controller_id);
+        keyboard_chosen = result.controller_id == QStringLiteral("keyboard_only") ||
+                          result.controller_id == QStringLiteral("keyboard_mouse");
     }
 
     UISettings::values.quickstart_completed.SetValue(true);
@@ -1161,6 +1165,42 @@ void MainWindow::ApplyQuickStartController(const QString& device_id) {
         }
     }
     QtCommon::SetupHID();
+}
+
+void MainWindow::SelectConnectedController() {
+    if (!input_subsystem || keyboard_chosen) {
+        return;
+    }
+    const auto& player = Settings::values.players.GetValue(true)[0];
+    std::vector<Common::ParamPackage> bindings;
+    for (const auto& button : player.buttons) {
+        bindings.emplace_back(button);
+    }
+    for (const auto& analog : player.analogs) {
+        bindings.emplace_back(analog);
+    }
+    const bool custom_keys = [&] {
+        for (std::size_t i = 0; i < player.buttons.size(); ++i) {
+            if (bindings[i].Get("engine", "") == "keyboard" &&
+                bindings[i].Get("code", 0) != QtConfig::default_buttons[i]) {
+                return true;
+            }
+        }
+        return false;
+    }();
+    if (custom_keys) {
+        return;
+    }
+    const auto devices = input_subsystem->GetInputDevices();
+    const auto choice = InputCommon::ControllerToSelect(devices, bindings);
+    if (!choice) {
+        return;
+    }
+    const auto& device = devices[*choice];
+    LOG_INFO(Frontend, "Player 1 now uses {} ({}); it was mapped to {} {}",
+             device.Get("display", ""), device.Get("guid", ""), bindings[0].Get("engine", ""),
+             bindings[0].Get("guid", ""));
+    ApplyQuickStartController(QString::fromStdString(device.Serialize()));
 }
 
 void MainWindow::StartInHomeMenu() {
@@ -3527,6 +3567,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     UpdateUISettings();
     game_list->SaveInterfaceLayout();
+    SelectConnectedController();
     config->SaveAllValues();
 
     u64 title_id{0};
@@ -7001,7 +7042,10 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
         configure_dialog.SelectProfilesTab();
     }
 
+    const auto previous_buttons = Settings::values.players.GetValue(true)[0].buttons;
     const auto result = configure_dialog.exec();
+    const bool reset_controls =
+        result != QDialog::Accepted && UISettings::values.reset_to_defaults;
     if (result != QDialog::Accepted && !UISettings::values.configuration_applied &&
         !UISettings::values.reset_to_defaults) {
         refresh_library();
@@ -7040,6 +7084,12 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
 
         SetDefaultUIGeometry();
         RestoreUIState();
+    }
+    if (reset_controls) {
+        keyboard_chosen = false;
+    } else if (const auto& buttons = Settings::values.players.GetValue(true)[0].buttons;
+               buttons != previous_buttons) {
+        keyboard_chosen = Common::ParamPackage{buttons[0]}.Get("engine", "") == "keyboard";
     }
     InitializeHotkeys();
 #ifdef YUZU_ENABLE_MCP
@@ -7252,6 +7302,9 @@ void MainWindow::OnToggleAdaptingFilter() {
     Settings::values.scaling_filter.SetValue(filter);
     filter_status_button->setChecked(true);
     UpdateFilterText();
+    const auto& filter_text = ConfigurationShared::scaling_filter_texts_map.find(filter)->second;
+    LOG_INFO(Frontend, "Window adapting filter changed to {}", filter_text.toStdString());
+    ui->statusbar->showMessage(tr("Window adapting filter: %1").arg(filter_text), 4000);
 }
 
 void MainWindow::OnConfigurePerGame() {

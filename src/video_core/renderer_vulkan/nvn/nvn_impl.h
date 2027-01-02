@@ -68,8 +68,10 @@
 #include "video_core/renderer_vulkan/nvn/nvn_movie_network.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pending_write_index.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
+#include "video_core/renderer_vulkan/nvn/nvn_virtual_input.h"
 #include "video_core/renderer_vulkan/nvn/nvn_present_chain.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
+#include "video_core/renderer_vulkan/nvn/nvn_release_queue.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse_writes.h"
 #include "video_core/renderer_vulkan/nvn/nvn_memory_policy.h"
@@ -160,6 +162,7 @@ struct Pool {
     u64 last_use_seq{0};
     u64 takeover_track{};
     bool takeover_track_tried{false};
+    u64 takeover_lost_writes{};
     std::mutex dirty_mutex;
     std::vector<Dirty> gpu_dirty;
     std::vector<std::pair<u64, u64>> landed_writebacks;
@@ -273,6 +276,7 @@ struct Pool {
     u32 raw_write_gen{0};
     std::unique_ptr<PoolMirror> vram_mirror;
     bool vram_mirror_refused{false};
+    std::vector<VirtualInput*> virtual_inputs;
     bool raw_mirror_enabled{false};
     bool raw_mirror_refused{false};
     std::map<u64, VirtualRun> virtual_runs;
@@ -451,6 +455,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 gpu_guest_sig{0};
     bool gpu_guest_sig_valid{false};
     bool gpu_takeover_armed{false};
+    u64 takeover_lost_writes{~u64{0}};
     u32 unchanged_checks{0};
     u64 next_check_tick{0};
     u64 next_full_tick{0};
@@ -538,6 +543,67 @@ struct DescriptorView {
     u64 epoch{};
     bool compatible{};
     bool anisotropy{};
+
+    [[nodiscard]] bool Describes(const Storage& other, VkFormat format) const noexcept {
+        return storage == &other && storage_format == format;
+    }
+};
+
+class DescriptorViews {
+public:
+    static constexpr size_t KINDS = 4;
+
+    [[nodiscard]] DescriptorView* FindKind(const Storage& storage, VkFormat format, u32 kind) {
+        return Find(storage, format, [&](const DescriptorView& slot) { return slot.kind == kind; });
+    }
+
+    [[nodiscard]] DescriptorView* FindKey(const Storage& storage, VkFormat format,
+                                          const ViewKey& key) {
+        return Find(storage, format, [&](const DescriptorView& slot) { return slot.key == key; });
+    }
+
+    [[nodiscard]] DescriptorView& Replace(const Storage& storage, VkFormat format) {
+        DescriptorView* free = nullptr;
+        for (DescriptorView& slot : slots) {
+            if (!slot.Describes(storage, format)) {
+                slot = {};
+                free = free ? free : &slot;
+            }
+        }
+        DescriptorView& slot = free ? *free : slots[next++ % KINDS];
+        slot = {.storage = &storage, .storage_format = format};
+        return slot;
+    }
+
+    void SetView(const DescriptorView& like, VkImageView view, u64 epoch) {
+        for (DescriptorView& slot : slots) {
+            if (slot.Describes(*like.storage, like.storage_format) && slot.key == like.key) {
+                slot.view = view;
+                slot.epoch = epoch;
+            }
+        }
+    }
+
+    void DropViews() {
+        for (DescriptorView& slot : slots) {
+            slot.view = VK_NULL_HANDLE;
+        }
+    }
+
+private:
+    template <typename Matches>
+    [[nodiscard]] DescriptorView* Find(const Storage& storage, VkFormat format,
+                                       Matches&& matches) {
+        for (DescriptorView& slot : slots) {
+            if (slot.Describes(storage, format) && matches(slot)) {
+                return &slot;
+            }
+        }
+        return nullptr;
+    }
+
+    std::array<DescriptorView, KINDS> slots;
+    u32 next{};
 };
 
 struct Texture {
@@ -546,7 +612,7 @@ struct Texture {
     mutable std::shared_ptr<TextureViews> views;
     u64 last_use_seq{0};
     bool live{true};
-    DescriptorView descriptor;
+    DescriptorViews descriptors;
     std::shared_ptr<Texture> scaled;
     HostFormat host;
     VC::TextureDesc desc{};
@@ -617,7 +683,6 @@ struct InFlight {
     bool raw_writes{false};
     bool raw_writes_unaliased{false};
     std::vector<std::shared_ptr<ArenaChunk>> arena;
-    u64 gathered_input_budget_used{};
     std::vector<std::shared_ptr<ShadowChunk>> shadow;
     std::vector<std::shared_ptr<ShadowChunk>> scratch_shadows;
     std::vector<std::shared_ptr<vk::DescriptorPool>> descriptor_pools;
@@ -724,6 +789,9 @@ struct CmdCreateProgram {
 struct CmdDestroy {
     u64 serial;
 };
+struct CmdDestroyQueue {
+    u32 queue;
+};
 struct CmdSubmit {
     VC::Submission submission;
     std::shared_ptr<InFlight> flight;
@@ -779,10 +847,10 @@ struct CmdSaveStateJob {
     std::shared_ptr<SaveStateJob> job;
 };
 using Command = std::variant<CmdCreatePool, CmdCreateTexture, CmdCreateSampler, CmdCreateProgram,
-                             CmdDestroy, CmdSubmit, CmdPresent, CmdSetTitle, CmdMapVirtual,
-                             CmdCpuWrite, CmdTextureWritten, CmdFlushTexture, CmdEventCpu,
-                             CmdTextureHolders, CmdRestoreCompletedSync, CmdSaveStateJob,
-                             CmdProbeHostImport>;
+                             CmdDestroy, CmdDestroyQueue, CmdSubmit, CmdPresent, CmdSetTitle,
+                             CmdMapVirtual, CmdCpuWrite, CmdTextureWritten, CmdFlushTexture,
+                             CmdEventCpu, CmdTextureHolders, CmdRestoreCompletedSync,
+                             CmdSaveStateJob, CmdProbeHostImport>;
 
 struct QueueState {
     vk::Semaphore timeline;
@@ -1197,6 +1265,7 @@ struct Context::Impl {
     std::unique_ptr<Common::ThreadWorker> segment_worker;
     [[nodiscard]] PassSegmentsHold ScanAhead(const VC::Submission& submission);
     std::thread complete_thread;
+    std::unique_ptr<ReleaseQueue> release_queue;
     void ReleaseFlight(InFlight& flight, bool gpu_complete);
     std::thread loss_report_thread;
 
@@ -1285,6 +1354,7 @@ struct Context::Impl {
         u64 generation{0};
         u64 mirror_generation{~u64{0}};
         u64 split_generation{~u64{0}};
+        u64 mapping_generation{};
         bool read_only_enabled{};
         bool storage_enabled{};
         std::shared_ptr<RawTableBuffer> device;
@@ -1292,6 +1362,7 @@ struct Context::Impl {
         u64 high{};
         std::vector<u64> pool_serials;
         std::vector<Pool*> pools;
+        std::vector<std::shared_ptr<vk::Buffer>> inputs;
     } raw_write_through_table;
     u64 ro_alias_generation{0};
     u64 raw_write_through_table_generation{0};
@@ -1374,9 +1445,8 @@ struct Context::Impl {
     std::atomic<size_t> streams_pending{0};
     std::atomic<bool> streams_wait_for_event{false};
     VC::EventModel events{[this](u64 address) -> std::optional<u32> {
-        VC::GuestMemory* memory = guest.load(std::memory_order_acquire);
         u32 word = 0;
-        if (memory && memory->Read(address, &word, sizeof(word))) {
+        if (ReadGuest(address, &word, sizeof(word))) {
             return word;
         }
         return std::nullopt;
@@ -1414,6 +1484,8 @@ struct Context::Impl {
         void Insert(Storage& storage);
         void AddImage(Storage& storage);
         void RemoveImage(Storage& storage);
+        void NoteWrite(Storage& storage);
+        [[nodiscard]] bool MayHaveNewerOverlap(const Storage& storage) const;
 
         [[nodiscard]] u64 ScanFrom(u64 begin) const {
             const u64 earliest = begin > max_size ? begin - max_size : 0;
@@ -1432,6 +1504,17 @@ struct Context::Impl {
         std::multimap<u64, Storage*> images;
         u64 max_size{};
         u64 write_gen{};
+
+        struct Write {
+            u64 clock;
+            u64 begin;
+            u64 end;
+            const Storage* storage;
+        };
+        static constexpr size_t MAX_WRITES = 512;
+        std::vector<Write> writes;
+        size_t newest_write{};
+        u64 forgotten_clock{};
     };
     std::map<u64, PoolIndex> storage_index;
     struct StorageKey {
@@ -1487,6 +1570,7 @@ struct Context::Impl {
     std::map<ImageRecycleKey, std::deque<RecycledImages::iterator>> image_recycle_pool;
     u64 image_recycle_bytes{};
     u64 retired_spare_capacity{StorageTrimPlan::FULL_RECYCLE_BUDGET};
+    SpareDemand spare_demand{};
     static constexpr VkImageUsageFlags TARGET_USAGE =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     std::map<ImageRecycleKey, std::vector<std::weak_ptr<Storage>>> superseded_images;
@@ -1628,6 +1712,22 @@ struct Context::Impl {
     };
     std::vector<std::unique_ptr<PrefetchMirrorGroup>> vram_prefetch_mirrors;
     std::atomic<u64> vram_mirror_bytes{0};
+    std::vector<std::unique_ptr<VirtualInput>> virtual_inputs;
+    u64 virtual_input_bytes{};
+    u64 virtual_input_retry_present{};
+    [[nodiscard]] Pool* VirtualPoolAt(u64 address, u64 size, u64& offset) const;
+    [[nodiscard]] bool VirtualBytesMapped(u64 address, u64 size) const;
+    [[nodiscard]] VirtualInput* FindVirtualInput(u64 address, u64 size, u64 seq);
+    [[nodiscard]] bool CopyableInputRun(Pool& physical, u64 pool_offset, u64 size, u64 offset);
+    void LayOutVirtualInput(VirtualInput& copy);
+    void CollectVirtualInputWrites(VirtualInput& copy);
+    void TakeStaleVirtualInput(VirtualInput& copy, std::vector<VirtualInput::Piece>& stale);
+    void DropVirtualInput(VirtualInput& copy);
+    void ForgetVirtualInputs(Pool& pool);
+    void RemapVirtualInputs(Pool& pool, u64 begin, u64 end);
+    void InvalidateVirtualInputs(const Pool& pool, u64 offset, u64 size);
+    void NoteVirtualInputRawWrite(bool written_through);
+    void TrimVirtualInputs(u64 seq);
     bool vram_mirror_no_tracker_logged{false};
     std::mutex mirror_monitors_mutex;
     std::vector<std::shared_ptr<MirrorMonitor>> mirror_monitors;
@@ -1881,6 +1981,7 @@ struct Context::Impl {
                                               AllocationKind kind = AllocationKind::Other) const;
     void ImmediateSubmit(const std::function<void(vk::CommandBuffer)>& record);
     [[nodiscard]] const u8* GuestPointer(u64 address, u64 size) const;
+    [[nodiscard]] bool ReadGuest(u64 address, void* out, u64 size) const;
     void CountHostRuns(u64 address, u64 size, u64& runs, u64& first_break) const;
     struct HostRun {
         u64 offset{};
@@ -1893,6 +1994,8 @@ struct Context::Impl {
 
     void ProcessSubmit(CmdSubmit&& submit);
     void ProcessPresent(CmdPresent&& present);
+    void ProcessDestroyQueue(u32 queue_index);
+    void ReleaseQueueCounters(u32 queue_index);
     void PumpStreams(bool release_old);
     void NotifyEventCpuNow(const CmdEventCpu& command);
     void ExecutePresent(const VC::PresentRequest& request, InFlight& flight);
@@ -1948,6 +2051,7 @@ struct Context::Impl {
     bool EnsureImage(Storage& s);
     [[nodiscard]] const u8* GuestBytes(const Pool& pool, u64 offset, u64 size,
                                        Common::ScratchBuffer<u8>& scratch) const;
+    [[nodiscard]] std::optional<u64> GuestSignature(const Pool& pool, u64 offset, u64 size) const;
     void GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const;
     void MapVirtualNow(u64 pool_serial, const std::vector<VC::VirtualMapping>& mappings);
     [[nodiscard]] static bool VirtualRangeMapped(const Pool& virtual_pool, u64 offset, u64 size);
@@ -1979,6 +2083,7 @@ struct Context::Impl {
                                                             bool to_scaled);
     void FlushTextureNow(CmdFlushTexture& command);
     void ArmGpuTakeover(Storage& s);
+    void TrackGpuTakeover(Storage& s, Pool& pool, u64 size);
     [[nodiscard]] bool GuestRewroteGpuImage(Storage& s, u64 begin, u64 end, const char*& how);
     [[nodiscard]] bool GuestRewroteGpuImage(Storage& s);
     void CaptureVirtualMappingsNow(std::vector<VC::VirtualPoolMapping>& out) const;

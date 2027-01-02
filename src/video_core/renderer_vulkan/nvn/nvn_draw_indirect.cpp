@@ -285,6 +285,9 @@ void DrawContext::DrawIndexedIndirect(const VC::DrawIndexedPayload& p) {
     if (p.count != 0) {
         index.range = (std::min<u64>)(index.range, p.count);
     }
+    const u64 index_bytes = p.count > index.range && impl.VirtualBytesMapped(p.index_address, p.count)
+                                ? p.count
+                                : index.range;
     if (index.direct_imported &&
         index.pool->FindSplitRun(index.pool_offset, index.range) == nullptr) {
         index.buffer = index.pool->Handle();
@@ -329,7 +332,7 @@ void DrawContext::DrawIndexedIndirect(const VC::DrawIndexedPayload& p) {
     if (!host->HostBeginRenderCondition()) {
         return;
     }
-    IndexRange range{p.index_address, index.range, p.index_type, true};
+    IndexRange range{p.index_address, index_bytes, p.index_type, true};
     PreparedDraw prepared;
     HostIndex host_index;
     if (PrepareDraw(p.mode, 0, &range, prepared, host_index)) {

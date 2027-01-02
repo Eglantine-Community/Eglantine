@@ -295,6 +295,10 @@ struct TICEntry {
         return header_version == TICHeaderVersion::OneDBuffer;
     }
 
+    constexpr bool HasConsistentBufferHeader() const {
+        return IsBuffer() == (texture_type == TextureType::Texture1DBuffer);
+    }
+
     constexpr bool UsesMaxwellGobLayout() const {
         return load_store_hint != 0;
     }

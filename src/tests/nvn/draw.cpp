@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <future>
@@ -698,6 +699,141 @@ TEST_CASE("NVN ClearTexture writes the view's bytes into an image of any format 
                 FAIL("clear produced " << texel << " instead of " << expected);
             }
         }
+    }
+}
+
+TEST_CASE("NVN draw: a masked color clear of an integer target", "[nvn][clear-mask]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Rig rig{*vulkan};
+    rig.context.CreateTexture(MakeTexture(10, 0x27, 0));
+    std::vector<u64> list;
+    SetTargets(list, {Target(10)});
+    const auto clear = [&](std::array<u32, 4> color, u32 mask) {
+        VC::ClearColorPayload fill{};
+        fill.index = 0;
+        fill.mask = mask;
+        fill.is_integer = 1;
+        std::memcpy(fill.color, color.data(), sizeof(fill.color));
+        Push(list, VC::Op::ClearColor, fill);
+    };
+    clear({1, 2, 3, 4}, 0xF);
+    clear({5, 6, 7, 8}, 0x9);
+    CopyToBuffer(list, 10, BUFFER_POOL_VA);
+    rig.Run(std::move(list), {10});
+    CHECK(Texel(rig.readback, 0, 0, 0) == std::array<u8, 4>{5, 2, 3, 8});
+    CHECK(Texel(rig.readback, 0, 63, 63) == std::array<u8, 4>{5, 2, 3, 8});
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
+}
+
+TEST_CASE("NVN clear channels follow the format", "[nvn][clear-mask]") {
+    using VideoCore::Surface::PixelFormat;
+    using Vulkan::Nvn::ClearOutput;
+    CHECK(Vulkan::Nvn::ColorChannelsOf(PixelFormat::R8_UNORM) == 0x1);
+    CHECK(Vulkan::Nvn::ColorChannelsOf(PixelFormat::R16G16_FLOAT) == 0x3);
+    CHECK(Vulkan::Nvn::ColorChannelsOf(PixelFormat::B10G11R11_FLOAT) == 0x7);
+    CHECK(Vulkan::Nvn::ColorChannelsOf(PixelFormat::A8B8G8R8_UNORM) == 0xF);
+    CHECK(Vulkan::Nvn::ClearOutputOf(PixelFormat::A8B8G8R8_UNORM) == ClearOutput::Float);
+    CHECK(Vulkan::Nvn::ClearOutputOf(PixelFormat::A8B8G8R8_UINT) == ClearOutput::Uint);
+    CHECK(Vulkan::Nvn::ClearOutputOf(PixelFormat::A8B8G8R8_SINT) == ClearOutput::Sint);
+}
+
+TEST_CASE("NVN ClearTexture writes only the channels of its mask", "[nvn][clear-mask]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    struct Case {
+        s32 format;
+        std::array<u32, 4> first;
+        std::array<u32, 4> second;
+        std::array<u8, 4> first_bytes;
+        std::array<u8, 4> second_bytes;
+    };
+    constexpr u32 ONE = std::bit_cast<u32>(1.0f);
+    static constexpr std::array CASES{
+        Case{0x25, {0, ONE, 0, ONE}, {ONE, 0, ONE, 0}, {0, 255, 0, 255}, {255, 0, 255, 0}},
+        Case{0x27, {1, 2, 3, 4}, {5, 6, 7, 8}, {1, 2, 3, 4}, {5, 6, 7, 8}},
+        Case{0x28, {1, 2, 3, 4}, {~0u, ~1u, ~2u, ~3u}, {1, 2, 3, 4}, {0xFF, 0xFE, 0xFD, 0xFC}},
+    };
+    const Case test = GENERATE(from_range(CASES));
+    const u32 mask = GENERATE(0x0u, 0x1u, 0x7u, 0x8u, 0xFu);
+    const bool whole_level = GENERATE(false, true);
+    CAPTURE(test.format, mask, whole_level);
+    Rig rig{*vulkan};
+    rig.context.CreateTexture(MakeTexture(10, test.format, 0));
+    std::vector<u64> list;
+    const auto clear = [&](const VC::CopyRegion& region, const std::array<u32, 4>& color,
+                           u32 channels) {
+        VC::ClearTexturePayload fill{};
+        fill.texture.serial = 10;
+        fill.is_integer = test.format == 0x25 ? 0 : 1;
+        fill.region = region;
+        std::memcpy(fill.color, color.data(), sizeof(fill.color));
+        Push(list, VC::Op::ClearTexture, fill, {}, static_cast<u16>(channels));
+    };
+    constexpr VC::CopyRegion WHOLE{0, 0, 0, TEX_SIZE, TEX_SIZE, 1};
+    clear(WHOLE, test.first, 0xF);
+    clear(whole_level ? WHOLE : VC::CopyRegion{8, 12, 0, 16, 20, 1}, test.second, mask);
+    CopyToBuffer(list, 10, BUFFER_POOL_VA);
+    rig.Run(std::move(list), {10});
+    REQUIRE(rig.context.Stats().ops_failed == 0);
+    REQUIRE(rig.context.Stats().ops_unsupported == 0);
+    u32 errors = 0;
+    for (u32 y = 0; y < TEX_SIZE; ++y) {
+        for (u32 x = 0; x < TEX_SIZE; ++x) {
+            const bool inside = whole_level || (x >= 8 && x < 24 && y >= 12 && y < 32);
+            for (u32 c = 0; c < 4; ++c) {
+                const bool written = inside && (mask & (1u << c)) != 0;
+                errors += rig.readback[(y * TEX_SIZE + x) * 4 + c] !=
+                          (written ? test.second_bytes[c] : test.first_bytes[c]);
+            }
+        }
+    }
+    CHECK(errors == 0);
+}
+
+TEST_CASE("NVN ClearTexture applies its mask to every slice of a 3D view",
+          "[nvn][clear-3d][clear-mask]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Rig rig{*vulkan};
+    rig.context.CreateTexture(Make3DTexture(33, 0));
+    std::vector<u64> list;
+    const auto clear = [&](u32 layer, u32 count, std::array<float, 4> color, u16 mask) {
+        VC::ClearTexturePayload fill{};
+        fill.texture = {.serial = 33, .level = 0, .layer = layer};
+        fill.layer_count = count;
+        fill.region = {0, 0, 0, TEX_SIZE, TEX_SIZE, static_cast<s32>(count)};
+        std::memcpy(fill.color, color.data(), sizeof(fill.color));
+        Push(list, VC::Op::ClearTexture, fill, {}, mask);
+    };
+    clear(0, SLICES, {0.0f, 1.0f, 0.0f, 1.0f}, 0xF);
+    clear(1, 2, {1.0f, 0.0f, 1.0f, 0.0f}, 0x5);
+    VC::CopyBufferTexturePayload copy{};
+    copy.texture = {.serial = 33, .level = 0, .layer = 0};
+    copy.buffer = BUFFER_POOL_VA;
+    copy.region = {0, 0, 0, TEX_SIZE, TEX_SIZE, SLICES};
+    Push(list, VC::Op::CopyTextureToBuffer, copy);
+    rig.Run(std::move(list), {33});
+    REQUIRE(rig.context.Stats().ops_failed == 0);
+    REQUIRE(rig.context.Stats().ops_unsupported == 0);
+    for (u32 slice = 0; slice < SLICES; ++slice) {
+        const u32 expected = slice == 1 || slice == 2 ? 0xFFFFFFFFu : 0xFF00FF00u;
+        u32 errors = 0;
+        for (u32 i = 0; i < TEX_SIZE * TEX_SIZE; ++i) {
+            u32 pixel;
+            std::memcpy(&pixel, rig.readback + (slice * TEX_SIZE * TEX_SIZE + i) * 4,
+                        sizeof(pixel));
+            errors += pixel != expected;
+        }
+        CAPTURE(slice);
+        CHECK(errors == 0);
     }
 }
 

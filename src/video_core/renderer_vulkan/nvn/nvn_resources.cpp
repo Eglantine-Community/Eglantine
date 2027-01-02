@@ -11,6 +11,7 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 
 #include <fmt/format.h>
@@ -149,6 +150,38 @@ const u8* Context::Impl::GuestPointer(u64 address, u64 size) const {
         }
     }
     return pointer;
+}
+
+bool Context::Impl::ReadGuest(u64 address, void* out, u64 size) const {
+    VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
+    if (!memory) {
+        return false;
+    }
+    if (address < VC::VIRTUAL_POOL_BASE) {
+        return memory->Read(address, out, size);
+    }
+    const auto it = pools_by_address.upper_bound(address);
+    if (it == pools_by_address.begin()) {
+        return false;
+    }
+    const Pool& pool = *std::prev(it)->second;
+    const u64 begin = address - pool.address;
+    if (!pool.IsVirtual() || begin > pool.size || size > pool.size - begin) {
+        return false;
+    }
+    for (u64 done = 0; done < size;) {
+        const VirtualPiece piece = FirstVirtualPiece(address + done, size - done);
+        Pool* physical = nullptr;
+        u64 offset = 0;
+        if (!piece.mapped ||
+            !ResolveVirtualRange(pool, begin + done, piece.size, physical, offset) ||
+            offset > physical->size || piece.size > physical->size - offset ||
+            !memory->Read(physical->address + offset, static_cast<u8*>(out) + done, piece.size)) {
+            return false;
+        }
+        done += piece.size;
+    }
+    return true;
 }
 
 void Context::Impl::CountHostRuns(u64 address, u64 size, u64& runs, u64& first_break) const {
@@ -502,6 +535,9 @@ void Context::Impl::CreatePoolNow(const VC::PoolDesc& desc) {
     pool->address = desc.guest_address;
     pool->size = desc.size;
     pool->flags = desc.flags;
+    if (const auto previous = pools.find(desc.serial); previous != pools.end()) {
+        ForgetVirtualInputs(*previous->second);
+    }
     const bool replaced = !pools.insert_or_assign(desc.serial, pool).second;
     if (desc.size == 0) {
         if (replaced) {
@@ -1780,6 +1816,7 @@ void Context::Impl::DestroyNow(u64 serial) {
             pool->vram_mirror && (pool_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0
                 ? device.GetLogical().GetBufferDeviceAddress(*pool->vram_mirror->buffer)
                 : 0;
+        ForgetVirtualInputs(*pool);
         ReleaseVramMirror(*pool);
         if (pool->takeover_track != 0) {
             if (VC::GuestMemory* const memory = guest.load(std::memory_order_acquire)) {
@@ -1836,7 +1873,8 @@ void Context::Impl::DestroyNow(u64 serial) {
         std::shared_ptr<Texture> texture = std::move(it->second);
         texture->live = false;
         textures.erase(it);
-        after = (std::max)(after, texture->last_use_seq);
+        after = (std::max)({after, texture->last_use_seq,
+                            replay_seq.load(std::memory_order_relaxed)});
         texture_erased[(texture_epoch - 1) % texture_erased.size()] = serial;
         ++texture_epoch;
         ++texture_change_epoch;
@@ -1865,7 +1903,8 @@ void Context::Impl::DestroyNow(u64 serial) {
     }
     if (samplers.erase(serial) != 0) {
         if (draw_resources) {
-            draw_resources->ReleaseSampler(serial, after);
+            draw_resources->ReleaseSampler(
+                serial, (std::max)(after, replay_seq.load(std::memory_order_relaxed)));
         }
         return;
     }
@@ -2164,29 +2203,52 @@ const Context::Impl::RawWriteThroughTable& Context::Impl::RawStoreAliasTable() {
     const u64 current_split_gen = split_alias_generation.load(std::memory_order_acquire);
     if (raw_write_through_table.mirror_generation == ro_alias_generation &&
         raw_write_through_table.split_generation == current_split_gen &&
+        raw_write_through_table.mapping_generation == mkw_mapping_generation &&
         raw_write_through_table.read_only_enabled == read_only_enabled &&
         raw_write_through_table.storage_enabled == storage_enabled) {
         return raw_write_through_table;
     }
-    struct AliasSource {
-        Pool* pool;
-        RawGlobalRange range;
+    struct AliasOwner {
+        PoolMirror* mirror{};
+        Pool* split{};
+        VirtualInput* input{};
+        std::vector<std::pair<u64, u64>> gaps;
+        bool complete{true};
     };
-    std::vector<AliasSource> sources;
+    struct AliasEntry {
+        RawGlobalRange range;
+        Pool* pool;
+        u32 owner;
+    };
+    std::vector<AliasOwner> owners;
+    std::unordered_map<Pool*, std::vector<AliasPart>> parts;
+    const auto add_owner = [&](AliasOwner owner) {
+        owners.push_back(std::move(owner));
+        return static_cast<u32>(owners.size() - 1);
+    };
+    const auto home_address = [&](Pool& pool) {
+        if (pool.device_address == 0) {
+            pool.device_address = device.GetLogical().GetBufferDeviceAddress(pool.Handle());
+        }
+        return pool.device_address;
+    };
+    if (read_only_enabled) {
+        for (const auto& copy : virtual_inputs) {
+            if (copy->layout_stale) {
+                LayOutVirtualInput(*copy);
+            }
+        }
+    }
     for (Pool* const pool : vram_mirrored) {
         PoolMirror& mirror = *pool->vram_mirror;
         mirror.written_through = false;
-        u64 target = 0;
-        if (!mirror.storage && read_only_enabled) {
-            target = device.GetLogical().GetBufferDeviceAddress(*mirror.buffer);
-        } else if (mirror.storage && storage_enabled && pool->backing == Pool::Backing::Imported) {
-            if (pool->device_address == 0) {
-                pool->device_address = device.GetLogical().GetBufferDeviceAddress(pool->Handle());
-            }
-            target = pool->device_address;
+        mirror.alias_gaps.clear();
+        if (!mirror.storage || !storage_enabled || pool->backing != Pool::Backing::Imported) {
+            continue;
         }
-        if (target != 0) {
-            sources.push_back({pool, {pool->address, target, pool->size}});
+        if (const u64 target = home_address(*pool); target != 0) {
+            const u32 owner = add_owner({.mirror = &mirror});
+            AddAliasPart(parts[pool], {0, pool->size, target, owner}, owners[owner].gaps);
         }
     }
     std::vector<std::pair<Pool*, bool>> prev_split_alias;
@@ -2204,45 +2266,124 @@ const Context::Impl::RawWriteThroughTable& Context::Impl::RawStoreAliasTable() {
             if (!read_only_enabled || !pool->buffer || pool->size == 0) {
                 continue;
             }
-            if (pool->device_address == 0) {
-                pool->device_address = device.GetLogical().GetBufferDeviceAddress(pool->Handle());
-            }
-            if (pool->device_address != 0) {
-                sources.push_back({pool, {pool->address, pool->device_address, pool->size}});
+            if (const u64 target = home_address(*pool); target != 0) {
+                const u32 owner = add_owner({.split = pool});
+                AddAliasPart(parts[pool], {0, pool->size, target, owner}, owners[owner].gaps);
             }
         }
     }
-    std::ranges::stable_sort(sources, {}, [](const AliasSource& source) {
+    for (const auto& copy : virtual_inputs) {
+        copy->written_through = false;
+        copy->alias_gaps.clear();
+        if (!read_only_enabled || copy->device_address == 0) {
+            continue;
+        }
+        const u32 owner = add_owner({.input = copy.get()});
+        std::vector<std::pair<u64, u64>> gaps;
+        for (const VirtualInput::Piece& piece : copy->pieces) {
+            gaps.clear();
+            AddAliasPart(parts[piece.pool],
+                         {piece.pool_offset, piece.pool_offset + piece.size,
+                          copy->device_address + piece.offset, owner},
+                         gaps);
+            for (const auto& [first, last] : gaps) {
+                owners[owner].gaps.emplace_back(piece.offset + (first - piece.pool_offset),
+                                                piece.offset + (last - piece.pool_offset));
+            }
+        }
+    }
+    for (Pool* const pool : vram_mirrored) {
+        PoolMirror& mirror = *pool->vram_mirror;
+        if (mirror.storage || !read_only_enabled) {
+            continue;
+        }
+        if (const u64 target = device.GetLogical().GetBufferDeviceAddress(*mirror.buffer);
+            target != 0) {
+            const u32 owner = add_owner({.mirror = &mirror});
+            AddAliasPart(parts[pool], {0, pool->size, target, owner}, owners[owner].gaps);
+        }
+    }
+    std::vector<AliasEntry> sources;
+    const auto add_sources = [&](Pool* pool, u64 guest_address, u64 begin, u64 size) {
+        const auto found = parts.find(pool);
+        if (found == parts.end()) {
+            return;
+        }
+        for (const AliasPart& part : found->second) {
+            const u64 first = (std::max)(begin, part.begin);
+            const u64 last = (std::min)(begin + size, part.end);
+            if (first < last) {
+                sources.push_back({{guest_address + (first - begin),
+                                    part.target + (first - part.begin), last - first},
+                                   pool,
+                                   part.owner});
+            }
+        }
+    };
+    for (const auto& [address, pool] : pools_by_address) {
+        static_cast<void>(address);
+        add_sources(pool.get(), pool->address, 0, pool->size);
+    }
+    for (const auto& [address, pool] : pools_by_address) {
+        if (pool->backing != Pool::Backing::Virtual) {
+            continue;
+        }
+        for (const auto& [offset, run] : pool->virtual_runs) {
+            if (const auto physical = pools.find(run.physical_serial); physical != pools.end()) {
+                add_sources(physical->second.get(), address + offset, run.physical_offset, run.size);
+            }
+        }
+    }
+    std::ranges::stable_sort(sources, {}, [](const AliasEntry& source) {
         return source.range.guest;
     });
     std::vector<RawGlobalRange> entries;
-    std::vector<Pool*> included;
-    u64 end = 0;
-    for (const AliasSource& source : sources) {
-        if (!entries.empty() && source.range.guest < end) {
-            continue;
+    std::unordered_set<Pool*> included;
+    for (const AliasEntry& source : sources) {
+        if (!entries.empty()) {
+            RawGlobalRange& previous = entries.back();
+            const u64 end = previous.guest + previous.size;
+            if (source.range.guest < end) {
+                owners[source.owner].complete = false;
+                continue;
+            }
+            if (source.range.guest == end &&
+                source.range.device == previous.device + previous.size) {
+                previous.size += source.range.size;
+                included.insert(source.pool);
+                continue;
+            }
         }
         entries.push_back(source.range);
-        included.push_back(source.pool);
-        end = source.range.guest + source.range.size;
+        included.insert(source.pool);
     }
     RawWriteThroughTable table;
     table.generation = ++raw_write_through_table_generation;
     table.mirror_generation = ro_alias_generation;
     table.split_generation = current_split_gen;
+    table.mapping_generation = mkw_mapping_generation;
     table.read_only_enabled = read_only_enabled;
     table.storage_enabled = storage_enabled;
     table.device = UploadRawTable(entries);
     if (table.device) {
         table.low = entries.front().guest;
         table.high = entries.back().guest + entries.back().size;
+        for (AliasOwner& owner : owners) {
+            if (!owner.complete) {
+                continue;
+            }
+            if (owner.mirror) {
+                owner.mirror->written_through = true;
+                owner.mirror->alias_gaps = std::move(owner.gaps);
+            } else if (owner.split) {
+                owner.split->raw_written_through = true;
+            } else {
+                owner.input->written_through = true;
+                owner.input->alias_gaps = std::move(owner.gaps);
+                table.inputs.push_back(owner.input->buffer);
+            }
+        }
         for (Pool* const pool : included) {
-            if (pool->vram_mirror) {
-                pool->vram_mirror->written_through = true;
-            }
-            if (pool->backing == Pool::Backing::Mirror && !pool->split_runs.empty()) {
-                pool->raw_written_through = true;
-            }
             table.pool_serials.push_back(pool->serial);
             table.pools.push_back(pool);
         }

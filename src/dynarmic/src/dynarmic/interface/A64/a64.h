@@ -75,6 +75,7 @@ public:
 
     [[nodiscard]] bool HasBlock(std::uint64_t descriptor) const;
     bool CompileAhead(std::uint64_t descriptor);
+    [[nodiscard]] std::size_t CodeCacheUsed() const;
 
     std::string Disassemble() const;
 

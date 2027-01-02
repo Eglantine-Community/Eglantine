@@ -64,7 +64,7 @@ void DrawContext::FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out
     VC::ComputeBankInputs inputs{
         .uniform_buffers = uniform,
         .storage_buffers = storage,
-        .push_constants = PushConstants(true),
+        .push_constants = ComputePushConstantTables(),
         .textures = bound.combined,
         .images = bound.image,
         .group_counts = compute_groups,
@@ -725,7 +725,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                      "[nvn] compute program {:016x}: group {}x{}x{}, {} push words, {} B shared, "
                      "first dispatch {} ms ({})",
                      request.program.hash, control->thread_group[0], control->thread_group[1],
-                     control->thread_group[2], control->compute.push_constant_words,
+                     control->thread_group[2], control->compute.TotalPushConstantWords(),
                      control->shared_memory_bytes, compile_ms, compute ? "ok" : "rejected");
         }
         if (compute) {

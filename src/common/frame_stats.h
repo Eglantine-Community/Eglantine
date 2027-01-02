@@ -130,6 +130,14 @@ enum class Counter : u32 {
     UpscaleFsr1,
     UpscaleBilinear,
     UpscaleCopy,
+    RepeatRefusedPlaceholder,
+    RepeatRefusedImageUse,
+    RepeatRefusedLayout,
+    RepeatRefusedLastUse,
+    RepeatRefusedContents,
+    RepeatRefusedMirror,
+    RepeatRefusedShadow,
+    RepeatRefusedOther,
     Count,
 };
 
@@ -162,6 +170,9 @@ constexpr std::array<const char*, static_cast<size_t>(Counter::Count)> CounterNa
     "dispatches", "uploads", "pool_writes", "cpu_writes",
     "upscale_dlss", "upscale_dlaa", "upscale_fsr3", "upscale_fsr1", "upscale_bilinear",
     "upscale_copy",
+    "repeat_refused_placeholder", "repeat_refused_image_use", "repeat_refused_layout",
+    "repeat_refused_last_use", "repeat_refused_contents", "repeat_refused_mirror",
+    "repeat_refused_shadow", "repeat_refused_other",
 };
 
 namespace Detail {

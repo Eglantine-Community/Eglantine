@@ -185,6 +185,33 @@ TEST_CASE("NVN control section parsing", "[nvn][shaders]") {
             CHECK(layout.total_matches);
         }
     }
+    SECTION("a second push constant table moves the buffer entries") {
+        struct Case {
+            u8 push_words, second_words, uniforms, textures, images;
+            u32 declared_total, second_offset, uniform_offset;
+        };
+        for (const Case& c : {Case{14, 12, 5, 9, 2, 0x128, 0x50, 0x80},
+                              Case{0, 4, 0, 0, 1, 0x28, 0x10, 0x20},
+                              Case{0, 16, 2, 5, 1, 0xa0, 0x10, 0x50}}) {
+            auto control = MakeControl(5, 0x100, 0x100, 0x100);
+            control[0xa9] = c.push_words;
+            control[0xaa] = c.second_words;
+            control[0xb1] = c.uniforms;
+            control[0xb3] = c.textures;
+            control[0xb6] = c.images;
+            control[0xba] = static_cast<u8>(c.declared_total & 0xFF);
+            control[0xbb] = static_cast<u8>(c.declared_total >> 8);
+            const auto parsed = ParseControl(control, error);
+            REQUIRE(parsed.has_value());
+            const auto& layout = parsed->compute;
+            CHECK(layout.PushConstantTableOffset(1) == c.second_offset);
+            CHECK(layout.PushConstantByte(c.second_offset, 4) == 0x100U);
+            CHECK(layout.storage_count == 0);
+            CHECK(layout.uniform_offset == c.uniform_offset);
+            CHECK(layout.end_offset == c.declared_total);
+            CHECK(layout.total_matches);
+        }
+    }
     SECTION("handles of the 15-word shader classify at the aligned table offsets") {
         auto control = MakeControl(5, 0x100, 0x100, 0x100);
         control[0xa9] = 15;

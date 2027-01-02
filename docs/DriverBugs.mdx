@@ -37,6 +37,7 @@ For draws with an identity color-target mapping, Eglantine omits write-disabled 
 | Proprietary | All | `>= 510.0.0` (unverified) | MSAA-to-MSAA image blits are reportedly unsupported. |
 | Proprietary | All | Unverified | Shader stencil export is reportedly unsupported. |
 | Proprietary | All | Unverified | Conditional barriers reportedly do not work correctly. |
+| Proprietary | Linux | `620.85.02`, `620.73.04` | In the NVN QueueFinish test, `vkCreateComputePipelines` for the BC encoder did not return while the graphics queue waited on an unsignalled timeline semaphore, and command buffer recording on another thread waited for a driver mutex. On `620.85.02` (RTX 4070 SUPER) this needed a shader disk cache hit; it did not happen with `__GL_SHADER_DISK_CACHE=0`. A plain Vulkan program on `620.73.04` did not reproduce it, so the full trigger is unknown. Retest: run `[queue-finish-progress]` twice with `ContextOptions::wait_for_pipelines` off. |
 | Proprietary | All | Unverified | Pre-Turing GPUs reportedly have issues with push descriptors. |
 | All | All | Unverified | Partial `vkCmdClearAttachments` rectangles or clear load operations may hang or trigger bounds violations on MSAA framebuffers, apparently with multiple clears in one command buffer. The previous note described reverting to quad draws when MSAA is enabled. |
 

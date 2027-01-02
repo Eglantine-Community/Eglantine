@@ -1971,6 +1971,7 @@ TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked even
     std::atomic<u32> accepted_submits{0};
     Nvn::ContextOptions options{.parked_timeout = 15s};
     options.allow_host_import = false;
+    options.wait_for_pipelines = true;
     options.on_queue_submit = [&] { ++accepted_submits; };
     Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, options);
     VC::Recorder recorder(memory, context);

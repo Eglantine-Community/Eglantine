@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <numeric>
 #include <utility>
 
 #include <fmt/format.h>
@@ -250,6 +251,29 @@ bool IsMkwGrassCull(std::span<const u8> code) {
            Shader::Ampere::NativeProgramKey(native) == 0x857e4341dbca8d36ULL;
 }
 
+u32 ComputeDriverLayout::PushConstantTableOffset(u32 table) const noexcept {
+    u32 offset = push_constant_offset;
+    for (u32 i = 0; i < table; ++i) {
+        offset = Common::AlignUp(offset + push_constant_words[i] * 4, ComputeEntryTableAlign);
+    }
+    return offset;
+}
+
+std::optional<u32> ComputeDriverLayout::PushConstantByte(u32 bank_offset, u32 bytes) const noexcept {
+    for (u32 table = 0; table < PushConstantTables; ++table) {
+        const u32 begin = PushConstantTableOffset(table);
+        const u32 size = (std::min)(push_constant_words[table] * 4, PushConstantTableSize);
+        if (bank_offset >= begin && u64{bank_offset} + bytes <= begin + size) {
+            return table * PushConstantTableSize + bank_offset - begin;
+        }
+    }
+    return std::nullopt;
+}
+
+u32 ComputeDriverLayout::TotalPushConstantWords() const noexcept {
+    return std::accumulate(push_constant_words.begin(), push_constant_words.end(), 0U);
+}
+
 std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string& error) {
     if (control.size() < MinimumControlBytes) {
         error = fmt::format("control section is {} bytes, need at least {:#x}", control.size(),
@@ -306,7 +330,9 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
         result.has_compute_counts = true;
         std::memcpy(result.compute_raw.data(), control.data() + 0xa8, result.compute_raw.size());
         auto& layout = result.compute;
-        layout.push_constant_words = control[0xa9];
+        for (u32 table = 0; table < PushConstantTables; ++table) {
+            layout.push_constant_words[table] = control[0xa9 + table];
+        }
         layout.uniform_count = control[0xb1];
         layout.storage_count = control[0xb2];
         layout.texture_count = control[0xb3];
@@ -315,8 +341,7 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
         layout.image_count = control[0xb6];
         layout.acceleration_count = control[0xb7];
         layout.declared_total = ReadU16(control, 0xba);
-        layout.uniform_offset = Common::AlignUp(
-            layout.push_constant_offset + layout.push_constant_words * 4, ComputeEntryTableAlign);
+        layout.uniform_offset = layout.PushConstantTableOffset(PushConstantTables);
         layout.storage_offset = layout.uniform_offset + layout.uniform_count * 0x10;
         layout.texture_offset = layout.storage_offset + layout.storage_count * 0x10;
         layout.separate_texture_offset =
@@ -763,6 +788,7 @@ Shader::Profile MakeReferenceProfile() {
     profile.support_typeless_image_loads = true;
     profile.support_demote_to_helper_invocation = true;
     profile.support_int64_atomics = true;
+    profile.support_image_int64_atomics = true;
     profile.support_shared_int64_atomics = true;
     profile.support_native_ndc = true;
     profile.support_scaled_attributes = true;

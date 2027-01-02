@@ -73,7 +73,7 @@ TEST_CASE("NVN pending write index: every overlapping write is visited", "[nvn]"
                       writes.back().end);
         }
         if (step == 2000) {
-            index.Reset(writes.size());
+            index.Reset();
             for (u32 i = 0; i < static_cast<u32>(writes.size()); ++i) {
                 if (writes[i].live) {
                     index.Add(i, writes[i].begin, writes[i].end);
@@ -100,6 +100,53 @@ TEST_CASE("NVN pending write index: every overlapping write is visited", "[nvn]"
     }
     CHECK(missed == 0);
     CHECK(dead == 0);
+}
+
+TEST_CASE("NVN pending write index: a reset index holds only what was added after it", "[nvn]") {
+    PendingWriteIndex index;
+    const auto visited = [&](u64 begin, u64 end) {
+        std::multiset<u32> seen;
+        index.Visit(begin, end, [&](u32 i) {
+            seen.insert(i);
+            return false;
+        });
+        return seen;
+    };
+    CHECK(visited(0x1000, 0x1008).empty());
+    index.Remove(3, 0x1000, 0x1008);
+    for (u32 round = 0; round < 3; ++round) {
+        for (u32 i = 0; i < 6000; ++i) {
+            const u64 begin = (u64{i} << PendingWriteIndex::BLOCK_SHIFT) + round * 0x400;
+            index.Add(i, begin, begin + (i % 2 == 0 ? 0x80 : 0x200));
+        }
+        CHECK(visited(round * 0x400, round * 0x400 + 8) == std::multiset<u32>{0});
+        const u64 last = (u64{5999} << PendingWriteIndex::BLOCK_SHIFT) + round * 0x400;
+        CHECK(visited(last, last + 8) == std::multiset<u32>{5999});
+        if (round != 0) {
+            CHECK(visited((round - 1) * 0x400, (round - 1) * 0x400 + 8).empty());
+        }
+        index.Reset();
+        CHECK(visited(last, last + 8).empty());
+    }
+}
+
+TEST_CASE("NVN pending write index: removed entries stay gone while blocks keep coming", "[nvn]") {
+    PendingWriteIndex index;
+    for (u32 i = 0; i < 20000; ++i) {
+        const u64 begin = u64{i} * 0x10000;
+        index.Add(i, begin, begin + 0x400);
+        index.Add(i + 1, begin, begin + 0x40);
+        index.Remove(i, begin, begin + 0x400);
+        size_t seen = 0;
+        index.Visit(begin, begin + 8, [&](u32 found) {
+            CHECK(found == i + 1);
+            ++seen;
+            return false;
+        });
+        REQUIRE(seen == 1);
+        index.Remove(i + 1, begin, begin + 0x40);
+        REQUIRE_FALSE(index.Visit(begin, begin + 0x1000, [](u32) { return true; }));
+    }
 }
 
 TEST_CASE("NVN written words: covered only after every word was noted", "[nvn]") {
@@ -135,6 +182,46 @@ TEST_CASE("NVN written words: covered only after every word was noted", "[nvn]")
         wrong += words->TestAndSet(begin, end) && !known;
     }
     CHECK(wrong == 0);
+}
+
+TEST_CASE("NVN gpu written ranges: noted bytes stay known until they are forgotten", "[nvn]") {
+    auto ranges = std::make_unique<Vulkan::Nvn::GpuWrittenRanges>();
+    constexpr u64 base = 0x40000000;
+    constexpr u64 cells = 4096;
+    constexpr u64 cell = 4;
+    std::vector<bool> model(cells);
+    std::mt19937 random{11};
+    size_t wrong = 0;
+    size_t forgotten = 0;
+    CHECK(ranges->Empty());
+    for (u32 step = 0; step < 40000; ++step) {
+        const u64 first = random() % cells;
+        const u64 longest = random() % 8 == 0 ? 600 : 6;
+        const u64 count = 1 + random() % (std::min)(cells - first, longest);
+        const u64 begin = base + first * cell;
+        const u64 end = begin + count * cell;
+        const auto cells_of = model.begin() + static_cast<std::ptrdiff_t>(first);
+        const auto cells_end = cells_of + static_cast<std::ptrdiff_t>(count);
+        if (step % 64 < 24) {
+            ranges->Note(begin, end);
+            std::fill(cells_of, cells_end, true);
+        } else if (step % 64 == 24 || step % 64 == 40) {
+            ranges->Forget(begin, end);
+            std::fill(cells_of, cells_end, false);
+            ++forgotten;
+        } else {
+            const bool known = std::find(cells_of, cells_end, true) != cells_end;
+            wrong += ranges->Overlaps(begin, end) != known;
+        }
+    }
+    CHECK(forgotten != 0);
+    CHECK(wrong == 0);
+    ranges->Forget(base, base + cells * cell);
+    CHECK(ranges->Empty());
+    ranges->Note(base + 0x100, base + 0x180);
+    CHECK(ranges->Overlaps(base + 0x100, base + 0x104));
+    CHECK_FALSE(ranges->Overlaps(base, base + 0x100));
+    CHECK_FALSE(ranges->Overlaps(base + 0x180, base + 0x200));
 }
 
 TEST_CASE("NVN written words retain consecutive blocks and reject colliding tags",

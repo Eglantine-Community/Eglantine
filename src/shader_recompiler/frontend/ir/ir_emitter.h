@@ -388,6 +388,8 @@ public:
                                       TextureInstInfo info);
     [[nodiscard]] Value ImageAtomicXor(const Value& handle, const Value& coords, const Value& value,
                                        TextureInstInfo info);
+    void ImageAtomic64(const Value& handle, const Value& coords, const U64& value,
+                       ImageAtomic64Op operation, TextureInstInfo info);
     [[nodiscard]] Value ImageAtomicExchange(const Value& handle, const Value& coords,
                                             const Value& value, TextureInstInfo info);
 
@@ -398,6 +400,7 @@ public:
     [[nodiscard]] U1 VoteAny(const U1& value);
     [[nodiscard]] U1 VoteEqual(const U1& value);
     [[nodiscard]] U32 SubgroupBallot(const U1& value);
+    [[nodiscard]] U32 SubgroupReduce(const U32& value, const U1& enabled, Opcode operation);
     [[nodiscard]] U32 SubgroupEqMask();
     [[nodiscard]] U32 SubgroupLtMask();
     [[nodiscard]] U32 SubgroupLeMask();

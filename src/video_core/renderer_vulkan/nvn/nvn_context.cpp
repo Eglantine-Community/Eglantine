@@ -8,9 +8,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -204,6 +206,26 @@ void RegisterDiagRequests() {
                  draw, request.Directory().string(), draw);
     });
 }
+
+class QueueDestroyItem final : public VideoCommon::Nvn::StreamItem {
+public:
+    QueueDestroyItem(Context::Impl& impl_, u32 queue_, u64 order_)
+        : impl{impl_}, queue{queue_}, order{order_} {}
+
+    Step Advance(bool) override {
+        impl.ReleaseQueueCounters(queue);
+        return {.done = true, .progressed = true};
+    }
+
+    [[nodiscard]] u64 Order() const override {
+        return order;
+    }
+
+private:
+    Context::Impl& impl;
+    u32 queue;
+    u64 order;
+};
 
 }
 
@@ -445,6 +467,14 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     }
     draw_resources = std::make_unique<DrawResources>(*this);
     segment_worker = std::make_unique<Common::ThreadWorker>(1, "NvnPassScan");
+    release_queue = std::make_unique<ReleaseQueue>();
+    if (options.wait_for_pipelines) {
+        const auto finish = [](const auto&... futures) {
+            ((futures.valid() ? futures.wait() : void()), ...);
+        };
+        finish(write_back_merge_future, astc_decoder_future, bc_encoder_future, astc_bc_future,
+               untile_gpu_future, alias_gpu_future);
+    }
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
         const Common::NvnPinnedThread pinned_thread{Common::NvnPinnedThread::Replay};
@@ -819,6 +849,7 @@ Context::Impl::~Impl() {
     if (complete_thread.joinable()) {
         complete_thread.join();
     }
+    release_queue.reset();
     if (screenshot_thread.joinable()) {
         screenshot_thread.join();
     }
@@ -838,6 +869,7 @@ Context::Impl::~Impl() {
     }
     raw_table = {};
     raw_write_through_table = {};
+    virtual_inputs.clear();
     if (present_target) {
         present_target->Detach();
     }
@@ -1179,6 +1211,9 @@ void Context::Impl::Dispatch(Command& command) {
         void operator()(CmdDestroy& c) const {
             impl.DestroyNow(c.serial);
         }
+        void operator()(CmdDestroyQueue& c) const {
+            impl.ProcessDestroyQueue(c.queue);
+        }
         void operator()(CmdSubmit& c) const {
             impl.ProcessSubmit(std::move(c));
         }
@@ -1440,6 +1475,10 @@ std::vector<FaultRange> Context::Impl::DeviceRanges() const {
             add(pool->vram_mirror->storage ? "storage mirror" : "read-only mirror", serial,
                 pool->address, *pool->vram_mirror->buffer, 0, pool->size);
         }
+    }
+    for (const auto& copy : virtual_inputs) {
+        add("virtual input copy", copy->pool->serial, copy->pool->address + copy->begin,
+            **copy->buffer, copy->device_address, copy->Size());
     }
     for (const auto& chunk : import_chunks) {
         add("import chunk", 0, chunk->guest_base, *chunk->address_buffer, chunk->device_address,
@@ -1862,6 +1901,8 @@ vk::Buffer Context::Impl::AcquireDownload(u64 size) {
 }
 
 void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
+    std::vector<ReleaseQueue::Item> dying;
+    std::vector<vk::Buffer> surplus;
     const bool timeline = Debug::Timeline();
     const size_t kept = flight.keepalive.size();
     const size_t touched = flight.touched.size();
@@ -1882,7 +1923,6 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
     mark(0);
     if (gpu_complete && !flight.staging.empty() &&
         !device_lost.load(std::memory_order_acquire)) {
-        std::vector<vk::Buffer> evicted;
         std::scoped_lock lock{staging_cache_mutex};
         auto free = staging_cache.begin();
         for (auto& buffer : flight.staging) {
@@ -1894,10 +1934,11 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
                     *free++ = std::move(buffer);
                 }
             } else if (buf_size > STAGING_CHUNK) {
-                large_staging_cache.Put(std::move(buffer), buf_size, evicted);
+                large_staging_cache.Put(std::move(buffer), buf_size, surplus);
             }
         }
     }
+    std::ranges::move(flight.staging, std::back_inserter(surplus));
     flight.staging.clear();
     mark(1);
     if (!flight.arena.empty()) {
@@ -1921,10 +1962,9 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
     mark(3);
     if (gpu_complete && flight.download && !device_lost.load(std::memory_order_acquire)) {
         const u64 size = flight.download.Mapped().size();
-        std::vector<vk::Buffer> evicted;
         std::scoped_lock lock{download_cache_mutex};
         if (size > SmallDownloadLimit) {
-            large_download_cache.Put(std::move(flight.download), size, evicted);
+            large_download_cache.Put(std::move(flight.download), size, surplus);
         } else {
             for (auto& slot : download_cache) {
                 if (!slot) {
@@ -1934,11 +1974,26 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
             }
         }
     }
-    flight.download.reset();
+    surplus.push_back(std::move(flight.download));
+    for (vk::Buffer& buffer : surplus) {
+        if (buffer) {
+            const u64 bytes = buffer.Mapped().size();
+            dying.push_back({std::make_shared<vk::Buffer>(std::move(buffer)), bytes});
+        }
+    }
     mark(4);
+    for (std::shared_ptr<void>& object : flight.keepalive) {
+        if (object.use_count() == 1) {
+            dying.push_back({std::move(object)});
+        }
+        object.reset();
+    }
     flight.keepalive.clear();
     mark(5);
-    flight.touched.clear();
+    ReleaseQueue::TakeLast(flight.touched, dying,
+                           [](const Storage& storage) { return storage.vram_bytes; });
+    release_queue->Push(dying);
+    dying.clear();
     mark(6);
     if (timeline) {
         const auto us = [&](size_t index) {
@@ -2462,6 +2517,23 @@ void Context::Destroy(u64 serial) {
     impl->Enqueue(CmdDestroy{serial}, nullptr);
 }
 
+void Context::DestroyQueue(u32 queue) {
+    impl->Enqueue(CmdDestroyQueue{queue}, nullptr);
+}
+
+void Context::Impl::ReleaseQueueCounters(u32 queue_index) {
+    if (counters_engine) {
+        counters_engine->ReleaseQueue(queue_index);
+    }
+}
+
+void Context::Impl::ProcessDestroyQueue(u32 queue_index) {
+    const u64 order = last_submit_seq.load(std::memory_order_acquire);
+    streams.Push(queue_index, std::make_unique<QueueDestroyItem>(*this, queue_index, order),
+                 VideoCommon::Nvn::StreamScheduler::Clock::now());
+    PumpStreams(false);
+}
+
 PassSegmentsHold Context::Impl::ScanAhead(const VC::Submission& submission) {
     if (!segment_worker || !Debug::Get().vertex_stage) {
         return {};
@@ -2639,6 +2711,7 @@ bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string
             stopping = impl->stopping;
             enqueued = impl->commands_enqueued.load(std::memory_order_acquire);
         }
+        const size_t releases = impl->release_queue->Pending();
         const u64 dispatched = impl->commands_dispatched.load(std::memory_order_acquire);
         size_t backing = 0;
         size_t backing_active = 0;
@@ -2651,7 +2724,7 @@ bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string
             reason = "the replay is stopping";
             return false;
         }
-        if (queued == 0 && flights == 0 && backing == 0 && backing_active == 0 &&
+        if (queued == 0 && flights == 0 && releases == 0 && backing == 0 && backing_active == 0 &&
             dispatched >= enqueued) {
             if (impl->device_lost.load(std::memory_order_acquire)) {
                 reason = "the Vulkan device was lost";
@@ -2668,10 +2741,12 @@ bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string
             reason = fmt::format(
                 "the replay did not get idle: {} commands queued, {} enqueued but not dispatched, "
                 "{} submissions/presents in flight (a stream may wait for an event the paused "
-                "guest would signal), {} queue-finish requests, {} pools waiting for backing, "
-                "{} backing active (replay stage {}, seq {}, completed {})",
-                queued, enqueued - (std::min)(enqueued, dispatched), flights, finish_requests,
-                backing, backing_active, impl->replay_stage.load(std::memory_order_relaxed),
+                "guest would signal), {} objects being destroyed, {} queue-finish requests, "
+                "{} pools waiting for backing, {} backing active (replay stage {}, seq {}, "
+                "completed {})",
+                queued, enqueued - (std::min)(enqueued, dispatched), flights, releases,
+                finish_requests, backing, backing_active,
+                impl->replay_stage.load(std::memory_order_relaxed),
                 impl->replay_seq.load(std::memory_order_relaxed),
                 impl->completed_seq.load(std::memory_order_acquire));
             return false;
@@ -2898,6 +2973,7 @@ ContextStats Context::Stats() const {
         stats.counter_reports_unsupported = c.reports_unsupported_type.load(relaxed);
         stats.counter_reports_samples_uncounted = c.reports_samples_uncounted.load(relaxed);
         stats.counter_occlusion_folds = c.occlusion_folds.load(relaxed);
+        stats.counter_accumulator_overflow = c.accumulator_overflow.load(relaxed);
     }
     for (size_t r = 0; r < VTXCOV_REASONS; ++r) {
         stats.vtxcov_binds[r] =
@@ -3212,11 +3288,12 @@ std::string Context::DescribeState() const {
         text += fmt::format(" front(seq={} submitted={} sem={} value={})", front.seq,
                             front.submitted, front.semaphore != VK_NULL_HANDLE, front.value);
     }
-    static constexpr std::array<const char*, std::variant_size_v<Command>> names{
-        "pool",     "texture", "sampler", "program",  "destroy", "submit",
+    static constexpr auto names = std::to_array<const char*>({
+        "pool",     "texture", "sampler", "program",  "destroy", "destroy_queue", "submit",
         "present",  "title",   "mapvirt", "cpuwrite", "texwrit", "flushtex",
         "eventcpu", "holders", "sync",    "savestate",
-        "importprobe"};
+        "importprobe"});
+    static_assert(names.size() == std::variant_size_v<Command>);
     text += fmt::format(" pool_ms(pointer/import/buffer)={}/{}/{} pool_MB={}",
                         impl->pool_ns_pointer.load() / 1'000'000,
                         impl->pool_ns_import.load() / 1'000'000,
@@ -3595,7 +3672,7 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
         out.push_back({"virtual draw inputs: ranges gathered", draw.virtual_input_ranges.load()});
         out.push_back({"virtual draw inputs: bytes gathered", draw.virtual_input_bytes.load()});
         out.push_back({"virtual draw inputs: cached binds", draw.virtual_input_reuses.load()});
-        out.push_back({"virtual draw inputs: budget skips", draw.virtual_input_budget_skips.load()});
+        out.push_back({"virtual draw inputs: failed allocations", draw.virtual_input_failures.load()});
         out.push_back({"vertex staging: passes", draw.vertex_stage_passes.load()});
         out.push_back({"vertex staging: ranges copied", draw.vertex_stage_ranges.load()});
         out.push_back({"vertex staging: copy regions", draw.vertex_stage_regions.load()});
@@ -3774,7 +3851,7 @@ void Context::Impl::SettlePendingPoolWrites() {
 }
 
 void Context::Impl::RebuildPendingPoolIndex() {
-    pending_index.Reset(pending_pool_writes.size());
+    pending_index.Reset();
     for (u32 index = 0; index < static_cast<u32>(pending_pool_writes.size()); ++index) {
         if (PendingLive(pending_pool_writes[index])) {
             IndexPendingPoolWrite(index, true);

@@ -449,6 +449,43 @@ struct ExprKeyHash {
     return op == IR::Opcode::FPFma16 || op == IR::Opcode::FPFma32 || op == IR::Opcode::FPFma64;
 }
 
+[[nodiscard]] std::optional<IR::Value> FoldRawAddress(IR::Block& block, IR::Inst& pack) {
+    using IR::Opcode;
+    const auto match = [](IR::Value value, Opcode op) {
+        const auto* inst = value.TryInstRecursive();
+        return inst && inst->GetOpcode() == op ? inst : nullptr;
+    };
+    const auto* pair = match(pack.Arg(0), Opcode::CompositeConstructU32x2);
+    if (!pair || pair->UseCount() != 1) {
+        return std::nullopt;
+    }
+    const auto* low = match(pair->Arg(0), Opcode::IAdd32);
+    const auto* high = match(pair->Arg(1), Opcode::IAdd32);
+    if (!low || !high || low->UseCount() != 2 || high->UseCount() != 1) {
+        return std::nullopt;
+    }
+    const auto* increment = match(high->Arg(1), Opcode::SelectU32);
+    if (!increment || increment->UseCount() != 1 || increment->Arg(1) != IR::Value{1U} ||
+        increment->Arg(2) != IR::Value{0U}) {
+        return std::nullopt;
+    }
+    const auto* carry = match(increment->Arg(0), Opcode::GetCarryFromOp);
+    if (!carry || carry->UseCount() != 1 || carry->Arg(0).TryInstRecursive() != low) {
+        return std::nullopt;
+    }
+    const auto* lo = match(low->Arg(0), Opcode::CompositeExtractU32x2);
+    const auto* hi = match(high->Arg(0), Opcode::CompositeExtractU32x2);
+    if (!lo || !hi || lo->Arg(1) != IR::Value{0U} || hi->Arg(1) != IR::Value{1U} ||
+        lo->Arg(0) != hi->Arg(0) || !match(lo->Arg(0), Opcode::GetCbufU32x2)) {
+        return std::nullopt;
+    }
+    const auto next = std::next(IR::Block::InstructionList::s_iterator_to(pack));
+    IR::IREmitter ir{block, next};
+    const IR::U64 base = ir.PackUint2x32(lo->Arg(0));
+    const IR::U64 offset{ir.UConvert(64, IR::U32{low->Arg(1).Resolve()})};
+    return ir.IAdd(base, offset);
+}
+
 class ValueNumbering {
 public:
     explicit ValueNumbering(IR::Program& program_) : program{program_} {}
@@ -679,6 +716,11 @@ private:
     [[nodiscard]] std::optional<IR::Value> TryFold(IR::Block& block, IR::Inst& inst) {
         const IR::Opcode op = inst.GetOpcode();
         switch (op) {
+        case IR::Opcode::PackUint2x32:
+            if (program.info.nvn_raw_global_memory) {
+                return FoldRawAddress(block, inst);
+            }
+            return std::nullopt;
         case IR::Opcode::BitCastU32F32: {
             const IR::Value x = inst.Arg(0).Resolve();
             if (x.IsImmediate()) {

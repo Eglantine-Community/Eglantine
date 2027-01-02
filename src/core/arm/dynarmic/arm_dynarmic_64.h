@@ -126,6 +126,7 @@ private:
 private:
     friend class DynarmicCallbacks64;
 
+    void NoteCompileAhead(bool stopped);
     bool MakeJit(Common::PageTable* page_table, std::size_t address_space_bits);
     std::optional<DynarmicCallbacks64> m_cb{};
     std::size_t m_core_index{};
@@ -133,6 +134,8 @@ private:
     std::chrono::steady_clock::time_point m_compile_start{};
     std::shared_ptr<JitBlockJournal> m_journal;
     std::size_t m_journal_cursor{};
+    std::size_t m_next_logged_mib{};
+    bool m_ahead_stopped{};
 
     std::optional<Dynarmic::A64::Jit> m_jit{};
 

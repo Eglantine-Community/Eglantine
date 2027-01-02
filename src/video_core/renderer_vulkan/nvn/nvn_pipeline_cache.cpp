@@ -308,6 +308,7 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     buf.Add(profile.support_demote_to_helper_invocation);
     buf.Add(profile.support_typeless_image_loads);
     buf.Add(profile.supported_subgroup_stages);
+    buf.Add(profile.support_compute_subgroup_reduce);
     if (profile.has_broken_spirv_fragment_shuffle) {
         buf.Add(profile.has_broken_spirv_fragment_shuffle);
     }
@@ -401,6 +402,32 @@ bool PipelineCache::Impl::AnyStageRejected(std::span<const u64> hashes) {
     return true;
 }
 
+OptimizeWaits OptimizeWaits::Of(std::vector<u64> waits_ns, u64 requested) {
+    OptimizeWaits result{.requested = requested, .started = waits_ns.size()};
+    if (waits_ns.empty()) {
+        return result;
+    }
+    std::ranges::sort(waits_ns);
+    const auto at = [&](size_t percent) {
+        return waits_ns[(waits_ns.size() * percent + 99) / 100 - 1];
+    };
+    result.median_ns = at(50);
+    result.p95_ns = at(95);
+    result.longest_ns = waits_ns.back();
+    return result;
+}
+
+OptimizeWaits PipelineCache::Impl::WaitsOfOptimizes(bool quick) const {
+    std::vector<u64> waits_ns;
+    u64 requested = 0;
+    {
+        std::scoped_lock lock{async_mutex};
+        waits_ns = optimize_waits_ns[quick ? 1 : 0];
+        requested = optimize_requests[quick ? 1 : 0];
+    }
+    return OptimizeWaits::Of(std::move(waits_ns), requested);
+}
+
 void PipelineCache::Impl::LogCounts() const {
     const u64 loaded = stat_loaded.load();
     const u64 compiled = stat_compiled.load();
@@ -457,6 +484,15 @@ void PipelineCache::Impl::LogCounts() const {
         LOG_INFO(Render_Vulkan,
                  "[nvn] optimized compiles: longest wait from request to use {} ms",
                  stat_optimize_delay_max_ns.load() / 1'000'000);
+        for (const bool quick : {false, true}) {
+            const OptimizeWaits waits = WaitsOfOptimizes(quick);
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] optimized compiles, {}: {} of {} started; wait from request to start: "
+                     "median {} ms, p95 {} ms, longest {} ms",
+                     quick ? "parts with separate load helpers" : "other parts", waits.started,
+                     waits.requested, waits.median_ns / 1'000'000, waits.p95_ns / 1'000'000,
+                     waits.longest_ns / 1'000'000);
+        }
     }
     if (GplEnabled()) {
         LOG_INFO(Render_Vulkan,
@@ -464,13 +500,13 @@ void PipelineCache::Impl::LogCounts() const {
                  "built from earlier translations, {} compiled whole; {} optimized compiles "
                  "swapped in ({} failed, {} over 50 ms, {} ms in total, background); {} program "
                  "stages lowered at creation; {} shader sets and {} compute programs warmed; {} "
-                 "modules reused",
+                 "modules reused, {} built with separate load helpers first",
                  stat_gpl_fast_links.load(), stat_gpl_cached_links.load(), stat_gpl_reused.load(),
                  stat_gpl_whole.load(), stat_gpl_optimized.load(),
                  stat_gpl_optimize_failed.load(), stat_gpl_optimize_slow.load(),
                  stat_gpl_optimize_ns.load() / 1'000'000, stat_prepared.load(),
                  stat_gpl_warmed.load(), stat_compute_warmed.load(),
-                 stat_gpl_modules_reused.load());
+                 stat_gpl_modules_reused.load(), stat_gpl_modules_quick.load());
         if (library_workers || stat_library_compiled.load() != 0) {
             ReportLibraryPrograms();
         }
@@ -685,11 +721,16 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
             gpl_dynamic_fixed = device.IsExtExtendedDynamicStateSupported() &&
                                 device.IsExtExtendedDynamicState2Supported();
             const size_t hardware_threads = std::thread::hardware_concurrency();
-            const size_t optimize_threads = std::clamp<size_t>(hardware_threads / 4, 1, 4);
+            const auto optimize_threads = OptimizeWorkers::ForDevice(hardware_threads);
+            optimize_limit = optimize_threads.total;
             constexpr size_t part_threads = 2;
             part_workers.reset(new Common::ThreadWorker(part_threads, "NvnPipelineParts"));
-            optimize_workers.reset(new Common::ThreadWorker(optimize_threads, "NvnPipelineOptimize",
-                                                            {}, Common::ThreadPlacement::Background));
+            optimize_workers.reset(
+                new Common::ThreadWorker(optimize_threads.ordinary, "NvnPipelineOptimize", {},
+                                         Common::ThreadPlacement::Background));
+            quick_optimize_workers.reset(
+                new Common::ThreadWorker(optimize_threads.quick, "NvnPipelineQuick", {},
+                                         Common::ThreadPlacement::Background));
             warm_limits = ProgramWarmup::WorkerLimits::ForDevice(hardware_threads,
                                                                  device.IsNvidia(), options);
             warm_workers.reset(new Common::ThreadWorker(warm_limits.loading,
@@ -707,7 +748,7 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
                      "[nvn] nvn_pipeline_library on: graphics pipelines are fast-linked from "
                      "pipeline libraries when a draw needs them (cull, depth and stencil state {}), "
                      "then compiled whole on up to {} background thread(s) ({} prepare worker(s))",
-                     gpl_dynamic_fixed ? "dynamic" : "in the parts", optimize_threads,
+                     gpl_dynamic_fixed ? "dynamic" : "in the parts", optimize_threads.total,
                      prepare_threads);
         } else {
             LOG_WARNING(Render_Vulkan,
@@ -752,6 +793,7 @@ PipelineCache::Impl::~Impl() {
     prompt_workers.reset();
     warm_workers.reset();
     optimize_workers.reset();
+    quick_optimize_workers.reset();
     prepare_workers.reset();
     {
         std::scoped_lock lock{gpl_mutex};
@@ -869,9 +911,12 @@ PipelineCacheStats PipelineCache::Impl::Stats() const {
     stats.draws_linked_ready = stat_draws_linked_ready;
     stats.gpl_translations_reused = stat_gpl_reused;
     stats.gpl_modules_reused = stat_gpl_modules_reused;
+    stats.gpl_modules_quick = stat_gpl_modules_quick;
     stats.stages_reused = stat_stages_reused;
     stats.gpl_whole = stat_gpl_whole;
     stats.gpl_optimized = stat_gpl_optimized;
+    stats.optimize_waits = WaitsOfOptimizes(false);
+    stats.quick_optimize_waits = WaitsOfOptimizes(true);
     stats.gpl_shader_sets_warmed = stat_gpl_warmed;
     stats.compute_programs_warmed = stat_compute_warmed;
     stats.library_compiled = stat_library_compiled;
@@ -1054,12 +1099,14 @@ struct PipelineCache::Impl::CachedStage {
     StageArtifact artifact;
     Shader::Backend::Bindings bindings_after;
     StageOutputs outputs;
+    std::string ir;
+    std::optional<std::array<u32, LOG_MAX_CBUFS>> cbuf_used;
 };
 
 namespace {
 
 size_t CachedStageBytes(const PipelineCache::Impl::CachedStage& cached) {
-    size_t bytes = sizeof(cached) + cached.runtime.capacity();
+    size_t bytes = sizeof(cached) + cached.runtime.capacity() + cached.ir.capacity();
     if (const auto& record = cached.artifact.record; record != nullptr) {
         bytes += sizeof(*record);
         bytes += record->program_constants.capacity() * sizeof(u32);
@@ -1235,10 +1282,33 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         };
         env_options.mesh_registers = mesh_registers;
         environments[stage] = std::make_unique<VC::NvnEnvironment>(lowered_program, env_options);
+        if (stage == STAGE_COMPUTE && lowered_program->control.has_compute_counts) {
+            const auto& layout = lowered_program->control.compute;
+            if (layout.total_matches && layout.texture_count == 0 && layout.separate_sampler_count == 0) {
+                current_host_info.nvn_separate_texture_offset = layout.separate_texture_offset;
+                current_host_info.nvn_separate_texture_count = layout.separate_texture_count;
+            }
+        }
+        if (stage == STAGE_COMPUTE && current_host_info.nvn_bindless_table) {
+            const auto& control = lowered_program->control;
+            const auto& layout = control.compute;
+            current_host_info.nvn_bindless_table =
+                control.has_compute_counts && layout.texture_count == 0 &&
+                layout.separate_texture_count == 0 && layout.separate_sampler_count == 0;
+        }
         const char* phase = "translate";
         try {
             programs[stage] = VC::TranslateNvnStage(ThreadPools(), *environments[stage],
                                                     current_host_info);
+            const auto& info = programs[stage].info;
+            if (stage == STAGE_COMPUTE &&
+                (info.constant_buffer_mask & (1u << VC::HandleBank)) != 0 &&
+                std::ranges::any_of(info.texture_descriptors,
+                                    &Shader::TextureDescriptor::bindless)) {
+                reject(source.hash, stage, phase,
+                       "compute bindless sampling with pre-rebased handle bank words");
+                return false;
+            }
             MaskLegendsZAPadding(programs[stage], Settings::GetCurrentProgramID(),
                                  lowered_program->native_key);
         } catch (const Shader::NotImplementedException& e) {
@@ -1286,7 +1356,6 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
 
     const bool reuse = order.size() == 2 && order[0] == STAGE_VERTEX &&
                        order[1] == STAGE_FRAGMENT && in.oracle &&
-                       !ShaderLog::Enabled() &&
                        Debug::Get().dump_spirv.empty();
     const u64 switches = reuse ? TrySwitchesHash() : 0;
     if (!reuse) {
@@ -1401,6 +1470,13 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
                 out.stages[stage] = cached.artifact;
                 bindings = cached.bindings_after;
                 previous = cached.outputs;
+                if (ShaderLog::Enabled()) {
+                    out.ir[stage] = cached.ir;
+                    if (cached.cbuf_used) {
+                        out.cbuf_used[stage] = *cached.cbuf_used;
+                        out.cbuf_known |= 1u << stage;
+                    }
+                }
                 ++stat_stages_reused;
                 continue;
             }
@@ -1612,6 +1688,10 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
             cached->bindings_after = bindings;
             if (stage == STAGE_VERTEX) {
                 cached->outputs = previous;
+            }
+            if (ShaderLog::Enabled()) {
+                cached->ir = out.ir[stage];
+                cached->cbuf_used = out.cbuf_used[stage];
             }
             const size_t bytes = CachedStageBytes(*cached);
             constexpr size_t EmittedCacheBudget = size_t{256} << 20;

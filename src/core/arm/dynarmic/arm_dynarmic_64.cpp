@@ -649,12 +649,27 @@ void ArmDynarmic64::HelpWhileStalled() {
     }
 }
 
+void ArmDynarmic64::NoteCompileAhead(bool stopped) {
+    constexpr std::size_t LogStepMib = 64;
+    const std::size_t used_mib = m_jit->CodeCacheUsed() >> 20;
+    if (stopped ? m_ahead_stopped : used_mib < m_next_logged_mib) {
+        return;
+    }
+    m_ahead_stopped = stopped;
+    m_next_logged_mib = used_mib + LogStepMib;
+    LOG_INFO(Core_ARM,
+             "JIT core {}: compiling ahead {} at block {} of {}, {} MiB of code cache used",
+             m_core_index, stopped ? "stopped" : "caught up", m_journal_cursor, m_journal->Size(),
+             used_mib);
+}
+
 bool ArmDynarmic64::CompileAhead() {
     if (m_journal == nullptr) {
         return false;
     }
     const auto block = m_journal->Next(m_journal_cursor);
     if (!block) {
+        NoteCompileAhead(false);
         return false;
     }
     const auto word = m_cb->MemoryReadCode(block->descriptor & ((u64{1} << 56) - 1));
@@ -663,6 +678,7 @@ bool ArmDynarmic64::CompileAhead() {
     }
     if (!m_jit->CompileAhead(block->descriptor)) {
         --m_journal_cursor;
+        NoteCompileAhead(true);
         return false;
     }
     return true;

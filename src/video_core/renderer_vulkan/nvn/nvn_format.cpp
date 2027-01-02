@@ -467,6 +467,45 @@ VkFormat SameSizeUintFormat(u32 bytes) {
     }
 }
 
+u32 ColorChannelsOf(PixelFormat format) {
+    switch (format) {
+    case PixelFormat::R8_UNORM:
+    case PixelFormat::R8_SNORM:
+    case PixelFormat::R8_UINT:
+    case PixelFormat::R8_SINT:
+    case PixelFormat::R16_FLOAT:
+    case PixelFormat::R16_UNORM:
+    case PixelFormat::R16_SNORM:
+    case PixelFormat::R16_UINT:
+    case PixelFormat::R16_SINT:
+    case PixelFormat::R32_FLOAT:
+    case PixelFormat::R32_UINT:
+    case PixelFormat::R32_SINT:
+        return 0x1;
+    case PixelFormat::R8G8_UNORM:
+    case PixelFormat::R8G8_SNORM:
+    case PixelFormat::R8G8_UINT:
+    case PixelFormat::R8G8_SINT:
+    case PixelFormat::R16G16_FLOAT:
+    case PixelFormat::R16G16_UNORM:
+    case PixelFormat::R16G16_SNORM:
+    case PixelFormat::R16G16_UINT:
+    case PixelFormat::R16G16_SINT:
+    case PixelFormat::R32G32_FLOAT:
+    case PixelFormat::R32G32_UINT:
+    case PixelFormat::R32G32_SINT:
+        return 0x3;
+    case PixelFormat::R5G6B5_UNORM:
+    case PixelFormat::B5G6R5_UNORM:
+    case PixelFormat::B10G11R11_FLOAT:
+    case PixelFormat::E5B9G9R9_FLOAT:
+    case PixelFormat::R32G32B32_FLOAT:
+        return 0x7;
+    default:
+        return 0xF;
+    }
+}
+
 u32 HostTexelBytes(const HostFormat& host) {
     using namespace VideoCore::Surface;
     if (host.needs_transcode || host.bc_standin || DefaultBlockWidth(host.pixel_format) != 1 ||

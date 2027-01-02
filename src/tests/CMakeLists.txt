@@ -27,6 +27,7 @@ add_executable(tests
     visual/frame_check.cpp
     visual/frame_check.h
     visual/frame_check_tests.cpp
+    core/display_present.cpp
     core/nx2_display_rate.cpp
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp
@@ -247,6 +248,7 @@ add_executable(tests
     video_core/nx2_render_follower.cpp
     video_core/nx2_render_view.cpp
     input_common/calibration_configuration_job.cpp
+    input_common/controller_choice.cpp
     input_common/input_engine.cpp
     input_common/renhdrum_pad.cpp
     common/vtx_hle_settings.cpp
@@ -265,6 +267,7 @@ add_executable(tests
     nvn/compute_vulkan.cpp
     nvn/camera_motion.cpp
     nvn/condition_lookahead.cpp
+    nvn/shader_log_session.h
     nvn/condition_prefetch.cpp
     nvn/costsplit.cpp
     nvn/draw.cpp
@@ -308,6 +311,7 @@ add_executable(tests
     nvn/raw_global.cpp
     nvn/recorder.cpp
     nvn/standin_upgrade.cpp
+    nvn/release_queue.cpp
     nvn/rescale.cpp
     nvn/depth_resample.cpp
     nvn/screenshot.cpp

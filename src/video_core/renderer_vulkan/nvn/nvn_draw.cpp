@@ -22,7 +22,6 @@
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/nvn/timestamp_mode.h"
 #include "video_core/nvn_draw_probe.h"
-#include "video_core/shader_log.h"
 #include "video_core/renderer_vulkan/nvn/nvn_barrier.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_plan.h"
@@ -893,8 +892,7 @@ std::optional<VkDescriptorBufferInfo> DrawContext::CachedUniformCopy(u64 address
         copy.bytes.resize(static_cast<size_t>(size));
         if (const u8* source = impl.GuestPointer(address, size)) {
             std::memcpy(copy.bytes.data(), source, static_cast<size_t>(size));
-        } else if (VC::GuestMemory* memory = impl.guest.load(std::memory_order_acquire);
-                   !memory || !memory->Read(address, copy.bytes.data(), size)) {
+        } else if (!impl.ReadGuest(address, copy.bytes.data(), size)) {
             std::memset(copy.bytes.data(), 0, static_cast<size_t>(size));
         }
         impl.ApplyPendingInlineWrites(address, copy.bytes.data(), size, current_seq);
@@ -2759,9 +2757,15 @@ void DrawContext::FindAbsentShapes() {
     PrefetchUpcomingGraphics(last_mode, 0, 0);
 }
 
-u32 DrawContext::CountDraws() const {
+u32 DrawContext::CountDraws(const PassSegments* scan) const {
     u32 draws = 0;
+    size_t list = 0;
     for (std::span<const u64> records : submission->lists) {
+        if (scan != nullptr) {
+            const auto counted = scan->DrawsSoFar(list++, records);
+            draws += counted.draws;
+            records = records.subspan(counted.words);
+        }
         while (!records.empty()) {
             const auto* header = reinterpret_cast<const VC::RecordHeader*>(records.data());
             const size_t words = header->size / sizeof(u64);
@@ -2801,7 +2805,7 @@ void DrawContext::HoldSceneStart(u64 frame, const PassSegments* scan) {
         return;
     }
     const auto counted = scan ? scan->DrawCount() : std::nullopt;
-    const u32 draws = counted ? *counted : CountDraws();
+    const u32 draws = counted ? *counted : CountDraws(scan);
     const bool may_hold = scene_start.MayHold(draws, frame);
     scene_start.NoteDraws(draws, frame);
     if (!may_hold || draws == 0) {
@@ -3332,7 +3336,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
     const bool from_start = first_bind || reads_all;
     auto records = from_start ? std::span<const u64>{} : host->HostRecordsAhead();
     auto following = from_start ? std::span{submission->lists} : host->HostFollowingLists();
-    if ((records.empty() && following.empty()) || VideoCommon::ShaderLog::Enabled()) {
+    if (records.empty() && following.empty()) {
         return;
     }
     PipelineCache& cache = resources.Cache();
@@ -3856,8 +3860,7 @@ BufferRef DrawContext::TryCopyMirrorRangeToArena(Pool& pool, u64 pool_offset, u6
         std::memcpy(pointer, pool.host + pool_offset, size);
     } else if (const u8* source = impl.GuestPointer(address, size)) {
         std::memcpy(pointer, source, size);
-    } else if (VC::GuestMemory* memory = impl.guest.load(std::memory_order_acquire);
-               !memory || !memory->Read(address, pointer, size)) {
+    } else if (!impl.ReadGuest(address, pointer, size)) {
         std::memset(pointer, 0, size);
     }
     impl.ApplyPendingInlineWrites(address, pointer, size, current_seq);
@@ -4009,10 +4012,10 @@ std::optional<u32> DrawContext::ReadUniformWord(u32 stage, u32 slot, u32 byte_of
         if ((address & 0xFFFu) <= 0xFFCu) {
             if (const u8* ptr = memory->Pointer(address)) {
                 std::memcpy(&value, ptr, sizeof(value));
-            } else if (!memory->Read(address, &value, sizeof(value))) {
+            } else if (!impl.ReadGuest(address, &value, sizeof(value))) {
                 return std::nullopt;
             }
-        } else if (!memory->Read(address, &value, sizeof(value))) {
+        } else if (!impl.ReadGuest(address, &value, sizeof(value))) {
             return std::nullopt;
         }
     }
@@ -4041,8 +4044,7 @@ std::optional<u32> DrawContext::ReadGuestWord(u64 address) const {
     if (usnap.Active() && ReadSnapshotBytes(address, &value, sizeof(value))) {
         return value;
     }
-    VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
-    if (!memory || !memory->Read(address, &value, sizeof(value))) {
+    if (!impl.ReadGuest(address, &value, sizeof(value))) {
         return std::nullopt;
     }
     if (host != nullptr) {
@@ -4061,16 +4063,19 @@ u64 DrawContext::ReadRawPointer(const PipelineBase& pipe, const VC::RawPointerSo
     const auto driver_bank = [&]() -> u64 {
         const bool compute = source.stage == VC::ShaderStage::Compute;
         const VC::ComputeDriverLayout& layout = pipe.compute_layout;
-        const u32 push_base = compute ? layout.push_constant_offset : 0x10;
-        const u32 push_size =
-            compute ? layout.push_constant_words * 4 : u32{VC::PushConstantTableSize};
-        if (offset >= push_base && offset + sizeof(u64) <= push_base + push_size) {
+        const auto push_address = [&](u32 byte) {
             u64 value = 0;
-            std::memcpy(&value, PushConstants(compute).data() + (offset - push_base),
-                        sizeof(value));
+            std::memcpy(&value, push_constants[compute ? 1 : 0].data() + byte, sizeof(value));
             return value;
-        }
-        if (!compute) {
+        };
+        if (compute) {
+            if (const auto byte = layout.PushConstantByte(offset, sizeof(u64))) {
+                return push_address(*byte);
+            }
+        } else {
+            if (offset >= 0x10 && offset + sizeof(u64) <= 0x10 + VC::PushConstantTableSize) {
+                return push_address(offset - 0x10);
+            }
             const auto slot = VC::StorageBufferSlot(source.stage, offset);
             return slot ? stages[stage].storage[*slot].address : 0;
         }
@@ -4272,9 +4277,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         if (rebased) {
             impl.NoteUse(*result.pool, plan.flight->seq);
         } else {
-            const bool indirect_index = slot == MAX_VERTEX_STREAMS && index && index->uploaded;
-            const auto policy = indirect_index ? ShadowPolicy::Defer : ShadowPolicy::DrawInput;
-            if (!ResolveBuffer(address, size, false, result, policy)) {
+            if (!ResolveBuffer(address, size, false, result, ShadowPolicy::DrawInput)) {
                 return false;
             }
         }
@@ -4344,6 +4347,9 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     }
 
     if (repeats && !RepeatedDrawStaysInPass(plan)) {
+        if (Common::FrameStats::Enabled()) {
+            CountRepeatRefusal(plan);
+        }
         repeats = false;
         descriptors_kept = false;
         const std::vector<DrawPlan::RangeUse> input_ranges(
@@ -4746,9 +4752,16 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
 bool DrawContext::GenerateIndices(const PreparedDraw& prepared, const IndexRange* source, u32 first,
                                   u32 count, s32 base_vertex, HostIndex& out, u32& out_count) {
     const u8* indices = nullptr;
+    std::vector<u8> gathered;
     u32 index_type = 2;
     if (source) {
         indices = impl.GuestPointer(source->address, source->bytes);
+        if (!indices) {
+            gathered.resize(source->bytes);
+            if (impl.ReadGuest(source->address, gathered.data(), source->bytes)) {
+                indices = gathered.data();
+            }
+        }
         index_type = source->type;
         if (!indices) {
             host->HostUnsupported("Draw", "index conversion needs CPU-readable index memory");

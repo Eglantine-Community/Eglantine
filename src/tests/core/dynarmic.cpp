@@ -211,6 +211,29 @@ TEST_CASE("The JIT block journal survives a restart at another code address", "[
     CHECK(journal.Size() == 5);
 }
 
+TEST_CASE("The JIT block journal names the newest compile when it is known or the list is full",
+          "[dynarmic][jit-ahead]") {
+    constexpr u64 Blocks = Core::JitBlockJournal::MaxBlocks;
+    Core::JitBlockJournal journal{0, (Blocks + 1) * 4, {}};
+    journal.Note(0, 7);
+    journal.Note(4, 8);
+    journal.Note(0, 7);
+    CHECK(journal.Size() == 2);
+    REQUIRE(journal.Latest());
+    CHECK(journal.Latest()->descriptor == 0);
+    for (u64 block = 2; block < Blocks; ++block) {
+        journal.Note(block * 4, 9);
+    }
+    REQUIRE(journal.Size() == Blocks);
+    journal.Note(Blocks * 4, 10);
+    CHECK(journal.Size() == Blocks);
+    CHECK(journal.Latest()->descriptor == Blocks * 4);
+    CHECK(journal.Latest()->first_word == 10);
+    std::size_t cursor = Blocks - 1;
+    CHECK(journal.Next(cursor)->descriptor == (Blocks - 1) * 4);
+    CHECK_FALSE(journal.Next(cursor));
+}
+
 namespace {
 class GateEnv final : public A64TestEnv {
 public:

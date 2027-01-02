@@ -559,8 +559,13 @@ void SetupCapabilities(const Profile& profile, const Info& info, EmitContext& ct
         }
         ctx.AddCapability(spv::Capability::GroupNonUniformShuffle);
     }
-    if (info.uses_int64_bit_atomics && profile.support_int64_atomics) {
+    if ((info.uses_int64_bit_atomics && profile.support_int64_atomics) ||
+        info.uses_atomic_image_u64) {
         ctx.AddCapability(spv::Capability::Int64Atomics);
+    }
+    if (info.uses_atomic_image_u64) {
+        ctx.AddExtension("SPV_EXT_shader_image_int64");
+        ctx.AddCapability(spv::Capability::Int64ImageEXT);
     }
     if (info.uses_typeless_image_reads && profile.support_typeless_image_loads) {
         ctx.AddCapability(spv::Capability::StorageImageReadWithoutFormat);
@@ -624,7 +629,7 @@ void PatchPhiNodes(IR::Program& program, EmitContext& ctx) {
             });
         }
 
-void RewriteOpcodes(std::vector<u32>& code, std::span<const std::pair<u32, spv::Op>> rewrites) {
+void RewriteOpcodes(std::vector<u32>& code, std::span<const OpcodeRewrite> rewrites) {
     if (rewrites.empty()) {
         return;
     }
@@ -638,9 +643,12 @@ void RewriteOpcodes(std::vector<u32>& code, std::span<const std::pair<u32, spv::
         if (opcode == spv::Op::OpGroupNonUniformShuffleXor ||
             opcode == spv::Op::OpGroupNonUniformQuadBroadcast) {
             const auto it{std::ranges::find(rewrites, code[offset + 2],
-                                            &std::pair<u32, spv::Op>::first)};
+                                            &OpcodeRewrite::result_id)};
             if (it != rewrites.end()) {
-                code[offset] = (code[offset] & 0xFFFF0000u) | static_cast<u32>(it->second);
+                code[offset] = (code[offset] & 0xFFFF0000u) | static_cast<u32>(it->opcode);
+                if (it->reduce) {
+                    code[offset + 4] = static_cast<u32>(spv::GroupOperation::Reduce);
+                }
             }
         }
         offset += word_count;
@@ -691,6 +699,10 @@ bool PatchMeshInstructions(std::vector<u32>& code, const EmitContext& ctx) {
 std::optional<EmitError> EmitSPIRVImpl(const Profile& profile, const RuntimeInfo& runtime_info,
                                      IR::Program& program, Bindings& bindings,
                                      std::vector<u32>& code) {
+    if (program.info.uses_atomic_image_u64 &&
+        (!profile.support_int64 || !profile.support_image_int64_atomics)) {
+        return EmitError{EmitError::Kind::NotImplemented, "64-bit image atomics"};
+    }
     Bindings next_bindings = bindings;
     EmitContext ctx{profile, runtime_info, program, next_bindings};
     DefineSoftwareMatrixFunctions(ctx, program);

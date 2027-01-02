@@ -274,6 +274,31 @@ bool Context::Impl::PoolWrittenSince(const Pool& pool, u64 offset, u64 size, u32
     return false;
 }
 
+void Context::Impl::TrackGpuTakeover(Storage& s, Pool& pool, u64 size) {
+    VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
+    if (memory == nullptr) {
+        return;
+    }
+    if (pool.takeover_track == 0 && !pool.takeover_track_tried) {
+        pool.takeover_track_tried = true;
+        pool.takeover_track = memory->Track(pool.address, pool.size);
+    }
+    const u64 track = pool.takeover_track;
+    if (track == 0) {
+        return;
+    }
+    const u64 address = pool.address + s.pool_offset;
+    const auto epoch = memory->WriteEpoch(track);
+    const u64 before = epoch ? epoch->load(std::memory_order_acquire) : 0;
+    const bool written = memory->AnyWritten(track, address, size);
+    memory->Arm(track, address, size);
+    if (written || !epoch || epoch->load(std::memory_order_acquire) != before) {
+        ++pool.takeover_lost_writes;
+    }
+    s.takeover_lost_writes = pool.takeover_lost_writes;
+    s.gpu_takeover_armed = true;
+}
+
 void Context::Impl::ArmGpuTakeover(Storage& s) {
     s.gpu_guest_sig = 0;
     s.gpu_guest_sig_valid = false;
@@ -285,22 +310,10 @@ void Context::Impl::ArmGpuTakeover(Storage& s) {
             s.pool_offset < pool.size) {
             const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
             if (size != 0) {
-                Common::ScratchBuffer<u8> scratch;
-                if (const u8* const data = GuestBytes(pool, s.pool_offset, size, scratch)) {
-                    s.gpu_guest_sig = SampleGuestBytes(data, size, mario_kart_world);
-                    s.gpu_guest_sig_valid = true;
-                }
-                VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
-                if (pool.takeover_track == 0 && !pool.takeover_track_tried) {
-                    pool.takeover_track_tried = true;
-                    if (memory != nullptr) {
-                        pool.takeover_track = memory->Track(pool.address, pool.size);
-                    }
-                }
-                if (pool.takeover_track != 0 && memory != nullptr) {
-                    memory->Arm(pool.takeover_track, pool.address + s.pool_offset, size);
-                    s.gpu_takeover_armed = true;
-                }
+                TrackGpuTakeover(s, pool, size);
+                const std::optional<u64> signature = GuestSignature(pool, s.pool_offset, size);
+                s.gpu_guest_sig = signature.value_or(0);
+                s.gpu_guest_sig_valid = signature.has_value();
             }
         }
     }
@@ -516,38 +529,38 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         }
     }
     const bool signature_only = watching || !full;
-    const bool gathered_lines = pool.IsVirtual() && signature_only;
     if (tracked && full && !watching) {
         ArmPoolMirrorPages(*check_pool, first_page, last_page);
     }
     Common::ScratchBuffer<u8> scratch;
     const auto guest_begin = std::chrono::steady_clock::now();
-    const u8* data = gathered_lines ? nullptr : GuestBytes(pool, s.pool_offset, size, scratch);
-    if (!data && !gathered_lines) {
+    const u8* data = signature_only ? nullptr : GuestBytes(pool, s.pool_offset, size, scratch);
+    if (!data && !signature_only) {
         return;
     }
     const auto begin = std::chrono::steady_clock::now();
     const u64 guest_ns = static_cast<u64>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(begin - guest_begin).count());
-    const auto signature = [&]() -> u64 {
-        if (data) {
-            return SampleGuestBytes(data, size, mario_kart_world);
-        }
-        return SampleGuestBytesBy(size, [&](u64 offset, u64 count, u8* destination) {
-            GatherVirtual(pool, s.pool_offset + offset, count, destination);
-        }, mario_kart_world);
-    };
-    bool changed = false;
     const bool verify_raw = raw_pending && full && s.dynamic && pool.IsVirtual() &&
                             s.origin == StorageOrigin::Cpu;
+    u64 sample = 0;
+    if (!verify_raw) {
+        const std::optional<u64> signature =
+            data ? SampleGuestBytes(data, size, mario_kart_world)
+                 : GuestSignature(pool, s.pool_offset, size);
+        if (!signature) {
+            return;
+        }
+        sample = *signature;
+    }
+    bool changed = false;
     u64 hashed = verify_raw ? 0 : (std::min)(size, u64{16384});
     if (watching) {
-        const u64 sample = signature();
         changed = s.watch_valid && sample != s.sample_hash;
         s.sample_hash = sample;
         s.watch_valid = true;
     } else {
-        changed = !verify_raw && signature() != s.sample_hash;
+        changed = !verify_raw && sample != s.sample_hash;
         if (!changed && full) {
             changed = HashGuestBytes(data, size) != s.guest_hash;
             hashed += size;
@@ -685,16 +698,17 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
     if (s.pool_gen_seen == index.write_gen) {
         return false;
     }
-    const u64 begin = s.pool_offset;
-    const u64 end = begin + s.layout.size;
-    const u64 scan_from = index.ScanFrom(begin);
-    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
-         ++it) {
-        const Storage& other = *it->second;
-        if (&other != &s && (other.image || Rescale::NativeIsStale(other.scale_state)) &&
-            other.gpu_write_gen > s.sync_gen &&
-            it->first + other.layout.size > begin) {
-            return true;
+    if (index.MayHaveNewerOverlap(s)) {
+        const u64 begin = s.pool_offset;
+        const u64 end = begin + s.layout.size;
+        const u64 scan_from = index.ScanFrom(begin);
+        for (auto it = index.spans.lower_bound(scan_from);
+             it != index.spans.end() && it->first < end; ++it) {
+            const Storage& other = *it->second;
+            if (&other != &s && (other.image || Rescale::NativeIsStale(other.scale_state)) &&
+                other.gpu_write_gen > s.sync_gen && it->first + other.layout.size > begin) {
+                return true;
+            }
         }
     }
     s.sync_gen = write_clock;
@@ -1115,6 +1129,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
                                     MemoryPolicy::RetryDelay(s.image_retries);
             ++s.image_retries;
             ClearRecycledImages();
+            release_queue->Drain();
             trim_next_present = 0;
         } else {
             s.image_failed = true;
@@ -1146,6 +1161,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
         AccountImage(s);
         if ((s.usage & TARGET_USAGE) != 0) {
             ++trim_created_targets;
+            spare_demand.Note(s.last_used_present, s.vram_bytes);
         }
         if (s.HasNewerTwin()) {
             trim_next_present = 0;
@@ -1200,6 +1216,40 @@ const u8* Context::Impl::GuestBytes(const Pool& pool, u64 offset, u64 size,
         GatherVirtual(pool, offset, size, scratch.data());
     }
     return scratch.data();
+}
+
+std::optional<u64> Context::Impl::GuestSignature(const Pool& pool, u64 offset, u64 size) const {
+    if (size == 0 || offset > pool.size || size > pool.size - offset) {
+        return std::nullopt;
+    }
+    if (pool.IsVirtual()) {
+        return SampleGuestBytesBy(
+            size,
+            [&](u64 at, u64 count, u8* destination) {
+                GatherVirtual(pool, offset + at, count, destination);
+            },
+            mario_kart_world);
+    }
+    const u8* const pointer =
+        pool.host ? pool.host + offset : GuestPointer(pool.address + offset, size);
+    if (pointer != nullptr) {
+        return SampleGuestBytes(pointer, size, mario_kart_world);
+    }
+    VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
+    if (memory == nullptr) {
+        return std::nullopt;
+    }
+    bool complete = true;
+    const u64 signature = SampleGuestBytesBy(
+        size,
+        [&](u64 at, u64 count, u8* destination) {
+            complete = complete && memory->Read(pool.address + offset + at, destination, count);
+            if (!complete) {
+                std::memset(destination, 0, count);
+            }
+        },
+        mario_kart_world);
+    return complete ? std::optional<u64>{signature} : std::nullopt;
 }
 
 void Context::Impl::GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const {
@@ -1470,9 +1520,11 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
             runs.emplace(begin, Pool::VirtualRun{mapping.size, mapping.physical_pool_serial,
                                                  mapping.physical_offset});
         }
-        if ((!index && !acceleration) || SnapshotRuns(runs, begin, end, physical_pools) == before) {
+        if ((!index && !acceleration && pool.virtual_inputs.empty()) ||
+            SnapshotRuns(runs, begin, end, physical_pools) == before) {
             continue;
         }
+        RemapVirtualInputs(pool, begin, end);
         if (acceleration) {
             acceleration->Forget(pool.address + begin, mapping.size);
         }
@@ -2079,6 +2131,7 @@ void Context::Impl::PoolIndex::Insert(Storage& storage) {
     const u64 size = storage.layout.size;
     spans.emplace(begin, &storage);
     max_size = (std::max)(max_size, size);
+    forgotten_clock = (std::max)(forgotten_clock, storage.gpu_write_gen);
 
     constexpr u64 LIMIT = MAX_PAGES * PAGE_SIZE;
     if (begin >= LIMIT || size == 0) {
@@ -2095,6 +2148,50 @@ void Context::Impl::PoolIndex::Insert(Storage& storage) {
     for (u64 page = first; page <= last; ++page) {
         lookback[page] = (std::max)(lookback[page], page * PAGE_SIZE - begin);
     }
+}
+
+void Context::Impl::PoolIndex::NoteWrite(Storage& storage) {
+    storage.pool_gen_seen = ++write_gen;
+    const Write write{.clock = storage.gpu_write_gen,
+                      .begin = storage.pool_offset,
+                      .end = storage.pool_offset + storage.layout.size,
+                      .storage = &storage};
+    if (!writes.empty()) {
+        Write& newest = writes[newest_write];
+        if (newest.storage == write.storage && newest.begin == write.begin &&
+            newest.end == write.end) {
+            newest.clock = write.clock;
+            return;
+        }
+    }
+    if (writes.size() < MAX_WRITES) {
+        newest_write = writes.size();
+        writes.push_back(write);
+        return;
+    }
+    newest_write = (newest_write + 1) % MAX_WRITES;
+    forgotten_clock = (std::max)(forgotten_clock, writes[newest_write].clock);
+    writes[newest_write] = write;
+}
+
+bool Context::Impl::PoolIndex::MayHaveNewerOverlap(const Storage& storage) const {
+    if (storage.sync_gen < forgotten_clock) {
+        return true;
+    }
+    const u64 begin = storage.pool_offset;
+    const u64 end = begin + storage.layout.size;
+    size_t at = newest_write;
+    for (size_t i = 0; i < writes.size(); ++i) {
+        const Write& write = writes[at];
+        if (write.clock <= storage.sync_gen) {
+            return false;
+        }
+        if (write.storage != &storage && write.begin < end && begin < write.end) {
+            return true;
+        }
+        at = at != 0 ? at - 1 : writes.size() - 1;
+    }
+    return false;
 }
 
 void Context::Impl::PoolIndex::AddImage(Storage& storage) {
@@ -2439,6 +2536,9 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     if (current_pressure.excess != 0) {
         stats.storage_trim_pressure_passes.fetch_add(1, std::memory_order_relaxed);
         RetireCompleted();
+        if (current_pressure.hard) {
+            release_queue->Drain();
+        }
         memory = device.GetDeviceMemoryPressure(vma);
         current_pressure = pressure(*memory);
         trim_device_excess = current_pressure.excess;
@@ -2458,6 +2558,10 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     }
     if (presents < trim_slack_credit_resume_present) {
         plan.recycle_budget = 0;
+    } else if (!trim_legacy && !plan.hard && memory) {
+        plan.recycle_budget =
+            SpareBudget(plan.recycle_budget, spare_demand.PeakPerPresent(presents), memory->budget,
+                        memory->occupied);
     }
     retired_spare_capacity = plan.hard ? 0 : plan.recycle_budget;
     TrimRecycledImages(plan.recycle_budget, presents);

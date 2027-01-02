@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <span>
 #include <system_error>
 #include <vector>
 
@@ -55,8 +56,13 @@ void JitBlockJournal::Note(u64 descriptor, u32 first_word) {
         return;
     }
     std::call_once(m_open_once, [this] { Open(); });
+    const Block block{descriptor, first_word};
+    {
+        std::scoped_lock lock{m_latest_mutex};
+        m_latest = block;
+    }
     std::scoped_lock lock{m_mutex};
-    Append({descriptor, first_word});
+    Append(block);
 }
 
 std::optional<JitBlockJournal::Block> JitBlockJournal::Next(std::size_t& cursor) const {
@@ -67,11 +73,8 @@ std::optional<JitBlockJournal::Block> JitBlockJournal::Next(std::size_t& cursor)
 }
 
 std::optional<JitBlockJournal::Block> JitBlockJournal::Latest() const {
-    const std::size_t size = Size();
-    if (size == 0) {
-        return std::nullopt;
-    }
-    return At(size - 1);
+    std::scoped_lock lock{m_latest_mutex};
+    return m_latest;
 }
 
 bool JitBlockJournal::Append(Block block) {
@@ -92,6 +95,10 @@ bool JitBlockJournal::Append(Block block) {
 }
 
 void JitBlockJournal::Open() {
+    {
+        std::scoped_lock lock{m_mutex};
+        m_known.reserve(MaxBlocks);
+    }
     m_path = m_path_source ? m_path_source() : std::filesystem::path{};
     if (m_path.empty()) {
         return;
@@ -111,19 +118,20 @@ void JitBlockJournal::Load() {
     in.read(magic.data(), magic.size());
     m_rewrite = !in || magic != Magic;
     std::scoped_lock lock{m_mutex};
-    while (!m_rewrite && Size() < MaxBlocks) {
-        Record record{};
-        in.read(reinterpret_cast<char*>(&record), sizeof(record));
-        if (in.gcount() == 0) {
-            break;
+    std::vector<Record> records(PartBlocks);
+    while (!m_rewrite && in && Size() < MaxBlocks) {
+        in.read(reinterpret_cast<char*>(records.data()),
+                static_cast<std::streamsize>(records.size() * sizeof(Record)));
+        const auto bytes = static_cast<std::size_t>(in.gcount());
+        for (const Record& record : std::span{records}.first(bytes / sizeof(Record))) {
+            const u64 offset = record.descriptor & PcMask;
+            if (record.check != Check(record) || offset >= m_code_size) {
+                m_rewrite = true;
+                break;
+            }
+            Append({(record.descriptor & ~PcMask) | (m_code_base + offset), record.first_word});
         }
-        const u64 offset = record.descriptor & PcMask;
-        if (in.gcount() != sizeof(record) || record.check != Check(record) ||
-            offset >= m_code_size) {
-            m_rewrite = true;
-            break;
-        }
-        Append({(record.descriptor & ~PcMask) | (m_code_base + offset), record.first_word});
+        m_rewrite = m_rewrite || bytes % sizeof(Record) != 0;
     }
     m_written = m_rewrite ? 0 : Size();
     m_loaded.store(Size(), std::memory_order_release);

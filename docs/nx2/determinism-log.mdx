@@ -35,7 +35,7 @@ present=812 tick=1520040960 threads=41 regs=... map=... data=... heap=... gpu=..
 
 | Field | Meaning |
 | --- | --- |
-| `present` | Present counter (`Core::g_nx2_present_count`, both the `nx2:vi2` and the NVN HLE present paths) |
+| `present` | Present counter (`Core::g_nx2_present_count`, the `nx2:vi2` and NVN HLE present paths, and display compositions of a Switch 1 game; a Switch 1 game writes no present lines) |
 | `tick` | Guest tick (`CoreTiming::GetClockTicks`), derived from the host clock |
 | `threads`, `regs` | Thread count and a hash of every application thread, sorted by thread id: id, priority, state, and the saved context (X0-X28, FP, LR, SP, PC, PSTATE, V0-V31, FPCR, FPSR, TPIDR). The thread that presents through NVN HLE is read live from its core |
 | `map` | Hash of the memory layout: base, size, state, permission and attributes of every mapped block |

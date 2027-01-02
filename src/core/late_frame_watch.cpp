@@ -36,7 +36,7 @@ namespace Core {
 
 LateFrame::Step LateFrame::Next(u64 present, u64 last_present_ns, u64 now_ns) {
     if (present != watched_present) {
-        const bool report = samples > 1 && !reported;
+        const bool report = (samples > 1 || SlowRead()) && !reported;
         if (report) {
             reported = true;
             return Step::Report;
@@ -45,6 +45,8 @@ LateFrame::Step LateFrame::Next(u64 present, u64 last_present_ns, u64 now_ns) {
         present_ns = last_present_ns;
         samples = 0;
         reported = false;
+        longest_lock_ns = 0;
+        longest_read_ns = 0;
         for (auto& core : seen) {
             core.clear();
         }
@@ -64,6 +66,8 @@ void LateFrame::Add(const LateFrameSample& sample) {
         first = sample;
     }
     last = sample;
+    longest_lock_ns = (std::max)(longest_lock_ns, sample.lock_ns);
+    longest_read_ns = (std::max)(longest_read_ns, sample.read_ns);
     for (std::size_t core = 0; core < seen.size(); ++core) {
         const auto& now = sample.cores[core];
         const auto it = std::ranges::find_if(seen[core], [&](const Seen& entry) {
@@ -104,6 +108,10 @@ std::string LateFrame::Take() {
             }
         }
         text += ';';
+    }
+    if (SlowRead()) {
+        text += fmt::format(" slowest sample: scheduler lock {} ms, reading {} ms;",
+                            longest_lock_ns / 1'000'000, longest_read_ns / 1'000'000);
     }
     return text;
 }
@@ -196,8 +204,10 @@ void LateFrameWatch::RegisterCurrentThread(std::size_t core) {
 LateFrameSample LateFrameWatch::Read() const {
     LateFrameSample sample;
     auto& kernel = system.Kernel();
+    const u64 start_ns = NowNs();
     Kernel::KScopedSchedulerLock lock{kernel};
     sample.now_ns = NowNs();
+    sample.lock_ns = sample.now_ns - start_ns;
     for (std::size_t core = 0; core < sample.cores.size(); ++core) {
         auto& entry = sample.cores[core];
         entry.clock = threads->Read(core);
@@ -213,6 +223,7 @@ LateFrameSample LateFrameWatch::Read() const {
             entry.svc = svc.svc_number;
         }
     }
+    sample.read_ns = NowNs() - sample.now_ns;
     return sample;
 }
 

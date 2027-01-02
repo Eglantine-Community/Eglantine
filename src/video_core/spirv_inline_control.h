@@ -14,4 +14,6 @@ namespace VideoCommon {
 std::size_t MarkSharedFunctionsDontInline(std::span<u32> words, std::size_t min_instructions = 32,
                                           std::size_t min_calls = 2);
 
+std::size_t KeepInlineFunctionsSeparate(std::span<u32> words, std::size_t min_calls = 2);
+
 }

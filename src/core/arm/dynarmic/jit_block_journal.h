@@ -28,7 +28,7 @@ public:
 
     using PathSource = std::function<std::filesystem::path()>;
 
-    static constexpr std::size_t MaxBlocks = std::size_t{1} << 20;
+    static constexpr std::size_t MaxBlocks = std::size_t{1} << 21;
 
     explicit JitBlockJournal(u64 code_base, u64 code_size, PathSource path_source);
     ~JitBlockJournal();
@@ -75,6 +75,9 @@ private:
     std::unordered_set<u64> m_known;
     std::atomic<std::size_t> m_size{};
     std::atomic<std::size_t> m_loaded{};
+
+    mutable std::mutex m_latest_mutex;
+    std::optional<Block> m_latest;
 
     std::mutex m_file_mutex;
     std::size_t m_written{};

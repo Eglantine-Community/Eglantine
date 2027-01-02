@@ -255,6 +255,7 @@ struct PoolMirror {
     u64 track_id{};
     bool storage{true};
     bool written_through{false};
+    std::vector<std::pair<u64, u64>> alias_gaps;
     bool prefetch{false};
     std::unique_ptr<MirrorPages> wanted;
     bool wanted_dirty{true};

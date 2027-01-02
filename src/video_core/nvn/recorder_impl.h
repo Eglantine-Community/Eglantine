@@ -36,7 +36,6 @@
 namespace VideoCommon::Nvn {
 
 inline constexpr u64 SYNTHETIC_BASE = 0x7E00'0000'0000'0000ULL;
-inline constexpr u64 VIRTUAL_POOL_BASE = 0x7D00'0000'0000'0000ULL;
 inline constexpr u64 VIRTUAL_POOL_ALIGNMENT = 2 * 1024 * 1024;
 inline constexpr u64 SYNTHETIC_SEGMENT_SIZE = 256 * 1024;
 inline constexpr u32 COMMAND_RESERVE = 16;
@@ -788,6 +787,7 @@ struct Recorder::Impl {
     void PruneReinitializedLocked();
     std::mutex destroy_mutex;
     std::vector<u64> destroy_queue;
+    std::vector<u32> queue_destroys;
 
     Common::SlimSharedMutex lists_mutex;
     std::map<u64, ListEntry> lists;

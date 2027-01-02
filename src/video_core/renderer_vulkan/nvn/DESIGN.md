@@ -37,7 +37,8 @@ exposes it through `NvnSink()`. The core never sees the Vulkan types.
 | caller (guest) | `Sink` calls only enqueue a command and, for `Submit`/`Present`, an `InFlight` entry (both under one mutex, so global order is preserved). |
 | `NvnReplay` | Owns every host object (pools, textures, queue state, sync table). Processes guest commands in order, builds command buffers and submits to `device.GetGraphicsQueue()` holding `scheduler.submit_mutex` (as `PresentManager` does). |
 | `NvnEncode` | Records batches of Vulkan commands in order on behalf of replay, ends non-present command buffers and runs deferred queue submissions in the same order. Also releases replayed `Submission` objects. |
-| `NvnComplete` | Takes `InFlight` entries in seq order, waits for the timeline value, writes mirror ranges back, recycles resources, calls the completion callback in seq order and then publishes `completed_seq` for `Wait`. |
+| `NvnComplete` | Takes `InFlight` entries in seq order, waits for the timeline value, writes mirror ranges back, recycles resources, hands objects that die with the flight to `NvnRelease`, calls the completion callback in seq order and then publishes `completed_seq` for `Wait`. |
+| `NvnRelease` | Destroys the objects whose last reference a finished flight held, and staging and download buffers the caches do not keep, in the order the flights finished. Destroying an image can take long, so completion does not wait for it. References that are not the last are dropped on `NvnComplete`. At most 256 MiB of images and buffers wait here; what does not fit is destroyed on `NvnComplete`. The queue is drained under hard memory pressure, after an allocation failed for lack of memory, at teardown, and by `WaitIdleForSaveState`. |
 
 `Sink::Wait(seq)` waits for `completed_seq >= seq`, i.e. for the callback of `seq` to have returned.
 The workers take no guest locks. On the guest side, up to three `NvnExpand` helpers assist the submitting
@@ -603,6 +604,13 @@ texel buffers and storage images then use the unsigned 32-bit sampled type for S
 and the matching `OpImageTexelPointer`. Typeless stores keep the view-dependent type. The
 `[storage-image-type]` regression checks both declarations in one compute shader.
 
+A 64-bit surface reduction on a supported image uses `R64_UINT` and a storage-only view
+of a compatible eight-byte colour texel. The atomic opcode selects this descriptor format
+because the three-bit instruction field already uses all eight values. The emitter checks
+`VK_EXT_shader_image_atomic_int64` support before declaring `Int64ImageEXT` and `Int64Atomics`.
+The renderer rejects wide operations on texel buffers. A wide view needs a single sample,
+a mutable image and a compatible format list. Sparse surfaces stay outside this path.
+
 ## Textures
 
 Per `TextureDesc`: a `Storage` (a `VkImage`, `MUTABLE_FORMAT`, cube-compatible when applicable) with
@@ -730,6 +738,11 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   tiled storages without a decode on the GPU, above) and copies them
   in. Skipped when the caller overwrites the whole storage, for multisampled images and for GPU-only
   pools' storages after the first upload (their bytes never change again).
+- **Contents that other images fill.** The first read of a new image in a virtual pool range the CPU
+  cannot access skips that upload when images the GPU wrote cover all of its bytes (`OverlapsFill`,
+  `RowSpan::FilledFor`): the overlap merge that follows would overwrite every uploaded texel. Only
+  plain tiled images of one level and one slice count. If any of the merges is left out or fails,
+  the image is uploaded and merged as usual.
 - **Images nothing has filled.** A new or reused `VkImage` holds whatever video memory held before.
   `ZeroUnfilled` clears every level and layer to zero when the storage still has no origin: after an
   upload that could not read the texture (logged once per texture), before the first pass that draws
@@ -824,14 +837,29 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
 `MapVirtual` (ordered with submissions). The replay keeps a table of runs per pool.
 - A buffer range resolves (`ResolveBuffer`) to the physical pool and offset behind it when one
   physical range covers it. Mappings adjacent in both pools count as one. For vertex streams and
-  direct index bindings, replay can also gather fully mapped scattered runs into a device-local
-  buffer before the draw. It orders each source against pending writes and uploads, then copies
-  the runs in virtual address order. Consecutive runs from one source buffer share one copy
-  command. A later binding ending at the same address may reuse a suffix
-  within the command segment until a potentially overlapping write or remap. All gathers in one
-  submission share a 64 MiB staging budget including alignment allowances. The `virtual draw inputs`
-  counters report ranges and bytes gathered, cached binds and budget skips. Holes, missing physical
-  storage and requests that cannot be gathered still fail and increment `virtual_unresolved`.
+  index bindings, replay also serves fully mapped scattered runs, from a device-local copy
+  (`VirtualInput`, `nvn_virtual_input.cpp`) of a window of the virtual pool. A binding anywhere in
+  the window is an offset into the copy, and the copy lasts across submissions. Windows are 2 MiB
+  aligned; a request that overlaps windows without fitting in one replaces them with one larger
+  window.
+  - Each window keeps the mapped runs it covers as pieces and one CPU write tracker per physical
+    pool. Only 4 KiB pages that a binding asked for and that are stale are copied. CPU writes, GPU
+    writes to the physical pool (also earlier ones in the open render pass), shadow writes, a remap
+    that changes a run and a replaced or destroyed pool make the affected pages stale. Pending
+    writes to the requested range are flushed before the copy.
+  - Raw global stores that are written through also store into the copy: `RawStoreAliasTable` has one
+    target per guest address, chosen in the order storage mirror home, split pool, window,
+    read-only mirror. Parts that an earlier owner holds are gaps of the later one (`alias_gaps`)
+    and go stale on every raw store. Raw stores that are not written through make every page stale.
+  - The submissions that read a copy keep its buffer alive. Windows together are limited to half of
+    the pool mirror budget and at most 1 GiB. Windows the current submission does not use are
+    dropped first, oldest first; a window unused for 600 presents is dropped as well.
+  - Runs that cannot be tracked or are not page-congruent with the window, and windows that cannot
+    be allocated, fall back to gathering the range for the current command segment. That copy is
+    refilled after an overlapping write or remap. No binding is dropped for a budget.
+  The `virtual draw inputs` counters report copies and bytes gathered, cached binds and failed
+  allocations. Holes and missing physical storage in a requested range still fail and increment
+  `virtual_unresolved`.
   A buffer copy whose source or destination is split over several runs is recorded as one copy per
   run: bytes written to a hole are discarded and bytes read from a hole are zero. A copy that lies
   in a hole completely still fails.
@@ -1051,7 +1079,9 @@ trim releases become spares too, except while usage is over the budget; under pr
 a quarter of the spare budget (at most 16 of 64 MiB), other images 1/32. While the cache is over its
 own limit and usage is below the budget, the spare budget under pressure is 1/32 of the device
 budget instead (at most 1/8 of the cache limit and 512 MiB): the game is then re-creating targets,
-mostly in shapes just released. From 256 MiB on, one image may take half of it, as without pressure.
+mostly in shapes just released. Without pressure that budget is the same, but never below 256 MiB,
+which is also what it is while the cache is within its limit. From 256 MiB on, one image may take
+half of it, as without pressure.
 New contents start undefined either way.
 
 **Spilled render targets.** A render target that VMA placed in host memory while the budget was
@@ -1174,7 +1204,12 @@ buffers keep their host fallback.
 
 - A full level clear in the storage format uses `vkCmdClearColorImage`. A partial clear
   uses `vkCmdClearAttachments` in a pass with `LOAD`. Integer clears use the unsigned union.
-  Depth and stencil clears take the draw path. Replay currently ignores the recorded channel mask.
+  Depth and stencil clears take the draw path. The record's channel mask is reduced to the channels
+  the cleared format has (`ColorChannelsOf`): none left clears nothing, all of them is a plain clear
+  (a red-only mask on a one-channel image stays `vkCmdClearColorImage`). Any other mask loads the
+  image and draws the masked-clear triangle with that `colorWriteMask`, one pass per layer or slice,
+  outside the game's sample counters. Integer formats use a fragment shader with the matching output
+  type (`ClearOutputOf`), for a masked `ClearColor` as well.
   A 2D color clear uses the format set in the command's view, then the texture format if the
   view leaves it unset. A compatible mutable format that differs from storage uses an
   attachment even for a full clear, so the clear value is packed in the requested format.
@@ -1484,6 +1519,18 @@ Counter data and predicates live in one device-local scratch buffer (`CounterEng
 dependency is ordered on the GPU: a report written by an earlier submission is visible to a later
 condition without the CPU seeing the completion.
 
+- **Accumulator slots.** Each live queue index has its own 64-bit accumulator slot
+  (`CounterEngine::MAX_QUEUES` slots of 16 bytes, assigned by a lookup in `CounterEngine`, never by
+  `queue % MAX_QUEUES`). A queue gets a slot on its first counter op; the slot is filled with zero
+  before that op unless the op is the queue's own reset. The renderer learns that a queue is gone
+  from `Sink::DestroyQueue` (delivered through `FlushDestroysLocked` and `CmdDestroyQueue`), which
+  becomes a `QueueDestroyItem` at the end of that queue's stream: the slot is released only after
+  all earlier submissions of the queue have been recorded, and is never re-assigned to the dead
+  queue. A new queue takes a free slot whose previous sequence has completed when one exists, and
+  waits for the oldest free slot's sequence (`wait_completed`) only when no completed free slot is
+  left. When every slot belongs to a live queue, the first overflow logs an error, counts
+  `accumulator_overflow`, drops the new queue's folds and reports zero for it, and never touches
+  another queue's slot.
 - `NVNcounterData` is `{ u64 counter; u64 timestamp; }`, 16 bytes. The recorder does not write
   report data at completion; the replay does.
 - `ReportCounter(TIMESTAMP | TIMESTAMP_TOP)`: counter field 0 (`vkCmdFillBuffer`); the time field
@@ -1538,8 +1585,9 @@ condition without the CPU seeing the completion.
     ResetCounter`, ~15 per gameplay frame).
   - Each report is a 16-byte GPU write, noted for uniform reads, the pending host write-back and the
     uniform snapshots (`Recorder::NotePoolWrite`). The addresses of one pass are scattered, so no
-    range can be merged. `DrawContext::written_words` (`WrittenWords`) skips a write whose words are
-    already in the interval map; `ForgetGpuWrites` clears it with the map. `pending_small`
+    range can be merged. `DrawContext::gpu_written_ranges` (`GpuWrittenRanges`) skips a write inside
+    the last interval it used or whose words (`WrittenWords`) are already in its interval map;
+    `ForgetGpuWrites` clears both with the map. `pending_small`
     (`SmallPendingWrites`) keeps small pending writes as word masks of 512-byte blocks instead of
     list entries, erased with their submission. `NoteHistory` skips pages already noted and is
     dropped when `ForgetEpoch` moves.
@@ -2671,9 +2719,30 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     Pipelines the parts cannot express (no fragment program, static rasterizer discard) are compiled
     whole (`gpl_whole`).
   - **Swap:** each fast-linked pipeline is compiled whole on `optimize_workers` (background,
-    `clamp(hardware threads / 8, 1, 4)`) with its own layout, render pass and dynamic states and
+    see the limits below) with its own layout, render pass and dynamic states and
     published in `GraphicsPipeline::optimized_handle`; the replay binds `Handle()` (rebinding when it
     changes), the fast-linked one stays alive with the object.
+  - **Load helpers in the first build:** the raw global memory loads of fragment shaders ask for
+    inlining, and the driver's compile time grows with every call site (estimated from one recorded
+    session on NVIDIA: about 8 ms per inlined call, about 1 ms for a call to a shared function).
+    The parts are therefore built from a copy of the SPIR-V in which these helpers are not inlined
+    (`KeepInlineFunctionsSeparate`, `SharedModule::quick`), and the whole pipeline from the original
+    (`WholeModule`, created when it is first needed). Both give the same results. The copy is only
+    made for fragment shaders that read raw global memory and do not write it (the ones whose load
+    helpers ask for inlining), where the whole pipeline follows (`AllowLiveGplOptimization`), and
+    never for a pipeline the parts cannot express. The records on disk keep the original.
+    `gpl_modules_quick` counts these modules.
+  - **When whole compiles run** (`OptimizeMayStart`, one reading of the conditions per decision):
+    at most `clamp(hardware threads / 4, 1, 4)` at once. One of these places belongs to pipelines
+    with separate load helpers, which have their own queue and workers (`OptimizeWorkers`). While
+    loading all places may be used; during play one compile runs at a time, in a calm moment: GPU
+    load below 60 %, no draw waiting for its pipeline, no warm backlog (60 s at most), and a short
+    rest after the last one. For a pipeline with separate load helpers these conditions count for
+    5 s (`LONGEST_QUICK_HOLD`), because the calls themselves can be what keeps the GPU busy. After
+    that the first one in the queue starts, in play also beside one ordinary compile. Those behind
+    it also wait for the compiles in front of them. With fewer than 8 hardware threads there is
+    only one place, so it also waits for the compile that is running. The log gives the median, p95
+    and longest wait from request to start for both kinds.
   - **Program creation:** `CmdCreateProgram` lowers the program's stages on a background thread
     (`PrepareProgram`, `programs_prepared`): its first draw starts at translation. The translation
     itself needs the draw (textures behind the handles, targets, vertex formats), so it cannot move
@@ -2711,10 +2780,13 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     long draws waited for work the warmup had started. It handles up to 16384 programs and queues each
     of them once, with the last copy the game created; a former queue limit of 4096 entries dropped the
     programs that OoT creates first. An earlier limit of 2048 programs was reached 130 s into an OoT session, and programs
-    loaded later compiled their parts at the first draw. Speculative preparation is bounded to
-    `MAX_WARMED_PROGRAM_SETS` (512) attempted recipes per shader generation, because the OoT programs
-    created ahead of use otherwise keep thousands of pipeline parts and driver host memory alive;
-    later programs still lower on the prepare worker and compile their parts at the first draw.
+    loaded later compiled their parts at the first draw. Speculative preparation keeps
+    pipeline parts and driver host memory alive, so after `ProgramWarmup::LOW_MEMORY_RECIPES` (512)
+    attempted recipes per shader generation it goes on only while `Common::MemoryIsLow` is false. A
+    queue that stopped for memory keeps its programs and continues at a present after memory is free
+    again. A fixed limit of 512 was used up 9 s into a Mario Kart World session with about 1000
+    programs still queued; programs created 3 to 34 s before their first draw then compiled inside
+    replay and held single frames for 38 to 91 ms.
     Creating a program wakes a worker, so loading screens without presents are used too.
     Ocarina of Time skips the early compilation of the game shader library compute programs: on
     the Field, Kakariko Village, alternate-save and second-save routes 13 to 34 such programs
@@ -2781,6 +2853,11 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   pipeline from the disk cache), handle words with the ids and the NVN texture/sampler
   descriptors behind them (the HLE has no guest TIC/TSC: `tic`/`tsc` are null), push constants and
   storage ranges. An async lookup that answers "not ready" calls `NoteAsyncSkip(base key)`.
+  The log does not change how pipelines are built: the draw lookahead, the scene-start batch, the
+  program warmup and the reuse of translated stages run as without it. A pipeline keeps its IR,
+  SPIR-V and compile time from the moment it is built, on whichever thread, and the record is
+  written when a draw or dispatch first uses it. A reused stage brings its IR along
+  (`CachedStage::ir`). A pipeline that was prepared and never used is not in the log.
   `ShaderLog::NoteFrame()` runs once per present in `Context::Impl::ExecutePresent`.
 
 ## Ray tracing (`nvn_acceleration.{h,cpp}`, `host_shaders/nvn_acceleration_*.comp`, tests `gpu_conversions.cpp`)

@@ -127,6 +127,12 @@ public:
 
     class Inbox;
 
+    static constexpr u64 LOW_MEMORY_RECIPES = 512;
+
+    [[nodiscard]] static constexpr bool MayPrepareMore(u64 attempted, bool memory_low) {
+        return attempted < LOW_MEMORY_RECIPES || !memory_low;
+    }
+
     explicit ProgramWarmup(bool feeds_missing_inputs_ = false)
         : feeds_missing_inputs{feeds_missing_inputs_} {}
 

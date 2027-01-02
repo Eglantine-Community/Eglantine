@@ -73,6 +73,7 @@ inline void ReportPipelineBuildWait(const char* kind, u64 hash,
     Shader::ImageFormat format) {
     switch (format) {
     case Shader::ImageFormat::Typeless:
+    case Shader::ImageFormat::R64_UINT:
         return std::nullopt;
     case Shader::ImageFormat::R8_UINT:
         return PixelFormat::R8_UINT;

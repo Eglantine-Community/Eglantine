@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 add_library(input_common STATIC
+    controller_choice.h
     drivers/camera.cpp
     drivers/camera.h
     drivers/keyboard.cpp

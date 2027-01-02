@@ -598,6 +598,7 @@ Id EmitBindlessImageAtomicAnd32(EmitContext&);
 Id EmitBindlessImageAtomicOr32(EmitContext&);
 Id EmitBindlessImageAtomicXor32(EmitContext&);
 Id EmitBindlessImageAtomicExchange32(EmitContext&);
+void EmitBindlessImageAtomic64(EmitContext&);
 Id EmitBoundImageAtomicIAdd32(EmitContext&);
 Id EmitBoundImageAtomicSMin32(EmitContext&);
 Id EmitBoundImageAtomicUMin32(EmitContext&);
@@ -609,6 +610,7 @@ Id EmitBoundImageAtomicAnd32(EmitContext&);
 Id EmitBoundImageAtomicOr32(EmitContext&);
 Id EmitBoundImageAtomicXor32(EmitContext&);
 Id EmitBoundImageAtomicExchange32(EmitContext&);
+void EmitBoundImageAtomic64(EmitContext&);
 Id EmitImageAtomicIAdd32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
                          Id value);
 Id EmitImageAtomicSMin32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
@@ -629,6 +631,8 @@ Id EmitImageAtomicOr32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index,
                        Id value);
 Id EmitImageAtomicXor32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
                         Id value);
+void EmitImageAtomic64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords, Id value,
+                       const IR::Value& operation);
 Id EmitImageAtomicExchange32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
                              Id value);
 Id EmitLaneId(EmitContext& ctx);
@@ -636,6 +640,7 @@ Id EmitVoteAll(EmitContext& ctx, Id pred);
 Id EmitVoteAny(EmitContext& ctx, Id pred);
 Id EmitVoteEqual(EmitContext& ctx, Id pred);
 Id EmitSubgroupBallot(EmitContext& ctx, Id pred);
+Id EmitSubgroupReduce(EmitContext& ctx, IR::Inst* inst, Id value, Id enabled);
 Id EmitSubgroupEqMask(EmitContext& ctx);
 Id EmitSubgroupLtMask(EmitContext& ctx);
 Id EmitSubgroupLeMask(EmitContext& ctx);

@@ -8805,7 +8805,7 @@
         "src/qt_common/util/content.h"
       ],
       "owners": [],
-      "source_hash": "41944cce69980e30b7424ac48624863fd1c694c7ab3ef26ed04a664ca0ffd60c"
+      "source_hash": "e3cbec0c24a4586946d2caea1c6b961780aefabae267036a6323b12dd94df556"
     },
     "src/qt_common/util/content.h": {
       "summary": "content shared Qt frontend declarations. Types: FirmwareInstallResult.",
@@ -12508,13 +12508,14 @@
         "VOLUME: MUTE",
         "Vulkan initialization failed during boot.",
         "Wait for the NX file operation to finish before starting a game.",
+        "Window adapting filter: %1",
         "You are running the newest version on the %1 channel (%2)."
       ],
       "related": [
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "3e6b55828df14990ea0a64564c6cb3e1bbfcf2d3d3bbe820f4d6f69eefd01e12"
+      "source_hash": "cd2561724f8358bbd6d0d1a3bf44e821f237f8c8a7ac7cea0de22faa47960bec"
     },
     "src/yuzu/main_window.h": {
       "summary": "main window desktop frontend declarations. Types: AppletId, CabinetMode, EmulatedDirectoryTarget, MainWindow.",
@@ -12523,7 +12524,7 @@
         "src/yuzu/main_window.cpp"
       ],
       "owners": [],
-      "source_hash": "9040cffbe0fff4fbe8eb0cb9bf3fe7a1328e79bd488372470567992c10d37ca5"
+      "source_hash": "64827cb7df9ca4719f3cd2633204fbde968cc37c202e3f429318112d4745a4e8"
     },
     "src/yuzu/main_window.lisp": {
       "summary": "main window frontend definitions and metadata.",

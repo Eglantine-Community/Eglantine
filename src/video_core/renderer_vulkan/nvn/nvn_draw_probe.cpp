@@ -666,15 +666,19 @@ void DrawContext::ProbeDispatchDump(const Probe::DumpTicket& ticket, const Pipel
     text += fmt::format("thread group: {}x{}x{}, shared memory {} B, push constant words {}, "
                         "skipped={}\n",
                         control.thread_group[0], control.thread_group[1], control.thread_group[2],
-                        control.shared_memory_bytes, control.compute.push_constant_words, skipped);
+                        control.shared_memory_bytes, control.compute.TotalPushConstantWords(), skipped);
     text += "Buffers: cN = uniform slot N-3 (c0 driver bank, c1 program constants, c2 handle "
             "table). Each names where the GPU reads it from; bytes are what it reads as the CPU "
             "sees them when the dispatch is recorded (it runs later).\n";
-    const size_t push_bytes = (std::min<size_t>)(u64{control.compute.push_constant_words} * 4,
-                                                  PushConstants(true).size());
-    if (push_bytes != 0) {
-        text += fmt::format("push constants ({} bytes, in c0 too):\n", push_bytes);
-        Probe::AppendRows(text, PushConstants(true).first(push_bytes));
+    for (u32 table = 0; table < VC::PushConstantTables; ++table) {
+        const size_t push_bytes = (std::min)(control.compute.push_constant_words[table] * 4,
+                                             VC::PushConstantTableSize);
+        if (push_bytes != 0) {
+            text += fmt::format("push constant table {} ({} bytes, in c0 at {:#x} too):\n", table,
+                                push_bytes, control.compute.PushConstantTableOffset(table));
+            Probe::AppendRows(text, ComputePushConstantTables().subspan(
+                                        size_t{table} * VC::PushConstantTableSize, push_bytes));
+        }
     }
     AppendBindingDump(text, pipe);
     text += '\n';

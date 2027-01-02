@@ -41,7 +41,7 @@ constexpr u32 ComputeEntryTableAlign = 0x10;
 
 struct ComputeDriverLayout {
     u32 push_constant_offset{0x10};
-    u32 push_constant_words{};
+    std::array<u32, PushConstantTables> push_constant_words{};
     u32 uniform_offset{};
     u32 uniform_count{};
     u32 storage_offset{};
@@ -60,6 +60,9 @@ struct ComputeDriverLayout {
     u32 declared_total{};
     bool total_matches{};
 
+    [[nodiscard]] u32 PushConstantTableOffset(u32 table) const noexcept;
+    [[nodiscard]] std::optional<u32> PushConstantByte(u32 bank_offset, u32 bytes) const noexcept;
+    [[nodiscard]] u32 TotalPushConstantWords() const noexcept;
     [[nodiscard]] ComputeHandleTables HandleTables() const noexcept {
         return {texture_offset,          texture_count,
                 image_offset,            image_count,

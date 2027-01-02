@@ -58,8 +58,10 @@ public:
     bool HostConditionalRenderingCompareValue(VideoCommon::LookupData object_1, bool qc_dirty);
 
     bool HostConditionalRenderingCompareValues(VideoCommon::LookupData object_1,
-                                               VideoCommon::LookupData object_2, bool qc_dirty,
+                                               VideoCommon::LookupData object_2,
                                                bool equal_check);
+
+    void FlushComparedValues(VideoCommon::LookupData object_1, VideoCommon::LookupData object_2);
 
     VideoCommon::StreamerInterface* GetStreamerInterface(VideoCommon::QueryType query_type);
 

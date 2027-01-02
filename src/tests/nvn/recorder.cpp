@@ -94,8 +94,13 @@ public:
     void Destroy(u64 serial) override {
         destroyed.push_back(serial);
     }
+    void DestroyQueue(u32 queue) override {
+        destroyed_queues.push_back(queue);
+        calls.push_back(2);
+    }
     void Submit(Submission&& submission) override {
         submissions.push_back(std::move(submission));
+        calls.push_back(1);
     }
     void Present(const PresentRequest& request) override {
         presents.push_back(request);
@@ -131,6 +136,8 @@ public:
     std::vector<SamplerDesc> samplers;
     std::vector<ProgramDesc> programs;
     std::vector<u64> destroyed;
+    std::vector<u32> destroyed_queues;
+    std::vector<u8> calls;
     std::vector<Submission> submissions;
     std::vector<PresentRequest> presents;
     std::vector<EventCpuNote> event_cpu;
@@ -664,6 +671,19 @@ TEST_CASE("nvn recorder: queue order and nested call expansion", "[nvn]") {
     CHECK(f.recorder.QueueSubmitCommands(queue_a, std::array<u64, 1>{0x12345678}) ==
           f.recorder.QueueLastSeq(queue_a));
     CHECK(f.recorder.Stats().unknown_call_handle > 0);
+}
+
+TEST_CASE("nvn recorder: QueueFinalize reaches the sink after the queue's submissions",
+          "[nvn]") {
+    Fixture f;
+    const u64 handle = f.Record(0, [&] { f.recorder.DrawArrays(Fixture::CMD, 4, 0, 3, 1, 0); });
+    REQUIRE(handle != 0);
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 2);
+    f.recorder.QueueFinalize(Fixture::QUEUE);
+    f.recorder.FlushDestroys();
+    CHECK(f.sink.destroyed_queues == std::vector<u32>{0});
+    CHECK(f.sink.calls == std::vector<u8>{1, 1, 2});
 }
 
 TEST_CASE("nvn recorder: nested plain lists honor replacements and preserve submitted data",

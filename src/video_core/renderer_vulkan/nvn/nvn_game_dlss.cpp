@@ -72,20 +72,6 @@ sl::Extent Extent(const Image& image) {
     return sl::Extent{image.y, image.x, image.rect_width, image.rect_height};
 }
 
-PFun_slDLSSSetOptions* SetOptions() {
-    static PFun_slDLSSSetOptions* const function = [] {
-        void* found{};
-        const sl::Result result = Streamline::GetApi().get_feature_function(
-            sl::kFeatureDLSS, "slDLSSSetOptions", found);
-        if (result != sl::Result::eOk || !found) {
-            LOG_ERROR(Render_Vulkan, "Streamline's DLSS has no slDLSSSetOptions (result {})",
-                      static_cast<int>(result));
-        }
-        return reinterpret_cast<PFun_slDLSSSetOptions*>(found);
-    }();
-    return function;
-}
-
 }
 
 bool Available() {
@@ -96,7 +82,7 @@ bool Evaluate(VkCommandBuffer cmd, const Request& r) {
     if (!Available()) {
         return false;
     }
-    PFun_slDLSSSetOptions* const set_options = SetOptions();
+    PFun_slDLSSSetOptions* const set_options = Streamline::GetDlssSetOptions();
     if (!set_options) {
         return false;
     }

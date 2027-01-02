@@ -4,10 +4,12 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <iterator>
 #include <map>
+#include <utility>
 #include <vector>
 
 #include "common/common_types.h"
@@ -122,11 +124,47 @@ struct StorageTrimPlan {
     const u64 pressure_spares =
         rebuilding ? (std::min)({device_budget / 32, cache_budget / 8, u64{512} << 20})
                    : (std::min)({device_budget / 128, cache_budget / 64, u64{64} << 20});
-    const u64 recycle_budget = pressure.excess != 0
-                                   ? pressure_spares
-                                   : StorageTrimPlan::FULL_RECYCLE_BUDGET;
+    const u64 recycle_budget =
+        pressure.excess != 0 ? pressure_spares
+                             : (std::max)(pressure_spares, StorageTrimPlan::FULL_RECYCLE_BUDGET);
     return {target, budget_target, working_set_target, pressure.hard, pressure.excess != 0,
             recycle_budget, false, bytes > cache_budget};
+}
+
+class SpareDemand {
+public:
+    static constexpr u64 WINDOW = 8;
+
+    constexpr void Note(u64 present, u64 bytes) {
+        Slot& slot = slots[present % WINDOW];
+        if (slot.present != present) {
+            slot = {present, 0};
+        }
+        slot.bytes += bytes;
+    }
+
+    [[nodiscard]] constexpr u64 PeakPerPresent(u64 present) const {
+        u64 peak = 0;
+        for (const Slot& slot : slots) {
+            if (slot.present <= present && present - slot.present < WINDOW) {
+                peak = (std::max)(peak, slot.bytes);
+            }
+        }
+        return peak;
+    }
+
+private:
+    struct Slot {
+        u64 present{};
+        u64 bytes{};
+    };
+
+    std::array<Slot, WINDOW> slots{};
+};
+
+[[nodiscard]] constexpr u64 SpareBudget(u64 planned, u64 demand, u64 device_budget, u64 occupied) {
+    const u64 headroom = device_budget - (std::min)(device_budget, occupied);
+    return (std::max)(planned, (std::min)({demand * 3, headroom / 4, device_budget / 16}));
 }
 
 struct WrittenSpan {
@@ -134,6 +172,37 @@ struct WrittenSpan {
     u64 end{};
     u64 gen{};
     size_t id{};
+};
+
+struct RowSpan {
+    u64 begin{};
+    u64 step_bytes{};
+    u64 row_bytes{};
+    u64 used_row_bytes{};
+    u32 step_rows{1};
+    u32 rows{};
+    bool native_tiling{};
+
+    [[nodiscard]] constexpr u64 End() const {
+        return begin + (u64{rows} + step_rows - 1) / step_rows * step_bytes;
+    }
+
+    [[nodiscard]] constexpr std::pair<u64, u64> FilledFor(const RowSpan& target) const {
+        const bool same_rows = step_bytes == target.step_bytes && row_bytes == target.row_bytes &&
+                               step_rows == target.step_rows &&
+                               native_tiling == target.native_tiling && begin <= target.begin &&
+                               (target.begin - begin) % step_bytes == 0;
+        if (same_rows && used_row_bytes >= target.used_row_bytes) {
+            const u64 skipped = (target.begin - begin) / step_bytes * step_rows;
+            if (skipped < rows && rows - skipped >= target.rows) {
+                return {target.begin, target.End()};
+            }
+        }
+        if (used_row_bytes != row_bytes) {
+            return {begin, begin};
+        }
+        return {begin, begin + rows / step_rows * step_bytes};
+    }
 };
 
 template <typename Visitor>

@@ -1490,21 +1490,7 @@ bool QueryCacheRuntime::HostConditionalRenderingCompareValue(VideoCommon::Lookup
 
 bool QueryCacheRuntime::HostConditionalRenderingCompareValues(VideoCommon::LookupData object_1,
                                                               VideoCommon::LookupData object_2,
-                                                              bool qc_dirty, bool equal_check) {
-    if (qc_dirty) {
-        EndHostConditionalRendering();
-        if (object_1.found_query) {
-            impl->rasterizer->FlushQueryResults(object_1.address, sizeof(u64));
-        }
-        if (object_2.found_query) {
-            impl->rasterizer->FlushQueryResults(object_2.address, sizeof(u64));
-        }
-        impl->rasterizer->FlushRegion(object_1.address, sizeof(u64),
-                                      VideoCommon::CacheType::BufferCache);
-        impl->rasterizer->FlushRegion(object_2.address, sizeof(u64),
-                                      VideoCommon::CacheType::BufferCache);
-        return false;
-    }
+                                                              bool equal_check) {
     if (!impl->device.IsExtConditionalRendering()) {
         return false;
     }
@@ -1571,6 +1557,20 @@ bool QueryCacheRuntime::HostConditionalRenderingCompareValues(VideoCommon::Looku
 
     HostConditionalRenderingCompareBCImpl(object_1.address, equal_check);
     return true;
+}
+
+void QueryCacheRuntime::FlushComparedValues(VideoCommon::LookupData object_1,
+                                            VideoCommon::LookupData object_2) {
+    if (object_1.found_query) {
+        impl->rasterizer->FlushQueryResults(object_1.address, sizeof(u64));
+    }
+    if (object_2.found_query) {
+        impl->rasterizer->FlushQueryResults(object_2.address, sizeof(u64));
+    }
+    impl->rasterizer->FlushRegion(object_1.address, sizeof(u64),
+                                  VideoCommon::CacheType::BufferCache);
+    impl->rasterizer->FlushRegion(object_2.address, sizeof(u64),
+                                  VideoCommon::CacheType::BufferCache);
 }
 
 QueryCacheRuntime::~QueryCacheRuntime() = default;

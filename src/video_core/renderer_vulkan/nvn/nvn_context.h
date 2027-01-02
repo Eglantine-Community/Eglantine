@@ -109,6 +109,7 @@ struct ContextOptions {
     std::optional<bool> storage_trim_legacy{};
     std::optional<bool> vma_device_strict{};
     std::function<void()> on_queue_submit{};
+    bool wait_for_pipelines{false};
     std::optional<u32> barrier_merge{};
     std::chrono::seconds shader_refresh_interval{60};
     VideoCommon::ShaderWarm::LibraryProgramSource library_programs{};
@@ -239,6 +240,7 @@ struct ContextStats {
     u64 counter_reports_unsupported{};
     u64 counter_reports_samples_uncounted{};
     u64 counter_occlusion_folds{};
+    u64 counter_accumulator_overflow{};
     u64 device_lost{};
     u64 dropped_after_device_loss{};
     u64 device_fault_lookups{};
@@ -262,6 +264,7 @@ public:
     void CreateSampler(const VideoCommon::Nvn::SamplerDesc& desc) override;
     void CreateProgram(const VideoCommon::Nvn::ProgramDesc& desc) override;
     void Destroy(u64 serial) override;
+    void DestroyQueue(u32 queue) override;
     void Submit(VideoCommon::Nvn::Submission&& submission) override;
     void Present(const VideoCommon::Nvn::PresentRequest& request) override;
     void MapVirtual(u64 pool_serial, std::vector<VideoCommon::Nvn::VirtualMapping>&& mappings) override;

@@ -8,6 +8,8 @@
 
 #include "common/logging.h"
 #include "video_core/host_shaders/vulkan_color_clear_frag_spv.h"
+#include "video_core/host_shaders/vulkan_color_clear_sint_frag_spv.h"
+#include "video_core/host_shaders/vulkan_color_clear_uint_frag_spv.h"
 #include "video_core/host_shaders/vulkan_color_clear_vert_spv.h"
 #include "video_core/host_shaders/vulkan_depthstencil_clear_frag_spv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
@@ -16,9 +18,19 @@
 
 namespace Vulkan::Nvn {
 
+ClearOutput ClearOutputOf(VideoCore::Surface::PixelFormat format) {
+    if (VideoCore::Surface::IsPixelFormatSignedInteger(format)) {
+        return ClearOutput::Sint;
+    }
+    return VideoCore::Surface::IsPixelFormatInteger(format) ? ClearOutput::Uint
+                                                            : ClearOutput::Float;
+}
+
 ClearPipelines::ClearPipelines(const Device& device) {
     vert = BuildShader(device, VULKAN_COLOR_CLEAR_VERT_SPV);
     color_frag = BuildShader(device, VULKAN_COLOR_CLEAR_FRAG_SPV);
+    color_uint_frag = BuildShader(device, VULKAN_COLOR_CLEAR_UINT_FRAG_SPV);
+    color_sint_frag = BuildShader(device, VULKAN_COLOR_CLEAR_SINT_FRAG_SPV);
     stencil_frag = BuildShader(device, VULKAN_DEPTHSTENCIL_CLEAR_FRAG_SPV);
     const VkPushConstantRange range{
         .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -42,6 +54,9 @@ VkPipeline ClearPipelines::Get(const Device& device, const ClearPipelineKey& key
             return *pipeline;
         }
     }
+    const vk::ShaderModule& color_module = key.output == ClearOutput::Uint   ? color_uint_frag
+                                           : key.output == ClearOutput::Sint ? color_sint_frag
+                                                                             : color_frag;
     const std::array<VkPipelineShaderStageCreateInfo, 2> stages{{
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -57,7 +72,7 @@ VkPipeline ClearPipelines::Get(const Device& device, const ClearPipelineKey& key
             .pNext = nullptr,
             .flags = 0,
             .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-            .module = key.stencil ? *stencil_frag : *color_frag,
+            .module = key.stencil ? *stencil_frag : *color_module,
             .pName = "main",
             .pSpecializationInfo = nullptr,
         },
@@ -267,10 +282,6 @@ bool DrawContext::MaskedColorClear(const VC::ClearColorPayload& p, VkRect2D rect
             format = *resolved;
         }
     }
-    if (p.is_integer || VideoCore::Surface::IsPixelFormatInteger(format.pixel_format)) {
-        host->HostUnsupported("ClearColor", "channel-masked clear of an integer target");
-        return false;
-    }
     AttachmentShape shape;
     if (!ShapeOf(target, false, shape)) {
         return false;
@@ -291,6 +302,7 @@ bool DrawContext::MaskedColorClear(const VC::ClearColorPayload& p, VkRect2D rect
         .stencil = false,
         .stencil_mask = 0,
         .stencil_reference = 0,
+        .output = ClearOutputOf(format.pixel_format),
     };
     const VkPipeline clear_pipeline = resources.clears.Get(impl.device, pipeline_key);
     std::array<f32, 4> color;
@@ -340,6 +352,7 @@ bool DrawContext::MaskedStencilClear(const VC::ClearDepthStencilPayload& p, VkRe
         .stencil = true,
         .stencil_mask = static_cast<u32>(p.stencil_mask) & 0xFF,
         .stencil_reference = static_cast<u32>(p.stencil) & 0xFF,
+        .output = ClearOutput::Float,
     };
     const VkPipeline clear_pipeline = resources.clears.Get(impl.device, pipeline_key);
     const std::array<f32, 4> depth{p.depth, 0.0f, 0.0f, 0.0f};

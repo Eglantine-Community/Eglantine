@@ -54,7 +54,6 @@ constexpr u32 VK_CACHE_VERSION = VideoCommon::NVN_DRIVER_CACHE_VERSION;
 constexpr auto VK_CACHE_MAGIC = VideoCommon::NVN_DRIVER_CACHE_MAGIC;
 constexpr size_t MAX_CACHE_FILES = 6;
 constexpr size_t MAX_WARMED_SHADER_SETS = 1024;
-constexpr size_t MAX_WARMED_PROGRAM_SETS = 512;
 constexpr const char* VK_CACHE_FILE_NAME = VideoCommon::NVN_DRIVER_CACHE_FILE_NAME.data();
 
 constexpr std::array<u32, 7> PIPELINE_ORDER{6, 7, 0, 3, 4, 2, 1};
@@ -440,6 +439,9 @@ struct PipelineCache::Impl {
         std::shared_ptr<const Disk::ShaderRecord> source;
         std::once_flag created;
         vk::ShaderModule module;
+        bool quick{false};
+        std::once_flag whole_created;
+        vk::ShaderModule whole;
     };
     struct ShaderSet {
         TranslateOutput translated;
@@ -451,6 +453,10 @@ struct PipelineCache::Impl {
         [[nodiscard]] TranslationReads Reads() const;
         [[nodiscard]] bool StateMatches(const TranslationState& current) const;
         [[nodiscard]] bool QueriesMatch(const TextureOracle& oracle) const;
+        [[nodiscard]] bool HasQuickModules() const {
+            return std::ranges::any_of(
+                modules, [](const auto& shared) { return shared != nullptr && shared->quick; });
+        }
     };
     struct TranslationKey {
         std::array<u64, GRAPHICS_STAGE_COUNT> hashes{};
@@ -524,16 +530,60 @@ struct PipelineCache::Impl {
     };
     void CreateShaderSetObjects(ShaderSet& set,
                                 const std::shared_ptr<const SharedPipelineLayout>& layout);
+    [[nodiscard]] VkShaderModule WholeModule(SharedModule& shared);
     void QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeline, std::shared_ptr<ShaderSet> set,
                        const GraphicsFixedState& state, const RenderPassKey& targets);
     void DeferOptimize(std::shared_ptr<GraphicsPipeline> pipeline, std::shared_ptr<ShaderSet> set,
                        const GraphicsFixedState& state, const RenderPassKey& targets);
     void ObserveProgram(const GraphicsRequest& request);
     [[nodiscard]] bool WarmupMustYield() const;
-    [[nodiscard]] bool WarmupBudgetExhausted() const;
+    [[nodiscard]] bool WarmupWaitsForMemory() const;
     [[nodiscard]] size_t WarmWorkerLimit() const;
     [[nodiscard]] bool DrawPipelinesMissing() const;
-    [[nodiscard]] bool MayOptimize(std::chrono::steady_clock::time_point requested) const;
+    struct OptimizeWorkers {
+        size_t total{1};
+        size_t ordinary{1};
+        size_t quick{1};
+
+        [[nodiscard]] static constexpr OptimizeWorkers ForDevice(size_t hardware_threads) {
+            const size_t total = std::clamp<size_t>(hardware_threads / 4, 1, 4);
+            return {
+                .total = total,
+                .ordinary = (std::max)(total - 1, size_t{1}),
+                .quick = (std::min)(total, size_t{2}),
+            };
+        }
+    };
+    struct OptimizeConditions {
+        bool loading{};
+        float gpu_load{};
+        bool warm_backlog{};
+        bool draws_wait{};
+        bool rested{true};
+        size_t running{};
+        size_t quick_running{};
+        size_t limit{1};
+    };
+    static constexpr std::chrono::seconds LONGEST_QUICK_HOLD{5};
+    [[nodiscard]] static constexpr bool OptimizeMayStart(
+        const OptimizeConditions& now, bool quick, std::chrono::steady_clock::duration waited) {
+        constexpr float BUSY_GPU = 0.6f;
+        constexpr std::chrono::seconds LONGEST_WARM_HOLD{60};
+        if (now.running >= now.limit) {
+            return false;
+        }
+        if (quick && waited >= LONGEST_QUICK_HOLD) {
+            return now.loading || now.quick_running == 0;
+        }
+        const bool busy = now.gpu_load >= BUSY_GPU;
+        if (now.draws_wait || (!busy && now.warm_backlog && waited < LONGEST_WARM_HOLD)) {
+            return false;
+        }
+        return now.loading || (!busy && now.running == 0 && now.rested);
+    }
+    [[nodiscard]] bool MayOptimize(std::chrono::steady_clock::time_point requested,
+                                   bool quick) const;
+    [[nodiscard]] OptimizeWaits WaitsOfOptimizes(bool quick) const;
     void WarmCompute(const ProgramWarmup::ComputeWork& work);
     [[nodiscard]] std::optional<Disk::ContentId> CompileComputeAhead(
         const StageProgram& program, bool from_library = false);
@@ -753,6 +803,10 @@ struct PipelineCache::Impl {
     std::atomic<u64> stat_whole_scan_cut{};
     std::atomic<u64> stat_optimize_delay_max_ns{};
     size_t optimizing{};
+    size_t quick_optimizing{};
+    size_t optimize_limit{1};
+    std::array<u64, 2> optimize_requests{};
+    std::array<std::vector<u64>, 2> optimize_waits_ns;
     std::chrono::steady_clock::time_point optimize_resume{};
 
     mutable std::mutex rows_mutex;
@@ -866,7 +920,7 @@ struct PipelineCache::Impl {
     void QueueHelper(Common::UniqueFunction<void> work);
     void HelpAsyncBacklog();
     void QueueMovie(const std::shared_ptr<PendingKey>& key, PendingKey::Build build);
-    std::mutex async_mutex;
+    mutable std::mutex async_mutex;
     std::condition_variable async_cv;
     std::atomic<u64> async_outstanding{};
 
@@ -894,6 +948,7 @@ struct PipelineCache::Impl {
     std::atomic<u64> stat_set_misses_textures{};
     std::array<u64, 5> reported_sets{};
     std::atomic<u64> stat_gpl_modules_reused{};
+    std::atomic<u64> stat_gpl_modules_quick{};
     std::atomic<u64> stat_gpl_whole{};
     std::atomic<u64> stat_gpl_optimized{};
     std::atomic<u64> stat_gpl_warmed{};
@@ -932,6 +987,7 @@ struct PipelineCache::Impl {
     std::unordered_map<const GraphicsPipeline*, DeferredOptimize> deferred_optimizes;
     std::unique_ptr<Common::ThreadWorker> part_workers;
     std::unique_ptr<Common::ThreadWorker> optimize_workers;
+    std::unique_ptr<Common::ThreadWorker> quick_optimize_workers;
     std::unique_ptr<Common::ThreadWorker> warm_workers;
     using ComputeClaims =
         CompileClaims<Disk::ContentId, Disk::ContentIdHash, Common::RaisableThread>;

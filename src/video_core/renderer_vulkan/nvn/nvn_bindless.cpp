@@ -116,7 +116,8 @@ VkImageViewType BindlessViewType(Shader::TextureType type) {
 }
 
 vk::DescriptorSetLayout MakeBindlessSetLayout(const Device& device) {
-    constexpr VkShaderStageFlags stages = VK_SHADER_STAGE_ALL_GRAPHICS;
+    constexpr VkShaderStageFlags stages =
+        VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT;
     std::array<VkDescriptorSetLayoutBinding, Shader::BINDLESS_BINDING_COUNT> bindings{};
     std::array<VkDescriptorBindingFlags, Shader::BINDLESS_BINDING_COUNT> flags{};
     constexpr VkDescriptorBindingFlags update_flags =
@@ -507,7 +508,8 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
         if (retry) {
             state.retry_slots.push_back(id);
         }
-        if (any && storage_sp && storage_sp->force_upload && !storage_sp->bindless_layout_queued) {
+        if (any && storage_sp && !storage_sp->bindless_layout_queued &&
+            (storage_sp->force_upload || storage_sp->HasNewerTwin())) {
             storage_sp->bindless_layout_queued = true;
             impl.bindless_layout_dirty.push_back(storage_sp);
         } else if (any && storage_sp && storage_sp->current_layout != ReadLayoutOf(*storage_sp)) {
@@ -826,12 +828,19 @@ bool DrawContext::BindlessPrepare(DrawPlan& plan, u32 types_mask) {
             continue;
         }
         const VkImageLayout wanted = ReadLayoutOf(s);
-        if (s.current_layout == wanted && !s.force_upload) {
+        const bool newer_twin = s.HasNewerTwin();
+        const bool bound_target =
+            plan.graphics &&
+            (IsBoundTarget(&s) || (newer_twin && IsBoundTarget(s.scaled.get())));
+        const auto read =
+            PlanBindlessRead(s.current_layout == wanted, s.force_upload, newer_twin, bound_target);
+        if (read == BindlessRead::Ready) {
             s.bindless_layout_queued = false;
             continue;
         }
-        if (!IsBoundTarget(&s)) {
-            plan.UseImage(storage, wanted, true, false, false, false, VK_FORMAT_UNDEFINED, true);
+        if (read != BindlessRead::Deferred) {
+            plan.UseImage(storage, wanted, true, false, false, false, VK_FORMAT_UNDEFINED,
+                          read == BindlessRead::LayoutOnly);
         }
         if (out != i) {
             impl.bindless_layout_dirty[out] = std::move(storage);

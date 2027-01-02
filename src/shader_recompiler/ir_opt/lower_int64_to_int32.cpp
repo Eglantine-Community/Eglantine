@@ -267,6 +267,10 @@ void Lower(IR::Block& block, IR::Inst& inst) {
         return ShiftRightLogical64To32(block, inst);
     case IR::Opcode::ShiftRightArithmetic64:
         return ShiftRightArithmetic64To32(block, inst);
+    case IR::Opcode::BoundImageAtomic64:
+    case IR::Opcode::BindlessImageAtomic64:
+    case IR::Opcode::ImageAtomic64:
+        throw NotImplementedException("64-bit image atomics require shader Int64");
     case IR::Opcode::SharedAtomicExchange64:
         return inst.ReplaceOpcode(IR::Opcode::SharedAtomicExchange32x2);
     case IR::Opcode::GlobalAtomicIAdd64:

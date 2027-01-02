@@ -21,6 +21,7 @@
 #include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/display_present.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/nvdrv.h"
 #include "core/hle/service/nvnflinger.h"
@@ -1593,6 +1594,7 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
 
     std::optional<s32> swap_interval{};
     bool has_acquired_buffer{};
+    bool has_new_game_picture{};
 
     for (auto& layer : display.stack.layers) {
         auto consumer_id = layer->consumer_id;
@@ -1622,6 +1624,7 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
 
         if (result == CacheStatus::BufferAcquired) {
             has_acquired_buffer = true;
+            has_new_game_picture |= layer->visible && !layer->is_overlay;
         }
 
         const auto& buffer = m_framebuffers[consumer_id];
@@ -1663,6 +1666,7 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
                          [&](const HwcLayer& l, const HwcLayer& r) { return l.z_index < r.z_index; });
 
         nvdisp.Composite(composition_stack);
+        NoteDisplayPresent(has_new_game_picture);
     }
 
     m_frame_number += 1;

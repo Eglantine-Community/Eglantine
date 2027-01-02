@@ -217,6 +217,8 @@ six per second; the next line gives the number that were left out. A `[frame] la
 line gives the frame-time percentiles and the mean time per frame for each cause. The causes run
 on several threads and can contain each other, so they do not add up to the frame time.
 `pipeline` includes the time that replay waited for a pipeline that another thread was compiling.
+For a Switch 1 game a frame is a new picture from the game's display queue, and the causes that belong
+to NVN replay are missing. The CSV described below works the same way.
 
 `replay_draw`, `replay_dispatch`, `replay_copy`, `replay_sync` and `replay_submit` split
 `replay_exec` by the kind of command; what they leave over is state binding and list walking.
@@ -257,6 +259,12 @@ divide them: `images_same_pass` were checked before in the same render pass and 
 `images_other_pass` were checked before in the same command buffer but in another pass,
 `images_changed` changed since the last check, `images_new_set` belong to a set that the command buffer
 did not use before, and `images_written` belong to a set that the shader can also write.
+
+A draw that uses the same textures and buffers as the draw before it can skip most checks. The
+`repeat_refused_` columns count the draws that looked like such a repeat but were checked in full,
+once each by reason: `placeholder` (only because of a copy that stands in for a texture bound as
+another type), `image_use` (the shader can also write an image, or a copy is not ready), `layout`,
+`last_use` (first use in this command buffer), `contents`, `mirror`, `shadow` and `other`.
 
 `passes` counts render passes, and `pass_splits` counts the passes that ended because the next draw
 needed an upload, a copy or a layout change. `barriers`, `dispatches` and `uploads` count barriers

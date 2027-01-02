@@ -1068,9 +1068,17 @@ TEST_CASE("NVN pass scan counts draws and finds the next sample counter across l
     std::vector<std::vector<u64>> lists{a.words, {}, b.words};
     PassSegments scan{lists, NO_INDICES};
     CHECK_FALSE(scan.DrawCount().has_value());
+    CHECK(scan.DrawsSoFar(0, lists[0]).words == 0);
     CHECK_FALSE(scan.ReportFollows(0, lists[0], 0, samples).has_value());
     scan.Run([](VC::Op op) { return op != VC::Op::DrawMeshTasks; });
     REQUIRE(scan.DrawCount() == PassSegments::MAX_DRAWS + 5);
+    CHECK(scan.DrawsSoFar(0, lists[0]).draws == PassSegments::MAX_DRAWS + 3);
+    CHECK(scan.DrawsSoFar(0, lists[0]).words == after_reset);
+    CHECK(scan.DrawsSoFar(0, a.words).words == 0);
+    CHECK(scan.DrawsSoFar(1, lists[1]).words == 0);
+    CHECK(scan.DrawsSoFar(2, lists[2]).draws == 1);
+    CHECK(scan.DrawsSoFar(2, lists[2]).words == lists[2].size());
+    CHECK(scan.DrawsSoFar(3, lists[2]).words == 0);
     CHECK(scan.ReportFollows(0, lists[0], 0, samples) == false);
     CHECK(scan.ReportFollows(0, lists[0], reset, samples) == false);
     CHECK(scan.ReportFollows(0, lists[0], after_reset, samples) == true);
@@ -1082,6 +1090,44 @@ TEST_CASE("NVN pass scan counts draws and finds the next sample counter across l
     scan.Stop();
     CHECK_FALSE(scan.DrawCount().has_value());
     CHECK_FALSE(scan.ReportFollows(0, lists[0], reset, samples).has_value());
+}
+
+TEST_CASE("NVN pass scan: the draws counted so far and the rest of the list add up",
+          "[nvn][pass_state][counters]") {
+    using Vulkan::Nvn::IsDrawRecord;
+    using Vulkan::Nvn::PassSegments;
+    Records a;
+    for (u32 pass = 0; pass < 40; ++pass) {
+        a.Add(VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{});
+        a.Draws(pass * 9);
+        a.Add(VC::Op::DrawMeshTasks, VC::DrawMeshTasksPayload{});
+        a.Draws(pass % 3);
+    }
+    const auto count = [](std::span<const u64> records) {
+        u32 draws = 0;
+        VC::RecordReader reader{records.data(), records.size()};
+        while (const VC::RecordHeader* const header = reader.Next()) {
+            draws += IsDrawRecord(VC::RecordOp(header)) ? 1 : 0;
+        }
+        return draws;
+    };
+    const std::vector<std::vector<u64>> lists{a.words};
+    const u32 total = count(lists[0]);
+    for (const bool mesh_keeps_pass : {false, true}) {
+        PassSegments scan{lists, NO_INDICES};
+        u32 steps = 0;
+        u32 published = 0;
+        scan.Run([&](VC::Op op) {
+            const auto counted = scan.DrawsSoFar(0, lists[0]);
+            CHECK(counted.draws + count(std::span{lists[0]}.subspan(counted.words)) == total);
+            published += counted.words != 0 ? 1 : 0;
+            ++steps;
+            return mesh_keeps_pass || op != VC::Op::DrawMeshTasks;
+        });
+        CHECK(steps != 0);
+        CHECK(published != 0);
+        CHECK(scan.DrawCount() == total);
+    }
 }
 
 TEST_CASE("NVN pass scan publishes only complete and valid submission data",
@@ -1619,6 +1665,78 @@ TEST_CASE("NVN barrier: shader and texture invalidations order dispatches",
         CHECK_FALSE(NvnBarrierOrdersDispatches(bits));
     }
     CHECK_FALSE(NvnBarrierOrders(0x20u));
+}
+
+TEST_CASE("NVN pass state: a scratch image needs work only when its own state asks for it",
+          "[nvn][pass_state]") {
+    using Vulkan::Nvn::ScratchStaysReady;
+    struct Image {
+        bool image{true};
+        VkImageLayout current_layout{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        bool contents_valid{true};
+        bool force_upload{};
+        bool pending_unrestricted_formats{};
+        bool sparse{};
+        const Image* scale_owner{};
+        Vulkan::Nvn::Rescale::State scale_state{Vulkan::Nvn::Rescale::State::Native};
+        u64 linear_writeback_seq{};
+    };
+    constexpr VkImageLayout wanted = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    const Image ready;
+    CHECK(ScratchStaysReady(ready, wanted));
+    CHECK_FALSE(ScratchStaysReady(ready, VK_IMAGE_LAYOUT_GENERAL));
+    const auto refused = [&](auto&& change) {
+        Image image;
+        change(image);
+        return !ScratchStaysReady(image, wanted);
+    };
+    CHECK(refused([](Image& i) { i.image = false; }));
+    CHECK(refused([](Image& i) { i.current_layout = VK_IMAGE_LAYOUT_UNDEFINED; }));
+    CHECK(refused([](Image& i) { i.contents_valid = false; }));
+    CHECK(refused([](Image& i) { i.force_upload = true; }));
+    CHECK(refused([](Image& i) { i.pending_unrestricted_formats = true; }));
+    CHECK(refused([](Image& i) { i.sparse = true; }));
+    CHECK(refused([&](Image& i) { i.scale_owner = &ready; }));
+    CHECK(refused([](Image& i) { i.linear_writeback_seq = 1; }));
+    CHECK(refused([](Image& i) { i.scale_state = Vulkan::Nvn::Rescale::State::Scaled; }));
+}
+
+TEST_CASE("NVN pass state: a refused repeat names a placeholder only when nothing else refuses",
+          "[nvn][pass_state]") {
+    using Vulkan::Nvn::FirstRefusal;
+    using Vulkan::Nvn::RepeatedImage;
+    using Vulkan::Nvn::WhyImageRefusesRepeat;
+    using Reason = Vulkan::Nvn::RepeatRefusal;
+    constexpr RepeatedImage sampled{.sample_only = true,
+                                    .layout_matches = true,
+                                    .format_allowed = true,
+                                    .used_in_flight = true,
+                                    .contents_current = true};
+    constexpr RepeatedImage placeholder{
+        .ready_scratch = true, .layout_matches = true, .format_allowed = true};
+    const auto changed = [](RepeatedImage image, bool RepeatedImage::* field, bool value) {
+        image.*field = value;
+        return WhyImageRefusesRepeat(image);
+    };
+    CHECK(WhyImageRefusesRepeat(sampled) == Reason::None);
+    CHECK(changed(sampled, &RepeatedImage::is_storage_image, true) == Reason::ImageUse);
+    CHECK(changed(sampled, &RepeatedImage::sample_only, false) == Reason::ImageUse);
+    CHECK(changed(sampled, &RepeatedImage::layout_matches, false) == Reason::Layout);
+    CHECK(changed(sampled, &RepeatedImage::format_allowed, false) == Reason::Other);
+    CHECK(changed(sampled, &RepeatedImage::used_in_flight, false) == Reason::LastUse);
+    CHECK(changed(sampled, &RepeatedImage::contents_current, false) == Reason::Contents);
+
+    CHECK(WhyImageRefusesRepeat(placeholder) == Reason::Placeholder);
+    CHECK(changed(placeholder, &RepeatedImage::ready_scratch, false) == Reason::ImageUse);
+    CHECK(changed(placeholder, &RepeatedImage::format_allowed, false) == Reason::ImageUse);
+    CHECK(changed(placeholder, &RepeatedImage::is_storage_image, true) == Reason::ImageUse);
+
+    CHECK(FirstRefusal(Reason::None, Reason::None) == Reason::None);
+    CHECK(FirstRefusal(Reason::None, Reason::Placeholder) == Reason::Placeholder);
+    CHECK(FirstRefusal(Reason::Placeholder, Reason::None) == Reason::Placeholder);
+    CHECK(FirstRefusal(Reason::Placeholder, Reason::Mirror) == Reason::Mirror);
+    CHECK(FirstRefusal(Reason::Layout, Reason::Placeholder) == Reason::Layout);
+    CHECK(FirstRefusal(Reason::Layout, Reason::Shadow) == Reason::Layout);
 }
 
 TEST_CASE("NVN pass reads: a sampled image is tracked when a write keeps its layout",

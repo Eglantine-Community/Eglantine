@@ -5,8 +5,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <functional>
+#include <future>
 #include <latch>
 #include <memory>
 #include <mutex>
@@ -24,6 +26,7 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/memory.h"
 #include "tests/core/system_test_context.h"
+#include "video_core/engines/maxwell_3d.h"
 #include "video_core/fence_manager.h"
 #include "video_core/query_cache/query_cache.h"
 #include "video_core/rasterizer_interface.h"
@@ -177,6 +180,27 @@ struct Runtime {
         ++syncs;
     }
 
+    void Barriers(bool) {}
+    void EndHostConditionalRendering() {
+        ++conditional_ends;
+    }
+    bool HostConditionalRenderingCompareValue(VideoCommon::LookupData, bool) {
+        return true;
+    }
+    bool HostConditionalRenderingCompareValues(VideoCommon::LookupData, VideoCommon::LookupData,
+                                               bool) {
+        ++host_compares;
+        return true;
+    }
+    void FlushComparedValues(VideoCommon::LookupData object_1, VideoCommon::LookupData object_2) {
+        flushed = {object_1.address, object_2.address};
+        on_flush();
+    }
+
+    u32 conditional_ends{};
+    u32 host_compares{};
+    std::vector<DAddr> flushed;
+    std::function<void()> on_flush;
     PayloadStreamer streamer;
     std::vector<VideoCommon::SyncValuesStruct> synced;
     u32 syncs{};
@@ -570,4 +594,85 @@ TEST_CASE("Posted reports share slots until the last overlapping write lands",
     CHECK(cache.HasPendingReports(0x1ffc, 8));
     CHECK(cache.NoteReportLanded(0x2000));
     CHECK_FALSE(cache.HasPendingReports(0x1000, 0x2000));
+}
+
+TEST_CASE("A conditional draw waits for its reports without holding up the fence worker",
+          "[video_core][query_cache][conditional_rendering]") {
+    using Maxwell = Tegra::Engines::Maxwell3D;
+    using VideoCommon::QueryFlagBits;
+    using VideoCommon::QueryPropertiesFlags;
+    using VideoCommon::QueryType;
+    ScopedSystemTestContext context;
+    Core::System system;
+    system.Initialize();
+    Kernel::KProcess process{system.Kernel()};
+    SCOPE_EXIT { system.Kernel().UnregisterKernelObject(&process); };
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(20, 12);
+    u8* const page = system.DeviceMemory().buffer.BackingBasePointer() + 0x10000;
+    table.entries.GetAndFault(4).Store(false, Common::PageType::Memory, 1,
+                                     reinterpret_cast<uintptr_t>(page) - 0x4000);
+    process.GetMemory().SetCurrentPageTable(process);
+    Tegra::MaxwellDeviceMemoryManager device_memory{system.DeviceMemory()};
+    const auto asid = device_memory.RegisterProcess(&process.GetMemory());
+    device_memory.Map(0x1000, 0x4000, 0x1000, asid);
+    QueryRasterizer rasterizer;
+    device_memory.BindInterface(&rasterizer);
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31};
+    memory.BindRasterizer(&rasterizer);
+    memory.Map(0x10000, 0x1000, 0x1000, Tegra::PTEKind::PITCH, false);
+    Tegra::GPU gpu{system, false, false};
+    Runtime runtime;
+    QueryCache cache{gpu, rasterizer, device_memory, runtime};
+    cache.UseMemory(memory);
+    const auto engine = std::make_unique<Maxwell>(memory);
+    cache.SwapMaxwell3D(engine.get());
+    const auto old_behavior = Settings::values.gpu_fence_behavior.GetValue();
+    const auto old_accuracy = Settings::values.current_gpu_accuracy;
+    SCOPE_EXIT {
+        Settings::values.gpu_fence_behavior.SetValue(old_behavior);
+        Settings::values.current_gpu_accuracy = old_accuracy;
+    };
+    Settings::values.current_gpu_accuracy = Settings::GpuAccuracy::High;
+    Settings::values.gpu_fence_behavior.SetValue(Settings::GpuFenceBehavior::Default);
+    rasterizer.defer = true;
+
+    auto& enable = engine->regs.render_enable;
+    enable.address_high = 0;
+    enable.address_low = 0x10000;
+    enable.mode = GENERATE(Maxwell::Regs::RenderEnable::Mode::IfEqual,
+                           Maxwell::Regs::RenderEnable::Mode::IfNotEqual);
+    engine->regs.render_enable_override = Maxwell::Regs::RenderEnable::Override::UseRenderEnable;
+
+    cache.CounterReport(0x10000, QueryType::Payload, QueryPropertiesFlags::IsAFence, 5, 0);
+    cache.CommitAsyncFlushes();
+
+    SECTION("a report still on the host is flushed while the worker retires fences") {
+        runtime.streamer.query.flags |= QueryFlagBits::IsHostManaged;
+        std::future<void> worker;
+        bool retired_in_time = false;
+        runtime.on_flush = [&] {
+            worker = std::async(std::launch::async, [&cache] { cache.PopAsyncFlushes(); });
+            retired_in_time =
+                worker.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+        };
+        CHECK_FALSE(cache.AccelerateHostConditionalRendering());
+        REQUIRE(worker.valid());
+        worker.get();
+        CHECK(retired_in_time);
+        CHECK(runtime.flushed == std::vector<DAddr>{0x1000, 0x1010});
+        CHECK(runtime.conditional_ends == 1);
+        CHECK(runtime.host_compares == 0);
+    }
+    SECTION("a report that needs no flush is compared on the host") {
+        runtime.on_flush = [] { FAIL("nothing to flush"); };
+        CHECK(cache.AccelerateHostConditionalRendering());
+        CHECK(runtime.host_compares == 1);
+        CHECK(runtime.flushed.empty());
+        cache.PopAsyncFlushes();
+    }
+    for (auto& operation : rasterizer.pending) {
+        operation();
+    }
+    rasterizer.pending.clear();
 }

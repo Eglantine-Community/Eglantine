@@ -136,7 +136,7 @@
          ((address ir-u64) (AddSignedOffset64 ir base offset))
          ((data ir-u32) (read-r (sm86-rb))))
     (var ((result ir-u32))
-      (case (if is-u 0U (bits 87 4))
+      (case (bits 87 4)
         (0U (set! result (as-u32 (ir-global-atomic-i-add address data))))
         (1U (set! result (as-u32 (ir-global-atomic-i-min address data false))))
         (2U (set! result (as-u32 (ir-global-atomic-i-max address data false))))

@@ -74,6 +74,7 @@ struct DrawPlan {
         VkFormat view_format{VK_FORMAT_UNDEFINED};
         bool layout_only{false};
         bool from_bindless_prime{false};
+        bool scratch{false};
 
         [[nodiscard]] bool ReadNeedsTracking() const noexcept {
             return is_storage_image || layout == VK_IMAGE_LAYOUT_GENERAL;

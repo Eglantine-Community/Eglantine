@@ -47,6 +47,10 @@ struct DummyImage {
     vk::ImageView view;
 };
 
+enum class ClearOutput : u8 { Float, Uint, Sint };
+
+[[nodiscard]] ClearOutput ClearOutputOf(VideoCore::Surface::PixelFormat format);
+
 struct ClearPipelineKey {
     VkRenderPass render_pass{};
     VkSampleCountFlagBits samples{VK_SAMPLE_COUNT_1_BIT};
@@ -54,6 +58,7 @@ struct ClearPipelineKey {
     bool stencil{};
     u32 stencil_mask{};
     u32 stencil_reference{};
+    ClearOutput output{ClearOutput::Float};
     bool operator==(const ClearPipelineKey&) const = default;
 };
 
@@ -63,6 +68,8 @@ struct ClearPipelines {
 
     vk::ShaderModule vert;
     vk::ShaderModule color_frag;
+    vk::ShaderModule color_uint_frag;
+    vk::ShaderModule color_sint_frag;
     vk::ShaderModule stencil_frag;
     vk::PipelineLayout layout;
     std::vector<std::pair<ClearPipelineKey, vk::Pipeline>> pipelines;
@@ -287,7 +294,7 @@ struct DrawCounters {
     ReplayCounter virtual_input_ranges{};
     ReplayCounter virtual_input_bytes{};
     ReplayCounter virtual_input_reuses{};
-    ReplayCounter virtual_input_budget_skips{};
+    ReplayCounter virtual_input_failures{};
     ReplayCounter vertex_stage_passes{};
     ReplayCounter vertex_stage_ranges{};
     ReplayCounter vertex_stage_regions{};

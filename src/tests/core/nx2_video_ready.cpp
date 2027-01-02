@@ -14,7 +14,7 @@
 #include "core/hle/service/nx2_video_ready.h"
 #include "tests/core/system_test_context.h"
 
-TEST_CASE("Stopped video decoders cannot re-signal submission readiness", "[nx2][video]") {
+TEST_CASE("Video decoders signal submission readiness only while started", "[nx2][video]") {
     ScopedSystemTestContext environment;
     Core::System system;
     system.Initialize();
@@ -29,6 +29,11 @@ TEST_CASE("Stopped video decoders cannot re-signal submission readiness", "[nx2]
         REQUIRE(event != nullptr);
         Service::Nx2VideoReadyState ready;
         ready.event = event;
+        ready.Signal(kernel);
+        CHECK_FALSE(ready.IsRunning());
+        CHECK_FALSE(event->GetReadableEvent().IsSignaled(kernel));
+
+        ready.SetRunning(kernel, true);
         ready.Signal(kernel);
         CHECK(event->GetReadableEvent().IsSignaled(kernel));
 

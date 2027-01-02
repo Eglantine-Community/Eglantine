@@ -338,6 +338,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_pool_mirror.h
     renderer_vulkan/nvn/nvn_present_chain.cpp
     renderer_vulkan/nvn/nvn_present_chain.h
+    renderer_vulkan/nvn/nvn_release_queue.h
     renderer_vulkan/nvn/nvn_rescale.h
     renderer_vulkan/nvn/nvn_sampler_aniso.h
     renderer_vulkan/nvn/nvn_screenshot.cpp
@@ -358,6 +359,8 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_vertex_stage.h
     renderer_vulkan/nvn/nvn_vertex_stage_gpu.cpp
     renderer_vulkan/nvn/nvn_vertex_stage_gpu.h
+    renderer_vulkan/nvn/nvn_virtual_input.cpp
+    renderer_vulkan/nvn/nvn_virtual_input.h
     renderer_vulkan/nvn/nvn_viewport.h
     renderer_vulkan/nvn/nvn_vtxcov.cpp
     renderer_vulkan/nvn/nvn_vtxcov.h
@@ -457,6 +460,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_update_descriptor.cpp
     renderer_vulkan/vk_update_descriptor.h
     vulkan_common/vulkan_commands.inc
+    vulkan_common/spare_memory.h
     vulkan_common/vulkan_address_log.cpp
     vulkan_common/vulkan_address_log.h
     vulkan_common/vulkan_debug_callback.cpp

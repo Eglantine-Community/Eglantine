@@ -41,6 +41,8 @@ struct HostTranslateInfo {
     bool support_conditional_barrier{};
     bool single_lane_geometry_subgroups{};
     bool nvn_bindless_table{};
+    u32 nvn_separate_texture_offset{};
+    u32 nvn_separate_texture_count{};
     bool emulated_bindless_table{};
     bool support_handle_table_arrays{};
     bool nvn_raw_global_memory{};

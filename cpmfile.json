@@ -59,6 +59,9 @@
         "find_args": "MODULE",
         "hash": "a0d2fa8c957704dd49e00a726284ac5ca034b50b00d2b20a94fa1bbfbb80841467834bfdc84aa0ed0d6aab894608fd6c86c3b94eee46343f0e6d9c22e391dbf9",
         "min_version": "1.3",
+        "patches": [
+            "0001-undefined-behavior.patch"
+        ],
         "repo": "lsalzman/enet",
         "version": "v1.3.18"
     },
@@ -356,7 +359,8 @@
             "0007-nvsass-ir-emission.patch",
             "0008-btil-isolate-windows-bool-macro.patch",
             "0009-ctil-clang-msvc-linker.patch",
-            "0010-nvsass-global-compare-exchange.patch"
+            "0010-nvsass-global-compare-exchange.patch",
+            "0011-nvsass-constant-load-through-handle.patch"
         ],
         "repo": "scarletnx/xspe",
         "version": "6f99783ce80ee6a765ff1608460987b2a04a1653"
