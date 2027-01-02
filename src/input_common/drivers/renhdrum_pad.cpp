@@ -116,7 +116,23 @@ std::vector<InputCommon::RenHDrumOption> FallbackRenHDrumOptions() {
             "", 1, 0, 1000, 10, 100, xb, 1, 0, "xbox_enabled"),
         row("xbox_detail", "Detail on main motor", "", "", 1, 0, 100, 5, 50, xb, 1, 0, "xbox_mode"),
         row("xbox_accents", "Hit accents", "", "", 1, 0, 100, 5, 50, xb, 1, 0, "xbox_mode"),
-        row("xbox_trigger_mix", "Trigger rumble", "", "", 1, 0, 100, 5, 20, xb, 1, 0, "xbox_mode"),
+        row("xbox_trigger_mix", "Trigger rumble strength", "", "", 1, 0, 100, 5, 20, xb, 1, 0,
+            "xbox_mode"),
+        row("xbox_trigger_rumble", "Trigger rumble",
+            "Plays the game's rumble on the LT/RT trigger motors too. Off: the two grip motors "
+            "play all of it. Reactive triggers stay as set.",
+            "", 0, 0, 1, 1, 0, xb, 0, 0, "xbox_enabled"),
+        row("xbox_reactive_triggers", "Reactive triggers",
+            "LT/RT triggers pulse in sync with game rumble while held (like DualSense HD "
+            "Haptics+). Works with Trigger rumble on or off.",
+            "", 0, 0, 1, 1, 1, xb, 0, 0, "xbox_enabled"),
+        row("trigger_strength", "Trigger strength",
+            "How hard L2 and R2 push back while you hold them. 0 turns it off.", "", 1, 0, 125, 25,
+            100, ds | xb, 0, 0, ""),
+        row("trigger_sensitivity", "Trigger sensitivity",
+            "How hard a hit must be before the trigger reacts. High can kick when you do not "
+            "expect it.",
+            "Low|Normal|High", 2, 0, 2, 1, 1, ds | xb, 1, 0, "trigger_strength"),
     };
 }
 
@@ -166,15 +182,24 @@ struct RenHDrumApi {
     decltype(&renhdrum_tri_trigger_destroy) tri_destroy{};
     decltype(&renhdrum_tri_trigger_update) tri_update{};
     decltype(&renhdrum_tri_trigger_note_action) tri_note_action{};
+    decltype(&renhdrum_tri_trigger_update_xbox) tri_update_xbox{};
+    decltype(&renhdrum_tri_trigger_set_force_set) tri_set_force_set{};
+    decltype(&renhdrum_tri_trigger_set_sensitivity) tri_set_sensitivity{};
+    decltype(&renhdrum_trigger_scale_force) trigger_scale_force{};
+    decltype(&renhdrum_trigger_scale_xbox) trigger_scale_xbox{};
     decltype(&renhdrum_dualsense_dsp_build_bt36_report) dsp_build_bt36_report{};
     decltype(&renhdrum_options) options{};
     bool HasTriTrigger() const {
         return tri_create && tri_destroy && tri_update;
     }
+    bool HasXboxReactiveTrigger() const {
+        return tri_create && tri_destroy && tri_update_xbox;
+    }
     bool HasHdHaptics() const {
         return HasTriTrigger() && dsp_set_speaker && hd_speaker_block && hd_trigger_block;
     }
     decltype(&renhdrum_xbox_rumble_create) xbox_create{};
+    decltype(&renhdrum_xbox_rumble_create_motors) xbox_create_motors{};
     decltype(&renhdrum_xbox_rumble_destroy) xbox_destroy{};
     decltype(&renhdrum_xbox_rumble_push_half_sample) xbox_push_half_sample{};
     decltype(&renhdrum_xbox_rumble_tick) xbox_tick{};
@@ -294,10 +319,18 @@ const RenHDrumApi& Api() {
             (void)a.library.GetSymbol("renhdrum_tri_trigger_destroy", &a.tri_destroy);
             (void)a.library.GetSymbol("renhdrum_tri_trigger_update", &a.tri_update);
             (void)a.library.GetSymbol("renhdrum_tri_trigger_note_action", &a.tri_note_action);
+            (void)a.library.GetSymbol("renhdrum_tri_trigger_update_xbox", &a.tri_update_xbox);
+            (void)a.library.GetSymbol("renhdrum_tri_trigger_set_force_set", &a.tri_set_force_set);
+            (void)a.library.GetSymbol("renhdrum_tri_trigger_set_sensitivity",
+                                      &a.tri_set_sensitivity);
+            (void)a.library.GetSymbol("renhdrum_trigger_scale_force", &a.trigger_scale_force);
+            (void)a.library.GetSymbol("renhdrum_trigger_scale_xbox", &a.trigger_scale_xbox);
             (void)a.library.GetSymbol("renhdrum_dualsense_dsp_build_bt36_report",
                                       &a.dsp_build_bt36_report);
             (void)a.library.GetSymbol("renhdrum_options", &a.options);
             (void)a.library.GetSymbol("renhdrum_xbox_rumble_create", &a.xbox_create);
+            (void)a.library.GetSymbol("renhdrum_xbox_rumble_create_motors",
+                                      &a.xbox_create_motors);
             (void)a.library.GetSymbol("renhdrum_xbox_rumble_destroy", &a.xbox_destroy);
             (void)a.library.GetSymbol("renhdrum_xbox_rumble_push_half_sample",
                                       &a.xbox_push_half_sample);
@@ -316,6 +349,7 @@ const RenHDrumApi& Api() {
 
 constexpr Uint16 MicrosoftVendorId = 0x045E;
 constexpr std::array<Uint8, 10> NeutralPacket{0x10, 0, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40};
+constexpr std::array<Uint8, 11> DualSenseTriggerOff{0x05};
 constexpr int DualSenseAudioMaxAttempts = 10;
 [[maybe_unused]] constexpr int NoQueueEnvelopeGapMs = 10;
 
@@ -331,6 +365,48 @@ Ds5Block HdTriggerBlock(bool is_right, const std::array<Uint8, 11>* effect) {
     Ds5Block block{};
     Api().hd_trigger_block(is_right ? 1 : 0, effect ? effect->data() : nullptr, block.data());
     return block;
+}
+
+std::array<Uint8, 11> ScaleDualSenseTriggerEffect(const std::array<Uint8, 11>& raw, int strength) {
+    const auto& api = Api();
+    if (api.trigger_scale_force) {
+        std::array<Uint8, 11> scaled{};
+        if (api.trigger_scale_force(raw.data(), strength, scaled.data()) == RENHDRUM_OK) {
+            return scaled;
+        }
+    }
+    return strength <= 0 ? DualSenseTriggerOff : raw;
+}
+
+std::uint16_t ScaleXboxTriggerLevel(std::uint16_t level, int strength) {
+    const auto& api = Api();
+    if (api.trigger_scale_xbox) {
+        return api.trigger_scale_xbox(level, strength);
+    }
+    return strength <= 0 ? 0 : level;
+}
+
+void ReadTriggerInputs(SDL_Gamepad* gp, std::array<Uint8, 2>& depths,
+                       std::array<bool, 2>& other_actions) {
+    const auto read_depth = [gp](SDL_GamepadAxis axis) {
+        const int value = std::clamp<int>(SDL_GetGamepadAxis(gp, axis), 0, 32767);
+        return static_cast<Uint8>(value * 255 / 32767);
+    };
+    depths[0] = read_depth(SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+    depths[1] = read_depth(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+    static constexpr std::array<SDL_GamepadButton, 12> action_buttons{
+        SDL_GAMEPAD_BUTTON_SOUTH,         SDL_GAMEPAD_BUTTON_EAST,
+        SDL_GAMEPAD_BUTTON_WEST,          SDL_GAMEPAD_BUTTON_NORTH,
+        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+        SDL_GAMEPAD_BUTTON_LEFT_STICK,    SDL_GAMEPAD_BUTTON_RIGHT_STICK,
+        SDL_GAMEPAD_BUTTON_DPAD_UP,       SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+        SDL_GAMEPAD_BUTTON_DPAD_LEFT,     SDL_GAMEPAD_BUTTON_DPAD_RIGHT};
+    bool any_button = false;
+    for (std::size_t i = 0; !any_button && i < action_buttons.size(); ++i) {
+        any_button = SDL_GetGamepadButton(gp, action_buttons[i]);
+    }
+    other_actions[0] = any_button || depths[1] > 12;
+    other_actions[1] = any_button || depths[0] > 12;
 }
 
 bool IsSwitchHdController(Uint16 vid, Uint16 pid) {
@@ -392,6 +468,10 @@ struct UserSettings {
     int xbox_detail_mix{50};
     int xbox_hit_accents{50};
     int xbox_trigger_mix{20};
+    bool xbox_trigger_rumble{false};
+    bool xbox_reactive_triggers{true};
+    int trigger_strength{100};
+    int trigger_sensitivity{1};
     int gain{100};
     int low_boost{0};
     bool operator==(const UserSettings&) const = default;
@@ -424,6 +504,10 @@ UserSettings ReadUserSettings() {
         .xbox_detail_mix = std::clamp(s.xbox_detail_mix.GetValue(), 0, 100),
         .xbox_hit_accents = std::clamp(s.xbox_hit_accents.GetValue(), 0, 100),
         .xbox_trigger_mix = std::clamp(s.xbox_trigger_mix.GetValue(), 0, 100),
+        .xbox_trigger_rumble = s.xbox_trigger_rumble.GetValue(),
+        .xbox_reactive_triggers = s.xbox_reactive_triggers.GetValue(),
+        .trigger_strength = std::clamp(s.hd_rumble_trigger_strength.GetValue(), 0, 125),
+        .trigger_sensitivity = std::clamp(s.hd_rumble_trigger_sensitivity.GetValue(), 0, 2),
         .gain = std::clamp(s.hd_rumble_gain.GetValue(), 25, 1000),
         .low_boost = std::clamp(s.hd_rumble_low_boost.GetValue(), 0, 100),
     };
@@ -474,6 +558,7 @@ struct RenHDrumPad::Impl {
     bool raw_transport{};
 
     RenHdcXboxRumble* xbox{};
+    bool xbox_wired{};
     bool xbox_triggers{};
     bool official_no_triggers{};
     std::array<float, 2> direct_low{};
@@ -482,13 +567,16 @@ struct RenHDrumPad::Impl {
     std::array<std::uint16_t, 2> direct_target{};
     std::int64_t kick_until_us{};
     bool direct_pending{};
-    bool trigger_pending{};
     std::int64_t last_direct_ok_us{};
-    std::int64_t last_trigger_ok_us{};
     std::uint64_t direct_generation{};
     std::mutex send_mutex;
     std::array<std::uint16_t, 2> trigger_target{};
-    std::array<std::uint16_t, 2> trigger_sent{};
+    std::array<std::uint16_t, 2> xbox_game_triggers{};
+    std::array<std::uint16_t, 2> xbox_reactive_raw{};
+    std::array<std::uint16_t, 2> xbox_triggers_sent{};
+    bool xbox_triggers_pending{};
+    std::int64_t last_xbox_triggers_ok_us{};
+    bool xbox_reactive_logged{};
 
     mutable std::mutex bt_dsp_mutex;
     SDL_hid_device* bt_hid{};
@@ -498,6 +586,11 @@ struct RenHDrumPad::Impl {
     std::mutex tri_mutex;
     std::array<std::array<float, 4>, 2> tri_sample{};
     std::array<bool, 2> tri_fresh{};
+    int applied_trigger_sensitivity{1};
+    std::array<std::array<Uint8, 11>, 2> raw_ds_effect{};
+    std::array<bool, 2> raw_ds_effect_set{};
+    std::array<std::array<Uint8, 11>, 2> sent_ds_effect{};
+    std::array<bool, 2> sent_ds_effect_set{};
     bool speaker_on{};
     int speaker_volume_applied{};
     bool speaker_logged{};
@@ -507,6 +600,116 @@ struct RenHDrumPad::Impl {
     std::atomic<bool> bt_report36{};
     bool restore_speaker{};
     bool restore_trigger{};
+
+    RenHdcXboxRumble* CreateXboxConverter() const {
+        const auto& api = Api();
+        const bool bt = !xbox_wired;
+        const int motors = (xbox_triggers && user.xbox_trigger_rumble) ? 4 : 2;
+        if (api.xbox_create_motors) {
+            return api.xbox_create_motors(bt, motors);
+        }
+        return api.xbox_create(bt);
+    }
+
+    RenHdcTriTrigger* CreateTriTriggerHandle() const {
+        const auto& api = Api();
+        RenHdcTriTrigger* handle = api.tri_create();
+        if (!handle) {
+            return nullptr;
+        }
+        if (api.tri_set_force_set) {
+            api.tri_set_force_set(handle, 1);
+        }
+        if (api.tri_set_sensitivity) {
+            api.tri_set_sensitivity(handle, user.trigger_sensitivity);
+        }
+        return handle;
+    }
+
+    std::array<std::uint16_t, 2> DesiredXboxTriggersLocked() const {
+        if (!xbox || !xbox_triggers || !user.hd_enabled || !user.xbox_enabled) {
+            return {0, 0};
+        }
+        const std::array<std::uint16_t, 2> game =
+            user.xbox_trigger_rumble ? xbox_game_triggers : std::array<std::uint16_t, 2>{0, 0};
+        const bool reactive_active = user.xbox_reactive_triggers && user.trigger_strength > 0;
+        const std::uint16_t reactive_l =
+            reactive_active ? ScaleXboxTriggerLevel(xbox_reactive_raw[0], user.trigger_strength)
+                            : 0;
+        const std::uint16_t reactive_r =
+            reactive_active ? ScaleXboxTriggerLevel(xbox_reactive_raw[1], user.trigger_strength)
+                            : 0;
+        return {
+            (std::max)(game[0], reactive_l),
+            (std::max)(game[1], reactive_r),
+        };
+    }
+
+    void SendXboxTriggers(std::int64_t now_us, bool force_send) {
+        std::scoped_lock send_lock{send_mutex};
+        SDL_Joystick* js = nullptr;
+        std::array<std::uint16_t, 2> desired{};
+        std::uint32_t duration_ms = 0;
+        bool need_send = false;
+        {
+            std::scoped_lock lock{mutex};
+            if (!joystick || !xbox_triggers) {
+                return;
+            }
+            js = joystick;
+            desired = DesiredXboxTriggersLocked();
+            const bool non_zero = desired[0] != 0 || desired[1] != 0;
+            const bool direct_game =
+                user.xbox_direct && user.xbox_trigger_rumble &&
+                (xbox_game_triggers[0] != 0 || xbox_game_triggers[1] != 0);
+            const bool reactive_on =
+                user.xbox_reactive_triggers && user.trigger_strength > 0 &&
+                (xbox_reactive_raw[0] != 0 || xbox_reactive_raw[1] != 0);
+            duration_ms = !non_zero ? 0u : (direct_game && !reactive_on ? 2000u : 200u);
+            const std::int64_t renew_us = duration_ms == 2000u ? 1'500'000 : 100'000;
+            const bool renew = non_zero && (last_xbox_triggers_ok_us == 0 ||
+                                            now_us - last_xbox_triggers_ok_us >= renew_us);
+            need_send =
+                force_send || desired != xbox_triggers_sent || xbox_triggers_pending || renew;
+        }
+        if (!need_send) {
+            return;
+        }
+        const bool ok = SDL_RumbleJoystickTriggers(js, desired[0], desired[1], duration_ms);
+        {
+            std::scoped_lock lock{mutex};
+            if (ok) {
+                xbox_triggers_sent = desired;
+                xbox_triggers_pending = false;
+                last_xbox_triggers_ok_us = now_us;
+            } else {
+                xbox_triggers_pending = true;
+            }
+        }
+    }
+
+    void ZeroXboxTriggersOnce() {
+        std::scoped_lock send_lock{send_mutex};
+        SDL_Joystick* js = nullptr;
+        {
+            std::scoped_lock lock{mutex};
+            if (!joystick || !xbox_triggers) {
+                return;
+            }
+            js = joystick;
+        }
+        const bool ok = SDL_RumbleJoystickTriggers(js, 0, 0, 0);
+        {
+            std::scoped_lock lock{mutex};
+            if (ok) {
+                xbox_triggers_sent = {0, 0};
+                xbox_triggers_pending = false;
+                last_xbox_triggers_ok_us = 0;
+            } else {
+                xbox_triggers_pending = true;
+            }
+        }
+    }
 
     bool ResolveEngineSettings(RenHdcSettings& settings) const {
         RenHdcConfig config{};
@@ -523,6 +726,7 @@ struct RenHDrumPad::Impl {
         config.hd_rumble_experimental_bt_fast = user.bt_fast;
         config.hd_rumble_experimental_bt_crisp_notes = user.bt_crisp_notes;
         config.dualsense_hd_haptics_off = !user.dualsense_hd_haptics;
+        config.xbox_trigger_rumble_off = !user.xbox_trigger_rumble;
         const auto& api = Api();
         const auto resolve = api.settings_resolve_pure ? api.settings_resolve_pure
                                                        : api.settings_resolve;
@@ -595,6 +799,8 @@ struct RenHDrumPad::Impl {
         bool reconfigure_engine{};
         bool stop_engine{};
         bool sync_hd_haptics{};
+        bool zero_xbox_triggers{};
+        bool sync_xbox_triggers{};
     };
 
     SettingsChange RefreshUserSettings() {
@@ -620,6 +826,18 @@ struct RenHDrumPad::Impl {
                 SDL_UnlockAudioStream(audio_stream);
             }
         }
+        if (xbox && old.xbox_trigger_rumble != now.xbox_trigger_rumble) {
+            Api().xbox_destroy(xbox);
+            xbox = CreateXboxConverter();
+            xbox_game_triggers = {0, 0};
+            trigger_target = {0, 0};
+            kick_until_us = 0;
+        }
+        if (xbox && (old.xbox_direct != now.xbox_direct || !now.hd_enabled || !now.xbox_enabled)) {
+            xbox_game_triggers = {0, 0};
+            trigger_target = {0, 0};
+            kick_until_us = 0;
+        }
         return {
             .reconfigure_engine = engine != nullptr,
             .stop_engine = engine != nullptr && old.hd_enabled && !now.hd_enabled,
@@ -629,8 +847,95 @@ struct RenHDrumPad::Impl {
                                 old.dualsense_hd_haptics != now.dualsense_hd_haptics ||
                                 old.dualsense_speaker_volume != now.dualsense_speaker_volume ||
                                 old.dualsense_volume != now.dualsense_volume ||
-                                old.dualsense_crisp_notes != now.dualsense_crisp_notes),
+                                old.dualsense_crisp_notes != now.dualsense_crisp_notes ||
+                                old.trigger_strength != now.trigger_strength ||
+                                old.trigger_sensitivity != now.trigger_sensitivity),
+            .zero_xbox_triggers = xbox != nullptr && xbox_triggers &&
+                                  old.xbox_trigger_rumble != now.xbox_trigger_rumble,
+            .sync_xbox_triggers = xbox != nullptr &&
+                                  (old.hd_enabled != now.hd_enabled ||
+                                   old.xbox_enabled != now.xbox_enabled ||
+                                   old.xbox_direct != now.xbox_direct ||
+                                   old.xbox_trigger_rumble != now.xbox_trigger_rumble ||
+                                   old.xbox_reactive_triggers != now.xbox_reactive_triggers ||
+                                   old.trigger_strength != now.trigger_strength ||
+                                   old.trigger_sensitivity != now.trigger_sensitivity),
         };
+    }
+
+    void ApplySettingsChange(std::int64_t now_us, const SettingsChange& change) {
+        if (change.stop_engine) {
+            SDL_Joystick* js = nullptr;
+            {
+                std::scoped_lock lock{mutex};
+                js = joystick;
+            }
+            if (js) {
+                SDL_SendJoystickEffect(js, NeutralPacket.data(),
+                                       static_cast<int>(NeutralPacket.size()));
+            }
+        }
+        if (change.reconfigure_engine) {
+            ConfigureEngine();
+        }
+        if (change.sync_hd_haptics) {
+            SyncHdHaptics();
+        }
+        if (change.zero_xbox_triggers) {
+            ZeroXboxTriggersOnce();
+        }
+        if (change.sync_xbox_triggers) {
+            SyncXboxTriggers(now_us);
+        }
+    }
+
+    void SyncXboxTriggers(std::int64_t now_us) {
+        const auto& api = Api();
+        bool log_reactive = false;
+        bool has_triggers = false;
+        {
+            std::scoped_lock lock{mutex};
+            if (!xbox || !joystick) {
+                return;
+            }
+            has_triggers = xbox_triggers;
+            const bool want = api.HasXboxReactiveTrigger() && xbox_triggers && gamepad != nullptr &&
+                              user.hd_enabled && user.xbox_enabled && user.xbox_reactive_triggers &&
+                              user.trigger_strength > 0;
+            if (want) {
+                for (auto& handle : tri) {
+                    if (!handle) {
+                        handle = CreateTriTriggerHandle();
+                        log_reactive |= handle && !std::exchange(xbox_reactive_logged, true);
+                    } else if (applied_trigger_sensitivity != user.trigger_sensitivity &&
+                               api.tri_set_sensitivity) {
+                        api.tri_set_sensitivity(handle, user.trigger_sensitivity);
+                    }
+                }
+                applied_trigger_sensitivity = user.trigger_sensitivity;
+            } else {
+                for (auto& handle : tri) {
+                    if (handle) {
+                        api.tri_destroy(handle);
+                        handle = nullptr;
+                    }
+                }
+                xbox_reactive_raw = {0, 0};
+                tri_fresh = {};
+                tri_sample = {};
+            }
+            if (!user.hd_enabled || !user.xbox_enabled) {
+                xbox_game_triggers = {0, 0};
+                trigger_target = {0, 0};
+                kick_until_us = 0;
+            }
+        }
+        if (log_reactive) {
+            LOG_INFO(Input, "RenHDrum: Xbox reactive triggers on");
+        }
+        if (has_triggers) {
+            SendXboxTriggers(now_us, false);
+        }
     }
 
     void SyncHdHaptics() {
@@ -640,6 +945,8 @@ struct RenHDrumPad::Impl {
         bool close_speaker = false;
         bool off_triggers = false;
         bool log_trigger = false;
+        std::array<bool, 2> emit_rescaled{};
+        std::array<std::array<Uint8, 11>, 2> rescaled_effects{};
         {
             std::scoped_lock lock{mutex};
             if (!dsp || !joystick) {
@@ -648,13 +955,32 @@ struct RenHDrumPad::Impl {
             js = joystick;
             const bool want = api.HasHdHaptics() && user.hd_enabled && user.dualsense_enabled &&
                               user.dualsense_hd_haptics;
+            const bool want_triggers = want && gamepad != nullptr && user.trigger_strength > 0;
             const bool bt36 = want && is_bluetooth && api.dsp_build_bt36_report != nullptr;
             bt_report36.store(bt36);
-            if (want && gamepad) {
+            if (want_triggers) {
                 for (auto& handle : tri) {
                     if (!handle) {
-                        handle = api.tri_create();
+                        handle = CreateTriTriggerHandle();
                         log_trigger |= handle && !std::exchange(speaker_logged, true);
+                    } else if (applied_trigger_sensitivity != user.trigger_sensitivity &&
+                               api.tri_set_sensitivity) {
+                        api.tri_set_sensitivity(handle, user.trigger_sensitivity);
+                    }
+                }
+                applied_trigger_sensitivity = user.trigger_sensitivity;
+                for (std::size_t side = 0; side < 2; ++side) {
+                    if (!raw_ds_effect_set[side] || raw_ds_effect[side][0] == 0x05 ||
+                        raw_ds_effect[side][0] == 0x00) {
+                        continue;
+                    }
+                    const auto scaled =
+                        ScaleDualSenseTriggerEffect(raw_ds_effect[side], user.trigger_strength);
+                    if (!sent_ds_effect_set[side] || scaled != sent_ds_effect[side]) {
+                        sent_ds_effect[side] = scaled;
+                        sent_ds_effect_set[side] = true;
+                        rescaled_effects[side] = scaled;
+                        emit_rescaled[side] = true;
                     }
                 }
             } else {
@@ -665,6 +991,12 @@ struct RenHDrumPad::Impl {
                         off_triggers = true;
                     }
                 }
+                raw_ds_effect = {};
+                raw_ds_effect_set = {};
+                sent_ds_effect = {};
+                sent_ds_effect_set = {};
+                tri_fresh = {};
+                tri_sample = {};
             }
             if (!is_bluetooth) {
                 if (want && audio_stream && !speaker_on) {
@@ -695,13 +1027,34 @@ struct RenHDrumPad::Impl {
             LOG_INFO(Input, "RenHDrum: DualSense trigger kick on");
         }
         if (off_triggers) {
-            {
+            if (bt_report36.load()) {
                 std::scoped_lock bt_lock{bt_dsp_mutex};
-                bt_effect_set = {};
+                bt_effect[0] = DualSenseTriggerOff;
+                bt_effect[1] = DualSenseTriggerOff;
+                bt_effect_set = {true, true};
+            } else {
+                {
+                    std::scoped_lock bt_lock{bt_dsp_mutex};
+                    bt_effect_set = {};
+                }
+                for (const bool is_right : {false, true}) {
+                    const auto block = HdTriggerBlock(is_right, nullptr);
+                    SDL_SendJoystickEffect(js, block.data(), static_cast<int>(block.size()));
+                }
             }
-            for (const bool is_right : {false, true}) {
-                const auto block = HdTriggerBlock(is_right, nullptr);
-                SDL_SendJoystickEffect(js, block.data(), static_cast<int>(block.size()));
+        } else {
+            for (std::size_t side = 0; side < 2; ++side) {
+                if (!emit_rescaled[side]) {
+                    continue;
+                }
+                if (bt_report36.load()) {
+                    std::scoped_lock bt_lock{bt_dsp_mutex};
+                    bt_effect[side] = rescaled_effects[side];
+                    bt_effect_set[side] = true;
+                } else {
+                    const auto block = HdTriggerBlock(side == 1, &rescaled_effects[side]);
+                    SDL_SendJoystickEffect(js, block.data(), static_cast<int>(block.size()));
+                }
             }
         }
         if (close_speaker) {
@@ -735,57 +1088,98 @@ struct RenHDrumPad::Impl {
         SDL_Gamepad* gp = nullptr;
         {
             std::scoped_lock lock{mutex};
-            if (!tri[side] || !joystick || !gamepad) {
+            if (!dsp || !tri[side] || !joystick || !gamepad) {
                 return;
             }
             js = joystick;
             gp = gamepad;
         }
-        const int axis =
-            std::clamp<int>(SDL_GetGamepadAxis(gp, is_right ? SDL_GAMEPAD_AXIS_RIGHT_TRIGGER
-                                                            : SDL_GAMEPAD_AXIS_LEFT_TRIGGER),
-                            0, 32767);
-        const auto depth = static_cast<Uint8>(axis * 255 / 32767);
-        static constexpr std::array<SDL_GamepadButton, 12> action_buttons{
-            SDL_GAMEPAD_BUTTON_SOUTH,         SDL_GAMEPAD_BUTTON_EAST,
-            SDL_GAMEPAD_BUTTON_WEST,          SDL_GAMEPAD_BUTTON_NORTH,
-            SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
-            SDL_GAMEPAD_BUTTON_LEFT_STICK,    SDL_GAMEPAD_BUTTON_RIGHT_STICK,
-            SDL_GAMEPAD_BUTTON_DPAD_UP,       SDL_GAMEPAD_BUTTON_DPAD_DOWN,
-            SDL_GAMEPAD_BUTTON_DPAD_LEFT,     SDL_GAMEPAD_BUTTON_DPAD_RIGHT};
-        bool other_action =
-            SDL_GetGamepadAxis(gp, is_right ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER
-                                            : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) *
-                255 / 32767 >
-            12;
-        for (std::size_t i = 0; !other_action && i < action_buttons.size(); ++i) {
-            other_action = SDL_GetGamepadButton(gp, action_buttons[i]);
-        }
-        std::array<Uint8, 11> effect{};
-        int changed = 0;
+        std::array<Uint8, 2> depths{};
+        std::array<bool, 2> other_actions{};
+        ReadTriggerInputs(gp, depths, other_actions);
+        std::array<Uint8, 11> raw_effect{};
+        std::array<Uint8, 11> scaled_effect{};
+        bool should_emit = false;
         {
             std::scoped_lock lock{mutex};
-            if (!tri[side]) {
+            if (!dsp || !tri[side]) {
                 return;
             }
             const bool fresh = std::exchange(tri_fresh[side], false);
             const auto& s = tri_sample[side];
             const auto now_ms = static_cast<std::uint32_t>(now_us / 1000);
-            if (other_action && Api().tri_note_action) {
+            if (other_actions[side] && Api().tri_note_action) {
                 Api().tri_note_action(tri[side], now_ms);
             }
-            changed = Api().tri_update(tri[side], now_ms, depth, s[0], s[1], s[2], s[3], fresh,
-                                       effect.data());
+            const int changed = Api().tri_update(tri[side], now_ms, depths[side], s[0], s[1], s[2],
+                                                 s[3], fresh, raw_effect.data());
+            if (changed == 1) {
+                raw_ds_effect[side] = raw_effect;
+                raw_ds_effect_set[side] = true;
+                scaled_effect = ScaleDualSenseTriggerEffect(raw_effect, user.trigger_strength);
+                sent_ds_effect[side] = scaled_effect;
+                sent_ds_effect_set[side] = true;
+                should_emit = true;
+            }
         }
-        if (changed == 1) {
+        if (should_emit) {
             if (bt_report36.load()) {
                 std::scoped_lock bt_lock{bt_dsp_mutex};
-                bt_effect[side] = effect;
+                bt_effect[side] = scaled_effect;
                 bt_effect_set[side] = true;
             } else {
-                const auto block = HdTriggerBlock(is_right, &effect);
+                const auto block = HdTriggerBlock(is_right, &scaled_effect);
                 SDL_SendJoystickEffect(js, block.data(), static_cast<int>(block.size()));
             }
+        }
+    }
+
+    void XboxTriggerStep(std::int64_t now_us) {
+        bool has_xbox_triggers = false;
+        {
+            std::scoped_lock tri_lock{tri_mutex};
+            SDL_Gamepad* gp = nullptr;
+            bool has_tri = false;
+            {
+                std::scoped_lock lock{mutex};
+                if (!xbox || !xbox_triggers || !joystick) {
+                    return;
+                }
+                has_xbox_triggers = true;
+                has_tri = tri[0] != nullptr || tri[1] != nullptr;
+                gp = gamepad;
+            }
+            if (has_tri && gp != nullptr) {
+                std::array<Uint8, 2> depths{};
+                std::array<bool, 2> other_actions{};
+                ReadTriggerInputs(gp, depths, other_actions);
+                const auto now_ms = static_cast<std::uint32_t>(now_us / 1000);
+                const auto& api = Api();
+                std::scoped_lock lock{mutex};
+                if (!xbox || !xbox_triggers) {
+                    return;
+                }
+                for (std::size_t side = 0; side < 2; ++side) {
+                    if (!tri[side]) {
+                        xbox_reactive_raw[side] = 0;
+                        continue;
+                    }
+                    const bool fresh = std::exchange(tri_fresh[side], false);
+                    const auto& s = tri_sample[side];
+                    if (other_actions[side] && api.tri_note_action) {
+                        api.tri_note_action(tri[side], now_ms);
+                    }
+                    std::uint16_t level = 0;
+                    if (api.tri_update_xbox(tri[side], now_ms, depths[side], s[0], s[1], s[2], s[3],
+                                            fresh, &level) < 0) {
+                        level = 0;
+                    }
+                    xbox_reactive_raw[side] = level;
+                }
+            }
+        }
+        if (has_xbox_triggers) {
+            SendXboxTriggers(now_us, false);
         }
     }
 
@@ -1074,6 +1468,7 @@ struct RenHDrumPad::Impl {
             api.engine_destroy(engine);
             engine = nullptr;
         }
+        const bool had_dsp = dsp != nullptr;
         if (speaker_on && dsp && api.dsp_set_speaker) {
             api.dsp_set_speaker(dsp, 0);
         }
@@ -1082,9 +1477,21 @@ struct RenHDrumPad::Impl {
             if (handle) {
                 api.tri_destroy(handle);
                 handle = nullptr;
-                restore_trigger = true;
+                if (had_dsp) {
+                    restore_trigger = true;
+                }
             }
         }
+        xbox_game_triggers = {0, 0};
+        xbox_reactive_raw = {0, 0};
+        xbox_triggers_sent = {0, 0};
+        xbox_triggers_pending = false;
+        raw_ds_effect = {};
+        raw_ds_effect_set = {};
+        sent_ds_effect = {};
+        sent_ds_effect_set = {};
+        tri_fresh = {};
+        tri_sample = {};
         bt_effect_set = {};
         if (dsp) {
             api.dsp_destroy(dsp);
@@ -1198,13 +1605,15 @@ std::shared_ptr<RenHDrumPad> RenHDrumPad::Create(SDL_Joystick* joystick, SDL_Gam
     if (xbox_pad) {
         const bool wired =
             SDL_GetJoystickConnectionState(joystick) == SDL_JOYSTICK_CONNECTION_WIRED;
-        state->xbox = api.xbox_create(!wired);
-        if (!state->xbox) {
-            return nullptr;
-        }
+        state->xbox_wired = wired;
         state->xbox_triggers = SDL_GetBooleanProperty(
             SDL_GetJoystickProperties(joystick), SDL_PROP_JOYSTICK_CAP_TRIGGER_RUMBLE_BOOLEAN,
             false);
+        state->xbox = state->CreateXboxConverter();
+        if (!state->xbox) {
+            return nullptr;
+        }
+        state->SyncXboxTriggers(0);
         const char* gamepad_name = SDL_GetGamepadName(gamepad);
         LOG_INFO(Input,
                  "RenHDrum: Xbox rumble for {:04X}:{:04X} \"{}\" (wired: {}, trigger motors: {})",
@@ -1333,6 +1742,7 @@ void RenHDrumPad::Shutdown() {
         SDL_SendJoystickEffect(joystick, block.data(), static_cast<int>(block.size()));
     }
     if (had_xbox) {
+        std::scoped_lock send_lock{impl->send_mutex};
         SDL_RumbleJoystick(joystick, 0, 0, 0);
         if (triggers) {
             SDL_RumbleJoystickTriggers(joystick, 0, 0, 0);
@@ -1355,7 +1765,6 @@ bool RenHDrumPad::Vibrate(std::int64_t now_us, bool is_right,
     bool send_direct = false;
     std::array<std::uint16_t, 2> direct{};
     bool send_trigger = false;
-    std::array<std::uint16_t, 2> trigger{};
     {
         std::scoped_lock lock{impl->mutex};
         if (!impl->joystick) {
@@ -1378,72 +1787,76 @@ bool RenHDrumPad::Vibrate(std::int64_t now_us, bool is_right,
                 last_pushed_mode = mode;
             }
         }
-        if (impl->xbox && u.hd_enabled && u.xbox_enabled && u.xbox_direct) {
+        if (impl->xbox && u.hd_enabled && u.xbox_enabled) {
             const std::size_t side = is_right ? 1 : 0;
-            impl->direct_low[side] = ShapeAmplitude(status.low_amplitude, u);
-            impl->direct_high[side] = ShapeAmplitude(status.high_amplitude, u);
-            const float scale = static_cast<float>(u.xbox_strength) / 100.0f;
-            const float mix = static_cast<float>(u.xbox_detail_mix) / 100.0f;
-            const auto to_motor = [scale](float v) {
-                return static_cast<std::uint16_t>((std::min)(v * scale, 1.0f) * 65535.0f);
-            };
-            const float low = (std::max)(impl->direct_low[0], impl->direct_low[1]);
-            const float high = (std::max)(impl->direct_high[0], impl->direct_high[1]);
-            const std::array<std::uint16_t, 2> target{to_motor((std::max)(low, high * mix)),
-                                                      to_motor(high)};
-            constexpr int KickRise = 65535 * 15 / 100;
-            constexpr std::int64_t KickUs = 25'000;
-            constexpr std::int64_t DirectRenewUs = 1'500'000;
-            const float accent = static_cast<float>(u.xbox_hit_accents) / 100.0f;
-            const auto kicked = [accent](std::uint16_t t) {
-                return static_cast<std::uint16_t>(t + (65535.0f - t) * accent);
-            };
-            const float trigger_mix = static_cast<float>(u.xbox_trigger_mix) / 100.0f;
-            const auto on_trigger = [trigger_mix](std::uint16_t v) {
-                return static_cast<std::uint16_t>(static_cast<float>(v) * trigger_mix);
-            };
-            const std::array<std::uint16_t, 2> trigger_full{to_motor(impl->direct_high[0]),
-                                                            to_motor(impl->direct_high[1])};
-            const std::array<std::uint16_t, 2> trigger_target{on_trigger(trigger_full[0]),
-                                                              on_trigger(trigger_full[1])};
-            const bool kicking = impl->kick_until_us != 0 && now_us < impl->kick_until_us;
-            if (!kicking && accent > 0.0f &&
-                (target[0] - impl->direct_target[0] >= KickRise ||
-                 target[1] - impl->direct_target[1] >= KickRise)) {
-                impl->kick_until_us = now_us + KickUs;
-                trigger = {on_trigger(kicked(trigger_full[0])),
-                           on_trigger(kicked(trigger_full[1]))};
-                send_trigger = true;
-                direct = {target[0] - impl->direct_target[0] >= KickRise ? kicked(target[0])
-                                                                         : target[0],
-                          target[1] - impl->direct_target[1] >= KickRise ? kicked(target[1])
-                                                                         : target[1]};
-                send_direct = true;
-            } else if (kicking) {
-                if (target[0] == 0 && target[1] == 0) {
+            if (impl->tri[side]) {
+                impl->tri_sample[side] = {status.low_amplitude, status.low_frequency,
+                                          status.high_amplitude, status.high_frequency};
+                impl->tri_fresh[side] = true;
+            }
+            if (u.xbox_direct) {
+                impl->direct_low[side] = ShapeAmplitude(status.low_amplitude, u);
+                impl->direct_high[side] = ShapeAmplitude(status.high_amplitude, u);
+                const float scale = static_cast<float>(u.xbox_strength) / 100.0f;
+                const float mix = static_cast<float>(u.xbox_detail_mix) / 100.0f;
+                const auto to_motor = [scale](float v) {
+                    return static_cast<std::uint16_t>((std::min)(v * scale, 1.0f) * 65535.0f);
+                };
+                const float low = (std::max)(impl->direct_low[0], impl->direct_low[1]);
+                const float high = (std::max)(impl->direct_high[0], impl->direct_high[1]);
+                const std::array<std::uint16_t, 2> target{to_motor((std::max)(low, high * mix)),
+                                                          to_motor(high)};
+                constexpr int KickRise = 65535 * 15 / 100;
+                constexpr std::int64_t KickUs = 25'000;
+                constexpr std::int64_t DirectRenewUs = 1'500'000;
+                const float accent = static_cast<float>(u.xbox_hit_accents) / 100.0f;
+                const auto kicked = [accent](std::uint16_t t) {
+                    return static_cast<std::uint16_t>(t + (65535.0f - t) * accent);
+                };
+                const float trigger_mix = u.xbox_trigger_rumble
+                                              ? static_cast<float>(u.xbox_trigger_mix) / 100.0f
+                                              : 0.0f;
+                const auto on_trigger = [trigger_mix](std::uint16_t v) {
+                    return static_cast<std::uint16_t>(static_cast<float>(v) * trigger_mix);
+                };
+                const std::array<std::uint16_t, 2> trigger_full{to_motor(impl->direct_high[0]),
+                                                                to_motor(impl->direct_high[1])};
+                const std::array<std::uint16_t, 2> trigger_target{on_trigger(trigger_full[0]),
+                                                                  on_trigger(trigger_full[1])};
+                const bool kicking = impl->kick_until_us != 0 && now_us < impl->kick_until_us;
+                if (!kicking && accent > 0.0f &&
+                    (target[0] - impl->direct_target[0] >= KickRise ||
+                     target[1] - impl->direct_target[1] >= KickRise)) {
+                    impl->kick_until_us = now_us + KickUs;
+                    impl->xbox_game_triggers = {on_trigger(kicked(trigger_full[0])),
+                                                on_trigger(kicked(trigger_full[1]))};
+                    send_trigger = impl->xbox_triggers;
+                    direct = {target[0] - impl->direct_target[0] >= KickRise ? kicked(target[0])
+                                                                             : target[0],
+                              target[1] - impl->direct_target[1] >= KickRise ? kicked(target[1])
+                                                                             : target[1]};
+                    send_direct = true;
+                } else if (kicking) {
+                    if (target[0] == 0 && target[1] == 0) {
+                        impl->kick_until_us = 0;
+                        direct = target;
+                        send_direct = true;
+                        impl->xbox_game_triggers = trigger_target;
+                        send_trigger = impl->xbox_triggers;
+                    }
+                } else {
                     impl->kick_until_us = 0;
                     direct = target;
-                    send_direct = true;
-                    trigger = trigger_target;
-                    send_trigger = true;
+                    send_direct = direct != impl->direct_sent || impl->direct_pending ||
+                                  (now_us - impl->last_direct_ok_us > DirectRenewUs &&
+                                   (direct[0] != 0 || direct[1] != 0));
+                    impl->xbox_game_triggers = trigger_target;
+                    send_trigger = impl->xbox_triggers;
                 }
+                impl->direct_target = target;
+                impl->trigger_target = trigger_target;
+                handled = true;
             } else {
-                impl->kick_until_us = 0;
-                direct = target;
-                send_direct = direct != impl->direct_sent || impl->direct_pending ||
-                              (now_us - impl->last_direct_ok_us > DirectRenewUs &&
-                               (direct[0] != 0 || direct[1] != 0));
-                trigger = trigger_target;
-                send_trigger = trigger != impl->trigger_sent || impl->trigger_pending ||
-                               (now_us - impl->last_trigger_ok_us > DirectRenewUs &&
-                                (trigger[0] != 0 || trigger[1] != 0));
-            }
-            impl->direct_target = target;
-            impl->trigger_target = trigger_target;
-            send_trigger = send_trigger && impl->xbox_triggers;
-            handled = true;
-        } else if (impl->xbox) {
-            if (u.hd_enabled && u.xbox_enabled) {
                 api.xbox_push_half_sample(impl->xbox, now_us, is_right,
                                           ShapeAmplitude(status.low_amplitude, u),
                                           status.low_frequency,
@@ -1482,6 +1895,7 @@ bool RenHDrumPad::Vibrate(std::int64_t now_us, bool is_right,
             }
         }
     }
+    impl->ApplySettingsChange(now_us, change);
     if (send_direct) {
         bool ok = false;
         {
@@ -1499,28 +1913,7 @@ bool RenHDrumPad::Vibrate(std::int64_t now_us, bool is_right,
         }
     }
     if (send_trigger) {
-        bool ok = false;
-        {
-            std::scoped_lock send_lock{impl->send_mutex};
-            ok = SDL_RumbleJoystickTriggers(joystick, trigger[0], trigger[1], 2000);
-        }
-        std::scoped_lock lock{impl->mutex};
-        if (ok) {
-            impl->trigger_sent = trigger;
-            impl->trigger_pending = false;
-            impl->last_trigger_ok_us = now_us;
-        } else {
-            impl->trigger_pending = true;
-        }
-    }
-    if (change.stop_engine) {
-        SendNeutralPacket(joystick);
-    }
-    if (change.reconfigure_engine) {
-        impl->ConfigureEngine();
-    }
-    if (change.sync_hd_haptics) {
-        impl->SyncHdHaptics();
+        impl->SendXboxTriggers(now_us, false);
     }
     if (engine_sample) {
         Tick(now_us);
@@ -1529,6 +1922,7 @@ bool RenHDrumPad::Vibrate(std::int64_t now_us, bool is_right,
 }
 
 void RenHDrumPad::Tick(std::int64_t now_us) {
+    Impl::SettingsChange change{};
     std::array<Uint8, 10> packet{};
     SDL_Joystick* joystick = nullptr;
     bool open_audio = false;
@@ -1540,7 +1934,6 @@ void RenHDrumPad::Tick(std::int64_t now_us) {
     std::uint64_t settle_generation = 0;
     std::array<std::uint16_t, 2> settle{};
     bool send_settle_trigger = false;
-    std::array<std::uint16_t, 2> settle_trigger{};
     std::array<std::uint16_t, 4> motors{};
     {
         std::scoped_lock lock{impl->mutex};
@@ -1548,6 +1941,7 @@ void RenHDrumPad::Tick(std::int64_t now_us) {
             return;
         }
         joystick = impl->joystick;
+        change = impl->RefreshUserSettings();
         if (impl->dsp && !impl->audio_stream && !impl->audio_opening &&
             impl->audio_attempts < DualSenseAudioMaxAttempts && now_us >= impl->audio_next_us) {
             impl->audio_next_us = now_us + 2'000'000;
@@ -1559,12 +1953,10 @@ void RenHDrumPad::Tick(std::int64_t now_us) {
             settle = impl->direct_target;
             send_settle = settle != impl->direct_sent;
             impl->direct_sent = settle;
-            settle_trigger = impl->trigger_target;
-            send_settle_trigger =
-                impl->xbox_triggers && settle_trigger != impl->trigger_sent;
-            if (send_settle_trigger) {
-                impl->trigger_sent = settle_trigger;
-            }
+            impl->xbox_game_triggers =
+                impl->user.xbox_trigger_rumble ? impl->trigger_target
+                                               : std::array<std::uint16_t, 2>{0, 0};
+            send_settle_trigger = impl->xbox_triggers;
             settle_generation = impl->direct_generation;
         }
         send_xbox = impl->xbox && !impl->user.xbox_direct &&
@@ -1572,6 +1964,7 @@ void RenHDrumPad::Tick(std::int64_t now_us) {
         triggers = impl->xbox_triggers;
         strength = static_cast<std::uint32_t>(impl->user.xbox_strength);
     }
+    impl->ApplySettingsChange(now_us, change);
     if (send_settle) {
         std::scoped_lock send_lock{impl->send_mutex};
         bool superseded = false;
@@ -1591,32 +1984,27 @@ void RenHDrumPad::Tick(std::int64_t now_us) {
         }
     }
     if (send_settle_trigger) {
-        std::scoped_lock send_lock{impl->send_mutex};
-        bool superseded = false;
-        {
-            std::scoped_lock lock{impl->mutex};
-            superseded = impl->direct_generation != settle_generation;
-        }
-        if (!superseded) {
-            const bool ok =
-                SDL_RumbleJoystickTriggers(joystick, settle_trigger[0], settle_trigger[1], 2000);
-            std::scoped_lock lock{impl->mutex};
-            if (ok) {
-                impl->trigger_pending = false;
-                impl->last_trigger_ok_us = now_us;
-            } else {
-                impl->trigger_pending = true;
-            }
-        }
+        impl->SendXboxTriggers(now_us, false);
     }
     if (send_xbox) {
         for (auto& motor : motors) {
             const std::uint32_t scaled = static_cast<std::uint32_t>(motor) * strength / 100u;
             motor = static_cast<std::uint16_t>(std::min<std::uint32_t>(65535u, scaled));
         }
-        const bool sent = SDL_RumbleJoystick(joystick, motors[0], motors[1], 2000);
+        bool sent = false;
+        {
+            std::scoped_lock send_lock{impl->send_mutex};
+            sent = SDL_RumbleJoystick(joystick, motors[0], motors[1], 2000);
+        }
         if (triggers) {
-            SDL_RumbleJoystickTriggers(joystick, motors[2], motors[3], 200);
+            {
+                std::scoped_lock lock{impl->mutex};
+                impl->xbox_game_triggers =
+                    impl->user.xbox_trigger_rumble
+                        ? std::array<std::uint16_t, 2>{motors[2], motors[3]}
+                        : std::array<std::uint16_t, 2>{0, 0};
+            }
+            impl->SendXboxTriggers(now_us, false);
         }
         if (!sent) {
             std::scoped_lock lock{impl->mutex};
@@ -1630,6 +2018,7 @@ void RenHDrumPad::Tick(std::int64_t now_us) {
     }
     impl->TriggerStep(now_us, false);
     impl->TriggerStep(now_us, true);
+    impl->XboxTriggerStep(now_us);
     if (send) {
         if (!SDL_SendJoystickEffect(joystick, packet.data(), static_cast<int>(packet.size())) &&
             now_us >= impl->next_effect_error_us.load(std::memory_order_relaxed)) {

@@ -7997,7 +7997,7 @@
         "src/common/settings.h"
       ],
       "owners": [],
-      "source_hash": "182371670901983d16fdccf4e931c5bf15484fd12c551adfaf17c2460aeba996"
+      "source_hash": "587ec29298c492873b50632d5b92c800588ee1857d677946b996cf8d8c4c816b"
     },
     "src/common/settings_common.cpp": {
       "summary": "Shared settings common definitions and settings metadata.",
@@ -10119,7 +10119,7 @@
         "src/yuzu/qml/RenHDrumWarning.qml"
       ],
       "owners": [],
-      "source_hash": "be768c54f90f6aa4ee7bb7fb6558f5094d34b7d8570f9e4dbb62cc16fd11efac"
+      "source_hash": "8d29773413d8c3b9ceb7cd057f9b981bb3c81d585fe4fc387576b8614b789051"
     },
     "src/yuzu/configuration/configure_hd_rumble.h": {
       "summary": "configure hd rumble desktop frontend declarations. Types: ConfigureHdRumble, OptionRow, RenHDrumHardwareDialog, RenHDrumWarningDialog.",
@@ -11242,7 +11242,7 @@
       "keywords": [],
       "related": [],
       "owners": [],
-      "source_hash": "bedbc7c5bda28b001d67029fe791b7573e6c954b523b091f9a4d97fd29f24649"
+      "source_hash": "bad59792ab4b1a616733948298b13e20428eb365a5ba5b811e007acb190c7dec"
     },
     "src/yuzu/configuration/input_binding.cpp": {
       "summary": "input binding desktop frontend implementation.",

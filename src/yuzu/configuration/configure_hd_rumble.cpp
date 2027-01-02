@@ -479,8 +479,10 @@ int ConfigureHdRumble::RowValue(const std::string& key) const {
 
 bool ConfigureHdRumble::RowEnabled(const OptionRow& row) const {
     const bool parent_on = row.requires_key.empty() || RowValue(row.requires_key) != 0;
-    const bool triggers_ok = row.key != "xbox_trigger_mix" || xbox_triggers_state != 0;
-    return parent_on && triggers_ok;
+    if (row.key == "xbox_trigger_mix") {
+        return parent_on && xbox_triggers_state != 0 && RowValue("xbox_trigger_rumble") != 0;
+    }
+    return parent_on;
 }
 
 QVariantList ConfigureHdRumble::rows() const {
