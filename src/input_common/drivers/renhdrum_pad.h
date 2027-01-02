@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -38,6 +39,7 @@ struct RenHDrumCandidateOutcome {
     bool has_version_symbol{};
     std::uint32_t version{};
     bool has_required_symbols{};
+    bool has_matching_layout{};
 };
 
 bool IsRenHDrumAbiCompatible(std::uint32_t found_version, std::uint32_t required_version);
@@ -46,6 +48,12 @@ RenHDrumLoadInfo ResolveRenHDrumLoadInfo(std::span<const RenHDrumCandidateOutcom
                                          std::uint32_t required_version);
 
 RenHDrumLoadInfo GetRenHDrumLoadInfo();
+
+inline constexpr std::int64_t XboxDirectHoldUs = 2'000'000;
+
+std::array<std::uint16_t, 2> ExpireXboxDirectTriggers(std::array<std::uint16_t, 2> levels,
+                                                      std::int64_t last_sample_us,
+                                                      std::int64_t now_us);
 
 int GetRenHDrumConnectedTransport();
 

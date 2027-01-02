@@ -17842,7 +17842,7 @@
         "src/yuzu/tests/settings_restart_ui.h"
       ],
       "owners": [],
-      "source_hash": "2f5b51aa041140b675192089ee1c309182748f8b1debd971a51df452efa20780"
+      "source_hash": "9ceefd2bad36bdd9bdb69cdf0d5253fd8d7314e4ac249885c54ca8ea82a1bd7f"
     },
     "src/yuzu/tests/settings_restart_ui.h": {
       "summary": "settings restart ui desktop UI test declarations.",

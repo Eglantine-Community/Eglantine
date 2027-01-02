@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -316,33 +317,33 @@ int main(int argc, char** argv) {
     SettingsRestartUiTest restart_test;
     HardwareWarningUiTest hardware_test;
     HdRumbleUiTest hd_rumble_test;
-    bool run_restart = true;
-    bool run_hardware = true;
-    bool run_hd_rumble = true;
+    const std::array<QObject*, 3> suites{&restart_test, &hardware_test, &hd_rumble_test};
+    const auto has_method = [](const QObject* suite, const QString& argument) {
+        const QByteArray method = argument.section(QLatin1Char{':'}, 0, 0).toUtf8() + "()";
+        return suite->metaObject()->indexOfMethod(method.constData()) >= 0;
+    };
+    QStringList shared_arguments;
+    std::array<QStringList, 3> selected;
+    bool has_selection = false;
     for (const QString& argument : QCoreApplication::arguments()) {
-        const QByteArray method = argument.toUtf8() + "()";
-        if (HardwareWarningUiTest::staticMetaObject.indexOfMethod(method) >= 0) {
-            run_restart = false;
-            run_hd_rumble = false;
+        bool is_method = false;
+        for (std::size_t i = 0; i < suites.size(); ++i) {
+            if (has_method(suites[i], argument)) {
+                selected[i].append(argument);
+                is_method = true;
+            }
         }
-        if (SettingsRestartUiTest::staticMetaObject.indexOfMethod(method) >= 0) {
-            run_hardware = false;
-            run_hd_rumble = false;
-        }
-        if (HdRumbleUiTest::staticMetaObject.indexOfMethod(method) >= 0) {
-            run_restart = false;
-            run_hardware = false;
+        if (is_method) {
+            has_selection = true;
+        } else {
+            shared_arguments.append(argument);
         }
     }
     int failures = 0;
-    if (run_restart) {
-        failures += QTest::qExec(&restart_test, argc, argv);
-    }
-    if (run_hardware) {
-        failures += QTest::qExec(&hardware_test, argc, argv);
-    }
-    if (run_hd_rumble) {
-        failures += QTest::qExec(&hd_rumble_test, argc, argv);
+    for (std::size_t i = 0; i < suites.size(); ++i) {
+        if (!has_selection || !selected[i].isEmpty()) {
+            failures += QTest::qExec(suites[i], shared_arguments + selected[i]);
+        }
     }
     return failures;
 }

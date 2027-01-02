@@ -47,18 +47,18 @@ def main() -> int:
 
     tag = f"v{version}"
     checks = [
-        (".github/workflows/build-windows.yml", r"RENHDRUM_VERSION:\s*(v\d+\.\d+\.\d+)", tag),
+        (".github/workflows/build-windows.yml", r"RENHDRUM_VERSION:\s*(\S+)", tag),
         (
             ".github/workflows/build-linux.yml",
-            r"git\s+clone\b[^\n]*--branch\s+(v\d+\.\d+\.\d+)[^\n]*(?:\n[^\n]*)?RenHDrum",
+            r"git\s+clone\b[^\n]*--branch\s+(\S+)[^\n]*(?:\n[^\n]*)?RenHDrum",
             tag,
         ),
         (
             ".github/workflows/build-macos.yml",
-            r"git\s+clone\b[^\n]*--branch\s+(v\d+\.\d+\.\d+)[^\n]*(?:\n[^\n]*)?RenHDrum",
+            r"git\s+clone\b[^\n]*--branch\s+(\S+)[^\n]*(?:\n[^\n]*)?RenHDrum",
             tag,
         ),
-        ("nix/renhdrum.nix", r'version\s*=\s*"(\d+\.\d+\.\d+)"', version),
+        ("nix/renhdrum.nix", r'version\s*=\s*"([^"]+)"', version),
     ]
 
     errors = []

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <array>
+#include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -11,6 +13,7 @@
 
 namespace {
 
+using InputCommon::ExpireXboxDirectTriggers;
 using InputCommon::FilterRenHDrumOptions;
 using InputCommon::IsRenHDrumAbiCompatible;
 using InputCommon::RenHDrumCandidateOutcome;
@@ -21,6 +24,7 @@ using InputCommon::RenHDrumOptionFlagNeedsGameAudio;
 using InputCommon::RenHDrumOptionFlagNeedsGameLayer;
 using InputCommon::RenHDrumRawOption;
 using InputCommon::ResolveRenHDrumLoadInfo;
+using InputCommon::XboxDirectHoldUs;
 
 }
 
@@ -54,6 +58,7 @@ TEST_CASE("RenHDrum load resolution reports Incompatible on ABI mismatch or miss
             .has_version_symbol = true,
             .version = 0x000800u,
             .has_required_symbols = true,
+            .has_matching_layout = true,
         },
     }};
     const RenHDrumLoadInfo older = ResolveRenHDrumLoadInfo(older_patch, 0x000801u);
@@ -96,18 +101,60 @@ TEST_CASE("RenHDrum load resolution reports Loaded when a compatible candidate s
             .has_version_symbol = true,
             .version = 0x000800u,
             .has_required_symbols = true,
+            .has_matching_layout = true,
         },
         {
             .opened = true,
             .has_version_symbol = true,
             .version = 0x000903u,
             .has_required_symbols = true,
+            .has_matching_layout = true,
         },
     }};
     const RenHDrumLoadInfo loaded = ResolveRenHDrumLoadInfo(candidates, 0x000903u);
     CHECK(loaded.status == RenHDrumLoadStatus::Loaded);
     CHECK(loaded.found_version == 0x000903u);
     CHECK(loaded.required_version == 0x000903u);
+}
+
+TEST_CASE("RenHDrum load resolution rejects a structure layout mismatch",
+          "[input_common][renhdrum]") {
+    const std::array<RenHDrumCandidateOutcome, 2> candidates{{
+        {
+            .opened = true,
+            .has_version_symbol = true,
+            .version = 0x000904u,
+            .has_required_symbols = true,
+            .has_matching_layout = false,
+        },
+        {
+            .opened = true,
+            .has_version_symbol = true,
+            .version = 0x000903u,
+            .has_required_symbols = true,
+            .has_matching_layout = true,
+        },
+    }};
+    const RenHDrumLoadInfo rejected =
+        ResolveRenHDrumLoadInfo(std::span{candidates}.first(1), 0x000903u);
+    CHECK(rejected.status == RenHDrumLoadStatus::Incompatible);
+    CHECK(rejected.found_version == 0x000904u);
+
+    const RenHDrumLoadInfo next = ResolveRenHDrumLoadInfo(candidates, 0x000903u);
+    CHECK(next.status == RenHDrumLoadStatus::Loaded);
+    CHECK(next.found_version == 0x000903u);
+}
+
+TEST_CASE("RenHDrum direct trigger rumble expires when samples stop",
+          "[input_common][renhdrum]") {
+    constexpr std::array<std::uint16_t, 2> levels{10000, 20000};
+    constexpr std::array<std::uint16_t, 2> silent{0, 0};
+    constexpr std::int64_t sample_us = 5'000'000;
+    CHECK(ExpireXboxDirectTriggers(levels, sample_us, sample_us) == levels);
+    CHECK(ExpireXboxDirectTriggers(levels, sample_us, sample_us - 1) == levels);
+    CHECK(ExpireXboxDirectTriggers(levels, sample_us, sample_us + XboxDirectHoldUs - 1) == levels);
+    CHECK(ExpireXboxDirectTriggers(levels, sample_us, sample_us + XboxDirectHoldUs) == silent);
+    CHECK(ExpireXboxDirectTriggers(levels, sample_us, sample_us + 6'000'000) == silent);
 }
 
 TEST_CASE("FilterRenHDrumOptions preserves parent keys after filtering rows",

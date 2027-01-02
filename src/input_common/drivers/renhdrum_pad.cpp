@@ -37,7 +37,7 @@ RenHDrumLoadInfo ResolveRenHDrumLoadInfo(std::span<const RenHDrumCandidateOutcom
             rejected = true;
             continue;
         }
-        if (!candidate.has_required_symbols) {
+        if (!candidate.has_required_symbols || !candidate.has_matching_layout) {
             if (!rejected || rejected_version == 0) {
                 rejected_version = candidate.version;
             }
@@ -53,6 +53,15 @@ RenHDrumLoadInfo ResolveRenHDrumLoadInfo(std::span<const RenHDrumCandidateOutcom
         info.found_version = rejected_version;
     }
     return info;
+}
+
+std::array<std::uint16_t, 2> ExpireXboxDirectTriggers(std::array<std::uint16_t, 2> levels,
+                                                      std::int64_t last_sample_us,
+                                                      std::int64_t now_us) {
+    if (now_us - last_sample_us >= XboxDirectHoldUs) {
+        return {0, 0};
+    }
+    return levels;
 }
 
 std::vector<RenHDrumOption> FilterRenHDrumOptions(std::span<const RenHDrumRawOption> raw_options) {
@@ -260,6 +269,7 @@ namespace {
 
 struct RenHDrumApi {
     decltype(&renhdrum_version) version{};
+    decltype(&renhdrum_check_abi) check_abi{};
     decltype(&renhdrum_engine_create) engine_create{};
     decltype(&renhdrum_engine_destroy) engine_destroy{};
     decltype(&renhdrum_engine_apply_settings) engine_apply_settings{};
@@ -370,6 +380,7 @@ const RenHDrumApi& Api() {
                 continue;
             }
             a.loaded =
+                a.library.GetSymbol("renhdrum_check_abi", &a.check_abi) &&
                 a.library.GetSymbol("renhdrum_engine_create", &a.engine_create) &&
                 a.library.GetSymbol("renhdrum_engine_destroy", &a.engine_destroy) &&
                 a.library.GetSymbol("renhdrum_engine_apply_settings", &a.engine_apply_settings) &&
@@ -396,12 +407,34 @@ const RenHDrumApi& Api() {
                 a.library = Common::DynamicLibrary{};
                 continue;
             }
+            if (a.check_abi(static_cast<std::uint32_t>(RENHDRUM_VERSION),
+                            static_cast<std::uint32_t>(sizeof(RenHdcConfig)),
+                            static_cast<std::uint32_t>(sizeof(RenHdcSettings)),
+                            static_cast<std::uint32_t>(sizeof(RenHdcOption)),
+                            static_cast<std::uint32_t>(sizeof(RenHdcDeviceInfo))) != RENHDRUM_OK) {
+                LOG_WARNING(Input,
+                            "RenHDrum: {} has structure sizes that do not match header 0x{:06x}, "
+                            "trying the next candidate",
+                            candidate, static_cast<std::uint32_t>(RENHDRUM_VERSION));
+                outcomes.push_back({
+                    .opened = true,
+                    .has_version_symbol = true,
+                    .version = dll_ver,
+                    .has_required_symbols = true,
+                    .has_matching_layout = false,
+                });
+                a.loaded = false;
+                a.version = nullptr;
+                a.library = Common::DynamicLibrary{};
+                continue;
+            }
             opened = candidate;
             outcomes.push_back({
                 .opened = true,
                 .has_version_symbol = true,
                 .version = dll_ver,
                 .has_required_symbols = true,
+                .has_matching_layout = true,
             });
             break;
         }
@@ -677,6 +710,7 @@ struct RenHDrumPad::Impl {
     std::mutex send_mutex;
     std::array<std::uint16_t, 2> trigger_target{};
     std::array<std::uint16_t, 2> xbox_game_triggers{};
+    std::int64_t last_direct_sample_us{};
     std::array<std::uint16_t, 2> xbox_reactive_raw{};
     std::array<std::uint16_t, 2> xbox_triggers_sent{};
     bool xbox_triggers_pending{};
@@ -762,6 +796,10 @@ struct RenHDrumPad::Impl {
                 return;
             }
             js = joystick;
+            if (user.xbox_direct) {
+                xbox_game_triggers = ExpireXboxDirectTriggers(xbox_game_triggers,
+                                                              last_direct_sample_us, now_us);
+            }
             desired = DesiredXboxTriggersLocked();
             const bool non_zero = desired[0] != 0 || desired[1] != 0;
             const bool direct_game =
@@ -976,6 +1014,7 @@ struct RenHDrumPad::Impl {
                 js = joystick;
             }
             if (js) {
+                std::scoped_lock send_lock{send_mutex};
                 SDL_SendJoystickEffect(js, NeutralPacket.data(),
                                        static_cast<int>(NeutralPacket.size()));
             }
@@ -1044,6 +1083,7 @@ struct RenHDrumPad::Impl {
     }
 
     void SyncHdHaptics() {
+        std::scoped_lock tri_lock{tri_mutex};
         const auto& api = Api();
         SDL_Joystick* js = nullptr;
         bool open_speaker = false;
@@ -1883,6 +1923,7 @@ bool RenHDrumPad::Vibrate(std::int64_t now_us, bool is_right,
                 impl->tri_fresh[side] = true;
             }
             if (u.xbox_direct) {
+                impl->last_direct_sample_us = now_us;
                 impl->direct_low[side] = ShapeAmplitude(status.low_amplitude, u);
                 impl->direct_high[side] = ShapeAmplitude(status.high_amplitude, u);
                 const float scale = static_cast<float>(u.xbox_strength) / 100.0f;
@@ -2108,6 +2149,13 @@ void RenHDrumPad::Tick(std::int64_t now_us) {
     impl->TriggerStep(now_us, true);
     impl->XboxTriggerStep(now_us);
     if (send) {
+        std::scoped_lock send_lock{impl->send_mutex};
+        {
+            std::scoped_lock lock{impl->mutex};
+            if (!impl->engine || !impl->user.hd_enabled) {
+                return;
+            }
+        }
         if (!SDL_SendJoystickEffect(joystick, packet.data(), static_cast<int>(packet.size())) &&
             now_us >= impl->next_effect_error_us.load(std::memory_order_relaxed)) {
             impl->next_effect_error_us.store(now_us + 10'000'000, std::memory_order_relaxed);

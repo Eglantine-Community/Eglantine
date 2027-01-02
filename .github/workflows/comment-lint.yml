@@ -29,6 +29,9 @@ jobs:
       - name: Test comment lint
         run: python3 -I tools/tests/test_comment_lint.py
 
+      - name: Test RenHDrum version check
+        run: python3 -I tools/tests/test_check_renhdrum_version.py
+
       - name: Check RenHDrum version pins
         run: python3 -I tools/ci/check-renhdrum-version.py
 
