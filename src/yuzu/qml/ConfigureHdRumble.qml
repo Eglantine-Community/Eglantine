@@ -419,9 +419,25 @@ Rectangle {
         }
 
         Text {
+            objectName: "libraryMissingText"
             Layout.fillWidth: true
-            visible: !hdRumble.libraryLoaded
-            text: qsTr("renhdrum.dll was not found next to the emulator, so the controllers use the standard rumble. Get it from <a href=\"https://github.com/trzz1214/RenHDrum/releases\">the RenHDrum releases</a> and restart the emulator.")
+            visible: hdRumble.libraryStatus === "missing"
+            text: qsTr("%1 was not found next to the emulator, so the controllers use the standard rumble. Get it from <a href=\"https://github.com/trzz1214/RenHDrum/releases\">the RenHDrum releases</a> and restart the emulator.").arg(hdRumble.libraryFileName)
+            textFormat: Text.StyledText
+            linkColor: theme.highlight
+            color: theme.text
+            font.pixelSize: theme.fontSize
+            wrapMode: Text.WordWrap
+            onLinkActivated: function(link) {
+                Qt.openUrlExternally(link);
+            }
+        }
+
+        Text {
+            objectName: "libraryIncompatibleText"
+            Layout.fillWidth: true
+            visible: hdRumble.libraryStatus === "incompatible"
+            text: qsTr("%1 was found (version %2), but it is incompatible with this build (requires %3 or newer), so the controllers use the standard rumble. Get a matching build from <a href=\"https://github.com/trzz1214/RenHDrum/releases\">the RenHDrum releases</a> and restart the emulator.").arg(hdRumble.libraryFileName).arg(hdRumble.libraryFoundVersion).arg(hdRumble.libraryRequiredVersion)
             textFormat: Text.StyledText
             linkColor: theme.highlight
             color: theme.text

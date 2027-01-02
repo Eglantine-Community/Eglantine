@@ -17,13 +17,13 @@
 
 rustPlatform.buildRustPackage rec {
   pname = "renhdrum";
-  version = "0.5.0";
+  version = "0.9.3";
 
   src = fetchFromGitHub {
     owner = "trzz1214";
     repo = "RenHDrum";
     tag = "v${version}";
-    hash = "sha256-y8dofENZu0OKYG/+ff14rMm931s8OVbBdY0ZIzuW/34=";
+    hash = "sha256-ZjWyA3rg33KO9gLyT/RhVJTSDTn76Zr1eoyvEwJK2m0=";
   };
 
   # No runtime dependencies, still: 0.5.0 builds in Opus as vendored C, which adds

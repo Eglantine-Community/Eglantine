@@ -250,6 +250,7 @@ add_executable(tests
     input_common/calibration_configuration_job.cpp
     input_common/controller_choice.cpp
     input_common/input_engine.cpp
+    input_common/renhdrum_pad.cpp
     common/vtx_hle_settings.cpp
     nvn/ampere_exec.cpp
     nvn/ampere_direct_exec.cpp

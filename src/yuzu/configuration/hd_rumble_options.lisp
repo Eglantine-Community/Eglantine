@@ -24,4 +24,8 @@
 (defoption "xbox_detail" :setting "xbox_detail_mix" :min 0 :max 100)
 (defoption "xbox_accents" :setting "xbox_hit_accents" :min 0 :max 100)
 (defoption "xbox_trigger_mix" :setting "xbox_trigger_mix" :min 0 :max 100)
+(defoption "xbox_trigger_rumble" :setting "xbox_trigger_rumble" :bool t)
+(defoption "xbox_reactive_triggers" :setting "xbox_reactive_triggers" :bool t)
+(defoption "trigger_strength" :setting "hd_rumble_trigger_strength" :min 0 :max 125)
+(defoption "trigger_sensitivity" :setting "hd_rumble_trigger_sensitivity" :min 0 :max 2)
 (defoption "speaker_volume" :setting "dualsense_speaker_volume" :min 0 :max 100)

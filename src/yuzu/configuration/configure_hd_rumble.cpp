@@ -44,6 +44,16 @@ QString DeviceTitle(unsigned device) {
     }
 }
 
+QString FormatRenHDrumVersion(std::uint32_t version) {
+    if (version == 0) {
+        return {};
+    }
+    return QStringLiteral("%1.%2.%3")
+        .arg((version >> 16) & 0xFFu)
+        .arg((version >> 8) & 0xFFu)
+        .arg(version & 0xFFu);
+}
+
 }
 
 RenHDrumHardwareDialog::RenHDrumHardwareDialog(QWidget* parent) : QmlDialog(parent) {
@@ -195,6 +205,36 @@ bool ConfigureHdRumble::libraryLoaded() const {
     return InputCommon::IsRenHDrumLoaded();
 }
 
+QString ConfigureHdRumble::libraryStatus() const {
+    const auto status = InputCommon::GetRenHDrumLoadInfo().status;
+    if (status == InputCommon::RenHDrumLoadStatus::Loaded) {
+        return QStringLiteral("loaded");
+    }
+    if (status == InputCommon::RenHDrumLoadStatus::Incompatible) {
+        return QStringLiteral("incompatible");
+    }
+    return QStringLiteral("missing");
+}
+
+QString ConfigureHdRumble::libraryFileName() const {
+#ifdef _WIN32
+    return QStringLiteral("renhdrum.dll");
+#elif defined(__APPLE__)
+    return QStringLiteral("librenhdrum.dylib");
+#else
+    return QStringLiteral("librenhdrum.so");
+#endif
+}
+
+QString ConfigureHdRumble::libraryFoundVersion() const {
+    const std::uint32_t version = InputCommon::GetRenHDrumLoadInfo().found_version;
+    return version != 0 ? FormatRenHDrumVersion(version) : tr("unknown");
+}
+
+QString ConfigureHdRumble::libraryRequiredVersion() const {
+    return FormatRenHDrumVersion(InputCommon::GetRenHDrumLoadInfo().required_version);
+}
+
 QString ConfigureHdRumble::libraryNames() const {
 #ifdef _WIN32
     return tr("<b>renhdrum.dll</b> (Linux: librenhdrum.so, macOS: librenhdrum.dylib)");
@@ -340,10 +380,9 @@ int ConfigureHdRumble::AddRow(const OptionRow& row) {
 
 QVariantList ConfigureHdRumble::AddRows(unsigned device, int tier) {
     QVariantList indices;
-    const auto& options = Options();
-    for (int i = 0; i < static_cast<int>(options.size()); ++i) {
-        const auto& opt = options[static_cast<std::size_t>(i)];
-        if (opt.key == "enable_hd_rumble" || opt.tier != tier || (opt.devices & device) == 0) {
+    for (const auto& opt : Options()) {
+        if (opt.key == "enable_hd_rumble" || opt.tier != tier || (opt.devices & device) == 0 ||
+            HdRumbleOptionValue(opt.key) < 0) {
             continue;
         }
         OptionRow row;
@@ -365,7 +404,7 @@ QVariantList ConfigureHdRumble::AddRows(unsigned device, int tier) {
         row.max = opt.max;
         row.step = std::max(1, opt.step);
         row.def = opt.def;
-        row.table_index = i;
+        row.requires_key = opt.requires_key;
         indices.append(AddRow(row));
     }
     return indices;
@@ -439,16 +478,11 @@ int ConfigureHdRumble::RowValue(const std::string& key) const {
 }
 
 bool ConfigureHdRumble::RowEnabled(const OptionRow& row) const {
-    bool parent_on = true;
-    if (row.table_index >= 0) {
-        const auto& options = Options();
-        const int parent_index = options[static_cast<std::size_t>(row.table_index)].requires_row;
-        if (parent_index >= 0 && parent_index < static_cast<int>(options.size())) {
-            parent_on = RowValue(options[static_cast<std::size_t>(parent_index)].key) != 0;
-        }
+    const bool parent_on = row.requires_key.empty() || RowValue(row.requires_key) != 0;
+    if (row.key == "xbox_trigger_mix") {
+        return parent_on && xbox_triggers_state != 0 && RowValue("xbox_trigger_rumble") != 0;
     }
-    const bool triggers_ok = row.key != "xbox_trigger_mix" || xbox_triggers_state != 0;
-    return parent_on && triggers_ok;
+    return parent_on;
 }
 
 QVariantList ConfigureHdRumble::rows() const {

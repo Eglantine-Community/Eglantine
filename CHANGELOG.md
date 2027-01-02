@@ -6,6 +6,15 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+- Updated bundled RenHDrum to 0.9.3 and added a CI check keeping the header, workflow pins, and
+  Nix package in sync.
+- The **HD Rumble** dialog now reports incompatible RenHDrum library versions separately from a
+  missing library, showing both the detected and required versions, and preserves parent-option
+  enable states after filtering hidden rows.
+- Added Xbox **Trigger rumble** (off by default) and **Reactive triggers** (on by default,
+  independent of Trigger rumble) along with **Trigger strength** and **Trigger sensitivity** for
+  DualSense and Xbox controllers.
+
 ## [1.3.0] - 2026-12-31
 
 ### Highlights
@@ -130,6 +139,11 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   their sizes, deferred staging buffer cache mutations are serialized, and deferred query writes
   guard their backing. With ScarletNX and the system overlay on, Linux no longer writes an
   "Unhandled SIGSEGV" line for every tracked memory write.
+- NVN (VTX-HLE) frees dead render targets promptly, reuses released render-target images, clears
+  images and textures in the format of their views before use, copies buffers whose virtual mapping
+  is split, and sizes its spare-image store from the video memory budget. Vertex and mesh shader
+  positions keep their exact rounding, shared memory is ordered between shader invocations, and the
+  audio cushion is rebuilt after it runs dry.
 
 ### Compatibility and fixes
 
@@ -138,6 +152,7 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   states written single-core are refused.
 - 32-bit games run on Android again, with the ScarletNX CPU backend. 64-bit games still use NCE.
 - 32-bit games start on AArch64 Linux, where they needed a 39-bit fastmem arena that is not reserved.
+- Windows, macOS and ARM64 builds compile again after the Apex NR changes.
 - Tears of the Kingdom no longer stays on its loading screen with ScarletNX and the emulated GPU.
   A game thread stopped when it used an atomic instruction on memory the graphics cache tracks.
 - ScarletNX checks guest memory addresses with one instruction instead of three on 64-bit x86 Linux,

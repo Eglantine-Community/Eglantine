@@ -1709,6 +1709,22 @@ Setting to Handheld can help improve performance for low end systems."
   :default 20
   :category "Controls")
 
+(defsetting "xbox_trigger_rumble" :type "bool"
+  :default nil
+  :category "Controls")
+
+(defsetting "xbox_reactive_triggers" :type "bool"
+  :default t
+  :category "Controls")
+
+(defsetting "hd_rumble_trigger_strength" :type "int"
+  :default 100
+  :category "Controls")
+
+(defsetting "hd_rumble_trigger_sensitivity" :type "int"
+  :default 1
+  :category "Controls")
+
 (defswitchable "motion_enabled" :type "bool"
   :default t
   :category "Controls")
