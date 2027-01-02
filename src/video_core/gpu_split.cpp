@@ -1789,7 +1789,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     back_running.store(true, std::memory_order_release);
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
-    Common::PinCurrentThread(Common::PinnedRole::GpuBack);
+    const Common::GpuBackPin back_pin;
     system->RegisterHostThread();
     static constexpr bool direct_loop = true;
     static constexpr bool short_spin = true;

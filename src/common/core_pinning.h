@@ -6,6 +6,7 @@
 
 // Adapted from https://github.com/zortos293/Lichii/commit/b04bdf269eed410d1fa985d434cee2e12dc17112
 // Adapted from https://github.com/zortos293/Lichii/commit/25f1beb3c9446c4de0f8f2c14dd4c2723cba4aeb
+// Adapted from https://github.com/zortos293/Lichii/commit/9829a1aac5335f43316cc4f345c11214c5846904
 
 #pragma once
 
@@ -81,6 +82,41 @@ void PinCurrentThread(PinnedRole role, std::optional<std::size_t> guest_core = s
 [[nodiscard]] NvnThreadPinning PlanNvnThreadPinning(std::span<const LogicalProcessor> processors);
 void PinNvnThreads();
 void ClearInheritedPin();
+
+class CpuReservation {
+public:
+    explicit CpuReservation(std::span<const u32> cpus);
+    ~CpuReservation();
+    CpuReservation(const CpuReservation&) = delete;
+    CpuReservation& operator=(const CpuReservation&) = delete;
+
+    [[nodiscard]] bool Active() const {
+        return active;
+    }
+
+private:
+    struct SeenThread {
+        s32 tid;
+        std::vector<u32> taken;
+    };
+
+    [[nodiscard]] bool NarrowOtherThreads();
+    void Restore();
+
+    std::vector<u32> reserved;
+    std::vector<u32> caller;
+    std::vector<SeenThread> seen;
+    std::vector<std::vector<u32>> narrowed_masks;
+    bool active{};
+};
+
+class GpuBackPin {
+public:
+    GpuBackPin();
+
+private:
+    std::optional<CpuReservation> reservation;
+};
 
 class NvnPinnedThread {
 public:
