@@ -96,7 +96,9 @@ enum class BlockRelocationType {
     MoveToScratch1,
 };
 
+// Adapted from https://github.com/zortos293/Lichii/commit/99266633a3be6863cf71b30ef220875ecced7560
 struct BlockRelocation {
+    IR::LocationDescriptor target;
     std::ptrdiff_t code_offset;
     BlockRelocationType type;
 };
@@ -105,8 +107,8 @@ struct EmittedBlockInfo {
     CodePtr entry_point;
     std::size_t size;
     std::vector<Relocation> relocations;
-    ::Common::unordered_map<IR::LocationDescriptor, std::vector<BlockRelocation>> block_relocations;
-    ::Common::unordered_map<std::ptrdiff_t, FastmemPatchInfo> fastmem_patch_info;
+    std::vector<BlockRelocation> block_relocations;
+    std::vector<std::pair<std::ptrdiff_t, FastmemPatchInfo>> fastmem_patch_info;
 };
 
 struct EmitConfig {

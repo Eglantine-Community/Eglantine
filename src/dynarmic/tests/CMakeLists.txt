@@ -15,6 +15,7 @@ add_executable(dynarmic_tests
     A32/testenv.h
     decoder_tests.cpp
     A64/a64.cpp
+    A64/block_links.cpp
     A64/fibonacci.cpp
     A64/fp_min_max.cpp
     A64/misaligned_page_table.cpp
