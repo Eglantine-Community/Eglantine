@@ -1,5 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+// Adapted from https://github.com/zortos293/Lichii/commit/115ab2b87bc4968441a007b85f96fbac5af467a0
 
 /* This file is part of the dynarmic project.
  * Copyright (c) 2022 MerryMage
@@ -27,7 +32,7 @@ namespace Dynarmic::Backend::Arm64 {
 
 class AddressSpace {
 public:
-    explicit AddressSpace(std::size_t code_cache_size);
+    AddressSpace(std::size_t code_cache_size, std::optional<u64> fastmem_arena);
     virtual ~AddressSpace();
 
     virtual void GenerateIR(IR::Block& ir_block, IR::LocationDescriptor) const = 0;
@@ -69,6 +74,7 @@ protected:
 
     IR::Block ir_block;
     const std::size_t code_cache_size;
+    u64 cache_generation = 0;
     oaknut::CodeBlock mem;
     oaknut::CodeGenerator code;
 

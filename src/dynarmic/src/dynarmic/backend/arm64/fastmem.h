@@ -1,5 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+// Adapted from https://github.com/zortos293/Lichii/commit/115ab2b87bc4968441a007b85f96fbac5af467a0
 
 /* This file is part of the dynarmic project.
  * Copyright (c) 2022 MerryMage
@@ -9,6 +14,10 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <shared_mutex>
 #include <tuple>
 #include "common/container/unordered_set.h"
 
@@ -42,24 +51,32 @@ struct FastmemPatchInfo {
 
 class FastmemManager {
 public:
-    explicit FastmemManager(ExceptionHandler& eh)
-            : exception_handler(eh) {}
+    FastmemManager(ExceptionHandler& eh, std::optional<u64> arena);
 
     bool SupportsFastmem() const {
         return exception_handler.SupportsFastmem();
     }
 
     bool ShouldFastmem(DoNotFastmemMarker marker) const {
-        return do_not_fastmem.count(marker) == 0;
+        std::shared_lock lock{records->mutex};
+        return records->do_not_fastmem.count(marker) == 0;
     }
 
     void MarkDoNotFastmem(DoNotFastmemMarker marker) {
-        do_not_fastmem.insert(marker);
+        std::scoped_lock lock{records->mutex};
+        records->do_not_fastmem.insert(marker);
     }
 
 private:
+    struct Records {
+        std::shared_mutex mutex;
+        ::Common::unordered_set<DoNotFastmemMarker, DoNotFastmemMarkerHash> do_not_fastmem;
+    };
+
+    static std::shared_ptr<Records> RecordsOf(std::optional<u64> arena);
+
     ExceptionHandler& exception_handler;
-    ::Common::unordered_set<DoNotFastmemMarker, DoNotFastmemMarkerHash> do_not_fastmem;
+    std::shared_ptr<Records> records;
 };
 
 }

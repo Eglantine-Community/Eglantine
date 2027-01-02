@@ -1,5 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+// Adapted from https://github.com/zortos293/Lichii/commit/115ab2b87bc4968441a007b85f96fbac5af467a0
 
 /* This file is part of the dynarmic project.
  * Copyright (c) 2022 MerryMage
@@ -24,6 +29,7 @@ constexpr std::size_t SpillCount = 64;
 struct alignas(16) RSBEntry {
     u64 target;
     u64 code_ptr;
+    u64 cache_generation;
 };
 
 constexpr std::size_t RSBCount = 8;
