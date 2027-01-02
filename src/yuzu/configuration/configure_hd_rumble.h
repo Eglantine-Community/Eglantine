@@ -64,6 +64,10 @@ class ConfigureHdRumble : public QmlDialog {
     Q_OBJECT
 
     Q_PROPERTY(bool libraryLoaded READ libraryLoaded CONSTANT)
+    Q_PROPERTY(QString libraryStatus READ libraryStatus CONSTANT)
+    Q_PROPERTY(QString libraryFileName READ libraryFileName CONSTANT)
+    Q_PROPERTY(QString libraryFoundVersion READ libraryFoundVersion CONSTANT)
+    Q_PROPERTY(QString libraryRequiredVersion READ libraryRequiredVersion CONSTANT)
     Q_PROPERTY(QString libraryNames READ libraryNames CONSTANT)
     Q_PROPERTY(bool controllerConnected READ controllerConnected CONSTANT)
     Q_PROPERTY(QVariantList cards READ cards CONSTANT)
@@ -84,6 +88,10 @@ public:
     void ApplyConfiguration();
 
     [[nodiscard]] bool libraryLoaded() const;
+    [[nodiscard]] QString libraryStatus() const;
+    [[nodiscard]] QString libraryFileName() const;
+    [[nodiscard]] QString libraryFoundVersion() const;
+    [[nodiscard]] QString libraryRequiredVersion() const;
     [[nodiscard]] QString libraryNames() const;
     [[nodiscard]] bool controllerConnected() const {
         return active_device != 0u;
@@ -142,7 +150,7 @@ private:
         int max{};
         int step{1};
         int def{};
-        int table_index{-1};
+        std::string requires_key;
     };
 
     void BuildCards();

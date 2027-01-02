@@ -354,7 +354,11 @@
       "Q_INVOKABLE void sw2FinderStop()",
       "Q_INVOKABLE void sw2FinderTap(int slot)",
       "Q_INVOKABLE void testRumble()",
+      "Q_PROPERTY(QString libraryFileName READ libraryFileName CONSTANT)",
+      "Q_PROPERTY(QString libraryFoundVersion READ libraryFoundVersion CONSTANT)",
       "Q_PROPERTY(QString libraryNames READ libraryNames CONSTANT)",
+      "Q_PROPERTY(QString libraryRequiredVersion READ libraryRequiredVersion CONSTANT)",
+      "Q_PROPERTY(QString libraryStatus READ libraryStatus CONSTANT)",
       "Q_PROPERTY(QString sw2StatusSummary READ sw2StatusSummary CONSTANT)",
       "Q_PROPERTY(QVariantList cards READ cards CONSTANT)",
       "Q_PROPERTY(QVariantList devices READ devices CONSTANT)",
@@ -2518,6 +2522,8 @@
       "control: SettingsSpinBox",
       "control: SettingsSpinBox",
       "objectName: \"defaultsButton\"",
+      "objectName: \"libraryIncompatibleText\"",
+      "objectName: \"libraryMissingText\"",
       "objectName: \"supportedHardwareButton\"",
       "objectName: \"testRumbleButton\"",
       "onActivated: function(index) { hdRumble.setValue(optionRow.row.key, index); }",
@@ -2531,6 +2537,7 @@
       "onLinkActivated: function(link) { Qt.openUrlExternally(link); }",
       "onLinkActivated: function(link) { Qt.openUrlExternally(link); }",
       "onLinkActivated: function(link) { Qt.openUrlExternally(link); }",
+      "onLinkActivated: function(link) { Qt.openUrlExternally(link); }",
       "onMoved: hdRumble.setSw2Setting(sw2Row.settingKey, Math.round(value))",
       "onMoved: hdRumble.setValue(optionRow.row.key, Math.round(value))",
       "onPressed: { holding = false; holdTimer.start(); }",
@@ -2541,6 +2548,8 @@
       "onValueModified: function(value) { hdRumble.setValue(optionRow.row.key, value); }",
       "qsTr(\"%\")",
       "qsTr(\"%\")",
+      "qsTr(\"%1 was found (version %2)",
+      "qsTr(\"%1 was not found next to the emulator, so the controllers use the standard rumble. Get it from <a href=\\\"https://github.com/trzz1214/RenHDrum/releases\\\">the RenHDrum releases</a> and restart the emulator.\")",
       "qsTr(\"<a href=\\\"https://github.com/trzz1214/RenHDrum\\\">Powered by RenHDrum</a>\")",
       "qsTr(\"A third-party controller's PS5 / Switch / Xbox mode only says which protocol it speaks: it does not mean the pad carries the hardware this feature drives. The mode makes the emulator try; the motors have to be there.\")",
       "qsTr(\"Advanced\")",
@@ -2563,7 +2572,6 @@
       "qsTr(\"Trigger rumble needs \\\"XInput 8 player support\\\".\")",
       "qsTr(\"Trigger rumble works only with official Xbox controllers. Most wireless receivers drive just the grip motors.\")",
       "qsTr(\"Turn it on\")",
-      "qsTr(\"renhdrum.dll was not found next to the emulator, so the controllers use the standard rumble. Get it from <a href=\\\"https://github.com/trzz1214/RenHDrum/releases\\\">the RenHDrum releases</a> and restart the emulator.\")",
       "text: (collapsible.open ? \"\\u25BE \" : \"\\u25B8 \") + collapsible.title",
       "text: callout.text",
       "text: callout.warning ? \"\\u26A0\" : \"\\u2139\"",
@@ -2575,6 +2583,8 @@
       "text: modelData.label",
       "text: optionRow.row.help",
       "text: optionRow.row.label",
+      "text: qsTr(\"%1 was found (version %2), but it is incompatible with this build (requires %3 or newer), so the controllers use the standard rumble. Get a matching build from <a href=\\\"https://github.com/trzz1214/RenHDrum/releases\\\">the RenHDrum releases</a> and restart the emulator.\").arg(hdRumble.libraryFileName).arg(hdRumble.libraryFoundVersion).arg(hdRumble.libraryRequiredVersion)",
+      "text: qsTr(\"%1 was not found next to the emulator, so the controllers use the standard rumble. Get it from <a href=\\\"https://github.com/trzz1214/RenHDrum/releases\\\">the RenHDrum releases</a> and restart the emulator.\").arg(hdRumble.libraryFileName)",
       "text: qsTr(\"<a href=\\\"https://github.com/trzz1214/RenHDrum\\\">Powered by RenHDrum</a>\")",
       "text: qsTr(\"A third-party controller's PS5 / Switch / Xbox mode only says which protocol it speaks: it does not mean the pad carries the hardware this feature drives. The mode makes the emulator try; the motors have to be there.\")",
       "text: qsTr(\"Click a connected controller for a short vibrate pulse, press and hold (>250 ms) for the audible HD Rumble 2 locating chirp, or click Ring 5s for a 5-second hands-free chime.\")",
@@ -2590,7 +2600,6 @@
       "text: qsTr(\"Trigger rumble needs \\\"XInput 8 player support\\\".\")",
       "text: qsTr(\"Trigger rumble works only with official Xbox controllers. Most wireless receivers drive just the grip motors.\")",
       "text: qsTr(\"Turn it on\")",
-      "text: qsTr(\"renhdrum.dll was not found next to the emulator, so the controllers use the standard rumble. Get it from <a href=\\\"https://github.com/trzz1214/RenHDrum/releases\\\">the RenHDrum releases</a> and restart the emulator.\")",
       "text: sw2Row.labelText",
       "title: qsTr(\"Advanced\")",
       "title: qsTr(\"Other controllers\")",
@@ -10098,6 +10107,7 @@
         "Test Left",
         "Test Pro 2",
         "Test Right",
+        "unknown",
         "wired",
         "Xbox Controller (Xbox One or newer)",
         "Xbox-style controllers (XInput)"
@@ -10109,7 +10119,7 @@
         "src/yuzu/qml/RenHDrumWarning.qml"
       ],
       "owners": [],
-      "source_hash": "ec5501f403f9ce18776393d20c763e12c6d6bedbdc310ecbc7be3b0d2fa40344"
+      "source_hash": "be768c54f90f6aa4ee7bb7fb6558f5094d34b7d8570f9e4dbb62cc16fd11efac"
     },
     "src/yuzu/configuration/configure_hd_rumble.h": {
       "summary": "configure hd rumble desktop frontend declarations. Types: ConfigureHdRumble, OptionRow, RenHDrumHardwareDialog, RenHDrumWarningDialog.",
@@ -10118,7 +10128,7 @@
         "src/yuzu/configuration/configure_hd_rumble.cpp"
       ],
       "owners": [],
-      "source_hash": "d3a38e10e1821f9e8d79e58299f574fecb851fcda04a3360a0a658324368ca2f"
+      "source_hash": "272d5c345c48e14f4569853abb70e7975bc15d70bdc79764faab63ea103a6c94"
     },
     "src/yuzu/configuration/configure_hotkeys.cpp": {
       "summary": "configure hotkeys desktop frontend implementation. Types: ConfigureHotkeys, HotkeyAction, HotkeyGroup.",
@@ -13628,6 +13638,8 @@
       "summary": "Configure Hd Rumble Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsSlider, SettingsSpinBox.",
       "keywords": [
         "%",
+        "%1 was found (version %2), but it is incompatible with this build (requires %3 or newer), so the controllers use the standard rumble. Get a matching build from <a href=\"https://github.com/trzz1214/RenHDrum/releases\">the RenHDrum releases</a> and restart the emulator.",
+        "%1 was not found next to the emulator, so the controllers use the standard rumble. Get it from <a href=\"https://github.com/trzz1214/RenHDrum/releases\">the RenHDrum releases</a> and restart the emulator.",
         "<a href=\"https://github.com/trzz1214/RenHDrum\">Powered by RenHDrum</a>",
         "A third-party controller's PS5 / Switch / Xbox mode only says which protocol it speaks: it does not mean the pad carries the hardware this feature drives. The mode makes the emulator try; the motors have to be there.",
         "Advanced",
@@ -13642,7 +13654,6 @@
         "No compatible controller detected. Connect a compatible controller to use this feature.",
         "Other controllers",
         "Pro Controller 2 HD Rumble 2 Strength:",
-        "renhdrum.dll was not found next to the emulator, so the controllers use the standard rumble. Get it from <a href=\"https://github.com/trzz1214/RenHDrum/releases\">the RenHDrum releases</a> and restart the emulator.",
         "Ring 5s",
         "Stop",
         "Supported hardware",
@@ -13665,7 +13676,7 @@
       "owners": [
         "src/yuzu/configuration/configure_hd_rumble.cpp"
       ],
-      "source_hash": "0ae943e80d6aa024787bc05ebbecb35129cbf6da980b62535c16ec8241069d2f"
+      "source_hash": "60daec9ea3762866e920192f451088d565177cb6c7b79faebaa9149823eaf86f"
     },
     "src/yuzu/qml/ConfigureHotkeys.qml": {
       "summary": "Configure Hotkeys Qt Quick UI component (Item). Controls: MouseArea, SettingsButton.",

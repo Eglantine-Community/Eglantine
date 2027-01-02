@@ -41,7 +41,7 @@ namespace {
 std::vector<InputCommon::RenHDrumOption> FallbackRenHDrumOptions() {
     using InputCommon::RenHDrumOption;
     auto row = [](const char* k, const char* l, const char* h, const char* c, int kind, int mn,
-                  int mx, int st, int df, unsigned dev, int tier, int link, int req) {
+                  int mx, int st, int df, unsigned dev, int tier, int link, const char* req) {
         RenHDrumOption o;
         o.key = k;
         o.label = l;
@@ -66,57 +66,57 @@ std::vector<InputCommon::RenHDrumOption> FallbackRenHDrumOptions() {
         o.devices = dev;
         o.tier = tier;
         o.link = link;
-        o.requires_row = req;
+        o.requires_key = req ? req : "";
         return o;
     };
     constexpr unsigned sw = 1, ds = 2, xb = 4, all = sw | ds | xb | 8;
     return {
         row("enable_hd_rumble", "HD Rumble",
             "Plays the game's HD Rumble in full detail. Off: the standard rumble.", "", 0, 0, 1,
-            1, 1, all, 0, 0, -1),
+            1, 1, all, 0, 0, ""),
         row("switch_bt_mode", "Bluetooth mode",
             "Detailed (5 ms): every detail, like wired. Compatible: works on every Bluetooth "
             "adapter; used automatically when Detailed cannot run.",
-            "Detailed (5 ms)|Compatible", 2, 0, 1, 1, 0, sw, 0, 2, -1),
+            "Detailed (5 ms)|Compatible", 2, 0, 1, 1, 0, sw, 0, 2, ""),
         row("dualsense_haptics", "Haptics",
             "Rumble through the two haptic voice coils. Off: the standard rumble.", "", 0, 0, 1, 1,
-            1, ds, 0, 0, -1),
+            1, ds, 0, 0, ""),
         row("dualsense_hd_haptics", "HD Haptics",
             "HD Rumble upgraded for DualSense. The controller speaker and the L2/R2 triggers "
             "react to the rumble. Off = standard HD Rumble.",
-            "", 0, 0, 1, 1, 1, ds, 0, 0, 2),
+            "", 0, 0, 1, 1, 1, ds, 0, 0, "dualsense_haptics"),
         row("dualsense_volume", "Strength", "Lower it if the rumble feels too strong.", "", 1, 10,
-            100, 5, 100, ds, 0, 0, 2),
+            100, 5, 100, ds, 0, 0, "dualsense_haptics"),
         row("xbox_enabled", "HD Rumble on Xbox",
             "The game's HD Rumble translated for the Xbox motors. Off: the standard rumble.",
-            "", 0, 0, 1, 1, 1, xb, 0, 0, -1),
+            "", 0, 0, 1, 1, 1, xb, 0, 0, ""),
         row("gain", "Intensity", "Overall rumble strength.", "", 1, 25, 1000, 5, 100, all, 1, 0,
-            -1),
+            ""),
         row("low_boost", "Lift weak rumble", "Makes faint rumble easier to feel.", "", 1, 0, 100,
-            5, 0, all, 1, 0, -1),
-        row("usb_no_queue", "Send rumble without queuing", "", "", 0, 0, 1, 1, 1, sw, 1, 1, -1),
-        row("envelope_5ms", "Detailed 5 ms rumble", "", "", 0, 0, 1, 1, 1, sw, 1, 1, -1),
+            5, 0, all, 1, 0, ""),
+        row("usb_no_queue", "Send rumble without queuing", "", "", 0, 0, 1, 1, 1, sw, 1, 1, ""),
+        row("envelope_5ms", "Detailed 5 ms rumble", "", "", 0, 0, 1, 1, 1, sw, 1, 1, ""),
         row("frequency_in_packet", "Accurate pitch, low band", "", "", 0, 0, 1, 1, 1, sw, 1, 1,
-            -1),
+            ""),
         row("frequency_both_bands", "Accurate pitch, both bands", "", "", 0, 0, 1, 1, 1, sw, 1, 1,
-            -1),
-        row("crisp_notes", "Accent each note", "", "", 0, 0, 1, 1, 1, sw, 1, 1, -1),
+            ""),
+        row("crisp_notes", "Accent each note", "", "", 0, 0, 1, 1, 1, sw, 1, 1, ""),
         row("usb_interval_ms", "Send interval (when detailed rumble is off)",
             "Used only while Detailed 5 ms rumble is off.", "10 ms|15 ms|20 ms|30 ms", 2, 0, 3, 1,
-            1, sw, 1, 1, -1),
+            1, sw, 1, 1, ""),
         row("usb_auto_slow", "Slow down during heavy rumble", "", "", 0, 0, 1, 1, 1, sw, 1, 1,
-            -1),
+            ""),
         row("bt_after_input", "Send rumble between button reads", "", "", 0, 0, 1, 1, 1, sw, 1, 2,
-            -1),
-        row("bt_crisp_notes", "Accent each note", "", "", 0, 0, 1, 1, 1, sw, 1, 2, -1),
-        row("dualsense_crisp_notes", "Accent each note", "", "", 0, 0, 1, 1, 1, ds, 1, 0, -1),
-        row("xbox_mode", "Mode", "", "RenHDrum|Direct", 2, 0, 1, 1, 0, xb, 1, 0, -1),
+            ""),
+        row("bt_crisp_notes", "Accent each note", "", "", 0, 0, 1, 1, 1, sw, 1, 2, ""),
+        row("dualsense_crisp_notes", "Accent each note", "", "", 0, 0, 1, 1, 1, ds, 1, 0, ""),
+        row("xbox_mode", "Mode", "", "RenHDrum|Direct", 2, 0, 1, 1, 0, xb, 1, 0, ""),
         row("xbox_strength", "Motor strength", "100% = as the game sends it. Raise it if the "
                                               "rumble feels weak.",
-            "", 1, 0, 1000, 10, 100, xb, 1, 0, 5),
-        row("xbox_detail", "Detail on main motor", "", "", 1, 0, 100, 5, 50, xb, 1, 0, 18),
-        row("xbox_accents", "Hit accents", "", "", 1, 0, 100, 5, 50, xb, 1, 0, 18),
-        row("xbox_trigger_mix", "Trigger rumble", "", "", 1, 0, 100, 5, 20, xb, 1, 0, 18),
+            "", 1, 0, 1000, 10, 100, xb, 1, 0, "xbox_enabled"),
+        row("xbox_detail", "Detail on main motor", "", "", 1, 0, 100, 5, 50, xb, 1, 0, "xbox_mode"),
+        row("xbox_accents", "Hit accents", "", "", 1, 0, 100, 5, 50, xb, 1, 0, "xbox_mode"),
+        row("xbox_trigger_mix", "Trigger rumble", "", "", 1, 0, 100, 5, 20, xb, 1, 0, "xbox_mode"),
     };
 }
 
@@ -185,11 +185,14 @@ struct RenHDrumApi {
 
     Common::DynamicLibrary library;
     bool loaded{};
+    RenHDrumLoadInfo load_info{};
 };
 
 const RenHDrumApi& Api() {
     static const RenHDrumApi api = [] {
         RenHDrumApi a;
+        a.load_info.status = RenHDrumLoadStatus::Missing;
+        a.load_info.required_version = static_cast<std::uint32_t>(RENHDRUM_VERSION);
 #if defined(_WIN32)
         constexpr const char* name = "renhdrum.dll";
 #elif defined(__APPLE__)
@@ -211,6 +214,8 @@ const RenHDrumApi& Api() {
         candidates.emplace_back(name);
 
         std::string opened;
+        bool rejected = false;
+        std::uint32_t rejected_version = 0;
         for (const auto& candidate : candidates) {
             a.library = Common::DynamicLibrary(candidate.c_str());
             if (!a.library.IsOpen()) {
@@ -220,6 +225,8 @@ const RenHDrumApi& Api() {
                 LOG_WARNING(Input,
                             "RenHDrum: {} is missing renhdrum_version, trying the next candidate",
                             candidate);
+                rejected = true;
+                a.version = nullptr;
                 a.library = Common::DynamicLibrary{};
                 continue;
             }
@@ -228,6 +235,11 @@ const RenHDrumApi& Api() {
                 LOG_WARNING(Input,
                             "RenHDrum: {} ABI version 0x{:06x} is incompatible with header 0x{:06x}",
                             candidate, dll_ver, static_cast<uint32_t>(RENHDRUM_VERSION));
+                if (!rejected || rejected_version == 0) {
+                    rejected_version = dll_ver;
+                }
+                rejected = true;
+                a.version = nullptr;
                 a.library = Common::DynamicLibrary{};
                 continue;
             }
@@ -248,13 +260,24 @@ const RenHDrumApi& Api() {
                 LOG_WARNING(Input,
                             "RenHDrum: {} is missing functions, trying the next candidate",
                             candidate);
+                if (!rejected || rejected_version == 0) {
+                    rejected_version = dll_ver;
+                }
+                rejected = true;
+                a.version = nullptr;
                 a.library = Common::DynamicLibrary{};
                 continue;
             }
             opened = candidate;
+            a.load_info.status = RenHDrumLoadStatus::Loaded;
+            a.load_info.found_version = dll_ver;
             break;
         }
         if (opened.empty()) {
+            if (rejected) {
+                a.load_info.status = RenHDrumLoadStatus::Incompatible;
+                a.load_info.found_version = rejected_version;
+            }
             LOG_INFO(Input, "RenHDrum: no usable {} found, using the standard rumble", name);
             return a;
         }
@@ -850,12 +873,14 @@ struct RenHDrumPad::Impl {
                         SDL_GetError());
             return;
         }
+        bool report36 = false;
         {
             std::scoped_lock lock{mutex};
             if (!joystick || !dsp || bt_hid) {
                 SDL_hid_close(hid);
                 return;
             }
+            report36 = bt_report36.load();
             bt_hid = hid;
             bt_running.store(true);
             bt_thread = std::thread([this] { DualSenseBluetoothLoop(); });
@@ -865,7 +890,8 @@ struct RenHDrumPad::Impl {
         } else {
             SDL_RumbleJoystick(js, 0, 0, 0);
         }
-        LOG_INFO(Input, "RenHDrum: DualSense haptics over Bluetooth (report 0x32)");
+        LOG_INFO(Input, "RenHDrum: DualSense haptics over Bluetooth (report {})",
+                 report36 ? "0x36" : "0x32");
     }
 
     void DualSenseBluetoothLoop() {
@@ -1080,6 +1106,10 @@ bool IsRenHDrumLoaded() {
     return Api().loaded;
 }
 
+RenHDrumLoadInfo GetRenHDrumLoadInfo() {
+    return Api().load_info;
+}
+
 std::vector<RenHDrumOption> GetRenHDrumOptions() {
     const auto& api = Api();
     if (api.loaded && api.options) {
@@ -1090,14 +1120,18 @@ std::vector<RenHDrumOption> GetRenHDrumOptions() {
             stride >= static_cast<int32_t>(offsetof(RenHdcOption, flags))) {
             const bool has_flags =
                 stride >= static_cast<int32_t>(offsetof(RenHdcOption, flags) + sizeof(uint32_t));
+            const auto row_at = [table, stride](int32_t index) -> const RenHdcOption& {
+                return *reinterpret_cast<const RenHdcOption*>(
+                    reinterpret_cast<const char*>(table) +
+                    static_cast<std::size_t>(index) * static_cast<std::size_t>(stride));
+            };
             std::vector<RenHDrumOption> out;
             out.reserve(static_cast<std::size_t>(count));
             for (int32_t i = 0; i < count; ++i) {
-                const auto& row = *reinterpret_cast<const RenHdcOption*>(
-                    reinterpret_cast<const char*>(table) +
-                    static_cast<std::size_t>(i) * static_cast<std::size_t>(stride));
+                const auto& row = row_at(i);
                 if (has_flags && (row.flags & (RENHDRUM_OPT_NEEDS_GAME_LAYER |
-                                               RENHDRUM_OPT_NEEDS_GAME_AUDIO)) != 0u) {
+                                               RENHDRUM_OPT_NEEDS_GAME_AUDIO |
+                                               RENHDRUM_OPT_LEGACY)) != 0u) {
                     continue;
                 }
                 RenHDrumOption option;
@@ -1124,7 +1158,12 @@ std::vector<RenHDrumOption> GetRenHDrumOptions() {
                 option.devices = static_cast<unsigned>(row.devices);
                 option.tier = row.tier;
                 option.link = row.link;
-                option.requires_row = row.requires_row;
+                if (row.requires_row >= 0 && row.requires_row < count) {
+                    const auto& parent = row_at(row.requires_row);
+                    if (parent.key != nullptr) {
+                        option.requires_key = parent.key;
+                    }
+                }
                 out.push_back(std::move(option));
             }
             return out;
@@ -1613,6 +1652,10 @@ bool IsRenHDrumBuilt() {
 
 bool IsRenHDrumLoaded() {
     return false;
+}
+
+RenHDrumLoadInfo GetRenHDrumLoadInfo() {
+    return {};
 }
 
 int GetRenHDrumConnectedTransport() {

@@ -19,6 +19,20 @@ bool IsRenHDrumBuilt();
 
 bool IsRenHDrumLoaded();
 
+enum class RenHDrumLoadStatus {
+    Loaded,
+    Missing,
+    Incompatible,
+};
+
+struct RenHDrumLoadInfo {
+    RenHDrumLoadStatus status{RenHDrumLoadStatus::Missing};
+    std::uint32_t found_version{};
+    std::uint32_t required_version{};
+};
+
+RenHDrumLoadInfo GetRenHDrumLoadInfo();
+
 int GetRenHDrumConnectedTransport();
 
 int GetRenHDrumConnectedKind();
@@ -40,7 +54,7 @@ struct RenHDrumOption {
     unsigned devices{};
     int tier{};
     int link{};
-    int requires_row{};
+    std::string requires_key;
 };
 
 std::vector<RenHDrumOption> GetRenHDrumOptions();

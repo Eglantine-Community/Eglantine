@@ -163,7 +163,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch v0.8.0 \
+          git clone --depth 1 --branch v0.9.3 \
             https://github.com/trzz1214/RenHDrum "$RUNNER_TEMP/renhdrum"
           cd "$RUNNER_TEMP/renhdrum"
           cargo build --release --locked
