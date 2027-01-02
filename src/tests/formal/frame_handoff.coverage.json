@@ -1,5 +1,5 @@
 {
-  "synced_commit": "14d0072fa523644f804ce828f699cfb495ba7474",
+  "synced_commit": "f851e1bc22be17872723ba716ea36e49d4af8fee",
   "covered": [
     {
       "file": "src/core/hle/service/nvdrv.cpp",
@@ -104,7 +104,7 @@
       "what": "QueueRelease and its timer",
       "from": "std::array<u32, 4> QueueRelease(",
       "to": "u32 m_release_syncpoint{~0U};",
-      "hash": "0037eb5bb89ab169"
+      "hash": "7647de0a76da949e"
     }
   ]
 }

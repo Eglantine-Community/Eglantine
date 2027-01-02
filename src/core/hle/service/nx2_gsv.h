@@ -31,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/adpf.h"
 #include "common/frame_stats.h"
 #include "common/alignment.h"
 #include "common/div_ceil.h"
@@ -2336,6 +2337,7 @@ private:
         }
         const auto paced = std::chrono::steady_clock::now();
         VideoCommon::Nx2Spikes::OnPresent(entered, waited, composited, paced);
+        Common::ADPF::ReportPacedFrame(entered, PresentInterval(w[12], PresentationSpeed()));
         Common::FrameStats::NoteGuestPresent(paced);
         Nx2Sampler::NotePresent();
         if (const auto* const process = system.ApplicationProcess(); process != nullptr) {
@@ -2444,11 +2446,7 @@ private:
                      m_presents, swap_interval, refresh_rate);
         }
         const auto now = system.CoreTiming().GetGlobalTimeNs();
-        std::chrono::nanoseconds interval{};
-        if (const u32 speed = PresentationSpeed(); speed != 0) {
-            interval = std::chrono::nanoseconds{
-                100'000'000'000LL * swap_interval / refresh_rate / speed};
-        }
+        const std::chrono::nanoseconds interval = PresentInterval(timing, PresentationSpeed());
         m_release_time = interval.count() == 0 ? now : (std::max)(now, m_release_time);
         system.CoreTiming().ScheduleEvent(m_release_time, m_release_timer, true);
         m_release_time += interval;
@@ -2488,7 +2486,7 @@ private:
     Nx2OotTime::FrameDelta m_oot_frame_delta;
     Nx2FrameInterval::Driver m_frame_interval_driver;
 
-    u32 SwapInterval(u32 timing) {
+    u32 SwapInterval(u32 timing) const {
         static const u32 forced_interval = [] {
             const char* value = Common::Switch::Get("EDEN_NX2_SWAP_INTERVAL");
             return value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : 0U;
@@ -2512,6 +2510,16 @@ private:
         return m_objects->mkw_movie_activity.PresentationSpeed(MkwMovieNow(), speed);
     }
 
+    std::chrono::nanoseconds PresentInterval(u32 timing, u32 speed) const {
+        if (speed == 0) {
+            return {};
+        }
+        const u32 refresh_rate =
+            Nx2DisplayRate::SwapOfWord(timing, Nx2DisplayRate::g_state.Hz()).hz;
+        return std::chrono::nanoseconds{100'000'000'000LL * SwapInterval(timing) / refresh_rate /
+                                        speed};
+    }
+
     void PaceToVblank(u32 timing) {
         const u32 speed = PresentationSpeed();
         if (speed == 0) {
@@ -2524,8 +2532,7 @@ private:
             LOG_INFO(Service, "nx2:vi2 present #{} swap interval {} at {} Hz (word 12 = {:#x})",
                      m_presents, swap_interval, refresh_rate, timing);
         }
-        const auto interval = std::chrono::nanoseconds{
-            100'000'000'000LL * swap_interval / refresh_rate / speed};
+        const std::chrono::nanoseconds interval = PresentInterval(timing, speed);
         const auto now = system.CoreTiming().GetGlobalTimeNs();
         auto core_interval = interval;
         std::chrono::nanoseconds phase{}, period{};
