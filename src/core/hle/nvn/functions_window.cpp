@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 
+#include "common/adpf.h"
 #include "common/boot_counter.h"
 #include "common/diag_request.h"
 #include "common/frame_stats.h"
@@ -852,6 +853,7 @@ void nvnQueuePresentTexture(Call& c) {
         const auto entered = std::chrono::steady_clock::now();
         PacePresent(c, pace);
         const auto paced = std::chrono::steady_clock::now();
+        Common::ADPF::ReportPacedFrame(entered, PlanPresentPacing(pace).interval);
         if (const Kernel::KProcess* const process = c.system->ApplicationProcess();
             process != nullptr) {
             static Service::Nx2FrameInterval::Driver frame_interval;

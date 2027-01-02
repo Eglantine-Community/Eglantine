@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -100,10 +103,12 @@ struct SessionState {
 
 std::mutex g_mutex;
 std::array<SessionState, 2> g_sessions;
+PacedFrameIntervals g_paced_intervals;
 
 constexpr s64 MAX_REPORTED_TARGETS = 4;
 
 std::atomic<s64> g_target_ns{DEFAULT_TARGET.count()};
+std::atomic<bool> g_paced_frames{};
 thread_local std::chrono::steady_clock::time_point t_last_frame{};
 
 SessionState& StateOf(Session session) {
@@ -142,6 +147,16 @@ AHintSession* CreateSessionFor(Session session, const std::vector<pid_t>& thread
         api.set_power_efficiency(handle, true);
     }
     return handle;
+}
+
+void UpdateTargetLocked(std::chrono::nanoseconds target) {
+    if (g_target_ns.exchange(target.count(), std::memory_order_relaxed) == target.count()) {
+        return;
+    }
+    const SessionState& state = StateOf(Session::Render);
+    if (state.handle != nullptr) {
+        Resolve().update_target(state.handle, target.count());
+    }
 }
 
 bool SyncLocked(Session session, SessionState& state) {
@@ -236,23 +251,19 @@ void RemoveCurrentThread() {
 }
 
 void SetTargetWorkDuration(std::chrono::nanoseconds target) {
-    const Api& api = Resolve();
-    if (!api.usable || target.count() <= 0) {
-        return;
-    }
-    if (g_target_ns.exchange(target.count(), std::memory_order_relaxed) == target.count()) {
+    if (!Resolve().usable || target.count() <= 0 ||
+        g_target_ns.load(std::memory_order_relaxed) == target.count()) {
         return;
     }
     std::scoped_lock lock{g_mutex};
-    SessionState& state = StateOf(Session::Render);
-    if (state.handle != nullptr) {
-        api.update_target(state.handle, target.count());
+    if (!g_paced_frames.load(std::memory_order_relaxed)) {
+        UpdateTargetLocked(target);
     }
 }
 
 void ReportFrameInterval() {
     const Api& api = Resolve();
-    if (!api.usable) {
+    if (!api.usable || g_paced_frames.load(std::memory_order_relaxed)) {
         return;
     }
 
@@ -278,11 +289,32 @@ void ReportFrameInterval() {
     }
 }
 
+void ReportPacedFrame(std::chrono::steady_clock::time_point presented,
+                      std::chrono::nanoseconds target) {
+    const Api& api = Resolve();
+    if (!api.usable) {
+        return;
+    }
+
+    std::scoped_lock lock{g_mutex};
+    const auto elapsed = g_paced_intervals.Next(presented, target);
+    g_paced_frames.store(target.count() > 0, std::memory_order_relaxed);
+    if (target.count() > 0) {
+        UpdateTargetLocked(target);
+    }
+    const SessionState& state = StateOf(Session::Render);
+    if (elapsed && state.handle != nullptr) {
+        api.report_actual(state.handle, elapsed->count());
+    }
+}
+
 void Shutdown() {
     if (!Resolve().usable) {
         return;
     }
     std::scoped_lock lock{g_mutex};
+    g_paced_intervals = {};
+    g_paced_frames.store(false, std::memory_order_relaxed);
     for (SessionState& state : g_sessions) {
         CloseLocked(state);
         state.threads.clear();
@@ -309,6 +341,8 @@ void RemoveCurrentThread() {}
 void SetTargetWorkDuration(std::chrono::nanoseconds) {}
 
 void ReportFrameInterval() {}
+
+void ReportPacedFrame(std::chrono::steady_clock::time_point, std::chrono::nanoseconds) {}
 
 void Shutdown() {}
 
