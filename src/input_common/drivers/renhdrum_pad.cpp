@@ -1,8 +1,106 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <SDL3/SDL.h>
+
 #include "common/switches.h"
 #include "input_common/drivers/renhdrum_pad.h"
+
+namespace InputCommon {
+
+bool IsRenHDrumAbiCompatible(std::uint32_t found_version, std::uint32_t required_version) {
+    return ((found_version >> 16) == (required_version >> 16)) &&
+           (found_version >= required_version);
+}
+
+RenHDrumLoadInfo ResolveRenHDrumLoadInfo(std::span<const RenHDrumCandidateOutcome> candidates,
+                                         std::uint32_t required_version) {
+    RenHDrumLoadInfo info{
+        .status = RenHDrumLoadStatus::Missing,
+        .found_version = 0,
+        .required_version = required_version,
+    };
+    bool rejected = false;
+    std::uint32_t rejected_version = 0;
+    for (const auto& candidate : candidates) {
+        if (!candidate.opened) {
+            continue;
+        }
+        if (!candidate.has_version_symbol) {
+            rejected = true;
+            continue;
+        }
+        if (!IsRenHDrumAbiCompatible(candidate.version, required_version)) {
+            if (!rejected || rejected_version == 0) {
+                rejected_version = candidate.version;
+            }
+            rejected = true;
+            continue;
+        }
+        if (!candidate.has_required_symbols) {
+            if (!rejected || rejected_version == 0) {
+                rejected_version = candidate.version;
+            }
+            rejected = true;
+            continue;
+        }
+        info.status = RenHDrumLoadStatus::Loaded;
+        info.found_version = candidate.version;
+        return info;
+    }
+    if (rejected) {
+        info.status = RenHDrumLoadStatus::Incompatible;
+        info.found_version = rejected_version;
+    }
+    return info;
+}
+
+std::vector<RenHDrumOption> FilterRenHDrumOptions(std::span<const RenHDrumRawOption> raw_options) {
+    constexpr std::uint32_t ignored_flags = RenHDrumOptionFlagNeedsGameLayer |
+                                            RenHDrumOptionFlagNeedsGameAudio |
+                                            RenHDrumOptionFlagLegacy;
+    std::vector<RenHDrumOption> out;
+    out.reserve(raw_options.size());
+    for (const auto& row : raw_options) {
+        if ((row.flags & ignored_flags) != 0u) {
+            continue;
+        }
+        RenHDrumOption option;
+        option.key = row.key != nullptr ? row.key : "";
+        option.label = row.label != nullptr ? row.label : "";
+        option.help = row.help != nullptr ? row.help : "";
+        if (row.choices != nullptr && *row.choices != '\0') {
+            std::string choices{row.choices};
+            std::size_t start = 0;
+            while (true) {
+                const std::size_t bar = choices.find('|', start);
+                option.choices.push_back(choices.substr(start, bar - start));
+                if (bar == std::string::npos) {
+                    break;
+                }
+                start = bar + 1;
+            }
+        }
+        option.kind = row.kind;
+        option.min = row.min;
+        option.max = row.max;
+        option.step = row.step;
+        option.def = row.def;
+        option.devices = row.devices;
+        option.tier = row.tier;
+        option.link = row.link;
+        if (row.requires_row >= 0 && static_cast<std::size_t>(row.requires_row) < raw_options.size()) {
+            const auto& parent = raw_options[static_cast<std::size_t>(row.requires_row)];
+            if (parent.key != nullptr) {
+                option.requires_key = parent.key;
+            }
+        }
+        out.push_back(std::move(option));
+    }
+    return out;
+}
+
+}
 
 #ifdef ENABLE_RENHDRUM
 
@@ -239,31 +337,34 @@ const RenHDrumApi& Api() {
         candidates.emplace_back(name);
 
         std::string opened;
-        bool rejected = false;
-        std::uint32_t rejected_version = 0;
+        std::vector<RenHDrumCandidateOutcome> outcomes;
+        outcomes.reserve(candidates.size());
         for (const auto& candidate : candidates) {
             a.library = Common::DynamicLibrary(candidate.c_str());
             if (!a.library.IsOpen()) {
+                outcomes.push_back({.opened = false});
                 continue;
             }
             if (!a.library.GetSymbol("renhdrum_version", &a.version) || !a.version) {
                 LOG_WARNING(Input,
                             "RenHDrum: {} is missing renhdrum_version, trying the next candidate",
                             candidate);
-                rejected = true;
+                outcomes.push_back({.opened = true, .has_version_symbol = false});
                 a.version = nullptr;
                 a.library = Common::DynamicLibrary{};
                 continue;
             }
             const uint32_t dll_ver = a.version();
-            if (!RENHDRUM_ABI_COMPATIBLE(dll_ver)) {
+            if (!IsRenHDrumAbiCompatible(dll_ver, static_cast<std::uint32_t>(RENHDRUM_VERSION))) {
                 LOG_WARNING(Input,
                             "RenHDrum: {} ABI version 0x{:06x} is incompatible with header 0x{:06x}",
                             candidate, dll_ver, static_cast<uint32_t>(RENHDRUM_VERSION));
-                if (!rejected || rejected_version == 0) {
-                    rejected_version = dll_ver;
-                }
-                rejected = true;
+                outcomes.push_back({
+                    .opened = true,
+                    .has_version_symbol = true,
+                    .version = dll_ver,
+                    .has_required_symbols = false,
+                });
                 a.version = nullptr;
                 a.library = Common::DynamicLibrary{};
                 continue;
@@ -285,24 +386,28 @@ const RenHDrumApi& Api() {
                 LOG_WARNING(Input,
                             "RenHDrum: {} is missing functions, trying the next candidate",
                             candidate);
-                if (!rejected || rejected_version == 0) {
-                    rejected_version = dll_ver;
-                }
-                rejected = true;
+                outcomes.push_back({
+                    .opened = true,
+                    .has_version_symbol = true,
+                    .version = dll_ver,
+                    .has_required_symbols = false,
+                });
                 a.version = nullptr;
                 a.library = Common::DynamicLibrary{};
                 continue;
             }
             opened = candidate;
-            a.load_info.status = RenHDrumLoadStatus::Loaded;
-            a.load_info.found_version = dll_ver;
+            outcomes.push_back({
+                .opened = true,
+                .has_version_symbol = true,
+                .version = dll_ver,
+                .has_required_symbols = true,
+            });
             break;
         }
+        a.load_info =
+            ResolveRenHDrumLoadInfo(outcomes, static_cast<std::uint32_t>(RENHDRUM_VERSION));
         if (opened.empty()) {
-            if (rejected) {
-                a.load_info.status = RenHDrumLoadStatus::Incompatible;
-                a.load_info.found_version = rejected_version;
-            }
             LOG_INFO(Input, "RenHDrum: no usable {} found, using the standard rumble", name);
             return a;
         }
@@ -1518,6 +1623,9 @@ RenHDrumLoadInfo GetRenHDrumLoadInfo() {
 }
 
 std::vector<RenHDrumOption> GetRenHDrumOptions() {
+    static_assert(RenHDrumOptionFlagNeedsGameLayer == RENHDRUM_OPT_NEEDS_GAME_LAYER);
+    static_assert(RenHDrumOptionFlagNeedsGameAudio == RENHDRUM_OPT_NEEDS_GAME_AUDIO);
+    static_assert(RenHDrumOptionFlagLegacy == RENHDRUM_OPT_LEGACY);
     const auto& api = Api();
     if (api.loaded && api.options) {
         int32_t count = 0;
@@ -1532,48 +1640,28 @@ std::vector<RenHDrumOption> GetRenHDrumOptions() {
                     reinterpret_cast<const char*>(table) +
                     static_cast<std::size_t>(index) * static_cast<std::size_t>(stride));
             };
-            std::vector<RenHDrumOption> out;
-            out.reserve(static_cast<std::size_t>(count));
+            std::vector<RenHDrumRawOption> raw;
+            raw.reserve(static_cast<std::size_t>(count));
             for (int32_t i = 0; i < count; ++i) {
                 const auto& row = row_at(i);
-                if (has_flags && (row.flags & (RENHDRUM_OPT_NEEDS_GAME_LAYER |
-                                               RENHDRUM_OPT_NEEDS_GAME_AUDIO |
-                                               RENHDRUM_OPT_LEGACY)) != 0u) {
-                    continue;
-                }
-                RenHDrumOption option;
-                option.key = row.key != nullptr ? row.key : "";
-                option.label = row.label != nullptr ? row.label : "";
-                option.help = row.help != nullptr ? row.help : "";
-                if (row.choices != nullptr && *row.choices != '\0') {
-                    std::string choices{row.choices};
-                    std::size_t start = 0;
-                    while (true) {
-                        const std::size_t bar = choices.find('|', start);
-                        option.choices.push_back(choices.substr(start, bar - start));
-                        if (bar == std::string::npos) {
-                            break;
-                        }
-                        start = bar + 1;
-                    }
-                }
-                option.kind = row.kind;
-                option.min = row.min;
-                option.max = row.max;
-                option.step = row.step;
-                option.def = row.def;
-                option.devices = static_cast<unsigned>(row.devices);
-                option.tier = row.tier;
-                option.link = row.link;
-                if (row.requires_row >= 0 && row.requires_row < count) {
-                    const auto& parent = row_at(row.requires_row);
-                    if (parent.key != nullptr) {
-                        option.requires_key = parent.key;
-                    }
-                }
-                out.push_back(std::move(option));
+                raw.push_back({
+                    .key = row.key,
+                    .label = row.label,
+                    .help = row.help,
+                    .choices = row.choices,
+                    .kind = row.kind,
+                    .min = row.min,
+                    .max = row.max,
+                    .step = row.step,
+                    .def = row.def,
+                    .devices = static_cast<unsigned>(row.devices),
+                    .tier = row.tier,
+                    .link = row.link,
+                    .requires_row = row.requires_row,
+                    .flags = has_flags ? row.flags : 0u,
+                });
             }
-            return out;
+            return FilterRenHDrumOptions(raw);
         }
     }
     return FallbackRenHDrumOptions();

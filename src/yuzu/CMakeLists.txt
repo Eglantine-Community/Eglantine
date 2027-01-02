@@ -716,6 +716,8 @@ if (YUZU_QT_UI_TESTS)
         tests/settings_restart_ui.h
         tests/hardware_warning_ui.cpp
         tests/hardware_warning_ui.h
+        tests/hd_rumble_ui.cpp
+        tests/hd_rumble_ui.h
         hardware_warning.cpp
         hardware_warning_dialog.h
         hardware_warning_dialog.cpp

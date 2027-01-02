@@ -13671,6 +13671,7 @@
         "src/yuzu/qml/SettingsComboBox.qml",
         "src/yuzu/qml/SettingsSlider.qml",
         "src/yuzu/qml/SettingsSpinBox.qml",
+        "src/yuzu/tests/hd_rumble_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
@@ -17692,6 +17693,27 @@
       "owners": [],
       "source_hash": "5830b4b22b589d95582dceef968a7ef29aa38242cc96d497621e0ebd83c03bce"
     },
+    "src/yuzu/tests/hd_rumble_ui.cpp": {
+      "summary": "hd rumble ui desktop UI test implementation.",
+      "keywords": [
+        "HD Rumble (RenHDrum)"
+      ],
+      "related": [
+        "src/yuzu/qml/ConfigureHdRumble.qml",
+        "src/yuzu/tests/hd_rumble_ui.h"
+      ],
+      "owners": [],
+      "source_hash": "254b64dc0925b4efd4aa04d7dd912ef9349cd8168dd852e3e14a37f1436debb1"
+    },
+    "src/yuzu/tests/hd_rumble_ui.h": {
+      "summary": "hd rumble ui desktop UI test declarations.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/tests/hd_rumble_ui.cpp"
+      ],
+      "owners": [],
+      "source_hash": "ffc50cc1e8ee2ebf25cb774a427f27ec9b014e5f8f5d90092471598476d35d38"
+    },
     "src/yuzu/tests/qml_dialogs_ui.cpp": {
       "summary": "qml dialogs ui desktop UI test implementation.",
       "keywords": [],
@@ -17820,7 +17842,7 @@
         "src/yuzu/tests/settings_restart_ui.h"
       ],
       "owners": [],
-      "source_hash": "3916dad553a209557ace9b4efee2fef8f22f0d91ae20a1a780a843b277e626e8"
+      "source_hash": "2f5b51aa041140b675192089ee1c309182748f8b1debd971a51df452efa20780"
     },
     "src/yuzu/tests/settings_restart_ui.h": {
       "summary": "settings restart ui desktop UI test declarations.",

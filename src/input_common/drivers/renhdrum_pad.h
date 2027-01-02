@@ -6,12 +6,14 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <vector>
 
-#include <SDL3/SDL.h>
-
 #include "common/input.h"
+
+struct SDL_Gamepad;
+struct SDL_Joystick;
 
 namespace InputCommon {
 
@@ -30,6 +32,18 @@ struct RenHDrumLoadInfo {
     std::uint32_t found_version{};
     std::uint32_t required_version{};
 };
+
+struct RenHDrumCandidateOutcome {
+    bool opened{};
+    bool has_version_symbol{};
+    std::uint32_t version{};
+    bool has_required_symbols{};
+};
+
+bool IsRenHDrumAbiCompatible(std::uint32_t found_version, std::uint32_t required_version);
+
+RenHDrumLoadInfo ResolveRenHDrumLoadInfo(std::span<const RenHDrumCandidateOutcome> candidates,
+                                         std::uint32_t required_version);
 
 RenHDrumLoadInfo GetRenHDrumLoadInfo();
 
@@ -56,6 +70,29 @@ struct RenHDrumOption {
     int link{};
     std::string requires_key;
 };
+
+struct RenHDrumRawOption {
+    const char* key{};
+    const char* label{};
+    const char* help{};
+    const char* choices{};
+    int kind{};
+    int min{};
+    int max{};
+    int step{};
+    int def{};
+    unsigned devices{};
+    int tier{};
+    int link{};
+    int requires_row{-1};
+    std::uint32_t flags{};
+};
+
+inline constexpr std::uint32_t RenHDrumOptionFlagNeedsGameLayer = 1u;
+inline constexpr std::uint32_t RenHDrumOptionFlagNeedsGameAudio = 2u;
+inline constexpr std::uint32_t RenHDrumOptionFlagLegacy = 4u;
+
+std::vector<RenHDrumOption> FilterRenHDrumOptions(std::span<const RenHDrumRawOption> raw_options);
 
 std::vector<RenHDrumOption> GetRenHDrumOptions();
 

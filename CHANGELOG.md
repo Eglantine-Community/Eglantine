@@ -6,6 +6,15 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+- Updated bundled RenHDrum to 0.9.3 and added a CI check keeping the header, workflow pins, and
+  Nix package in sync.
+- The **HD Rumble** dialog now reports incompatible RenHDrum library versions separately from a
+  missing library, showing both the detected and required versions, and preserves parent-option
+  enable states after filtering hidden rows.
+- Added Xbox **Trigger rumble** (off by default) and **Reactive triggers** (on by default,
+  independent of Trigger rumble) along with **Trigger strength** and **Trigger sensitivity** for
+  DualSense and Xbox controllers.
+
 ## [1.3.0] - 2026-12-31
 
 ### Highlights

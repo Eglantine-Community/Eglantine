@@ -24,6 +24,7 @@
 #include "qt_common/config/qt_config.h"
 #include "qt_common/config/uisettings.h"
 #include "hardware_warning_ui.h"
+#include "hd_rumble_ui.h"
 #include "settings_restart_ui.h"
 #include "yuzu/tests/find_item.h"
 #include "yuzu/configuration/configuration_shared.h"
@@ -314,14 +315,22 @@ int main(int argc, char** argv) {
     QApplication app{argc, argv};
     SettingsRestartUiTest restart_test;
     HardwareWarningUiTest hardware_test;
+    HdRumbleUiTest hd_rumble_test;
     bool run_restart = true;
     bool run_hardware = true;
+    bool run_hd_rumble = true;
     for (const QString& argument : QCoreApplication::arguments()) {
         const QByteArray method = argument.toUtf8() + "()";
         if (HardwareWarningUiTest::staticMetaObject.indexOfMethod(method) >= 0) {
             run_restart = false;
+            run_hd_rumble = false;
         }
         if (SettingsRestartUiTest::staticMetaObject.indexOfMethod(method) >= 0) {
+            run_hardware = false;
+            run_hd_rumble = false;
+        }
+        if (HdRumbleUiTest::staticMetaObject.indexOfMethod(method) >= 0) {
+            run_restart = false;
             run_hardware = false;
         }
     }
@@ -331,6 +340,9 @@ int main(int argc, char** argv) {
     }
     if (run_hardware) {
         failures += QTest::qExec(&hardware_test, argc, argv);
+    }
+    if (run_hd_rumble) {
+        failures += QTest::qExec(&hd_rumble_test, argc, argv);
     }
     return failures;
 }
