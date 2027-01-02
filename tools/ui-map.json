@@ -8796,7 +8796,7 @@
         "src/qt_common/util/content.h"
       ],
       "owners": [],
-      "source_hash": "41944cce69980e30b7424ac48624863fd1c694c7ab3ef26ed04a664ca0ffd60c"
+      "source_hash": "e3cbec0c24a4586946d2caea1c6b961780aefabae267036a6323b12dd94df556"
     },
     "src/qt_common/util/content.h": {
       "summary": "content shared Qt frontend declarations. Types: FirmwareInstallResult.",
