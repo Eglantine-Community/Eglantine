@@ -12,6 +12,7 @@
 layout (local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 layout (constant_id = 0) const uint STAGE = 0;
+layout (constant_id = 1) const uint PARTITION_MODE = 0;
 
 layout (set = 0, binding = 0, rgba8) uniform readonly image2DArray source;
 
@@ -28,7 +29,6 @@ layout (push_constant) uniform PushConstants {
     uint blocks_y;
     uint width;
     uint height;
-    uint mode;
 };
 
 const uint PARTITIONS_2[64] = uint[](
@@ -147,8 +147,8 @@ uint Anchor(uint m, uint part, uint subset) {
 }
 
 uint Weight(uint bits, uint index) {
-    const uint top = (1u << bits) - 1u;
-    return (index * 128u + top) / (2u * top);
+    const uint scale = bits == 2u ? 1398102u : (bits == 3u ? 599187u : 279621u);
+    return (index * scale + 32768u) >> 16;
 }
 
 uvec4 Interpolate(uvec4 e0, uvec4 e1, uint weight) {
@@ -173,6 +173,27 @@ uint TexelError(uvec4 texel, uvec4 reconstructed) {
     return AlphaSafe(texel.a, reconstructed.a) ? error : error + ALPHA_PENALTY;
 }
 
+uint MajorChannel(uvec4 extent, uint channels) {
+    uint major = 0u;
+    for (uint c = 1u; c < channels; ++c) {
+        if (extent[c] > extent[major]) {
+            major = c;
+        }
+    }
+    return major;
+}
+
+void OrientBox(uvec4 lo, uvec4 hi, ivec4 covariance, uint channels, out uvec4 e0, out uvec4 e1) {
+    e0 = lo;
+    e1 = hi;
+    for (uint c = 0u; c < channels; ++c) {
+        if (covariance[c] < 0) {
+            e0[c] = hi[c];
+            e1[c] = lo[c];
+        }
+    }
+}
+
 void SubsetBox(uint base, uint m, uint mask, uint subset, uint rotation, out uvec4 e0,
                out uvec4 e1) {
     uvec4 lo = uvec4(255u);
@@ -185,13 +206,7 @@ void SubsetBox(uint base, uint m, uint mask, uint subset, uint rotation, out uve
         }
     }
     const uint channels = m >= 6u ? 4u : 3u;
-    const uvec4 extent = hi - lo;
-    uint major = 0u;
-    for (uint c = 1u; c < channels; ++c) {
-        if (extent[c] > extent[major]) {
-            major = c;
-        }
-    }
+    const uint major = MajorChannel(hi - lo, channels);
     ivec4 covariance = ivec4(0);
     const ivec4 center2 = ivec4(lo + hi);
     for (uint i = 0u; i < 16u; ++i) {
@@ -200,13 +215,38 @@ void SubsetBox(uint base, uint m, uint mask, uint subset, uint rotation, out uve
             covariance += d * d[major];
         }
     }
-    e0 = lo;
-    e1 = hi;
-    for (uint c = 0u; c < channels; ++c) {
-        if (covariance[c] < 0) {
-            e0[c] = hi[c];
-            e1[c] = lo[c];
+    OrientBox(lo, hi, covariance, channels, e0, e1);
+}
+
+void PartitionBoxes(uint m, uint mask, out uvec4 e0[3], out uvec4 e1[3]) {
+    const uint subsets = Subsets(m);
+    const uint channels = m >= 6u ? 4u : 3u;
+    uvec4 lo[3] = uvec4[](uvec4(255u), uvec4(255u), uvec4(255u));
+    uvec4 hi[3] = uvec4[](uvec4(0u), uvec4(0u), uvec4(0u));
+    for (uint i = 0u; i < 16u; ++i) {
+        const uvec4 v = Texel(i);
+        const uint owner = SubsetOf(m, mask, i);
+        for (uint subset = 0u; subset < subsets; ++subset) {
+            const bool inside = owner == subset;
+            lo[subset] = min(lo[subset], inside ? v : uvec4(255u));
+            hi[subset] = max(hi[subset], inside ? v : uvec4(0u));
         }
+    }
+    uint major[3] = uint[](0u, 0u, 0u);
+    ivec4 covariance[3] = ivec4[](ivec4(0), ivec4(0), ivec4(0));
+    for (uint subset = 0u; subset < subsets; ++subset) {
+        major[subset] = MajorChannel(hi[subset] - lo[subset], channels);
+    }
+    for (uint i = 0u; i < 16u; ++i) {
+        const ivec4 v = ivec4(Texel(i)) * 2;
+        const uint owner = SubsetOf(m, mask, i);
+        for (uint subset = 0u; subset < subsets; ++subset) {
+            const ivec4 d = v - ivec4(lo[subset] + hi[subset]);
+            covariance[subset] += owner == subset ? d * d[major[subset]] : ivec4(0);
+        }
+    }
+    for (uint subset = 0u; subset < subsets; ++subset) {
+        OrientBox(lo[subset], hi[subset], covariance[subset], channels, e0[subset], e1[subset]);
     }
 }
 
@@ -226,7 +266,19 @@ uint AlphaChannel(uint m, uint rotation) {
     return (m == 4u || m == 5u) && rotation != 0u ? rotation - 1u : 3u;
 }
 
+uint NearestCode(uint v, uint prec, bool with_p, uint p) {
+    const uint scaled = v * ((1u << prec) - 1u);
+    if (with_p) {
+        return (((scaled + (p != 0u ? 256u >> prec : 256u)) >> 9) << 1) | p;
+    }
+    return (scaled + (prec == 8u ? 255u : 127u + (128u >> prec))) >> 8;
+}
+
 uint QuantizeChannel(uint v, uint prec, bool with_p, uint p, bool alpha) {
+    const uint nearest = NearestCode(v, prec, with_p, p);
+    if (!alpha || AlphaSafe(v, Unquantize(nearest, prec))) {
+        return nearest;
+    }
     const int top = int((1u << prec) - 1u);
     const int step = with_p ? 2 : 1;
     const int base = with_p ? int((Quantize(v, prec) & ~1u) | p) : int(Quantize(v, prec));
@@ -240,7 +292,7 @@ uint QuantizeChannel(uint v, uint prec, bool with_p, uint p, bool alpha) {
         }
         const uint value = Unquantize(uint(code), prec);
         const int distance = abs(int(value) - int(v));
-        const bool safe = !alpha || AlphaSafe(v, value);
+        const bool safe = AlphaSafe(v, value);
         if ((safe && !best_safe) || (safe == best_safe && distance < best_distance)) {
             chosen = uint(code);
             best_distance = distance;
@@ -301,8 +353,7 @@ uint ProjectIndex(ivec4 d, ivec4 span, int norm, uint bits) {
     return index;
 }
 
-uint ProjectedError(uint base, uint m, uint mask, uint subset, uint rotation, uint selector,
-                    uvec4 r0, uvec4 r1) {
+uint ProjectedTexelError(uvec4 texel, uint m, uint rotation, uint selector, uvec4 r0, uvec4 r1) {
     const bool separate_alpha = m == 4u || m == 5u;
     const bool joint_alpha = m >= 6u;
     const uint color_bits = ColorIndexBits(m, selector);
@@ -314,48 +365,40 @@ uint ProjectedError(uint base, uint m, uint mask, uint subset, uint rotation, ui
     }
     const int norm = Dot(span, span);
     const int alpha_norm = alpha_span * alpha_span;
-    uint error = 0u;
-    for (uint i = 0u; i < 16u; ++i) {
-        if (SubsetOf(m, mask, i) != subset) {
-            continue;
-        }
-        const uvec4 texel = Texel(base + i);
-        const ivec4 d = ivec4(Rotate(texel, rotation)) - ivec4(r0);
-        const uint color_index =
-            ProjectIndex(joint_alpha ? d : ivec4(d.xyz, 0), span, norm, color_bits);
-        uint alpha_index = 0u;
-        uvec4 reconstructed = Interpolate(r0, r1, Weight(color_bits, color_index));
-        if (separate_alpha) {
-            alpha_index = ProjectIndex(ivec4(d.w, 0, 0, 0), ivec4(alpha_span, 0, 0, 0), alpha_norm,
-                                       alpha_bits);
-            reconstructed.w = Interpolate(r0, r1, Weight(alpha_bits, alpha_index)).w;
-        } else if (!joint_alpha) {
-            reconstructed.w = 255u;
-        }
-        uint texel_error = TexelError(texel, Rotate(reconstructed, rotation));
-        if (texel_error >= ALPHA_PENALTY && m >= 4u) {
-            const bool by_color = joint_alpha || rotation != 0u;
-            const uint index = by_color ? color_index : alpha_index;
-            const uint bits = by_color ? color_bits : alpha_bits;
-            for (int k = -1; k <= 1; k += 2) {
-                const int neighbour = int(index) + k;
-                if (neighbour < 0 || neighbour >= int(1u << bits)) {
-                    continue;
-                }
-                uvec4 other = reconstructed;
-                const uvec4 value = Interpolate(r0, r1, Weight(bits, uint(neighbour)));
-                if (by_color) {
-                    other.xyz = value.xyz;
-                    other.w = joint_alpha ? value.w : other.w;
-                } else {
-                    other.w = value.w;
-                }
-                texel_error = min(texel_error, TexelError(texel, Rotate(other, rotation)));
-            }
-        }
-        error += texel_error;
+    const ivec4 d = ivec4(Rotate(texel, rotation)) - ivec4(r0);
+    const uint color_index =
+        ProjectIndex(joint_alpha ? d : ivec4(d.xyz, 0), span, norm, color_bits);
+    uint alpha_index = 0u;
+    uvec4 reconstructed = Interpolate(r0, r1, Weight(color_bits, color_index));
+    if (separate_alpha) {
+        alpha_index =
+            ProjectIndex(ivec4(d.w, 0, 0, 0), ivec4(alpha_span, 0, 0, 0), alpha_norm, alpha_bits);
+        reconstructed.w = Interpolate(r0, r1, Weight(alpha_bits, alpha_index)).w;
+    } else if (!joint_alpha) {
+        reconstructed.w = 255u;
     }
-    return error;
+    uint texel_error = TexelError(texel, Rotate(reconstructed, rotation));
+    if (texel_error >= ALPHA_PENALTY && m >= 4u) {
+        const bool by_color = joint_alpha || rotation != 0u;
+        const uint index = by_color ? color_index : alpha_index;
+        const uint bits = by_color ? color_bits : alpha_bits;
+        for (int k = -1; k <= 1; k += 2) {
+            const int neighbour = int(index) + k;
+            if (neighbour < 0 || neighbour >= int(1u << bits)) {
+                continue;
+            }
+            uvec4 other = reconstructed;
+            const uvec4 value = Interpolate(r0, r1, Weight(bits, uint(neighbour)));
+            if (by_color) {
+                other.xyz = value.xyz;
+                other.w = joint_alpha ? value.w : other.w;
+            } else {
+                other.w = value.w;
+            }
+            texel_error = min(texel_error, TexelError(texel, Rotate(other, rotation)));
+        }
+    }
+    return texel_error;
 }
 
 uint PackCandidate(uint m, uint selector, uint rotation, uint part, uint p_bits) {
@@ -405,7 +448,11 @@ void TryModes456() {
     uvec4 e0, e1, c0, c1, r0, r1;
     SubsetBox(base, m, 0u, 0u, rotation, e0, e1);
     QuantizeEnds(m, rotation, e0, e1, SubsetP(m, p_bits, 0u), c0, c1, r0, r1);
-    shared_error[gl_LocalInvocationIndex] = ProjectedError(base, m, 0u, 0u, rotation, selector, r0, r1);
+    uint error = 0u;
+    for (uint i = 0u; i < 16u; ++i) {
+        error += ProjectedTexelError(Texel(base + i), m, rotation, selector, r0, r1);
+    }
+    shared_error[gl_LocalInvocationIndex] = error;
     shared_candidate[gl_LocalInvocationIndex] = PackCandidate(m, selector, rotation, 0u, p_bits);
     barrier();
     for (uint stride = 8u; stride > 0u; stride >>= 1) {
@@ -423,14 +470,35 @@ const uint GOOD_ENOUGH_ERROR = 16u * 8u;
 
 shared uint shared_best_error;
 
-uint EndpointError(uvec4 e0, uvec4 e1, uvec4 r0, uvec4 r1, uint channels) {
-    const ivec4 d0 = ivec4(r0) - ivec4(e0);
-    const ivec4 d1 = ivec4(r1) - ivec4(e1);
+uint EndpointError(uvec4 e, uvec4 r, uint channels) {
+    const ivec4 d = ivec4(r) - ivec4(e);
     uint error = 0u;
     for (uint c = 0u; c < channels; ++c) {
-        error += uint(d0[c] * d0[c] + d1[c] * d1[c]);
+        error += uint(d[c] * d[c]);
     }
     return error;
+}
+
+uint ChooseEnds(uint m, uint rotation, uvec4 e0, uvec4 e1, out uvec4 c0, out uvec4 c1,
+                out uvec4 r0, out uvec4 r1) {
+    const uint channels = m >= 6u ? 4u : 3u;
+    QuantizeEnds(m, rotation, e0, e1, uvec2(0u), c0, c1, r0, r1);
+    if (PBits(m) == 0u) {
+        return 0u;
+    }
+    uvec4 q0, q1, s0, s1;
+    QuantizeEnds(m, rotation, e0, e1, uvec2(1u), q0, q1, s0, s1);
+    const uvec2 kept = uvec2(EndpointError(e0, r0, channels), EndpointError(e1, r1, channels));
+    const uvec2 moved = uvec2(EndpointError(e0, s0, channels), EndpointError(e1, s1, channels));
+    const bool shared_bit = PBits(m) == 1u;
+    const bool both = moved.x + moved.y < kept.x + kept.y;
+    const bool first = shared_bit ? both : moved.x < kept.x;
+    const bool second = shared_bit ? both : moved.y < kept.y;
+    c0 = first ? q0 : c0;
+    r0 = first ? s0 : r0;
+    c1 = second ? q1 : c1;
+    r1 = second ? s1 : r1;
+    return shared_bit ? uint(both) : uint(first) | (uint(second) << 1);
 }
 
 void TryPartitions() {
@@ -448,35 +516,29 @@ void TryPartitions() {
         return;
     }
 
-    const uint m = mode;
+    const uint m = PARTITION_MODE;
     const uint subsets = Subsets(m);
     const uint mask = PartitionMask(m, part);
     uint error = 0xFFFFFFFFu;
     uint p_bits = 0u;
     if (m != 0u || part < 16u) {
-        const uint p_count = m == 1u ? 2u : (PBits(m) == 2u ? 4u : 1u);
-        const uint channels = m == 7u ? 4u : 3u;
-        error = 0u;
+        uvec4 e0[3], e1[3], r0s[3], r1s[3];
+        PartitionBoxes(m, mask, e0, e1);
         for (uint subset = 0u; subset < subsets; ++subset) {
-            uvec4 e0, e1;
-            SubsetBox(0u, m, mask, subset, 0u, e0, e1);
-            uint best_p = 0u;
-            uint best_endpoint_error = 0xFFFFFFFFu;
-            for (uint p = 0u; p < p_count; ++p) {
-                const uvec2 pair = m == 1u ? uvec2(p, p) : uvec2(p & 1u, p >> 1);
-                uvec4 c0, c1, r0, r1;
-                QuantizeEnds(m, 0u, e0, e1, pair, c0, c1, r0, r1);
-                const uint moved = EndpointError(e0, e1, r0, r1, channels);
-                if (moved < best_endpoint_error) {
-                    best_endpoint_error = moved;
-                    best_p = p;
-                }
+            uvec4 c0, c1;
+            const uint p = ChooseEnds(m, 0u, e0[subset], e1[subset], c0, c1, r0s[subset], r1s[subset]);
+            p_bits |= p << (PBits(m) * subset);
+        }
+        error = 0u;
+        for (uint i = 0u; i < 16u; ++i) {
+            const uint owner = SubsetOf(m, mask, i);
+            uvec4 r0 = r0s[0];
+            uvec4 r1 = r1s[0];
+            for (uint subset = 1u; subset < subsets; ++subset) {
+                r0 = owner == subset ? r0s[subset] : r0;
+                r1 = owner == subset ? r1s[subset] : r1;
             }
-            const uvec2 pair = m == 1u ? uvec2(best_p, best_p) : uvec2(best_p & 1u, best_p >> 1);
-            uvec4 c0, c1, r0, r1;
-            QuantizeEnds(m, 0u, e0, e1, pair, c0, c1, r0, r1);
-            error += ProjectedError(0u, m, mask, subset, 0u, 0u, r0, r1);
-            p_bits |= best_p << (m == 1u ? subset : 2u * subset);
+            error += ProjectedTexelError(Texel(i), m, 0u, 0u, r0, r1);
         }
     }
     shared_error[part] = error;
@@ -678,28 +740,13 @@ void EncodeBlock() {
                 g_alpha_index[i] = alpha_index[i];
             }
         }
-        const uint p_count = m == 1u ? 2u : (PBits(m) == 2u ? 4u : 1u);
-        const uint channels = m >= 6u ? 4u : 3u;
         for (uint round_ = 0u; round_ < 2u; ++round_) {
             uvec4 f0, f1;
             if (!RefitEnds(base, m, mask, subset, rotation, selector, e0, e1, f0, f1)) {
                 break;
             }
             uvec4 c0, c1;
-            uint moved = 0xFFFFFFFFu;
-            for (uint p = 0u; p < p_count; ++p) {
-                const uvec2 pair = m == 1u ? uvec2(p, p) : uvec2(p & 1u, p >> 1);
-                uvec4 q0, q1, s0, s1;
-                QuantizeEnds(m, rotation, f0, f1, pair, q0, q1, s0, s1);
-                const uint p_moved = EndpointError(f0, f1, s0, s1, channels);
-                if (p_moved < moved) {
-                    moved = p_moved;
-                    c0 = q0;
-                    c1 = q1;
-                    r0 = s0;
-                    r1 = s1;
-                }
-            }
+            ChooseEnds(m, rotation, f0, f1, c0, c1, r0, r1);
             const uint refit = FitIndices(base, m, mask, subset, rotation, selector, r0, r1,
                                           color_index, alpha_index);
             if (refit >= error) {

@@ -644,7 +644,9 @@ less loss) with `bc7_encoder.comp`, DirectXTex's BC7 compute encoder (MIT) porte
 for modes 4/5/6, one per partitioned mode, then the encode, the best mode per block in the
 scratch's `modes` buffer between them (`BcGpuEncoder::RecordBc7`). `EDEN_NX2_NVN_BC7_QUALITY`
 picks the modes tried: 0 = 4/5/6, 1 (default) adds 1/3/7, 2 adds 0/2 (blocks modes 4-6 already
-hold within ~45 dB skip the partitioned passes). The port orients each subset's box along its
+hold within ~45 dB skip the partitioned passes). Each partitioned mode has its own pipeline, with
+the mode as a specialization constant so the driver folds the per-mode branches; only the modes
+the quality needs are built. The port orients each subset's box along its
 covariance, checks the neighbours of the last pass's projected indices and refits the endpoints by
 least squares, and keeps alpha 0/255 exact and texels on their side of alpha tests at 64/128/192
 (an error penalty, endpoint rounding and the index choice). Its texel loops read no constant

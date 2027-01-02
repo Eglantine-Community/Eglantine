@@ -36,9 +36,8 @@ struct Bc7PushConstants {
     u32 blocks_y;
     u32 width;
     u32 height;
-    u32 mode;
 };
-static_assert(sizeof(Bc7PushConstants) == 20);
+static_assert(sizeof(Bc7PushConstants) == 16);
 
 constexpr u32 BC7_BINDING_SOURCE = 0;
 constexpr u32 BC7_BINDING_MODES = 1;
@@ -49,6 +48,11 @@ constexpr u32 BC7_STAGE_PARTITIONS = 1;
 constexpr u32 BC7_STAGE_ENCODE = 2;
 
 constexpr std::array<u32, 3> BC7_BLOCKS_PER_GROUP{4, 1, 64};
+
+struct Bc7Specialization {
+    u32 stage;
+    u32 partition_mode;
+};
 
 }
 
@@ -174,7 +178,8 @@ bool BcGpuEncoder::Supported(const Device& device) {
            device.IsFormatSupported(VK_FORMAT_BC3_UNORM_BLOCK, BC_FEATURES, FormatType::Optimal);
 }
 
-BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32> bc_code)
+BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32> bc_code,
+                           u32 bc7_quality)
     : device{device_} {
     const vk::Device& logical = device.GetLogical();
     const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
@@ -301,19 +306,21 @@ BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32>
         .codeSize = static_cast<u32>(bc7_code.size_bytes()),
         .pCode = bc7_code.data(),
     });
-    for (u32 stage = 0; stage < bc7_pipelines.size(); ++stage) {
-        const VkSpecializationMapEntry entry{
-            .constantID = 0,
-            .offset = 0,
-            .size = sizeof(u32),
-        };
+    const auto make_bc7_pipeline = [&](u32 stage, u32 partition_mode) {
+        const Bc7Specialization values{.stage = stage, .partition_mode = partition_mode};
+        const std::array<VkSpecializationMapEntry, 2> entries{{
+            {.constantID = 0, .offset = offsetof(Bc7Specialization, stage), .size = sizeof(u32)},
+            {.constantID = 1,
+             .offset = offsetof(Bc7Specialization, partition_mode),
+             .size = sizeof(u32)},
+        }};
         const VkSpecializationInfo specialization{
-            .mapEntryCount = 1,
-            .pMapEntries = &entry,
-            .dataSize = sizeof(u32),
-            .pData = &stage,
+            .mapEntryCount = static_cast<u32>(entries.size()),
+            .pMapEntries = entries.data(),
+            .dataSize = sizeof(values),
+            .pData = &values,
         };
-        bc7_pipelines[stage] = logical.CreateComputePipeline(
+        return logical.CreateComputePipeline(
             VkComputePipelineCreateInfo{
                 .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
                 .pNext = nullptr,
@@ -332,7 +339,13 @@ BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32>
                 .basePipelineIndex = 0,
             },
             VK_NULL_HANDLE);
+    };
+    bc7_modes_pipeline = make_bc7_pipeline(BC7_STAGE_456, 0);
+    for (size_t i = 0; i < Bc7PartitionedModeCount(bc7_quality); ++i) {
+        bc7_partition_pipelines[i] =
+            make_bc7_pipeline(BC7_STAGE_PARTITIONS, BC7_PARTITIONED_MODES[i]);
     }
+    bc7_encode_pipeline = make_bc7_pipeline(BC7_STAGE_ENCODE, 0);
 }
 
 BcGpuEncoder::~BcGpuEncoder() = default;
@@ -373,12 +386,11 @@ void BcGpuEncoder::RecordBc7(vk::CommandBuffer cmd, VkImageView source, u32 widt
             .pTexelBufferView = nullptr,
         };
     }
-    Bc7PushConstants constants{
+    const Bc7PushConstants constants{
         .blocks_x = (width + 3) / 4,
         .blocks_y = (height + 3) / 4,
         .width = width,
         .height = height,
-        .mode = 0,
     };
     const VkMemoryBarrier modes_written{
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -386,27 +398,22 @@ void BcGpuEncoder::RecordBc7(vk::CommandBuffer cmd, VkImageView source, u32 widt
         .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
         .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
     };
-    const auto dispatch = [&](u32 stage) {
+    const auto dispatch = [&](u32 stage, const vk::Pipeline& stage_pipeline) {
         const u32 per_group = BC7_BLOCKS_PER_GROUP[stage];
-        cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *bc7_pipelines[stage]);
+        cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *stage_pipeline);
         cmd.PushConstants(*bc7_pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
         cmd.Dispatch((constants.blocks_x + per_group - 1) / per_group, constants.blocks_y, layers);
     };
-    cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *bc7_pipelines[BC7_STAGE_456]);
     cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *bc7_pipeline_layout, 0, writes);
-    dispatch(BC7_STAGE_456);
-    constexpr std::array<u32, 5> PARTITIONED_MODES{1, 3, 7, 0, 2};
-    const u32 partitioned = quality >= 2 ? 5 : (quality >= 1 ? 3 : 0);
-    for (u32 i = 0; i < partitioned; ++i) {
+    dispatch(BC7_STAGE_456, bc7_modes_pipeline);
+    for (size_t i = 0; i < Bc7PartitionedModeCount(quality); ++i) {
         cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, modes_written);
-        constants.mode = PARTITIONED_MODES[i];
-        dispatch(BC7_STAGE_PARTITIONS);
+        dispatch(BC7_STAGE_PARTITIONS, bc7_partition_pipelines[i]);
     }
     cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                         0, modes_written);
-    constants.mode = 0;
-    dispatch(BC7_STAGE_ENCODE);
+    dispatch(BC7_STAGE_ENCODE, bc7_encode_pipeline);
 }
 
 void BcGpuEncoder::Record(vk::CommandBuffer cmd, VkImageView source, u32 width, u32 height,
