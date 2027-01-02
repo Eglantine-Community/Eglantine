@@ -156,7 +156,7 @@ class SettingsAdapter(
 
     fun onBooleanClick(item: SwitchSetting, checked: Boolean, position: Int) {
         item.setChecked(checked)
-        notifyItemChanged(position)
+        notifyItemChanged(position, Unit)
         settingsViewModel.setShouldReloadSettingsList(true)
     }
 
@@ -491,7 +491,7 @@ class SettingsAdapter(
 
     fun onClearClick(item: SettingsItem, position: Int) {
         item.setting.global = true
-        notifyItemChanged(position)
+        notifyItemChanged(position, Unit)
         settingsViewModel.setShouldReloadSettingsList(true)
     }
 
