@@ -954,7 +954,7 @@ private:
         for (const auto& demote_cond : demote_conds) {
             cond = ir.LogicalOr(cond, demote_cond);
         }
-        cond.Inst()->DestructiveAddUsage(1);
+        cond = ir.ConditionRef(cond);
 
         IR::AbstractSyntaxNode demote_if_node{};
         demote_if_node.type = Type::If;

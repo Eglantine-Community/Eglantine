@@ -2228,6 +2228,51 @@ TEST_CASE("Direct Ampere validates and translates KIL (0x95b) and TRAP (0x95c)",
     CHECK_FALSE(static_cast<bool>(bad_trap_analysis));
 }
 
+TEST_CASE("Direct Ampere keeps the condition of demotes moved to the end",
+          "[ampere_direct][video_core]") {
+    using NodeType = Shader::IR::AbstractSyntaxNode::Type;
+    constexpr Instruction LoadX{
+        {0x00047326U, 0x000000ffU,
+         (7U << 17) | static_cast<u32>(Shader::IR::Attribute::Generic0X), Sched}};
+    constexpr Instruction LoadY{
+        {0x00057326U, 0x000000ffU,
+         (7U << 17) | static_cast<u32>(Shader::IR::Attribute::Generic0Y), Sched}};
+    constexpr Instruction CompareP0{
+        {0x0400720bU, 5U, (7U << 23) | (7U << 20) | (0U << 17) | (1U << 12), Sched}};
+    constexpr Instruction CompareP1{
+        {0x0400720bU, 5U, (7U << 23) | (7U << 20) | (1U << 17) | (4U << 12), Sched}};
+    constexpr Instruction KillP0{{0x0000095bU, 0U, 0x03800000U, Sched}};
+    constexpr Instruction KillP1{{0x0000195bU, 0U, 0x03800000U, Sched}};
+
+    std::vector<Instruction> code{LoadX, LoadY, CompareP0, CompareP1, KillP0};
+    SECTION("one demote") {}
+    SECTION("two demotes") {
+        code.push_back(KillP1);
+    }
+    code.push_back(EXIT);
+
+    const auto analysis = AnalyzeProgram(code, {});
+    INFO(analysis.error);
+    REQUIRE(static_cast<bool>(analysis));
+    auto host = MakeHostInfo();
+    host.needs_demote_reorder = true;
+    TestEnv env{{}, 2U, Shader::Stage::Fragment};
+    IrPools pools;
+    Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+    auto program = TranslateProgram(pools.inst, pools.block, flow_pool, env, code, {},
+                                    analysis.uses_async_copy, &analysis.branch_targets, host);
+
+    REQUIRE(CountSyntaxNodes(program, NodeType::If) == 1U);
+    const auto if_node = std::ranges::find(program.syntax_list, NodeType::If,
+                                           &Shader::IR::AbstractSyntaxNode::type);
+    const Shader::IR::U1 cond{if_node->data.if_node.cond};
+    REQUIRE_FALSE(cond.IsImmediate());
+    REQUIRE(cond.Inst()->GetOpcode() == Shader::IR::Opcode::ConditionRef);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::DemoteToHelperInvocation) == 1U);
+    Shader::Optimization::VerificationPass(program);
+    CHECK_FALSE(Shader::Backend::SPIRV::EmitSPIRV(MakeProfile(), program).empty());
+}
+
 TEST_CASE("Direct Ampere tracks ULDC.64 + LDG/STG [UR + R] and IMAD.WIDE pointers to SSBO without raw_global",
           "[ampere_direct][video_core]") {
     class PointerTrackingEnv final : public TestEnv {
