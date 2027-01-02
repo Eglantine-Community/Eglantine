@@ -360,8 +360,15 @@ GPU-adjacent worker threads to separate physical performance cores when the host
 cores needed for a safe plan. On Linux the topology comes from sysfs (`core_id`, physical package, and
 the `cpu_atom` / `cpu_core` CPU lists); hybrid 4 P-core / 4 E-core CPUs keep front and back on distinct
 P-cores and leave the remaining P-core and E-cores for guest and worker threads. Hosts with fewer than
-four performance cores, uniform four-core SMT CPUs, or missing topology information leave thread
+four performance cores, four-core CPUs without SMT, or missing topology information leave thread
 affinity unchanged.
+
+On Linux, a CPU with exactly four equal cores of two threads each, such as the Steam Deck's, has no cores
+to spare for separate placements. There, only the GPU back thread gets a core: while it runs, every other
+thread of the emulator is kept off that core's two logical CPUs, and gets them back when it stops. The log
+line says `GPU thread pinning: four cores with SMT`. Nothing is reserved when the emulated GPU runs without
+a back thread. GameMode 1.8 and later sets the CPUs of every game thread itself and undoes this placement;
+set `pin_cores=no` and `park_cores=no` under `[cpu]` in `gamemode.ini` to keep it.
 
 On NVN (VTX-HLE) on Linux, the first frame switches to a placement based on the shared L3 cache.
 If eight performance cores share a cache, each of the six game threads, replay and encoding gets a

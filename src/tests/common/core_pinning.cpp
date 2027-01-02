@@ -103,9 +103,35 @@ TEST_CASE("GPU thread planning falls back without enough distinct cores", "[core
         four_smt.push_back({i * 2, i, 1, 0});
         four_smt.push_back({i * 2 + 1, i, 1, 0});
     }
+    SECTION("three cores") {
+        four_smt.resize(6);
+    }
+    SECTION("no SMT") {
+        std::erase_if(four_smt, [](const auto& processor) { return processor.id % 2 == 1; });
+    }
+    SECTION("one sibling not allowed") {
+        four_smt.pop_back();
+    }
     const Common::GpuThreadPinning fallback = Common::PlanGpuThreadPinning(four_smt);
     CHECK(fallback.front.empty());
     CHECK(fallback.back.empty());
+    CHECK_FALSE(fallback.back_core_reserved);
+}
+
+TEST_CASE("Four equal cores with SMT keep one core for the GPU back thread", "[core_pinning]") {
+    std::vector<Common::LogicalProcessor> processors;
+    for (u32 core = 0; core < 4; ++core) {
+        processors.push_back({core, core, 1, 0});
+    }
+    for (u32 core = 0; core < 4; ++core) {
+        processors.push_back({core + 8, core, 1, 0});
+    }
+    const Common::GpuThreadPinning plan = Common::PlanGpuThreadPinning(processors);
+    CHECK(plan.back_core_reserved);
+    CHECK(plan.back == std::vector<u32>{2, 10});
+    CHECK(plan.front.empty());
+    CHECK(plan.render.empty());
+    CHECK(plan.guest.empty());
 }
 
 TEST_CASE("NVN thread planning gives each busy thread its own physical core", "[core_pinning]") {
@@ -417,5 +443,126 @@ TEST_CASE("Only threads that inherited an NVN pin lose it", "[core_pinning]") {
     CHECK(kept_after);
     CHECK(replay_kept);
     CHECK(late_encode);
+}
+
+namespace {
+
+std::vector<u32> Affinity(pid_t tid) {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    std::vector<u32> cpus;
+    if (sched_getaffinity(tid, sizeof(set), &set) == 0) {
+        for (u32 cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+            if (CPU_ISSET(cpu, &set)) {
+                cpus.push_back(cpu);
+            }
+        }
+    }
+    return cpus;
+}
+
+void SetAffinity(pid_t tid, const std::vector<u32>& cpus) {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    for (const u32 cpu : cpus) {
+        CPU_SET(cpu, &set);
+    }
+    REQUIRE(sched_setaffinity(tid, sizeof(set), &set) == 0);
+}
+
+class WaitingThread {
+public:
+    explicit WaitingThread(bool with_child = false) {
+        thread = std::thread{[this, with_child] {
+            tid = gettid();
+            spawn.wait(false);
+            std::optional<WaitingThread> child;
+            if (with_child) {
+                child.emplace();
+                child_tid = child->tid.load();
+                child_tid.notify_all();
+            }
+            stop.wait(false);
+        }};
+        while (tid == 0) {
+            std::this_thread::yield();
+        }
+    }
+
+    ~WaitingThread() {
+        Spawn();
+        stop = true;
+        stop.notify_all();
+        thread.join();
+    }
+
+    void Spawn() {
+        spawn = true;
+        spawn.notify_all();
+    }
+
+    std::atomic<pid_t> tid{};
+    std::atomic<pid_t> child_tid{};
+
+private:
+    std::atomic<bool> spawn{};
+    std::atomic<bool> stop{};
+    std::thread thread;
+};
+
+}
+
+TEST_CASE("A CPU reservation takes CPUs from other threads and gives them back",
+          "[core_pinning]") {
+    const std::vector<u32> all = Affinity(0);
+    if (all.size() < 4) {
+        SKIP("needs four logical CPUs");
+    }
+    const std::vector<u32> reserved{all[1], all[2]};
+    std::vector<u32> rest = all;
+    std::erase_if(rest, [&](u32 cpu) { return std::ranges::contains(reserved, cpu); });
+    const std::vector<u32> partial{all[0], all[1]};
+    const std::vector<u32> outside{all[3]};
+
+    WaitingThread plain{true};
+    WaitingThread limited;
+    WaitingThread elsewhere;
+    WaitingThread inside;
+    WaitingThread moved;
+    SetAffinity(limited.tid, partial);
+    SetAffinity(elsewhere.tid, outside);
+    SetAffinity(inside.tid, {reserved[0]});
+    {
+        const Common::CpuReservation reservation{reserved};
+        REQUIRE(reservation.Active());
+        CHECK(Affinity(0) == reserved);
+        CHECK(Affinity(plain.tid) == rest);
+        CHECK(Affinity(limited.tid) == std::vector<u32>{all[0]});
+        CHECK(Affinity(elsewhere.tid) == outside);
+        CHECK(Affinity(inside.tid) == std::vector<u32>{reserved[0]});
+        SetAffinity(moved.tid, outside);
+        plain.Spawn();
+        plain.child_tid.wait(0);
+        CHECK(Affinity(plain.child_tid) == rest);
+    }
+    CHECK(Affinity(0) == all);
+    CHECK(Affinity(plain.tid) == all);
+    CHECK(Affinity(plain.child_tid) == all);
+    CHECK(Affinity(limited.tid) == partial);
+    CHECK(Affinity(elsewhere.tid) == outside);
+    CHECK(Affinity(inside.tid) == std::vector<u32>{reserved[0]});
+    CHECK(Affinity(moved.tid) == std::vector<u32>{all[1], all[2], all[3]});
+}
+
+TEST_CASE("A CPU reservation that leaves no CPU for other threads does nothing",
+          "[core_pinning]") {
+    const std::vector<u32> all = Affinity(0);
+    const WaitingThread other;
+    const Common::CpuReservation everything{all};
+    CHECK_FALSE(everything.Active());
+    const Common::CpuReservation nothing{std::span<const u32>{}};
+    CHECK_FALSE(nothing.Active());
+    CHECK(Affinity(0) == all);
+    CHECK(Affinity(other.tid) == all);
 }
 #endif

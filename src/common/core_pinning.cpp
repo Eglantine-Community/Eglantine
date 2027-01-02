@@ -6,6 +6,7 @@
 
 // Adapted from https://github.com/zortos293/Lichii/commit/b04bdf269eed410d1fa985d434cee2e12dc17112
 // Adapted from https://github.com/zortos293/Lichii/commit/25f1beb3c9446c4de0f8f2c14dd4c2723cba4aeb
+// Adapted from https://github.com/zortos293/Lichii/commit/9829a1aac5335f43316cc4f345c11214c5846904
 
 #include <algorithm>
 #include <array>
@@ -16,6 +17,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -72,6 +74,15 @@ GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processo
                 }
             }
             plan.render = plan.guest;
+        } else if (std::ranges::all_of(cores, [&](u32 core) {
+                       return std::ranges::count(processors, core, &LogicalProcessor::core) == 2;
+                   })) {
+            for (const LogicalProcessor& processor : processors) {
+                if (processor.core == cores[2]) {
+                    plan.back.push_back(processor.id);
+                }
+            }
+            plan.back_core_reserved = true;
         }
         return plan;
     }
@@ -377,6 +388,57 @@ cpu_set_t CpuSet(const std::vector<u32>& cpus) {
     return set;
 }
 
+std::optional<std::vector<u32>> ThreadAffinity(pid_t tid) {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (sched_getaffinity(tid, sizeof(set), &set) != 0) {
+        return std::nullopt;
+    }
+    std::vector<u32> cpus;
+    for (u32 cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (CPU_ISSET(cpu, &set)) {
+            cpus.push_back(cpu);
+        }
+    }
+    return cpus;
+}
+
+std::optional<std::vector<pid_t>> ProcessThreads() {
+    std::vector<pid_t> threads;
+    std::error_code error;
+    for (std::filesystem::directory_iterator task{"/proc/self/task", error}, end;
+         !error && task != end; task.increment(error)) {
+        threads.push_back(std::atoi(task->path().filename().c_str()));
+    }
+    if (error || std::ranges::find(threads, gettid()) == threads.end()) {
+        return std::nullopt;
+    }
+    return threads;
+}
+
+bool MoveThread(pid_t tid, const std::vector<u32>& cpus) {
+    const cpu_set_t set = CpuSet(cpus);
+    if (sched_setaffinity(tid, sizeof(set), &set) == 0 || errno == ESRCH) {
+        return true;
+    }
+    LOG_WARNING(Common, "Could not change the CPUs of thread {}: {}", tid, std::strerror(errno));
+    return false;
+}
+
+std::vector<u32> Without(const std::vector<u32>& cpus, const std::vector<u32>& removed) {
+    std::vector<u32> result;
+    std::ranges::set_difference(cpus, removed, std::back_inserter(result));
+    return result;
+}
+
+std::vector<u32> Combined(const std::vector<u32>& cpus, const std::vector<u32>& added) {
+    std::vector<u32> result;
+    std::ranges::set_union(cpus, added, std::back_inserter(result));
+    return result;
+}
+
+constexpr int MaxThreadListings = 4;
+
 void SetThreadAffinity(pid_t tid, const std::vector<u32>& cpus) {
     const cpu_set_t set = CpuSet(cpus);
     if (sched_setaffinity(tid, sizeof(set), &set) != 0) {
@@ -438,7 +500,12 @@ const GpuThreadPinning& LinuxPinningPlan() {
             processor.cache_domain = 0;
         }
         result = PlanGpuThreadPinning(processors);
-        if (result.front.empty() || result.back.empty()) {
+        if (result.back_core_reserved) {
+            LOG_INFO(Common,
+                     "GPU thread pinning: four cores with SMT: logical processors {} are kept for "
+                     "the GPU back thread",
+                     fmt::join(result.back, ","));
+        } else if (result.front.empty() || result.back.empty()) {
             LOG_INFO(Common, "GPU thread pinning: no placement for this CPU");
         } else {
             LOG_INFO(Common,
@@ -538,6 +605,119 @@ void PinCurrentThread(PinnedRole role, std::optional<std::size_t> guest_core) {
     (void)role;
     (void)guest_core;
 #endif
+}
+
+CpuReservation::CpuReservation(std::span<const u32> cpus) : reserved{cpus.begin(), cpus.end()} {
+#if defined(__linux__) && !defined(__ANDROID__)
+    std::ranges::sort(reserved);
+    const auto mask = ThreadAffinity(0);
+    if (!mask || reserved.empty() || !std::ranges::includes(*mask, reserved) ||
+        mask->size() == reserved.size()) {
+        return;
+    }
+    caller = *mask;
+    active = NarrowOtherThreads() && MoveThread(0, reserved);
+    if (!active) {
+        LOG_WARNING(Common, "No CPUs were reserved: a thread could not be moved off them");
+        Restore();
+    }
+#endif
+}
+
+CpuReservation::~CpuReservation() {
+    if (active) {
+        Restore();
+    }
+}
+
+bool CpuReservation::NarrowOtherThreads() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    const pid_t self = gettid();
+    for (int listing = 0; listing < MaxThreadListings; ++listing) {
+        const auto threads = ProcessThreads();
+        if (!threads) {
+            return false;
+        }
+        bool changed = false;
+        for (const pid_t tid : *threads) {
+            if (tid == self || std::ranges::contains(seen, tid, &SeenThread::tid)) {
+                continue;
+            }
+            const auto mask = ThreadAffinity(tid);
+            if (!mask) {
+                if (errno == ESRCH) {
+                    continue;
+                }
+                return false;
+            }
+            const std::vector<u32> rest = Without(*mask, reserved);
+            if (rest.empty() || rest.size() == mask->size()) {
+                seen.push_back({tid, {}});
+                continue;
+            }
+            seen.push_back({tid, Without(*mask, rest)});
+            if (!MoveThread(tid, rest)) {
+                return false;
+            }
+            if (!std::ranges::contains(narrowed_masks, rest)) {
+                narrowed_masks.push_back(rest);
+            }
+            changed = true;
+        }
+        if (!changed) {
+            return true;
+        }
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+void CpuReservation::Restore() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    MoveThread(0, caller);
+    const pid_t self = gettid();
+    for (int listing = 0; listing < MaxThreadListings; ++listing) {
+        const auto threads = ProcessThreads();
+        if (!threads) {
+            LOG_WARNING(Common, "Could not list the threads to give back the reserved CPUs");
+            return;
+        }
+        bool changed = false;
+        for (const pid_t tid : *threads) {
+            const auto mask = ThreadAffinity(tid);
+            if (tid == self || !mask) {
+                continue;
+            }
+            std::vector<u32> restored = *mask;
+            if (const auto it = std::ranges::find(seen, tid, &SeenThread::tid); it != seen.end()) {
+                restored = Combined(*mask, it->taken);
+            } else if (std::ranges::contains(narrowed_masks, *mask)) {
+                restored = Combined(*mask, reserved);
+            } else if (*mask == reserved) {
+                restored = caller;
+            }
+            if (restored != *mask) {
+                changed |= MoveThread(tid, restored);
+            }
+        }
+        if (!changed) {
+            return;
+        }
+    }
+#endif
+}
+
+GpuBackPin::GpuBackPin() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (GpuThreadPinningEnabled() && !nvn_threads_pinned &&
+        LinuxPinningPlan().back_core_reserved) {
+        reservation.emplace(LinuxPinningPlan().back);
+        return;
+    }
+#endif
+    PinCurrentThread(PinnedRole::GpuBack);
 }
 
 NvnPinnedThread::NvnPinnedThread(std::size_t slot_) : slot{slot_} {
