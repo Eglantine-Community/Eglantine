@@ -270,6 +270,7 @@ private:
     bool Parse();
     std::optional<u64> FindSwitch2Program();
     bool ParseMeta(PackageInfo& package);
+    void AdoptUncoveredChildren();
     bool ValidateDirTree() const;
     void ResolveSiblingRomFS();
     [[nodiscard]] std::map<u64, std::size_t> SelectAddonPackages(u64 program_id,
